@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 /** Separate process. Exercise workflow boundaries with a real remote managed operation. */
 import type { ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";

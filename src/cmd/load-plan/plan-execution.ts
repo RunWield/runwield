@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 /**
  * @module cmd/load-plan/plan-execution
  * Driving a Plan from approved through execution to validation.

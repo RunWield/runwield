@@ -11,7 +11,7 @@ import { EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fix
 import { conversation, pendingChat, reply, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 test("Code page chat queues and replies without a decision, survives a fresh process, and permits later approval", async () => {
     const fixture = await attachedValidationFixture();

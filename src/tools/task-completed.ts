@@ -16,8 +16,8 @@ import { readRequestAttemptEntries } from "@runwield/session-runtime/request-att
 import {
     clearPairCheckpoint,
     hasFinalPairAssent,
-    readCurrentPairCheckpoint,
     recordPairCheckpointReport,
+    restorePairExecutionState,
 } from "@runwield/session-runtime/pair-checkpoints";
 import { emitTaskCompletedMessage } from "../shared/session/workflow-messages.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
@@ -157,7 +157,7 @@ export function createTaskCompletedTool({
                 isInitialPairCompletionCheckpoint(activeWorkflow) &&
                 !hasFinalPairAssent(targetHostedSession, activeWorkflow)
             ) {
-                const currentCheckpoint = readCurrentPairCheckpoint(targetHostedSession);
+                const currentCheckpoint = restorePairExecutionState(targetHostedSession);
                 if (currentCheckpoint?.report.report.final && !currentCheckpoint.resolution) {
                     return {
                         content: [

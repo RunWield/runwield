@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { readAttachedAction } from "./coordinator.ts";

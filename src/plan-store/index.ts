@@ -22,7 +22,6 @@ export {
 export type { PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 
-export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
 export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
 export {
     loadEpicReviewContext,

@@ -21,7 +21,7 @@ import {
     savePlanBodyById,
 } from "../../plan-store/index.ts";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@runwield/plans/store";
 import { hashPlanBody } from "@runwield/plans/format";

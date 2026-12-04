@@ -4,7 +4,7 @@ import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwiel
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import { compareWorkflowAttempts } from "@runwield/workflow/events";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 /**
  * @module shared/session/agent-handler

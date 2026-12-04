@@ -68,9 +68,9 @@ The application resolves command checkouts, admits Projects for host operations,
 transport, and wires local search. [Boundary check](../../scripts/check-package-boundaries.ts) ·
 [Plan Store opener](../../packages/plans/store.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
 
-Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
+Workflow still uses host validation, publication, and execution code under `src/shared/workflow/`. Session
 Runtime owns the [native file store](../../packages/session-runtime/persistence.ts). Pi session construction
-and remote managed integrations still depend on code under `src/`. ACP now has
+and parts of remote managed integration still depend on code under `src/`. ACP now has
 zero direct source or test references to root `src/`. Its remaining indirect references run through Session Runtime.
 Move the remaining dependencies to their owners before extending the independence check to Workflow, Session Runtime,
 and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
@@ -730,7 +730,8 @@ The interface pass retains the existing file-backed Plan checkpoints, Session ou
 ### Project-bound Workflow contract
 
 Apps open one handle per Project. The Plan owner supplies the saved name, execution location and attempt evidence.
-Session hosts bind their existing registration or admitted checkout when they already hold it.
+Session hosts bind their existing registration or admitted checkout when they already hold it. Workflow also accepts
+checked checkout references through [the native checkout entry](../../packages/workflow/checkout.ts).
 
 | Surface | Caller contract | Owner and recovery |
 | --- | --- | --- |
@@ -802,6 +803,8 @@ Session Runtime owns [live turn control and queue delivery](runwield-package-arc
 
 Session Runtime owns [live transport and Session availability](runwield-package-architecture/session-live-transport.md).
 Native hosts use the existing same-account operation socket. Workspace uses the browser-safe projection, and the resume picker uses the native catalog and committed transcript evidence. Plans retains the private review evidence shared with the lifecycle.
+
+Session Runtime owns [workflow recovery](runwield-package-architecture/session-workflow-recovery.md) across managed activation, local synchronization, and SSH reconnect. Plans resolves the checkout reference and Workflow opens its attempt.
 
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
 

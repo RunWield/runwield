@@ -18,20 +18,54 @@ import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 const workflow: ActiveExecutionWorkflow = {
     planName: "visual-plan",
-    triageMeta: { classification: "PLANNED_CHANGE" },
+    triageMeta: { planId: "visual-plan-stable-id", classification: "PLANNED_CHANGE" },
     executionAgent: "frontend-engineer",
     executionStarted: true,
     executionAttemptStartedAtMs: 1234,
+    executionCwd: tmpdir(),
     collaborationStyle: "pair",
     pairCheckpointCount: 0,
 };
 
-function createPairSession() {
+function createPairSession(active = workflow) {
     const manager = SessionManager.inMemory(tmpdir());
     const session = new HostedSession({ id: crypto.randomUUID(), cwd: tmpdir(), sessionManager: manager });
-    session.setActiveExecutionWorkflow(workflow);
+    session.setActiveExecutionWorkflow(active);
     return { session, manager };
 }
+
+test("Pair journal without Plan IDs can use a durable attempt but not a name and timestamp", (context) => {
+    for (const durable of [true, false]) {
+        const active: ActiveExecutionWorkflow = {
+            ...workflow,
+            triageMeta: { classification: "PLANNED_CHANGE" },
+            ...(durable ? { executionMode: "non_git_in_place", inPlaceAttemptId: "retained-pair-attempt" } : {}),
+        };
+        const { session, manager } = createPairSession(active);
+        context.after(() => session.dispose());
+        prepareRequestDispatch(manager, {
+            userRequest: "Implement the Plan",
+            backend: "pi",
+            dispatchKind: "plan_execution",
+        });
+        const checkpoint = recordPairCheckpointReport({
+            hostedSession: session,
+            toolCallId: "legacy-report",
+            report: { summary: "Review settings", final: true },
+        });
+        session.beginTurn("later-original-turn");
+        prepareRequestDispatch(manager, { userRequest: "Continue", backend: "pi", dispatchKind: "interactive" });
+        const result = resolvePairCheckpoint({
+            hostedSession: session,
+            checkpointId: checkpoint.report.checkpointId,
+            decision: "continue",
+            workflow: session.getActiveExecutionWorkflow()!,
+        });
+        if (durable) assert.equal(result.ok, true);
+        else assert.deepEqual(result, { ok: false, reason: "workflow_mismatch" });
+        assert.equal(hasFinalPairAssent(session, active), durable);
+    }
+});
 
 test("Pair restoration preserves a different active attempt", (context) => {
     const { session, manager } = createPairSession();

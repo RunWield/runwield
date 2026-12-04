@@ -3,7 +3,7 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import { readOwnerWorkflowAttempts } from "@runwield/plans/workflow-observations";

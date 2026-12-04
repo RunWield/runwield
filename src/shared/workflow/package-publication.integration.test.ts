@@ -1,5 +1,5 @@
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";

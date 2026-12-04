@@ -1,4 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
@@ -11,7 +12,10 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { buildEngineerPausedMessage, runEngineerWithPlan } from "./engineer-runner.ts";
 import { runPlanningAgent } from "./planning-agent.ts";
-
+import { executePlan } from "./plan-executor.ts";
+import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
+import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
+import { restoreExecutionWorkflow } from "@runwield/session-runtime/workflow-recovery";
 
 interface AgentSessionFixture {
     hostedSession: HostedSession;
@@ -27,8 +31,8 @@ function createAgentSession(
         outcome: "selected",
         value: "continue",
     }),
+    sessionManager = SessionManager.inMemory(projectRoot),
 ): AgentSessionFixture {
-    const sessionManager = SessionManager.inMemory(projectRoot);
     const hostedSession = new HostedSession({
         id: `agent-runner-${crypto.randomUUID()}`,
         cwd: projectRoot,
@@ -149,51 +153,86 @@ test("Engineer completion is derived from the real task_completed tool result", 
 });
 
 test("Pair execution reports a durable checkpoint and settles without a form", async () => {
-    await withRuntimeCommandFixture("pair-engineer-runner-", async ({ projectRoot, setModelMessages }) => {
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("pair_checkpoint", {
-                    action: "report",
-                    summary: "The fixture screen is ready.",
-                    evidence: ["fixture screenshot"],
-                }),
-            ),
-        ]);
-        const interactionRequests: RuntimeInteractionRequest[] = [];
-        const fixture = createAgentSession(projectRoot, interactionRequests);
-        fixture.hostedSession.setActiveExecutionWorkflow({
-            planName: "pair-plan",
-            triageMeta: { classification: "PLANNED_CHANGE", workKind: "FEATURE" },
-            executionAgent: "frontend-engineer",
-            executionStarted: true,
-            executionCwd: projectRoot,
-            projectRoot,
-            collaborationStyle: "pair",
-            collaborationRecommendation: "pair",
-        });
+    await withRuntimeCommandFixture(
+        "pair-engineer-runner-",
+        async ({ alternateRoot, projectRoot, setModelMessages }) => {
+            setModelMessages([
+                fauxAssistantMessage(
+                    fauxToolCall("pair_checkpoint", {
+                        action: "report",
+                        summary: "The fixture screen is ready.",
+                        evidence: ["fixture screenshot"],
+                    }),
+                ),
+            ]);
+            await seedPlan(projectRoot, "pair-plan", "# Pair Plan", {
+                status: "draft",
+                classification: "PLANNED_CHANGE",
+                workKind: "FEATURE",
+                executionAgent: "frontend-engineer",
+                collaborationRecommendation: "pair",
+            });
+            await checkoutPlanAccess.withWorkflow(projectRoot, "pair-plan", async () => {
+                await recordPlanEvent({
+                    cwd: projectRoot,
+                    planName: "pair-plan",
+                    event: "review_approved",
+                    currentStatus: "draft",
+                });
+                await recordPlanEvent({
+                    cwd: projectRoot,
+                    planName: "pair-plan",
+                    event: "readiness_passed",
+                    currentStatus: "approved",
+                });
+            });
+            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            const interactionRequests: RuntimeInteractionRequest[] = [];
+            const sessionManager = SessionManager.create(projectRoot, alternateRoot);
+            const fixture = createAgentSession(projectRoot, interactionRequests, undefined, sessionManager);
+            try {
+                fixture.hostedSession.beginTurn("pair-report-turn");
+                const result = await executePlan({
+                    planName: "pair-plan",
+                    triageMeta: { classification: "PLANNED_CHANGE" },
+                    sessionManager: fixture.sessionManager,
+                    hostedSession: fixture.hostedSession,
+                });
 
-        try {
-            fixture.hostedSession.beginTurn("pair-report-turn");
-            const result = await runEngineerWithPlan(
-                "pair-plan",
-                "# Pair Plan",
-                fixture.sessionManager,
-                projectRoot,
-                fixture.hostedSession,
-                projectRoot,
-                "Build the visual fixture.",
-                undefined,
-                undefined,
-                "frontend-engineer",
-            );
-
-            assertEquals(result.completed, false);
-            assertEquals("checkpointPending" in result && result.checkpointPending, true);
-            assertEquals(interactionRequests, []);
-            assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairCheckpointCount, 1);
-            assert(fixture.hostedSession.getActiveExecutionWorkflow()?.pairPauseReason === undefined);
-        } finally {
-            fixture.hostedSession.dispose();
-        }
-    });
+                assertEquals(result.executionComplete, false);
+                assertEquals(result.checkpointPending, true);
+                const execution = result.executionContext;
+                const saved = readCurrentPairCheckpoint(fixture.hostedSession);
+                const planId = execution?.triageMeta.planId;
+                assert(saved && execution?.packageAttemptId && planId);
+                assertEquals(execution.executionMode, "non_git_in_place");
+                assertEquals(
+                    await checkoutPlanAccess.readExecutionAttemptId(projectRoot, planId),
+                    execution.packageAttemptId,
+                );
+                assertEquals(saved.report.workflow.triageMeta.planId, planId);
+                assertEquals(saved.report.workflow.packageAttemptId, execution.packageAttemptId);
+                assertEquals(saved.report.report.summary, "The fixture screen is ready.");
+                assertEquals(saved.resolution, null);
+                assertEquals(interactionRequests, []);
+                assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairCheckpointCount, 1);
+                assert(fixture.hostedSession.getActiveExecutionWorkflow()?.pairPauseReason === undefined);
+                const sessionFile = sessionManager.getSessionFile();
+                assert(sessionFile);
+                const reopened = new HostedSession({
+                    cwd: projectRoot,
+                    sessionManager: SessionManager.open(sessionFile, alternateRoot, projectRoot),
+                });
+                try {
+                    await restoreExecutionWorkflow(reopened, { persist: false });
+                    assertEquals(reopened.getActiveExecutionWorkflow()?.packageAttemptId, execution.packageAttemptId);
+                    assertEquals(restorePairExecutionState(reopened)?.report.checkpointId, saved.report.checkpointId);
+                } finally {
+                    reopened.dispose();
+                }
+            } finally {
+                fixture.hostedSession.dispose();
+            }
+        },
+    );
 });

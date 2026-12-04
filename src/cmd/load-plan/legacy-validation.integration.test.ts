@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { inspectPlanFixtureController } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
 import {

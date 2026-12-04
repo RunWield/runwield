@@ -6,10 +6,12 @@ import {
     isPathInside,
     openPersistedRootSession,
 } from "@runwield/session-runtime/persistence/host";
-import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
+import {
+    resolvePersistedExecutionRootConfiguration,
+    restoreExecutionWorkflow,
+} from "../execution-workflow-recovery.ts";
 import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
-import { restoreExecutionWorkflow } from "../../../src/shared/session/execution-workflow-recovery.ts";
 import {
     readPersistedActiveAgentName,
     readPersistedManualModelState,
@@ -485,17 +487,18 @@ export class RuntimeManagedOperations {
             session.setRootSessionManager(hydration.manager, capability);
             // Idle connections can have older snapshots. The transcript hydrated
             // under fresh laptop ownership is authoritative for this operation.
+            const records = persistence.records(session);
             const hydratedMetadata = persistence.metadata(
                 managed.runwieldSessionId,
                 [hydration.manager.getHeader()!, ...hydration.manager.getEntries()],
                 managed.generation,
+                records.projectId,
             );
-            const records = persistence.records(session);
             session.setManagedMetadata({ ...hydratedMetadata, remoteRecords: records });
             if (options.initialTutorialContext !== undefined) {
                 session.updateTutorialContext(options.initialTutorialContext, records.planAssociations);
             }
-            await restoreExecutionWorkflow(session);
+            const releasedProjectRoot = await persistence.restoreWorkflowForOperation(session, hydratedMetadata);
             this.events.beginLiveCapture(sessionId);
             const pending = session.getPendingManagedTurnIntent();
             const manager = hydration.manager;
@@ -513,10 +516,13 @@ export class RuntimeManagedOperations {
                 this.events.emitSessionEvent(sessionId, { type: RuntimeEventTypes.TURN_START, turnId: acceptedTurnId });
             }
             if (descriptor.activateAgent !== false) {
-                const resumeAgent = await resolveResumeAgentName(manager);
                 const executionRootConfiguration = resolvePersistedExecutionRootConfiguration(session);
                 const agentName =
-                    executionRootConfiguration?.agentName || options.agentName || pending.agentName || resumeAgent;
+                    executionRootConfiguration?.agentName ||
+                    options.agentName ||
+                    pending.agentName ||
+                    (await resolveResumeAgentName(manager, releasedProjectRoot));
+                const cwd = executionRootConfiguration?.cwd || releasedProjectRoot;
                 const persistedManual = readPersistedManualModelState(manager, agentName);
                 const preparedModelOverride =
                     "preparedModelOverride" in options && typeof options.preparedModelOverride === "string"
@@ -539,9 +545,9 @@ export class RuntimeManagedOperations {
                     agentName,
                     model,
                     toolNames: options.toolNames,
-                    customTools:
-                        options.customTools || executionRootConfiguration?.customTools || configuration.customTools,
-                    ...(executionRootConfiguration?.cwd ? { cwd: executionRootConfiguration.cwd } : {}),
+                    customTools: options.customTools || configuration.customTools,
+                    usePairCheckpointTool: !options.customTools && executionRootConfiguration?.usePairCheckpointTool,
+                    ...(cwd ? { cwd } : {}),
                     ...(executionRootConfiguration?.projectStateContext
                         ? { projectStateContext: executionRootConfiguration.projectStateContext }
                         : {}),
@@ -825,10 +831,8 @@ export class RuntimeManagedOperations {
                                 : persistedManualModel.model
                             : persistedModel),
                     toolNames: options.toolNames,
-                    customTools:
-                        options.customTools ||
-                        executionRootConfiguration?.customTools ||
-                        persistedRootConfiguration.customTools,
+                    customTools: options.customTools || persistedRootConfiguration.customTools,
+                    usePairCheckpointTool: !options.customTools && executionRootConfiguration?.usePairCheckpointTool,
                     includeEditFallback: options.includeEditFallback,
                     ...(executionRootConfiguration?.cwd ? { cwd: executionRootConfiguration.cwd } : {}),
                     ...(executionRootConfiguration?.projectStateContext

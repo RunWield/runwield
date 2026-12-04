@@ -8,7 +8,7 @@ import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import { ProjectStoreRequestRefusedError } from "@runwield/plans/project-store-wire";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 /** Separate execution process exercising production bootstrap and the public Plan owner. */
 import { projects } from "@runwield/projects";
 import { plans, type PlanId } from "@runwield/plans";

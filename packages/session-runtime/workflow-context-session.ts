@@ -10,7 +10,6 @@ export {
     SEGMENT_LINEAGE_CUSTOM_TYPE,
     type SessionSegmentLineageEvidence,
 } from "./persistence/segment-lineage.ts";
-import type { WorkflowContext, RuntimeValidationProgress } from "./events.ts";
 /**
  * @module session-runtime/workflow-context-session
  *
@@ -22,7 +21,31 @@ import { toolRegistry } from "@runwield/tools";
 import type { SessionEntry, SessionHeader, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
-import type { WorkflowProgressFact } from "@runwield/workflow/state";
+import type {
+    ValidationProgressRecord as RuntimeValidationProgress,
+    WorkflowProgressFact,
+} from "@runwield/workflow/state";
+
+/** Workflow context projected in a Session. It reflects workflow state for display. */
+export type WorkflowContext = {
+    routingIntent?: string;
+    complexity?: string;
+    summary?: string;
+    planName?: string;
+    parentPlan?: string;
+    planId?: string;
+    status?: string;
+    classification?: string;
+    progressFacts?: WorkflowProgressFact[];
+    validationProgress?: RuntimeValidationProgress;
+    canRun?: boolean;
+    canResume?: boolean;
+    canRecover?: boolean;
+    liveQuestion?: boolean;
+    livePlanReview?: boolean;
+    liveCodeReview?: boolean;
+    liveReviewUrl?: string;
+};
 
 export interface LineageSessionManager {
     appendCustomEntry?: (customType: string, data: SessionSegmentLineageEvidence) => string | void;

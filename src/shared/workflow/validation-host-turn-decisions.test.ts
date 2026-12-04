@@ -1,4 +1,4 @@
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { writeFile as fsWriteFile, readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";

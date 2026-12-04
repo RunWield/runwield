@@ -4,11 +4,13 @@ import type {
     PreparedPairCheckpointReport,
 } from "@runwield/tools";
 import type { HostedSession } from "./hosted-session.ts";
+import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { SessionTranscriptReader, TranscriptRecord } from "./transcript-records.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { readRequestAttemptEntries, type RequestAttemptEntry } from "./request-attempts.ts";
 import { executionRoles } from "@runwield/workflow/decisions";
-import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
+import { workflowAttemptKey } from "@runwield/workflow/events";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
 import { readExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 import { readPersistedActiveAgentName } from "./session-agent-selection.ts";
@@ -64,7 +66,7 @@ type PairCheckpointJournalEvent = PairReportedEvent | PairResolvedEvent | PairCl
 interface LegacyPairRecoveryEntry {
     type?: string;
     customType?: string;
-    data?: { state?: string; reason?: string; decision?: string };
+    data?: { state?: string; reason?: string; decision?: string; checkpointId?: string };
 }
 
 type PairCheckpointSessionEntry = {
@@ -174,20 +176,30 @@ function currentRequestProvenance(
 /** Read the latest report and its resolution from the selected branch or legacy flat transcript. */
 export function readCurrentPairCheckpoint(
     sessionManagerOrHostedSession: SessionTranscriptReader | HostedSession | null,
+    afterEntryIndex = -1,
 ): CurrentPairCheckpoint | null {
     const sessionManager =
         sessionManagerOrHostedSession && "getRootSessionManager" in sessionManagerOrHostedSession
             ? getSessionManager(sessionManagerOrHostedSession)
             : sessionManagerOrHostedSession;
     let current: CurrentPairCheckpoint | null = null;
-    for (const entry of getEntries(sessionManager)) {
+    for (const entry of getEntries(sessionManager).slice(afterEntryIndex + 1)) {
         if (entry.type !== "custom" || entry.customType !== PAIR_CHECKPOINT_CUSTOM_TYPE) continue;
         const event = entry.data;
         if (isReportedEvent(event)) {
             current = { report: event, resolution: null };
             continue;
         }
-        if (isResolvedEvent(event) && current?.report.checkpointId === event.checkpointId) {
+        if (
+            isResolvedEvent(event) &&
+            current?.report.checkpointId === event.checkpointId &&
+            pairWorkflowsMatch(
+                current.report.workflow,
+                current.report.workflowAttemptKey,
+                event.workflow,
+                event.workflowAttemptKey,
+            )
+        ) {
             current = { ...current, resolution: event };
             continue;
         }
@@ -239,12 +251,11 @@ export function recordPairCheckpointReport(args: RecordPairCheckpointReportArgs)
 export function resolvePairCheckpoint(args: ResolvePairCheckpointArgs): ResolvePairCheckpointResult {
     const { hostedSession } = args;
     const sessionManager = getSessionManager(hostedSession);
-    const current = readCurrentPairCheckpoint(sessionManager);
-    if (!current) return { ok: false, reason: "checkpoint_missing" };
-    if (current.report.checkpointId !== args.checkpointId) return { ok: false, reason: "checkpoint_stale" };
-    if (!pairCheckpointMatchesWorkflow(current, args.workflow)) {
-        return { ok: false, reason: "workflow_mismatch" };
-    }
+    const saved = readCurrentPairCheckpoint(sessionManager);
+    if (!saved) return { ok: false, reason: "checkpoint_missing" };
+    if (saved.report.checkpointId !== args.checkpointId) return { ok: false, reason: "checkpoint_stale" };
+    const current = pairCheckpointForWorkflow(saved, args.workflow);
+    if (!current) return { ok: false, reason: "workflow_mismatch" };
     const userTurn = currentRequestProvenance(hostedSession);
     if (!userTurn || userTurn.dispatchKind !== "interactive" || userTurn.promptMode !== "original") {
         return { ok: false, reason: "user_turn_required" };
@@ -305,12 +316,13 @@ export function clearPairCheckpoint(
 }
 
 /** Identify a Pair stop or terminal clear that prevents legacy workflow inference. */
-export function blocksPairWorkflowRecovery(entry: TranscriptRecord): boolean {
+export function blocksPairWorkflowRecovery(entry: TranscriptRecord, current?: CurrentPairCheckpoint | null): boolean {
     const journal = entry as LegacyPairRecoveryEntry;
     return (
         journal.type === "custom" &&
         journal.customType === PAIR_CHECKPOINT_CUSTOM_TYPE &&
-        (journal.data?.decision === "stop" ||
+        ((journal.data?.decision === "stop" &&
+            (!current?.resolution || journal.data.checkpointId !== current.report.checkpointId)) ||
             (journal.data?.state === "cleared" && journal.data.reason !== "superseded"))
     );
 }
@@ -320,13 +332,126 @@ export function pairCheckpointMatchesWorkflow(
     checkpoint: CurrentPairCheckpoint,
     workflow: ActiveExecutionWorkflow,
 ): boolean {
-    return (
-        checkpoint.report.workflow.planName === workflow.planName &&
-        compareWorkflowAttempts(checkpoint.report.workflow, workflow, checkpoint.report.workflowAttemptKey) === "match"
+    return pairWorkflowsMatch(checkpoint.report.workflow, checkpoint.report.workflowAttemptKey, workflow);
+}
+
+interface PairAttemptEvidence {
+    planId?: string;
+    attemptId?: string;
+    executionMode?: ActiveExecutionWorkflow["executionMode"];
+    startedAt?: number;
+    baselineTree?: string;
+}
+
+const pairAttemptFields = ["planId", "attemptId", "executionMode", "startedAt", "baselineTree"] as const;
+
+function mergePairAttemptEvidence(...declarations: PairAttemptEvidence[]): PairAttemptEvidence | null {
+    const merged: PairAttemptEvidence = {};
+    for (const declaration of declarations) {
+        for (const field of pairAttemptFields) {
+            const value = declaration[field];
+            if (value === undefined) continue;
+            if (merged[field] !== undefined && merged[field] !== value) return null;
+            Object.assign(merged, { [field]: value });
+        }
+    }
+    return merged;
+}
+
+function pairJournalEvidence(key: string): PairAttemptEvidence | null {
+    const separator = key.indexOf(":");
+    if (separator < 0) return {};
+    const kind = key.slice(0, separator);
+    const value = key.slice(separator + 1);
+    switch (kind) {
+        case "started": {
+            const startedAt = Number(value);
+            return Number.isFinite(startedAt) && startedAt >= 0 && value === String(startedAt) ? { startedAt } : null;
+        }
+        case "tree":
+            return value ? { baselineTree: value } : null;
+        case "worktree":
+            return value ? { attemptId: value, executionMode: "worktree" } : null;
+        case "in-place":
+            return value ? { attemptId: value, executionMode: "non_git_in_place" } : null;
+        case "package":
+            return value ? { attemptId: value } : null;
+        default:
+            return {};
+    }
+}
+
+function pairAttemptEvidence(workflow: ActiveExecutionWorkflow, key: string): PairAttemptEvidence | null {
+    const journal = pairJournalEvidence(key);
+    if (!journal) return null;
+    return mergePairAttemptEvidence(
+        {
+            planId: workflow.triageMeta?.planId || undefined,
+            attemptId: workflow.packageAttemptId || undefined,
+            executionMode: workflow.executionMode,
+            startedAt: workflow.executionAttemptStartedAtMs,
+            baselineTree: workflow.baselineTree || undefined,
+        },
+        workflow.worktreeId ? { attemptId: workflow.worktreeId, executionMode: "worktree" } : {},
+        workflow.inPlaceAttemptId ? { attemptId: workflow.inPlaceAttemptId, executionMode: "non_git_in_place" } : {},
+        workflow.nonGitInPlace ? { executionMode: "non_git_in_place" } : {},
+        journal,
     );
 }
 
-/** Restore legacy Pair state only when the committed Session and active attempt allow it. */
+/** The saved journal can identify a durable attempt even when its older workflow payload omitted the ID. */
+export function pairCheckpointAttemptId(checkpoint: CurrentPairCheckpoint): string | undefined {
+    return pairAttemptEvidence(checkpoint.report.workflow, checkpoint.report.workflowAttemptKey)?.attemptId;
+}
+
+function pairWorkflowsMatch(
+    recorded: ActiveExecutionWorkflow,
+    recordedKey: string,
+    active: ActiveExecutionWorkflow,
+    activeKey = workflowAttemptKey(active),
+): boolean {
+    const saved = pairAttemptEvidence(recorded, recordedKey);
+    const current = pairAttemptEvidence(active, activeKey);
+    if (!saved || !current || !mergePairAttemptEvidence(saved, current)) return false;
+    // Older records can use start or baseline evidence only when both identify the same Plan.
+    const sameAttempt =
+        saved.attemptId || current.attemptId
+            ? Boolean(saved.attemptId && current.attemptId)
+            : Boolean(saved.planId) &&
+              saved.planId === current.planId &&
+              ((saved.startedAt !== undefined && current.startedAt !== undefined) ||
+                  (saved.baselineTree !== undefined && current.baselineTree !== undefined));
+    return (
+        recorded.planName === active.planName &&
+        sameAttempt &&
+        samePairExecutionPath(recorded.executionCwd, active.executionCwd)
+    );
+}
+
+/** Apply the journal only where its report and decision agree with the active execution. */
+export function pairCheckpointForWorkflow(
+    current: CurrentPairCheckpoint,
+    workflow: ActiveExecutionWorkflow,
+): CurrentPairCheckpoint | null {
+    if (!pairCheckpointMatchesWorkflow(current, workflow)) return null;
+    const resolution = current.resolution;
+    if (resolution && !pairWorkflowsMatch(resolution.workflow, resolution.workflowAttemptKey, workflow))
+        return { ...current, resolution: null };
+    return current;
+}
+
+function samePairExecutionPath(left: string | undefined, right: string | undefined): boolean {
+    if (typeof left !== "string" || typeof right !== "string") return false;
+    if (!isAbsolute(left) || !isAbsolute(right)) return false;
+    try {
+        const recordedPath = realpathSync(left);
+        return left === right || recordedPath === realpathSync(right);
+    } catch {
+        return false;
+    }
+}
+
+/** Read the Pair context for execution ownership already restored by Session Runtime. */
 export function restorePairExecutionState(hostedSession: HostedSession): CurrentPairCheckpoint | null {
     const current = readCurrentPairCheckpoint(hostedSession);
     if (!current) return null;
@@ -354,22 +479,15 @@ export function restorePairExecutionState(hostedSession: HostedSession): Current
         }
     }
     const activeWorkflow = hostedSession.getActiveExecutionWorkflow?.();
-    if (activeWorkflow && !pairCheckpointMatchesWorkflow(current, activeWorkflow)) return null;
-    if (!snapshot) {
-        hostedSession.setActiveExecutionWorkflow({ ...(current.resolution?.workflow || current.report.workflow) });
-    }
-    return current;
+    return activeWorkflow ? pairCheckpointForWorkflow(current, activeWorkflow) : null;
 }
 
 /** Check whether this attempt’s final checkpoint still has a recorded continue decision. */
 export function hasFinalPairAssent(hostedSession: HostedSession, workflow: ActiveExecutionWorkflow): boolean {
-    const current = readCurrentPairCheckpoint(hostedSession);
-    return Boolean(
-        current &&
-        pairCheckpointMatchesWorkflow(current, workflow) &&
-        current.report.report.final === true &&
-        current.resolution?.decision === "continue",
-    );
+    const owner = hostedSession.getActiveExecutionWorkflow();
+    if (!owner || !pairWorkflowsMatch(owner, workflowAttemptKey(owner), workflow)) return false;
+    const current = restorePairExecutionState(hostedSession);
+    return current?.report.report.final === true && current.resolution?.decision === "continue";
 }
 
 /** Render the checkpoint and any recorded decision for the Agent prompt. */

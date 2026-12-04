@@ -31,7 +31,7 @@ import { getLockHostname } from "@runwield/resources/locks";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 import { buildSemanticRepairSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
-import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 const repository = defineCommittedGitFixture({

@@ -959,3 +959,36 @@ test("Workflow validation host evidence cannot reach root src through another pa
         ),
     );
 });
+
+test("checkout Workflow recovery stays native and cannot reach app helpers", async (context) => {
+    const recovery = "packages/session-runtime/execution-workflow-recovery.ts";
+    const helper = "packages/session-runtime/recovery-helper.ts";
+    const checkout = "packages/workflow/checkout.ts";
+    const browser = "src/ui/workspace/browser/workflow.ts";
+    const restore = "@runwield/session-runtime/workflow-recovery";
+    const open = "@runwield/workflow/checkout";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./workflow-recovery": "./execution-workflow-recovery.ts" },
+        }),
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./checkout": "./checkout.ts" },
+        }),
+        [recovery]: `import "./recovery-helper.ts"; import "${open}";`,
+        [helper]: 'import "../../src/restore.ts";',
+        [checkout]: 'import "../../src/selection.ts";',
+        "src/restore.ts": "export {};",
+        "src/selection.ts": "export {};",
+        "src/native.ts": `import "${restore}";`,
+        [browser]: `import type { Result } from "${restore}";\nimport "${restore}";\nimport "${open}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2, 3],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> ${helper} -> src/restore.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${checkout} -> src/selection.ts`)));
+});

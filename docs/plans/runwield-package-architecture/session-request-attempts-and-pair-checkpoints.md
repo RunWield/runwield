@@ -42,4 +42,4 @@ result and metrics. The journal verifies that a decision refers to the current c
 attempt, and that it comes from a later original interactive request. A generated continuation or background
 result supplies no assent. A later revision can revoke final assent. The Workflow host retains control of
 checkout recovery, typed task completion, and publication, while the transcript records the Pair evidence.
-[Pair tool](../../../src/tools/pair-checkpoint.ts) · [Workflow recovery](../../../src/shared/session/execution-workflow-recovery.ts)
+[Pair tool](../../../src/tools/pair-checkpoint.ts) · [Workflow recovery](session-workflow-recovery.md)

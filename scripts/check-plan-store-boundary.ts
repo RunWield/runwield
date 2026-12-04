@@ -39,6 +39,7 @@ const managedRetainedLocation = "packages/plans/managed-retained-execution-locat
 const managedRetainedTestFixture = "packages/plans/testing/retained-executions.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
 const checkoutPlanLocations = "packages/plans/checkout-plan-locations.ts";
+const checkoutWorkflowReference = "packages/plans/checkout-workflow-reference.ts";
 const checkoutWorkflowAccess = "packages/plans/checkout-workflow-access.ts";
 const checkoutAccessHost = "packages/plans/checkout-access-host.ts";
 const checkoutAccessOperations: Readonly<Record<string, readonly string[]>> = {
@@ -72,6 +73,7 @@ const workflowScopeMembers = [
 ];
 const familyLockMembers = [...workflowScopeMembers, "packageWorkflowLocks", "selectedPackage"];
 const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
+    [checkoutWorkflowReference]: ["currentPackageProject"],
     [projectWorkflowAccess]: ["preparePackageWorkflow", "PackageWorkflowSelection"],
     [checkoutPlanLocations]: [
         "currentPackageProject",
@@ -170,6 +172,9 @@ const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [checkoutWorkflowReference]: {
+        "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
+    },
     [checkoutPlanWrites]: {
         "src/plan-store.ts": [
             "inspectWritableCheckoutPlan",

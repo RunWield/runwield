@@ -1,5 +1,5 @@
 import { executionRoles } from "@runwield/workflow/decisions";
-import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
+import { resolvePersistedExecutionRootConfiguration } from "../execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { recordManualModelSelection } from "../session-agent-selection.ts";

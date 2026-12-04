@@ -12,7 +12,7 @@ import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwiel
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { buildExecutionSegmentContinuation } from "./execution-segment-handoff.ts";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
-import { openCheckoutWorkflow } from "./checkout-workflow.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { tmpdir } from "node:os";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
