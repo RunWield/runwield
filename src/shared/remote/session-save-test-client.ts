@@ -434,7 +434,11 @@ try {
         const checkpointStopped = denied(() => bridge.request("checkpoint"));
         if (!failed) writeFileSync(input.marker, "dependent action");
         if (input.faultGate) {
-            writeFileSync(input.faultGate, JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }));
+            const pendingGate = `${input.faultGate}.${crypto.randomUUID()}.tmp`;
+            writeFileSync(pendingGate, JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }), {
+                flag: "wx",
+            });
+            renameSync(pendingGate, input.faultGate);
             // Keep the failed manager alive while the parent releases the late network response.
             await readInputByte();
             console.log(
