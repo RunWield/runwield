@@ -826,6 +826,59 @@ async function snapshot(root: string): Promise<string[]> {
     return entries.sort();
 }
 
+test("interactive resume preserves the original bundle when a linked store has an identical recovery copy", async () => {
+    await withHome(async (home) => {
+        const root = await repository.checkout();
+        const linked = join(home, "duplicate-store");
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
+        try {
+            await mkdir(linked);
+            const saved = await seed(root);
+            store.ensureRuntimeProject({ root: linked, idFactory: () => saved.project.projectId });
+            const original = manifestPath(dirname(saved.path), saved.session.runwieldSessionId);
+            const copy = manifestPath(sessionDirForRoot(store.path, linked), saved.session.runwieldSessionId);
+            const copied = JSON.parse(await readFile(original, "utf8"));
+            copied.updatedAt = "2026-12-04T04:09:19.899Z";
+            const copyText = JSON.stringify(copied);
+            const history = await readFile(saved.path);
+            const originalLock = lockPath(dirname(saved.path), saved.session.runwieldSessionId);
+            const lockInode = (await stat(originalLock)).ino;
+            await mkdir(dirname(copy), { recursive: true });
+            await writeFile(copy, copyText);
+            ok(store.readSessionManifest(saved.session.runwieldSessionId, saved.project.projectId));
+            equal(await readFile(copy, "utf8"), copyText);
+
+            const listed = await listRecentResumableSessions(root, store);
+            equal(listed.length, 1);
+            const loaded = await runtime.loadSession({
+                cwd: root,
+                sessionId: listed[0].id,
+                sessionPath: listed[0].path,
+            });
+            equal(loaded.sessionPath, saved.path);
+            equal((await runtime.renameSession(loaded.sessionId, "Resumed original Session")).ok, true);
+            await runtime.closeSession(loaded.sessionId);
+            const reopened = await runtime.createInteractiveSession({
+                cwd: root,
+                mode: "continue",
+                resumeSessionId: saved.session.runwieldSessionId,
+            });
+            equal(reopened.sessionManagerId, saved.session.piSessionId);
+            equal((await stat(originalLock)).ino, lockInode);
+            ok((await readFile(saved.path)).subarray(0, history.length).equals(history));
+            const backups = await readdir(dirname(copy));
+            const backup = backups.find((name) => name.startsWith("manifest.json.redundant-"));
+            ok(backup);
+            equal(await readFile(join(dirname(copy), backup), "utf8"), copyText);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+});
+
 test("a cached Session refuses conflicting stable-ID claims in another linked store", async () => {
     await withHome(async (home) => {
         const source = await repository.checkout(),

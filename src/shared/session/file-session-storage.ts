@@ -4,9 +4,11 @@
  */
 
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
-import { ensurePrivateDir, writeJsonAtomically } from "../private-json-file.ts";
+import { isDeepStrictEqual } from "node:util";
+import { openNativeFileLock } from "../native-file-lock.ts";
+import { ensurePrivateDir, syncParentDirectory, writeJsonAtomically } from "../private-json-file.ts";
 export { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "../private-json-file.ts";
 import {
     assertUnclaimedSessionRoot,
@@ -495,20 +497,59 @@ export function listManifests(
     return manifests;
 }
 
-export function findManifestById(
-    baseDir: string,
-    runwieldSessionId: string,
-): { path: string; manifest: FileSessionManifest } | null {
-    let result: { path: string; manifest: FileSessionManifest } | null = null;
-    for (const project of listProjectsFromDisk(baseDir)) {
-        const sessionDir = sessionDirForProject(baseDir, project);
-        const found = listManifests(sessionDir).find((item) => item.manifest.runwieldSessionId === runwieldSessionId);
-        if (found && found.manifest.projectId === project.projectId) {
-            if (result && result.path !== found.path) throw new Error("Conflicting Session identity claims");
-            result = found;
+interface LocatedManifest {
+    path: string;
+    manifest: FileSessionManifest;
+}
+
+function sameRecoveryState(primary: FileSessionManifest, copy: FileSessionManifest): boolean {
+    return primary.activation.state === "idle" && isDeepStrictEqual(primary, { ...copy, updatedAt: primary.updatedAt });
+}
+
+function selectManifest(claims: LocatedManifest[]): LocatedManifest | null {
+    if (claims.length <= 1) return claims[0] ?? null;
+    const conflict = new Error("Conflicting Session identity claims");
+    if (claims.length !== 2) throw conflict;
+    const [first, second] = claims;
+    const initialTranscript = first.manifest.segments[0]?.transcriptPath;
+    if (!initialTranscript || first.manifest.projectId !== second.manifest.projectId) throw conflict;
+    const originalDir = dirname(executionAccountStoragePath(initialTranscript));
+    const primaryPath = manifestPath(originalDir, first.manifest.runwieldSessionId);
+    const primary = claims.find((claim) => claim.path === primaryPath);
+    if (!primary) throw conflict;
+    const copy = primary === first ? second : first;
+    const original = readJson<FileSessionManifest>(primary.path);
+    if (!sameRecoveryState(original, readJson(copy.path))) throw conflict;
+
+    // Both locks must stay held until the copy no longer claims Session authority.
+    const locks: ReturnType<typeof openNativeFileLock>[] = [];
+    try {
+        for (const path of [primary.path, copy.path].sort()) {
+            const lock = openNativeFileLock(
+                lockPath(sessionDirForManifestPath(path), primary.manifest.runwieldSessionId),
+            );
+            locks.push(lock);
+            if (!lock.tryLockSync(true)) throw conflict;
         }
+        const current = readJson<FileSessionManifest>(primary.path);
+        if (!sameRecoveryState(original, current) || !sameRecoveryState(current, readJson(copy.path))) throw conflict;
+        renameSync(copy.path, `${copy.path}.redundant-${randomUUID()}`);
+        syncParentDirectory(copy.path);
+        return primary;
+    } finally {
+        for (const lock of locks.reverse()) lock.close();
     }
-    return result;
+}
+
+function findManifestById(baseDir: string, runwieldSessionId: string): LocatedManifest | null {
+    const claims = listProjectsFromDisk(baseDir).flatMap((project) => {
+        const sessionDir = sessionDirForProject(baseDir, project);
+        return listManifests(sessionDir).filter(
+            ({ manifest }) =>
+                manifest.runwieldSessionId === runwieldSessionId && manifest.projectId === project.projectId,
+        );
+    });
+    return selectManifest(claims);
 }
 
 interface ManifestFingerprint {
@@ -637,34 +678,30 @@ export class FileSessionManifestCache {
 
     resolve(runwieldSessionId: string, projectId?: string): { path: string; manifest: FileSessionManifest } | null {
         const cached = this.#manifests.get(runwieldSessionId);
+        let found: LocatedManifest | null;
         if (cached) {
-            for (const project of listProjectsFromDisk(this.#baseDir)) {
-                const otherPath = manifestPath(sessionDirForProject(this.#baseDir, project), runwieldSessionId);
-                if (otherPath === cached.path || !pathExists(otherPath)) continue;
-                const other = this.readPath(otherPath);
-                if (other?.manifest.projectId === project.projectId)
-                    throw new Error("Conflicting Session identity claims");
-            }
-            const found = this.#readRestoringPath(cached.path);
-            return found && (!projectId || sessionProjectMatches(this.#baseDir, found.manifest.projectId, projectId))
-                ? found
-                : null;
-        }
-        if (projectId) {
-            let result: { path: string; manifest: FileSessionManifest } | null = null;
-            for (const project of relatedSessionProjects(this.#baseDir, projectId)) {
+            const claims = listProjectsFromDisk(this.#baseDir).flatMap((project) => {
                 const path = manifestPath(sessionDirForProject(this.#baseDir, project), runwieldSessionId);
-                const found = this.#readRestoringPath(path);
-                if (!found || found.manifest.projectId !== project.projectId) continue;
-                if (result && result.path !== found.path) throw new Error("Conflicting Session identity claims");
-                result = found;
-            }
-            return result;
+                if (path === cached.path || !pathExists(path)) return [];
+                const other = this.readPath(path);
+                return other?.manifest.projectId === project.projectId ? [other] : [];
+            });
+            const current = this.#readRestoringPath(cached.path);
+            if (!current || (projectId && !sessionProjectMatches(this.#baseDir, current.manifest.projectId, projectId)))
+                return null;
+            claims.push(current);
+            found = selectManifest(claims);
+        } else if (projectId) {
+            const claims = relatedSessionProjects(this.#baseDir, projectId).flatMap((project) => {
+                const path = manifestPath(sessionDirForProject(this.#baseDir, project), runwieldSessionId);
+                const item = this.#readRestoringPath(path);
+                return item?.manifest.projectId === project.projectId ? [item] : [];
+            });
+            found = selectManifest(claims);
+        } else {
+            found = findManifestById(this.#baseDir, runwieldSessionId);
         }
-        const found = findManifestById(this.#baseDir, runwieldSessionId);
-        if (!found) return null;
-        this.remember(found.path, found.manifest);
-        return { path: found.path, manifest: structuredClone(found.manifest) };
+        return found ? this.readPath(found.path) : null;
     }
 
     write(manifest: FileSessionManifest, path: string): void {
