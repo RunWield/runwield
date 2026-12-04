@@ -16,6 +16,7 @@
         "./publication": "./publication.ts",
         "./publication-runtime": "./publication-runtime.ts",
         "./review": "./review.ts",
+        "./review-target": "./review-target.ts",
         "./routing": "./routing.ts",
         "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts"

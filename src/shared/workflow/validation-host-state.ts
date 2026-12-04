@@ -3,7 +3,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /** Engine-owned persistence and identity for host waits. No alternate validation loop. */
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { buildDiffInspectionSection } from "@runwield/workflow/review";
-import { readSemanticRound, recordLifecycleEvent } from "./validation-context.ts";
+import { getProjectRoot, readSemanticRound, recordLifecycleEvent } from "./validation-context.ts";
+import { resolveReviewTarget } from "@runwield/workflow/review-target";
 
 import { semanticReviewMode } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
@@ -115,6 +116,7 @@ export async function validateHostReviewerResume(args: ValidationLoopArgs): Prom
     const checkpoint = args.validationCheckpoint;
     if (!workflow?.executionCwd || !workflow.worktreeBaseBranch || !checkpoint) rejectHostResume();
     await assertHostReviewerCandidate({
+        projectRoot: getProjectRoot(args),
         cwd: workflow.executionCwd,
         baseBranch: workflow.worktreeBaseBranch,
         baseRef: workflow.worktreeBaseRef,
@@ -126,6 +128,7 @@ export async function validateHostReviewerResume(args: ValidationLoopArgs): Prom
 }
 
 export interface HostReviewerCandidateArgs {
+    projectRoot: string;
     cwd: string;
     baseBranch: string;
     baseRef?: string;
@@ -140,7 +143,11 @@ export async function assertHostReviewerCandidate(args: HostReviewerCandidateArg
     const { getWorktreeReviewDiff, getWorkflowDiff } = await import("@runwield/project-runtime/git-snapshot");
     const { requiredReviewDiffFiles } = await import("@runwield/workflow/review");
     const { ReviewInspection } = await import("@runwield/workflow/state");
-    const fullDiff = await getWorktreeReviewDiff(args.cwd, args.baseBranch, args.baseRef);
+    const target = await resolveReviewTarget(args.projectRoot, args.triageMeta, {
+        branch: args.baseBranch,
+        baseRef: args.baseRef,
+    });
+    const fullDiff = await getWorktreeReviewDiff(args.cwd, target.branch, target.baseRef);
     const checkpoint = args.checkpoint;
     const resume = args.resume;
     const durableReview = readValidationReviewState(checkpoint);

@@ -1937,6 +1937,9 @@ post-validation context, once. Review quality is judged by useful convergence an
   delivered to that remote and retain every committed and uncommitted proposal. Before-file text matches that patch.
 - Given a missing required remote target, a missing target branch, or unrelated histories, review stops with a recoverable
   comparison failure instead of substituting a stale local branch.
+- Given a delivery target edit while Attached Semantic Review is pending, the old inspection and report are rejected
+  when their evidence is stale. Restarting review offers the current target's patch, and reading and approving that patch
+  advances to Code Review.
 - After the automatic rounds, when the user chooses Code Review and Engineer completes a requested patch change,
   checks run and the same Code Review conversation reopens; automatic AI review does not resume.
 - Given a Git-backed Code Review question, a plain-text answer with no patch change reopens review without repair
@@ -1958,10 +1961,15 @@ code was supplied to the Reviewer, not that the judgment is correct.
 Attached Code Review uses the shared page and the project's `codeReview` mode (`none`, `ask`, or `always`). Core saves
 its pending wait with the candidate diff hash. Approval must match the current hash; changed code cannot use stale
 approval. In Core and Attached, a saved reviewed candidate that changes before approval returns to Mechanical
-Validation, configured CI, and Semantic Review before a new Code Review. Older checkpoints without candidate identity
-keep their existing continuation behavior until the next Semantic Review. Submitted Feedback becomes a `human_feedback`
-repair action for a fresh host worker. Core reruns configured re-verification before a new human review round. The host
-owns repair reasoning, not review gates.
+Validation, configured CI, and Semantic Review before a new Code Review. Revalidation compares the patch against the
+Plan's current delivery target, as Semantic Review and Code Review do. Changing the target triggers revalidation when
+it changes the patch. An edited branch uses its own configured remote or explicit local target. A saved remote ref
+prevents silent fallback to a local checkout when the Plan still targets that branch. Plan-only edits such as a new
+title preserve review. Before a publication reservation exists, the saved checkpoint can identify the candidate only when its Plan and attempt match an attached execution checkout in the
+admitted repository. If RunWield cannot verify that checkout, it keeps Code Review closed. Publication requires its own
+reservation. Older checkpoints without candidate identity keep their existing continuation behavior until the next
+Semantic Review. Submitted Feedback becomes a `human_feedback` repair action for a fresh host worker. Core reruns
+configured re-verification before a new human review round. The host owns repair reasoning, not review gates.
 
 **Acceptance scenarios: Saved Attached Code Review.**
 
@@ -1972,7 +1980,7 @@ owns repair reasoning, not review gates.
   not publish. A fresh process restores the pending review without inventing a decision.
 - **Changed candidate re-verification:** Given a reviewed candidate that changes before approval, the next validation
   run reruns Mechanical Validation, configured CI, and Semantic Review before presenting a new Code Review, in Core
-  and Attached.
+  and Attached. A checkpoint whose attempt cannot be verified keeps Code Review paused.
 - **Feedback re-verification:** Given submitted human Feedback, a fresh host worker repairs it. Core reruns configured
   re-verification, then presents the repaired diff in a new Code Review round before publication.
 

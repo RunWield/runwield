@@ -22,6 +22,7 @@ import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-path
 import { retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/publication-registry";
 import { candidateIdentity } from "./validation-scope.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { resolveReviewTarget } from "./review-target.ts";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 import { reconcileStoredPublication } from "./publication-machine.ts";
 
@@ -29,26 +30,31 @@ export const PUBLICATION_REVALIDATION_MESSAGE =
     "The source history or files changed. Checking the current work before publishing it.";
 
 export const CANDIDATE_REVALIDATION_MESSAGE =
-    "The code changed after review. Running validation and Semantic Review again before Code Review.";
+    "The reviewed diff changed. Running validation and Semantic Review again before Code Review.";
 
 /** Check the reviewed candidate before phase selection, under both Plan locks. */
 export async function prepareReviewedCandidateRevalidation(projectRoot: string, planName: string): Promise<boolean> {
-    return await checkoutPlanPublication.withScope(projectRoot, planName, async (entry) => {
-        if (!entry || entry.publication) return false;
+    return await checkoutPlanPublication.withReviewedCandidate(projectRoot, planName, async (entry) => {
+        if (!entry) return false;
         return await (async () => {
             const plan = await checkoutPlanDocuments.open(entry.path).load(planName);
-            const identity = plan?.attrs.validationCheckpoint?.candidateIdentity;
-            if (plan?.attrs.status !== "reviewed" || !identity) return false;
-            if (plan.attrs.planId !== entry.planId) throw new Error("Publication Plan identity changed.");
+            const checkpoint = plan?.attrs.validationCheckpoint;
+            if (plan?.attrs.status !== "reviewed" || !checkpoint?.candidateIdentity) return false;
+            if (plan.attrs.planId !== entry.planId || checkpoint.attemptId !== entry.id)
+                throw new Error("The reviewed candidate no longer matches its recorded execution attempt.");
             const branch = await git(entry.path, ["symbolic-ref", "--quiet", "HEAD"]);
             if (!branch.success || branch.text !== `refs/heads/${entry.branch}`) {
                 throw new Error("The publication source checkout no longer has its recorded branch.");
             }
+            const target = await resolveReviewTarget(projectRoot, plan.attrs, {
+                branch: entry.baseBranch,
+                baseRef: entry.baseRef,
+            });
             const current = candidateIdentity(
-                await getWorktreeReviewDiff(entry.path, entry.baseBranch, entry.baseRef),
+                await getWorktreeReviewDiff(entry.path, target.branch, target.baseRef),
                 planName,
             );
-            if (current === identity) return false;
+            if (current === checkpoint.candidateIdentity) return false;
             await checkoutPlanPublication.restartValidation(entry.path, planName, entry.id, entry.planId);
             return true;
         })();

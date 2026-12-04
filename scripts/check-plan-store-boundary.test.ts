@@ -1083,6 +1083,7 @@ test("checkout Plan publication has one owner entry point", async () => {
     const { checkoutPlanPublication } = await import("@runwield/plans/checkout-publication");
     deepEqual(Object.keys(checkoutPlanPublication), [
         "withScope",
+        "withReviewedCandidate",
         "readReference",
         "recoverRecordingPreparation",
         "prepareGeneratedArtifacts",
