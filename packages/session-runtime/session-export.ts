@@ -7,7 +7,8 @@ import {
     projectSegmentReplayEvents,
     type VerifiedTranscriptSegment,
 } from "./session-transcript-manifest.ts";
-import { summarizeProjectedEntries, type TranscriptEntry } from "./session-transcript-projection.ts";
+import { summarizeProjectedEntries } from "./session-transcript-projection.ts";
+import type { TranscriptEntry } from "./transcript-records.ts";
 
 export type SessionExportSegment = {
     ordinal: number;

@@ -27,9 +27,10 @@ import {
 } from "./named-invocation-record.ts";
 import { agentRegistry } from "@runwield/agents";
 import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
+import { REQUEST_ATTEMPT_CUSTOM_TYPE } from "./request-attempts.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
-import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
+import type { TranscriptEntry, TranscriptRecord } from "./transcript-records.ts";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 import type {
@@ -49,22 +50,6 @@ import type {
 import type { ContextProjectionCategory, SessionContextProjection } from "./session-context-report.ts";
 import type { TutorialContextCandidate } from "./tutorial-context-session.ts";
 import type { PlanAssociation } from "./plan-association.ts";
-
-/** A native Session transcript header or entry. */
-export type TranscriptEntry = SessionEntry | SessionHeader;
-type LegacyTranscriptValue =
-    string | number | boolean | null | undefined | LegacyTranscriptValue[] | LegacyTranscriptFields;
-
-interface LegacyTranscriptFields {
-    [key: string]: LegacyTranscriptValue;
-}
-
-interface LegacyTranscriptRecord extends LegacyTranscriptFields {
-    type: string;
-}
-
-/** An SDK entry or a decoded transcript record from another version or provider. */
-export type TranscriptRecord = TranscriptEntry | LegacyTranscriptRecord;
 
 type NamedInvocationEntry = Parameters<typeof namedInvocationDisplayText>[0];
 
@@ -375,7 +360,7 @@ export function createReplayEvents(
         const value = entry as ReplayTranscriptEntry;
         if (
             value.type === "custom" &&
-            value.customType === "runwield.request_attempt" &&
+            value.customType === REQUEST_ATTEMPT_CUSTOM_TYPE &&
             value.data?.phase === "started"
         ) {
             pendingGeneratedTaskId =

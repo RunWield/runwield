@@ -25,7 +25,7 @@ import type { TriageMeta } from "@runwield/workflow/state";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { McpServerDefinition } from "../mcp/config.ts";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
-import type { RequestDispatchKind } from "./request-dispatch.ts";
+import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 
 export interface AgentSwitchOptions {
     agentName: string;

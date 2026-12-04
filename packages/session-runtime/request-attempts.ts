@@ -1,4 +1,11 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { SessionTranscriptReader } from "./transcript-records.ts";
+
+export const REQUEST_ATTEMPT_CUSTOM_TYPE = "runwield.request_attempt";
+
+type RequestAttemptBranch = Pick<SessionTranscriptReader, "getBranch">;
+type RequestAttemptWriter = Pick<SessionManager, "appendCustomEntry">;
+type RequestDispatchTranscript = Pick<SessionManager, "getBranch" | "appendCustomEntry">;
 
 export const BACKEND_CONTINUATION_REQUEST = "Continue the active agent task after the previous backend failed.";
 export const INTERRUPTED_CONTINUATION_REQUEST = "Continue the active agent task from the saved Session context.";
@@ -69,7 +76,7 @@ interface TranscriptCustomEntry {
  * gets a new attempt ID, and sends the prompt the controller supplied for it.
  */
 export function prepareRequestDispatch(
-    sessionManager: SessionManager,
+    sessionManager: RequestDispatchTranscript,
     options: PrepareRequestDispatchOptions,
 ): PreparedRequestDispatch {
     const userRequestHash = hashRequest(options.userRequest);
@@ -108,22 +115,24 @@ export function prepareRequestDispatch(
     return prepared;
 }
 
-export function completeRequestDispatch(sessionManager: SessionManager, prepared: PreparedRequestDispatch): void {
+/** Record successful settlement of the prepared attempt. */
+export function completeRequestDispatch(sessionManager: RequestAttemptWriter, prepared: PreparedRequestDispatch): void {
     appendAttempt(sessionManager, prepared, "completed", true);
 }
 
+/** Record failure and retain evidence that the original prompt reached the transcript. */
 export function failRequestDispatch(
-    sessionManager: SessionManager,
+    sessionManager: RequestAttemptWriter,
     prepared: PreparedRequestDispatch,
     requestRecorded: boolean,
 ): void {
     appendAttempt(sessionManager, prepared, "failed", requestRecorded || prepared.requestRecorded);
 }
 
-export function readRequestAttemptEntries(sessionManager: SessionManager): RequestAttemptEntry[] {
-    return sessionManager
-        .getBranch()
-        .filter((entry) => entry.type === "custom" && entry.customType === "runwield.request_attempt")
+/** Read request attempts in the selected transcript branch, in persisted order. */
+export function readRequestAttemptEntries(sessionManager: RequestAttemptBranch): RequestAttemptEntry[] {
+    return (sessionManager.getBranch?.() || [])
+        .filter((entry) => entry.type === "custom" && entry.customType === REQUEST_ATTEMPT_CUSTOM_TYPE)
         .map((entry) => (entry as TranscriptCustomEntry).data)
         .filter((entry): entry is RequestAttemptEntry => Boolean(entry));
 }
@@ -132,7 +141,7 @@ export function readRequestAttemptEntries(sessionManager: SessionManager): Reque
 export function hasRecordedRequestDispatch(sessionManager: Pick<SessionManager, "getEntries">, taskId: string) {
     const inRequest = new Set<string>();
     for (const entry of sessionManager.getEntries()) {
-        if (entry.type === "custom" && entry.customType === "runwield.request_attempt") {
+        if (entry.type === "custom" && entry.customType === REQUEST_ATTEMPT_CUSTOM_TYPE) {
             const attempt = (entry as TranscriptCustomEntry).data;
             if (attempt?.taskId === taskId && attempt.phase === "completed") return true;
             if (attempt?.phase === "started" && attempt.taskId === taskId) inRequest.add(entry.id);
@@ -146,17 +155,18 @@ export function hasRecordedRequestDispatch(sessionManager: Pick<SessionManager, 
     return false;
 }
 
-export function recordRequestAttemptSnapshot(sessionManager: SessionManager, attempt: RequestAttemptEntry): void {
-    sessionManager.appendCustomEntry("runwield.request_attempt", { ...attempt });
+/** Carry an existing attempt into a replacement transcript without allocating new identities. */
+export function recordRequestAttemptSnapshot(sessionManager: RequestAttemptWriter, attempt: RequestAttemptEntry): void {
+    sessionManager.appendCustomEntry(REQUEST_ATTEMPT_CUSTOM_TYPE, { ...attempt });
 }
 
 function appendAttempt(
-    sessionManager: SessionManager,
+    sessionManager: RequestAttemptWriter,
     prepared: PreparedRequestDispatch,
     phase: RequestAttemptPhase,
     requestRecorded: boolean,
 ): void {
-    sessionManager.appendCustomEntry("runwield.request_attempt", {
+    sessionManager.appendCustomEntry(REQUEST_ATTEMPT_CUSTOM_TYPE, {
         version: 1,
         requestId: prepared.requestId,
         attemptId: prepared.attemptId,
@@ -170,11 +180,11 @@ function appendAttempt(
     } satisfies RequestAttemptEntry);
 }
 
-function readLatestUnfinishedAttempt(sessionManager: SessionManager): LocatedRequestAttempt | null {
+function readLatestUnfinishedAttempt(sessionManager: Pick<SessionManager, "getBranch">): LocatedRequestAttempt | null {
     const entries = sessionManager.getBranch();
     for (let entryIndex = entries.length - 1; entryIndex >= 0; entryIndex -= 1) {
         const entry = entries[entryIndex];
-        if (entry.type !== "custom" || entry.customType !== "runwield.request_attempt") continue;
+        if (entry.type !== "custom" || entry.customType !== REQUEST_ATTEMPT_CUSTOM_TYPE) continue;
         const attempt = (entry as TranscriptCustomEntry).data;
         if (!attempt || (attempt.phase !== "started" && attempt.phase !== "failed")) return null;
         return { attempt, entryIndex };
@@ -182,7 +192,7 @@ function readLatestUnfinishedAttempt(sessionManager: SessionManager): LocatedReq
     return null;
 }
 
-function hasUserMessageAfter(sessionManager: SessionManager, entryIndex: number): boolean {
+function hasUserMessageAfter(sessionManager: Pick<SessionManager, "getBranch">, entryIndex: number): boolean {
     return sessionManager
         .getBranch()
         .slice(entryIndex + 1)

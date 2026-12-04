@@ -1,7 +1,7 @@
 import type { ProviderStreams } from "@earendil-works/pi-ai";
 import type { RuntimeCommandFixture as VisionFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import type { MeasurementAvailability, ModelUsageObservation } from "../workflow/execution-metrics.ts";
-import type { RequestDispatchKind } from "./request-dispatch.ts";
+import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";

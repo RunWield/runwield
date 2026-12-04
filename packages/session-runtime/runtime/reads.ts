@@ -32,11 +32,8 @@ import {
     inspectProjectedTranscript,
     toProjectionFailure,
 } from "../session-transcript-projection.ts";
-import {
-    projectAggregateTranscript,
-    type TranscriptEntry,
-    type VerifiedTranscriptSegment,
-} from "../session-transcript-manifest.ts";
+import type { TranscriptEntry } from "../transcript-records.ts";
+import { projectAggregateTranscript, type VerifiedTranscriptSegment } from "../session-transcript-manifest.ts";
 import {
     buildSessionExportDocument,
     readCommittedSessionExport,

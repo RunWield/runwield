@@ -18,7 +18,7 @@ import {
 } from "../../plan-store/index.ts";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
-import { hasRecordedRequestDispatch } from "../session/request-dispatch.ts";
+import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
 import { SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import { buildSlicerRequest } from "./workflow-prompts.ts";

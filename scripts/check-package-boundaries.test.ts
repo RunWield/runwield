@@ -326,6 +326,37 @@ test("Session Runtime production code uses its persistence contracts without imp
     ]);
 });
 
+test("Session Runtime request attempts and Pair checkpoints cannot use root src/ relays", async (context) => {
+    const runtime = "packages/session-runtime";
+    const requests = `${runtime}/request-attempts.ts`;
+    const checkpoints = `${runtime}/pair-checkpoints.ts`;
+    const helper = `${runtime}/pair-helper.ts`;
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./request-attempts": "./request-attempts.ts", "./pair-checkpoints": "./pair-checkpoints.ts" },
+        }),
+        [requests]: 'import type { Entry } from "../../src/request.ts"; export type Attempt = Entry;',
+        [checkpoints]: 'export { read } from "./pair-helper.ts";',
+        [helper]: 'export { read } from "../../src/checkpoint.ts";',
+        "src/request.ts": "export type Entry = string;",
+        "src/checkpoint.ts": "export const read = () => null;",
+    });
+
+    assert.deepEqual(lintRepository(), [
+        {
+            file: requests,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${requests} -> src/request.ts.`,
+        },
+        {
+            file: helper,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${checkpoints} -> ${helper} -> src/checkpoint.ts.`,
+        },
+    ]);
+});
+
 test("independence checks start from files owned by the exact package", async (context) => {
     const parent = "packages/project-runtime";
     const nested = `${parent}/internal`;

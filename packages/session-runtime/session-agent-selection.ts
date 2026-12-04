@@ -1,13 +1,10 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
-import type { MinimalSessionManagerLike } from "./hosted-session.ts";
-import type { TranscriptRecord } from "./session-transcript-projection.ts";
+import type { SessionTranscriptReader, TranscriptRecord } from "./transcript-records.ts";
 
 const ACTIVE_AGENT_CUSTOM_TYPE = "runwield.active_agent";
 const MANUAL_MODEL_CUSTOM_TYPE = "runwield.manual_model";
 const { primary: primaryAgentIds } = agentRegistry.ids;
-
-type SessionEntryReader = Pick<MinimalSessionManagerLike, "getBranch" | "getEntries">;
 
 interface PersistedModelState {
     provider: string;
@@ -39,7 +36,7 @@ export function recordManualModelSelection(
 
 /** When agentName is supplied, only return a choice owned by that active Agent. */
 export function readPersistedManualModelState(
-    sessionManager: SessionEntryReader | undefined,
+    sessionManager: SessionTranscriptReader | undefined,
     agentName?: string,
 ): PersistedModelState | null {
     const entries = getSessionEntries(sessionManager);
@@ -98,7 +95,9 @@ export function recordRootAgentSelection(
 }
 
 /** Read the latest usable active Agent marker on the selected branch. */
-export function readPersistedActiveAgentName(sessionManager: SessionEntryReader | null | undefined): string | null {
+export function readPersistedActiveAgentName(
+    sessionManager: SessionTranscriptReader | null | undefined,
+): string | null {
     const entries = getSessionEntries(sessionManager);
 
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -154,7 +153,7 @@ export async function resolveResumeAgentName(sessionManager: SessionManager | un
     return primaryAgentIds.ROUTER;
 }
 
-function getSessionEntries(sessionManager: SessionEntryReader | null | undefined): TranscriptRecord[] {
+function getSessionEntries(sessionManager: SessionTranscriptReader | null | undefined): TranscriptRecord[] {
     const entries = sessionManager?.getBranch?.() || sessionManager?.getEntries?.() || [];
     return Array.isArray(entries) ? entries : [];
 }

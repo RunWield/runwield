@@ -677,6 +677,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const files = filesByOwner.get(boundary) ?? [];
             if (boundary.name === "@runwield/session-runtime") {
                 const persistence = join(boundary.directory, "persistence");
+                const attemptAndCheckpointOwners = [
+                    join(boundary.directory, "request-attempts.ts"),
+                    join(boundary.directory, "pair-checkpoints.ts"),
+                ];
+                // These existing modules still refer to native host code. Follow every other dependency
+                // so a new helper cannot route request attempts or Pair journals back through root src/.
+                const nativeHostDependencies = new Set([
+                    join(boundary.directory, "hosted-session.ts"),
+                    join(root, "packages", "workflow", "state.ts"),
+                ]);
                 const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));
                 for (const file of productionFiles) {
                     for (const { target } of fileDependencies.get(file) ?? []) {
@@ -693,6 +703,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                 file === join(boundary.directory, "persistence.ts") || contains(persistence, file),
                         ),
                         fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        attemptAndCheckpointOwners,
+                        fileDependencies,
+                        (target) => !nativeHostDependencies.has(target),
                     ),
                     // Follow test-only imports until they reach code used by an existing production entry point.
                     ...checkRootSourceDependencies(

@@ -9,12 +9,8 @@ export {
     summarizeResumableTranscript,
     validateExpiredControlTranscriptEvidence,
 } from "./session-transcript-projection.ts";
-export type {
-    ProjectedRuntimeEvent,
-    ResumableTranscriptSummary,
-    TranscriptEntry,
-    TranscriptRecord,
-} from "./session-transcript-projection.ts";
+export type { ProjectedRuntimeEvent, ResumableTranscriptSummary } from "./session-transcript-projection.ts";
+export type { TranscriptEntry, TranscriptRecord } from "./transcript-records.ts";
 export {
     projectAggregateTranscript,
     projectSegmentReplayEvents,
@@ -48,8 +44,8 @@ export {
     SEGMENT_LINEAGE_CUSTOM_TYPE,
 } from "./workflow-context-session.ts";
 export type { SessionSegmentLineageEvidence } from "./workflow-context-session.ts";
-export { appendExecutionWorkflowSnapshot, readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-export type { ExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+export { appendExecutionWorkflowSnapshot, readExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
+export type { ExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 export { createSessionContextProjection, estimateContextTextTokens } from "./session-context-report.ts";
 export type {
     ContextProjectionCategory,

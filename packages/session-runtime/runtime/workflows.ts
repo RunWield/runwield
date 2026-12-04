@@ -7,7 +7,7 @@ import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
-import { hasRecordedRequestDispatch } from "../../../src/shared/session/request-dispatch.ts";
+import { hasRecordedRequestDispatch } from "../request-attempts.ts";
 import { readPlanAssociations } from "../plan-association.ts";
 import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";
 import { executePlanAction } from "../../../src/shared/workflow/plan-actions.ts";

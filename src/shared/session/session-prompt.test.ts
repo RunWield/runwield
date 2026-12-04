@@ -18,7 +18,6 @@ import { fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage } f
 import {
     SessionManager,
     type AgentSessionEventListener,
-    type CustomEntry,
     type ExtensionToolContext,
     type ProviderModelConfig,
     type ToolDefinition,
@@ -43,7 +42,7 @@ import {
     shouldBypassAutoCompactionForAssistantMessage,
 } from "./session.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import type { RequestAttemptEntry } from "./request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
@@ -58,8 +57,6 @@ const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type PromptTest = () => void | Promise<void>;
 type CompactionMessage = Pick<AssistantMessage, "role" | "stopReason">;
-
-type AttemptEntry = CustomEntry<Pick<RequestAttemptEntry, "phase" | "requestId">>;
 
 type FixtureModel = Pick<ProviderModelConfig, "input">;
 
@@ -843,10 +840,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
             );
             assertEquals(modelCalls, 3);
             assertEquals(toolCalls, 3);
-            const attempts = root.sessionManager
-                .getBranch()
-                .filter((entry) => entry.type === "custom" && entry.customType === "runwield.request_attempt")
-                .map((entry) => (entry as AttemptEntry).data);
+            const attempts = readRequestAttemptEntries(root.sessionManager);
             assertEquals(attempts.at(-1)?.phase, "failed");
 
             const messages = await runRootTurn({
@@ -856,10 +850,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
             });
             assertEquals(modelCalls, 4);
             assertStringIncludes(JSON.stringify(messages.at(-1)), "Fresh instruction completed.");
-            const completedAttempts = root.sessionManager
-                .getBranch()
-                .filter((entry) => entry.type === "custom" && entry.customType === "runwield.request_attempt")
-                .map((entry) => (entry as AttemptEntry).data);
+            const completedAttempts = readRequestAttemptEntries(root.sessionManager);
             assertEquals(completedAttempts.at(-1)?.phase, "completed");
             assertEquals(completedAttempts.at(-1)?.requestId === attempts.at(-1)?.requestId, false);
         } finally {
