@@ -32,7 +32,7 @@ import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";
 import { runValidationAgentUntilEvent } from "./agent-workflow-step.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { readRequestAttemptEntries } from "./request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -71,8 +71,6 @@ interface BranchCustomData {
     kind?: string;
     requestId?: string;
     attemptId?: string;
-    phase?: string;
-    dispatchKind?: string;
 }
 
 interface BranchCustomEntry {
@@ -750,21 +748,14 @@ test("^Claude CLI root turn abort reaches the subprocess and preserves workflow$
                 ),
             true,
         );
-        const failedAttempt = manager
-            .getBranch()
-            .findLast(
-                (entry) =>
-                    entry.type === "custom" &&
-                    entry.customType === "runwield.request_attempt" &&
-                    (entry as BranchCustomEntry).data?.phase === "failed",
-            ) as BranchCustomEntry | undefined;
+        const failedAttempt = readRequestAttemptEntries(manager).findLast((entry) => entry.phase === "failed");
         const backendFailure = manager
             .getBranch()
             .findLast((entry) => entry.type === "custom" && entry.customType === "runwield.backend_status") as
             BranchCustomEntry | undefined;
-        assertEquals(failedAttempt?.data?.dispatchKind, "quick_fix");
-        assertEquals(failedAttempt?.data?.requestId, backendFailure?.data?.requestId);
-        assertEquals(failedAttempt?.data?.attemptId, backendFailure?.data?.attemptId);
+        assertEquals(failedAttempt?.dispatchKind, "quick_fix");
+        assertEquals(failedAttempt?.requestId, backendFailure?.data?.requestId);
+        assertEquals(failedAttempt?.attemptId, backendFailure?.data?.attemptId);
         const log = await fsReadFile(logPath, "utf8");
         assertStringIncludes(log, "slow");
     });

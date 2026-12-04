@@ -23,7 +23,7 @@ affectedPaths:
     - "src/shared/session/agent-handler.ts"
     - "src/shared/session/agent-handler.test.ts"
     - "src/shared/session/root-workflow-turn.ts"
-    - "src/shared/session/request-dispatch.ts"
+    - "packages/session-runtime/request-attempts.ts"
     - "src/shared/session/background-tasks.ts"
     - "src/tools/delegate-agent.ts"
     - "src/tools/__tests__/delegate-agent.test.ts"
@@ -325,7 +325,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   from normal completion and handoff without becoming a provider/runtime error.
 - `src/shared/session/agent-handler.ts`, `root-workflow-turn.ts`, and `agent-handler.test.ts` — distinguish a pause from
   a consume-once accepted Workflow Tool Event. Do not restore the retired transcript-outcome scanner.
-- `src/shared/session/request-dispatch.ts` and its tests — record paused attempts without marking backend failure or
+- `packages/session-runtime/request-attempts.ts` and its tests — record paused attempts without marking backend failure or
   generating a second request. Preserve legacy attempt records and genuine backend-failure continuation.
 - `src/shared/session/segment-rollover.test.ts` and execution/repair handoff tests — verify predecessor suppression and
   clean successor health through real workflow boundaries.
@@ -404,7 +404,7 @@ Existing functions, modules, or patterns to reuse:
       entry. The same request/attempt, Agent Handler invocation, Runtime busy operation, and assignment remain active.
       Pre-request compaction adds no continuation entry or continuation events.
 - [ ] Step 7: Typed context pause passes through `runRootTurn()`, `root-workflow-turn.ts`, `agent-handler.ts`, and
-      Runtime without provider-failure recording or task-completion claims. `request-dispatch.ts` records paused
+      Runtime without provider-failure recording or task-completion claims. `request-attempts.ts` records paused
       attempts with truthful `requestRecorded`; old entries and genuine backend-failure continuation stay compatible.
       Accepted Workflow Tool Events remain consume-once and outrank predecessor continuation. Feedback-only review
       behavior is preserved; no transcript-outcome scanner is introduced.
@@ -458,7 +458,7 @@ unless the complete public AgentSession contract has been verified; a partial ga
 src/shared/session/session-prompt.test.ts src/shared/session/session-subscribers.test.ts
 src/shared/session/hosted-session.test.ts src/shared/session/abort-active-session.test.ts
 src/shared/session/session-runtime-events.test.ts src/shared/session/session-runtime.test.ts
-src/shared/session/agent-handler.test.ts src/shared/session/request-dispatch.test.ts
+src/shared/session/agent-handler.test.ts packages/session-runtime/request-attempts.test.ts src/shared/session/request-dispatch.integration.test.ts
 src/shared/session/background-tasks.test.ts src/shared/session/background-tasks-extra.test.ts
 src/shared/session/segment-rollover.test.ts src/shared/session/session-transcript-projection.test.ts
 src/tools/__tests__/delegate-agent.test.ts src/cmd/compact/index.test.ts

@@ -6,7 +6,7 @@ import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
 import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
-import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "../session/pair-checkpoint-session.ts";
+import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 

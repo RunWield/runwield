@@ -16,18 +16,13 @@ import {
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import {
+    blocksPairWorkflowRecovery,
     formatPairCheckpointContext,
     readCurrentPairCheckpoint,
     restorePairExecutionState,
-} from "./pair-checkpoint-session.ts";
+} from "@runwield/session-runtime/pair-checkpoints";
 import { agentRegistry } from "@runwield/agents";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
-
-interface LifecycleEntry {
-    type: string;
-    customType?: string;
-    data?: { state?: string; reason?: string; decision?: string };
-}
 
 /** Restore only while the caller holds the managed Session writer lock. */
 interface RestoreExecutionWorkflowOptions {
@@ -78,14 +73,12 @@ export async function restoreExecutionWorkflow(
         return;
     // A new typed execution association starts a new attempt. Older terminal
     // events do not release that attempt; later events must never be inferred away.
-    const lifecycleEntries = entries as LifecycleEntry[];
     const associationIndex = findExecutionPlanAssociationIndex(entries, association.planId);
-    for (const entry of lifecycleEntries.slice(associationIndex + 1)) {
+    for (const entry of entries.slice(associationIndex + 1)) {
         if (entry.type !== "custom") continue;
-        if (isAcceptedRootTaskCompletionEntry(entry)) return;
         if (
-            entry.customType === "runwield.pair_checkpoint" &&
-            (entry.data?.decision === "stop" || (entry.data?.state === "cleared" && entry.data.reason !== "superseded"))
+            isAcceptedRootTaskCompletionEntry(entry as Parameters<typeof isAcceptedRootTaskCompletionEntry>[0]) ||
+            blocksPairWorkflowRecovery(entry)
         )
             return;
     }

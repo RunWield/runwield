@@ -4869,7 +4869,7 @@ for (const activationFails of [false, true]) {
                     const { loadPlan } = await import("../testing/plan-query-fixture.ts");
                     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
                     const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
-                    const { hasRecordedRequestDispatch } = await import("./request-dispatch.ts");
+                    const { hasRecordedRequestDispatch } = await import("@runwield/session-runtime/request-attempts");
                     const planId = crypto.randomUUID();
                     const planName = "epic-a";
                     await seedPlan(projectRoot, planName, "# Epic approved requirements", {

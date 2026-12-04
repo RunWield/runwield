@@ -151,7 +151,7 @@ export interface ExecutionRecorderOptions {
     provider?: string;
     model?: string;
     backend?: string;
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind | "named" | string;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind | "named" | string;
     executionKind?: ExecutionKind;
     mode?: ExecutionMode;
     sourceSurface?: string;

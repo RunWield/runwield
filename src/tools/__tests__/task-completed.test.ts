@@ -8,13 +8,13 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createPairCheckpointTool } from "../pair-checkpoint.ts";
-import { readCurrentPairCheckpoint } from "../../shared/session/pair-checkpoint-session.ts";
+import { readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 import { createTaskCompletedTool, type TaskCompletedDetails } from "../task-completed.ts";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { RequestDispatchKind } from "../../shared/session/request-dispatch.ts";
+import { recordRequestAttemptSnapshot, type RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RuntimeAssistantTextDeltaEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { PairCheckpointDetails } from "../pair-checkpoint.ts";
 import type { BrowserPreflightOutcome, PairCheckpointResolutionDecision } from "@runwield/tools";
@@ -60,7 +60,7 @@ function beginRequest(
     const activeTurnId = hostedSession.getActiveTurnId();
     if (activeTurnId) hostedSession.endTurn(activeTurnId);
     hostedSession.beginTurn(`turn:${crypto.randomUUID()}`);
-    sessionManager.appendCustomEntry("runwield.request_attempt", {
+    recordRequestAttemptSnapshot(sessionManager, {
         version: 1,
         requestId: `request:${crypto.randomUUID()}`,
         attemptId: `attempt:${crypto.randomUUID()}`,

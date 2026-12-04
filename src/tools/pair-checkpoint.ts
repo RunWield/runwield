@@ -13,7 +13,7 @@ import {
     readCurrentPairCheckpoint,
     recordPairCheckpointReport,
     resolvePairCheckpoint,
-} from "../shared/session/pair-checkpoint-session.ts";
+} from "@runwield/session-runtime/pair-checkpoints";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 
 const pairCheckpoint = toolRegistry.get("pair_checkpoint");

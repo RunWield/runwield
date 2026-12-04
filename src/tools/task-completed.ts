@@ -12,13 +12,13 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import { agentRegistry } from "@runwield/agents";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
-import { readRequestAttemptEntries } from "../shared/session/request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import {
     clearPairCheckpoint,
     hasFinalPairAssent,
     readCurrentPairCheckpoint,
     recordPairCheckpointReport,
-} from "../shared/session/pair-checkpoint-session.ts";
+} from "@runwield/session-runtime/pair-checkpoints";
 import { emitTaskCompletedMessage } from "../shared/session/workflow-messages.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 

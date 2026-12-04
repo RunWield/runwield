@@ -136,7 +136,7 @@ async function runRootTurnUntilTaskCompletion(args: {
     agentName: string;
     userRequest: string;
     images?: import("@runwield/session-runtime/events").ImageAttachment[];
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind;
     signal?: AbortSignal;
 }) {
     const turnId = args.hostedSession.getActiveTurnId?.() || undefined;

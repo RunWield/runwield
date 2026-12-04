@@ -26,7 +26,7 @@ import { remoteMcpTransportFor } from "../../../src/shared/remote/mcp-bridge.ts"
 import {
     readCurrentPairCheckpoint,
     recordPairCheckpointSnapshot,
-} from "../../../src/shared/session/pair-checkpoint-session.ts";
+} from "../pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "../execution-workflow-session.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";

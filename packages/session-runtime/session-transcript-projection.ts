@@ -27,6 +27,7 @@ import {
 } from "./named-invocation-record.ts";
 import { agentRegistry } from "@runwield/agents";
 import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
+import { REQUEST_ATTEMPT_CUSTOM_TYPE } from "./request-attempts.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
 import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
@@ -375,7 +376,7 @@ export function createReplayEvents(
         const value = entry as ReplayTranscriptEntry;
         if (
             value.type === "custom" &&
-            value.customType === "runwield.request_attempt" &&
+            value.customType === REQUEST_ATTEMPT_CUSTOM_TYPE &&
             value.data?.phase === "started"
         ) {
             pendingGeneratedTaskId =

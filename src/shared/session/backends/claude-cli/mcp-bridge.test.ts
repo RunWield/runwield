@@ -1,4 +1,4 @@
-import { prepareRequestDispatch } from "../../request-dispatch.ts";
+import { prepareRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
 import { createPairCheckpointTool } from "../../../../tools/pair-checkpoint.ts";
 import { workflowEvents } from "@runwield/workflow/events";

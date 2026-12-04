@@ -50,7 +50,7 @@ import type { TriageMeta } from "@runwield/workflow/state";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { ExecutionSession } from "./execution-backend.ts";
 import type { AgentMessageHandler } from "./agent-handler.ts";
-import type { RequestDispatchKind } from "./request-dispatch.ts";
+import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
@@ -122,9 +122,9 @@ import {
     prepareRequestDispatch,
     readRequestAttemptEntries,
     recordRequestAttemptSnapshot,
-} from "./request-dispatch.ts";
+} from "@runwield/session-runtime/request-attempts";
 import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
-import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "./pair-checkpoint-session.ts";
+import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
 import { directoryExists, fileExists } from "../helpers.ts";
 import {
     getCustomSetting,

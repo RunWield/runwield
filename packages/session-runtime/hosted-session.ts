@@ -53,7 +53,7 @@ import {
 } from "./workflow-context-session.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
-import { clearPairCheckpoint } from "../../src/shared/session/pair-checkpoint-session.ts";
+import { clearPairCheckpoint } from "./pair-checkpoints.ts";
 import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 import { BackgroundTasks } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";

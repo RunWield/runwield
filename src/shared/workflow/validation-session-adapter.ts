@@ -9,7 +9,7 @@ import {
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "../session/session.ts";
-import { readRequestAttemptEntries } from "../session/request-dispatch.ts";
+import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts";
 import {
@@ -87,7 +87,7 @@ export type IsolatedAgentSessionOptions = {
     customTools?: ToolDefinition[];
     includeEditFallback?: boolean;
     sessionManager?: SessionManager;
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind;
     /** Request identity owned by a controller that runs several attempts as one unfinished unit of work. */
     controllerRequestId?: string;
 };
