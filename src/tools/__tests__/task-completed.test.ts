@@ -393,7 +393,7 @@ test("task_completed records a final Pair checkpoint before accepting completion
     });
     hostedSession.setActiveExecutionWorkflow({
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
@@ -456,7 +456,7 @@ test("a later revision revokes final Pair assent", async () => {
     });
     hostedSession.setActiveExecutionWorkflow({
         planName: "revised-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "revised-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
@@ -508,7 +508,7 @@ test("final Pair assent cannot authorize a different execution attempt", async (
     });
     const workflow: ActiveExecutionWorkflow = {
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
@@ -524,11 +524,15 @@ test("final Pair assent cannot authorize a different execution attempt", async (
         browserPreflightOutcome: "succeeded",
     });
     beginRequest(hostedSession, sessionManager);
-    await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)("resolve-first", {
-        action: "resolve",
-        checkpointId: pending.details.checkpointId,
-        decision: "continue",
-    });
+    const accepted = await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)(
+        "resolve-first",
+        {
+            action: "resolve",
+            checkpointId: pending.details.checkpointId,
+            decision: "continue",
+        },
+    );
+    assertEquals(accepted.details.decision, "continue");
 
     hostedSession.setActiveExecutionWorkflow({
         ...workflow,
@@ -556,11 +560,11 @@ for (const outcome of ["succeeded", "failed", "externally_blocked"] satisfies Br
             });
             hostedSession.setActiveExecutionWorkflow({
                 planName: "visual-plan",
-                triageMeta: { classification: "PLANNED_CHANGE" },
+                triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
                 executionAgent: "frontend-engineer",
                 executionStarted: true,
                 executionAttemptStartedAtMs: 1000,
-                executionCwd: TASK_PROJECT_ROOT,
+                executionCwd: projectRoot,
                 collaborationStyle: "pair",
                 pairCheckpointCount: 2,
                 pairSwitchedToAutonomous: true,
@@ -578,11 +582,15 @@ for (const outcome of ["succeeded", "failed", "externally_blocked"] satisfies Br
                 browserPreflightOutcome: outcome,
             });
             beginRequest(hostedSession, sessionManager);
-            await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)("resolve", {
-                action: "resolve",
-                checkpointId: pending.details.checkpointId,
-                decision: "continue",
-            });
+            const accepted = await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)(
+                "resolve",
+                {
+                    action: "resolve",
+                    checkpointId: pending.details.checkpointId,
+                    decision: "continue",
+                },
+            );
+            assertEquals(accepted.details.decision, "continue");
             const result = await (tool.execute as CompletionTestExecute)("accepted", {
                 message: "- URL: http://localhost:5173/private\n- Screenshot: /tmp/secret.png",
                 browserPreflightOutcome: outcome,
