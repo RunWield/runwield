@@ -1,13 +1,8 @@
 import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
-import {
-    assertThinkingLevelBackendSupportedForInvocation,
-    assertThinkingLevelSupportedForInvocation,
-    resolveExecutionThinkingLevel,
-    resolveModel,
-} from "./session.ts";
-import { getNativeModelRegistry } from "@runwield/pi-ai/models";
+import { invocationModels } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "./invocation-model-selection.ts";
 import { formatProviderModelReference } from "@runwield/pi-ai";
 import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
 import type { PromptTemplateInvocation } from "@runwield/session-runtime/native-commands";
@@ -48,23 +43,24 @@ export async function resolvePromptTemplateSettings(
     const modelOverride =
         invocation.model || (inheritedModel?.model ? formatProviderModelReference(inheritedModel) : undefined);
     const agentDef = await agentRegistry.get(agentName, cwd);
-    const model = await resolveModel(modelOverride, agentDef, agentName, getNativeModelRegistry(), session, cwd, {
-        ignoreManualModelOverride: true,
-    });
+    const { model } = await selectInvocationModel(
+        { projectRoot: cwd, agent: agentDef, agentName, modelOverride },
+        session,
+        true,
+    );
     const thinkingOverride =
         invocation.thinkingLevel ||
         (keepsAgent || !invocation.agentName ? pending.thinkingLevel : undefined) ||
         (keepsAgent && (hasConversation || sessionAgent)
             ? managed?.thinkingLevel || session.getThinkingLevel()
             : undefined);
-    const thinkingLevel = resolveExecutionThinkingLevel({
+    const thinkingLevel = invocationModels.resolveThinking({
         agentName,
-        cwd,
-        agentDef,
+        projectRoot: cwd,
+        agent: agentDef,
         thinkingLevelOverride: thinkingOverride,
     }).resolvedThinkingLevel as ThinkingLevel | undefined;
-    assertThinkingLevelSupportedForInvocation(model, thinkingLevel || "off", Boolean(invocation.thinkingLevel));
-    assertThinkingLevelBackendSupportedForInvocation(model, thinkingLevel);
+    invocationModels.assertNamedThinking(model, thinkingLevel, Boolean(invocation.thinkingLevel));
     return {
         agentName,
         model: `${model.provider}/${model.id}`,

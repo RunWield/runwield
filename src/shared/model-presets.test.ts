@@ -26,7 +26,7 @@ import {
     getSettingsManager,
     setCustomSetting,
 } from "@runwield/pi-ai/settings";
-import { resolveModel } from "./session/session.ts";
+import { selectInvocationModel } from "./session/invocation-model-selection.ts";
 
 test("bundled presets refresh disposable files and preserve personal settings", async () => {
     await withRuntimeCommandFixture("bundled-presets-", async ({ homeDir, projectRoot, settingsPath }) => {
@@ -389,9 +389,9 @@ test("retired bundled selection never falls back, but personal and project prese
     await withRuntimeCommandFixture("retired-agy-preset-", async ({ projectRoot }) => {
         const modelRef = "runtime-command-fixture/fixture-model";
         await modelPreferences.selectPersonalPreset(projectRoot, "agy");
-        const agentDef = { name: "engineer" } as Parameters<typeof resolveModel>[1];
-        const resolve = (override?: string) =>
-            resolveModel(override, agentDef, "engineer", undefined, undefined, projectRoot);
+        const agent = { name: "engineer" };
+        const resolve = async (modelOverride?: string) =>
+            (await selectInvocationModel({ projectRoot, agent, agentName: "engineer", modelOverride })).model;
         await assertRejects(() => resolve(), Error, "Change or remove activeModelPreset");
         assertEquals((await resolve(modelRef)).id, "fixture-model");
 

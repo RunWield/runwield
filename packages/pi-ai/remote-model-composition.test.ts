@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { mkdtemp as fsMkdtemp, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    mkdtemp as fsMkdtemp,
+    writeFile as fsWriteFile,
+    readFile as fsReadFile,
+    rm as fsRm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import {
     deepStrictEqual as assertEquals,
@@ -11,7 +17,13 @@ import {
 } from "node:assert/strict";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { configureRemoteModelConnection, getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
+import {
+    configureRemoteModelConnection,
+    getNativeModelRegistry,
+    getModelRuntime,
+    RunWieldModelRegistry,
+} from "@runwield/pi-ai/models";
+import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
 import { configureRemotePersonalResources } from "@runwield/resources/personal";
 
@@ -87,6 +99,7 @@ async function fixture() {
     assert(control.port);
     return {
         connection: { port: control.port, credential },
+        runtime: source,
         setCatalogStatus: (status: number) => (catalogStatus = status),
         holdCatalog: (hold?: () => Promise<void>) => (holdCatalog = hold),
         upstreamAuthorization: () => upstreamAuthorization,
@@ -130,6 +143,66 @@ test("production remote model composition boundary", async (test) => {
                 () => configureRemoteModelConnection(service.connection),
                 errorMessageIncludes("mounted context"),
             );
+        });
+        await test.test("headless invocation uses Project preferences and the selected provider", async () => {
+            const projectRoot = join(root, "headless-project");
+            await fsMkdir(join(projectRoot, ".wld"), { recursive: true });
+            await fsWriteFile(
+                join(projectRoot, ".wld", "settings.json"),
+                JSON.stringify({
+                    agents: { engineer: { model: "laptop-synthetic/allowed", thinkingLevel: "high" } },
+                }),
+            );
+            const agentName = "reviewer-feedback-engineer";
+            const agent = { name: "repair-definition", model: "mounted-only/mounted-model", thinkingLevel: "low" };
+            const registry = new RunWieldModelRegistry({ runtime: service.runtime, configDir: projectRoot });
+            const engineer = { name: "engineer", model: "mounted-only/mounted-model", thinkingLevel: "low" };
+            const byDefinition = { projectRoot, agent: engineer, registry };
+            const selectedByDefinition = await invocationModels.resolve(byDefinition);
+            assert(selectedByDefinition.ok);
+            assertEquals(selectedByDefinition.model.provider, "laptop-synthetic");
+            assertEquals(selectedByDefinition.model.id, "allowed");
+            assertEquals(selectedByDefinition.source, 'settings model for agent "engineer"');
+            assertEquals(invocationModels.resolveThinking(byDefinition), {
+                resolvedThinkingLevel: "high",
+                thinkingLevelSource: "settings agent thinking level",
+            });
+            const options = { projectRoot, agent, agentName, registry };
+            const selected = await invocationModels.resolve(options);
+            assert(selected.ok);
+            assertEquals(selected.source, 'Engineer fallback model for agent "reviewer-feedback-engineer"');
+            assertEquals(selected.engineerFallback, "laptop-synthetic/allowed");
+            assertEquals(
+                selected.observations.map(({ event }) => event),
+                ["candidate_evaluated", "selection_resolved"],
+            );
+            assertEquals(invocationModels.resolveThinking(options), {
+                resolvedThinkingLevel: "high",
+                thinkingLevelSource: "Engineer fallback thinking level",
+            });
+            assertThrows(
+                () => invocationModels.assertNamedThinking(selected.model, "high", true),
+                /does not support thinkingLevel/,
+            );
+            const rejected = await invocationModels.resolve({ ...options, modelOverride: "unqualified-model" });
+            assert(!rejected.ok);
+            assertEquals(
+                rejected.error.message,
+                "Invalid invocation model override: unqualified-model. Use provider/id.",
+            );
+            assertEquals(
+                rejected.observations.map(({ event }) => event),
+                ["candidate_evaluated", "selection_failed"],
+            );
+            const result = await service.runtime
+                .streamSimple(selected.model, {
+                    messages: [{ role: "user", content: "headless selected model", timestamp: 1 }],
+                })
+                .result();
+            assertEquals(result.content, [{ type: "text", text: "from laptop HTTP" }]);
+            assertEquals(service.upstreamAuthorization(), "Bearer laptop-api-secret");
+            assertEquals(JSON.parse(service.upstreamBody()).model, "allowed");
+            assert(service.upstreamBody().includes("headless selected model"));
         });
         configureRemotePersonalResources({ globalRoot: root });
 
@@ -206,7 +279,15 @@ test("production remote model composition boundary", async (test) => {
                 );
                 assertEquals(registry.find("mounted-only", "mounted-model"), undefined);
                 assertEquals(registry.find("claude-cli", "sonnet"), undefined);
-                const model = registry.find("laptop-synthetic", "allowed")!;
+                const selection = await invocationModels.resolve({
+                    projectRoot: root,
+                    agent: { name: "engineer", model: "mounted-only/mounted-model" },
+                    agentName: "engineer",
+                    modelOverride: "laptop-synthetic/allowed",
+                });
+                assert(selection.ok);
+                assertEquals(selection.source, "invocation model override");
+                const { model } = selection;
                 assertEquals(model.baseUrl, "");
                 assertEquals(model.headers, undefined);
                 // A caller cannot retarget the installed runtime by changing its original descriptor.
@@ -219,6 +300,7 @@ test("production remote model composition boundary", async (test) => {
                 assertEquals(result.stopReason, "stop");
                 assertEquals(result.content, [{ type: "text", text: "from laptop HTTP" }]);
                 assertEquals(service.upstreamAuthorization(), "Bearer laptop-api-secret");
+                assertEquals(JSON.parse(service.upstreamBody()).model, "allowed");
                 assert(service.upstreamBody().includes("remote project result"));
             } finally {
                 clear();

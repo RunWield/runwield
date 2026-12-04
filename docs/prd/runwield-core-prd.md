@@ -3111,7 +3111,9 @@ personal preset reports the failed save and leaves the original settings file in
 **Requirement: Flexible model configuration.**
 
 - RunWield stores model and auth configuration in its own settings paths and migrates older Pi configuration once.
-- Users override models per Agent, with Agent, default, and provider resolution rules.
+- Users override models per Agent, with Agent, default, and provider resolution rules. A manual Session selection
+  applies to the current Agent. Resolving an invocation in advance uses the same Project preferences and provider
+  eligibility as an interactive turn.
 - Validation Repair Engineer uses Engineer's model and thinking level when it has none of its own.
 - Pi-authenticated providers, OpenAI-compatible discovery through `/models`, and local or custom providers through
   `models.json` are supported.

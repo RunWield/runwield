@@ -2,7 +2,10 @@
     "name": "@runwield/agents",
     "private": true,
     "type": "module",
-    "exports": "./index.ts",
+    "exports": {
+        ".": "./index.ts",
+        "./role-ids": "./role-ids.ts"
+    },
     "dependencies": {
         "@runwield/bundled-assets": "workspace:*",
         "@runwield/parsing": "workspace:*",

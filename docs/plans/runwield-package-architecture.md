@@ -831,6 +831,27 @@ After verified publication and release, resume can return to that registered clo
 
 [Model preferences interface](../../packages/pi-ai/model-presets.ts) · [Bundled definitions](../../packages/bundled-assets/model-presets.ts)
 
+### Invocation model selection
+
+`invocationModels` from `@runwield/pi-ai/invocation-models` uses the real registry and the selected Project's
+model preferences. Selection waits for the registry's credential snapshot before evaluating candidates. The Agent
+definition supplies the settings key unless the caller supplies a different Agent name. Agent role IDs come from
+`@runwield/agents/role-ids`, which loads only the role identifiers. Interactive Sessions,
+bounded SSH, and headless callers use the same policy. Headless callers
+can resolve a model and submit it to the native runtime without opening a Session or creating a transcript.
+[Invocation contract](../../packages/pi-ai/invocation-models.ts) · [Headless and authenticated SSH qualification](../../packages/pi-ai/remote-model-composition.test.ts)
+
+| Operation | Result |
+| --- | --- |
+| `resolve(options: InvocationModelOptions)` | Select an already scoped manual choice, invocation override, Agent settings or Engineer fallback, Project default, or eligible Agent definition. Return the selected native model and source, or the original error. The outcome carries ordered candidate facts and any Engineer fallback for host metrics and status. |
+| `resolveThinking(options: InvocationThinkingOptions)` | Return the level and its source from the invocation override, Agent settings, the repair Engineer fallback, Project defaults, or Agent definition. |
+| `assertNamedThinking(model, thinkingLevel, explicit)` | Apply named invocation reasoning checks and the Claude CLI restriction to the effective choice. |
+
+The strict choices report invalid references, missing credentials, and unsupported backends before a turn. SSH uses
+the authenticated laptop catalog. Session Runtime scopes a manual choice to the current Agent and emits the Engineer
+fallback status once per Session, Agent, and model. The application records the selection facts in its existing metric
+journal. [Hosted model selection](../../packages/session-runtime/invocation-model-host.ts)
+
 The Session chooses the Agent, prompt, allowed tools, and collaboration policy. The coding-agent binding submits prompts and steering messages, applies provider settings, and converts direct completions into text, usage, and an outcome. An abort signal follows the request to the provider. Session identity, transcripts, and workflow transitions stay with their current owners. [Coding-agent binding](../../packages/pi-ai/coding-agent.ts) · [Turn inputs and results](../../packages/pi-ai/turn.ts)
 
 The host admits MCP servers and chooses which connections travel through the laptop. Pi-AI starts discovery, binds tools to a root session, handles MCP commands, and closes connections. The remote model binding carries the catalog and provider stream across the existing connection. [MCP interface](../../packages/pi-ai/mcp.ts) · [Remote model binding](../../packages/pi-ai/remote-models.ts)

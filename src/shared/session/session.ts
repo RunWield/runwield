@@ -6,11 +6,9 @@ import {
     type NamedInvocationContextData,
     type NamedInvocationImageReference,
     type SessionContextProjection,
-    readPersistedActiveAgentName,
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
 import type { ImageAttachment, RuntimeEventDraft, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
-import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
@@ -69,6 +67,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
+import { invocationModels } from "@runwield/pi-ai/invocation-models";
+import { selectInvocationModel } from "./invocation-model-selection.ts";
 import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
@@ -94,7 +94,7 @@ import { createUserInterviewTool } from "../../tools/user-interview.ts";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { createImageTool } from "../../tools/create-image.ts";
 import { resolveImageGenerationSettings } from "../image-generation-settings.ts";
-import { discoverProviderModel, getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
+import { getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import {
     createClaudeExecutionSession,
@@ -112,7 +112,6 @@ import {
     readRequestAttemptEntries,
     recordRequestAttemptSnapshot,
 } from "@runwield/session-runtime/request-attempts";
-import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
@@ -145,7 +144,6 @@ const setSessionName = toolRegistry.get("set_session_name");
 
 export type SessionRoot = AgentSession | ExecutionSession;
 type ResolvedSessionModel = ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
-type ThinkingModel = Partial<Pick<RunWieldModel, "provider" | "id" | "reasoning" | "executionBackend">>;
 interface SessionManagerCarrier {
     sessionManager?: SessionManager;
 }
@@ -176,23 +174,6 @@ interface LegacyCallId {
 }
 interface LegacyTurnId {
     turnId?: string;
-}
-
-interface ResolveExecutionThinkingLevelOptions {
-    agentName: string;
-    cwd: string;
-    agentDef: AgentDefinition;
-    thinkingLevelOverride?: string;
-}
-
-interface ModelCandidate {
-    model: string;
-    source: string;
-    strict: boolean;
-}
-
-interface ResolveModelOptions {
-    ignoreManualModelOverride?: boolean;
 }
 
 interface AssembleFinalSystemPromptWithContextProjectionResult {
@@ -417,8 +398,6 @@ Defaults to a fresh in-memory manager, which keeps the invocation isolated from 
     taskId?: string;
 }
 
-const modelSelectionSourceByModel: WeakMap<RunWieldModel, string> = new WeakMap();
-
 function requireHostedSession(hostedSession: HostedSession | string | null | undefined, caller: string): HostedSession {
     if (!hostedSession || typeof hostedSession !== "object") {
         throw new Error(`${caller}: hostedSession is required`);
@@ -478,31 +457,6 @@ export function resolveEffectiveSessionToolNames(
     return [...new Set(normalizedTools)];
 }
 
-export function assertThinkingLevelSupportedForInvocation(
-    model: ThinkingModel | undefined,
-    thinkingLevel: string,
-    explicit: boolean,
-) {
-    if (!explicit || !thinkingLevel || thinkingLevel === "off") return;
-    if (model?.reasoning === true) return;
-    throw new Error(
-        `Model ${model?.provider || ""}/${model?.id || ""} does not support thinkingLevel "${thinkingLevel}".`,
-    );
-}
-
-export function assertThinkingLevelBackendSupportedForInvocation(
-    model: RunWieldModel | undefined,
-    thinkingLevel: string | undefined,
-) {
-    if (!thinkingLevel || thinkingLevel === "off") return;
-    if (model?.executionBackend !== "claude-cli") return;
-    throw new Error(
-        `Model ${model?.provider || ""}/${
-            model?.id || ""
-        } uses Claude CLI, which does not support thinkingLevel "${thinkingLevel}" for RunWield named invocations.`,
-    );
-}
-
 function contextCapacityGuidance(
     model: { provider?: string; id?: string } | undefined,
     totalTokens: number,
@@ -510,358 +464,6 @@ function contextCapacityGuidance(
 ) {
     const modelLabel = `${model?.provider || ""}/${model?.id || ""}`.replace(/^\//, "") || "the selected model";
     return `The current Session history does not fit ${modelLabel}. Estimated input: ${totalTokens} tokens; context window: ${contextWindow} tokens. Compact the Session, start a fresh Session, or choose a larger model.`;
-}
-
-export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingLevelOptions) {
-    let thinkingLevelSource = undefined;
-    let resolvedThinkingLevel = options.thinkingLevelOverride;
-    if (resolvedThinkingLevel) {
-        thinkingLevelSource = "invocation thinking level override";
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = options.agentName
-            ? modelPreferences.forAgent(options.cwd, options.agentName).thinkingLevel
-            : undefined;
-        if (resolvedThinkingLevel) {
-            thinkingLevelSource = "settings agent thinking level";
-        }
-    }
-    if (!resolvedThinkingLevel && options.agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) {
-        resolvedThinkingLevel = modelPreferences.forAgent(options.cwd, primaryAgentIds.ENGINEER).thinkingLevel;
-        if (resolvedThinkingLevel) {
-            thinkingLevelSource = "Engineer fallback thinking level";
-        }
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = modelPreferences.defaults(options.cwd).thinkingLevel;
-        if (resolvedThinkingLevel) thinkingLevelSource = "settings default thinking level";
-    }
-    if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = options.agentDef.thinkingLevel;
-        if (resolvedThinkingLevel) thinkingLevelSource = "agent definition thinking level";
-    }
-    return { resolvedThinkingLevel, thinkingLevelSource };
-}
-
-function withModelCompatibility(model: RunWieldModel): ResolvedSessionModel {
-    const compatibleModel = withModelExecutionCompatibility(model);
-    const source = modelSelectionSourceByModel.get(model);
-    if (source) modelSelectionSourceByModel.set(compatibleModel, source);
-    return compatibleModel;
-}
-
-const emittedAgentModelFallbacks: WeakMap<HostedSession, Set<string>> = new WeakMap();
-
-function emitAgentModelFallback(
-    hostedSession: HostedSession | undefined,
-    agentName: string,
-    displayName: string,
-    engineerModel: string,
-) {
-    const key = `${agentName}\u0000${engineerModel}`;
-    if (hostedSession) {
-        let emitted = emittedAgentModelFallbacks.get(hostedSession);
-        if (!emitted) {
-            emitted = new Set();
-            emittedAgentModelFallbacks.set(hostedSession, emitted);
-        }
-        if (emitted.has(key)) return;
-        emitted.add(key);
-    }
-    const subject = agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER ? "The repair Engineer" : displayName;
-    emitSystemStatus(hostedSession, `${subject} is using the Engineer model: ${engineerModel}.`, {
-        level: "info",
-        header: "RunWield",
-    });
-}
-
-/**
- * Resolve the model to use for an agent invocation, based on the following priority:
- * 1) Active model state from a manual /model switch
- * 2) Invocation-specific model override (for example, prompt-template frontmatter)
- * 3) Configured per-agent model from settings (agents / modelPresets)
- * 4) Default model from settings
- * 5) Agent definition model from layered frontmatter
- */
-export async function resolveModel(
-    modelOverride: string | undefined,
-    agentDef: AgentDefinition,
-    agentName?: string,
-    modelRegistry: ReturnType<typeof getNativeModelRegistry> = getNativeModelRegistry(),
-    hostedSession: HostedSession | undefined = undefined,
-    projectRoot: string | undefined = hostedSession?.cwd,
-    options: ResolveModelOptions = {},
-): Promise<RunWieldModel> {
-    let resolvedModel = null;
-    if (!projectRoot) throw new Error("resolveModel: projectRoot is required");
-    const metricProjectRoot = projectRoot;
-    function recordModelMetric(metric: Parameters<typeof recordWorkflowMetric>[0]) {
-        return recordWorkflowMetric(metric, metricProjectRoot);
-    }
-
-    const candidateModels: ModelCandidate[] = [];
-
-    // A manual choice is scoped to the current Agent. Build a replacement
-    // without borrowing that choice, while retaining it if construction fails.
-    const activeModelState = hostedSession?.getActiveModelState?.() || { model: "", provider: "" };
-    const activeAgentName =
-        hostedSession?.getRootAgentName?.() ||
-        readPersistedActiveAgentName(hostedSession?.getRootSessionManager?.() || undefined) ||
-        hostedSession?.getActiveAgentInfo?.()?.agentName;
-    const sameAgent =
-        !activeAgentName ||
-        !agentName ||
-        agentRegistry.normalizeName(activeAgentName) === agentRegistry.normalizeName(agentName);
-    if (
-        !options.ignoreManualModelOverride &&
-        activeModelState.model &&
-        hostedSession?.isUserModelOverride?.() &&
-        sameAgent
-    ) {
-        candidateModels.push({
-            model: formatProviderModelReference(activeModelState),
-            source: "manual /model override",
-            strict: true,
-        });
-    }
-
-    if (modelOverride) {
-        candidateModels.push({ model: modelOverride, source: "invocation model override", strict: true });
-    }
-
-    // Config-driven per-agent model override (agents.<name>.model or active preset)
-    const configured = modelPreferences.forAgent(projectRoot, agentName);
-    if (candidateModels.length === 0 && configured.retiredPreset) {
-        throw removedAgyModelError(
-            `Built-in preset ${configured.retiredPreset}`,
-            "Change or remove activeModelPreset, or choose a supported model with /model.",
-        );
-    }
-    if (agentName) {
-        const configuredModel = configured.model;
-        if (configuredModel) {
-            candidateModels.push({
-                model: configuredModel,
-                source: `settings model for agent "${agentName}"`,
-                strict: true,
-            });
-        } else if (candidateModels.length === 0 && agentName.toLowerCase() !== "engineer") {
-            const engineerModel = modelPreferences.forAgent(projectRoot, "engineer").model;
-            if (engineerModel) {
-                emitAgentModelFallback(
-                    hostedSession || undefined,
-                    agentName,
-                    agentDef.displayName || agentName,
-                    engineerModel,
-                );
-                candidateModels.push({
-                    model: engineerModel,
-                    source: `Engineer fallback model for agent "${agentName}"`,
-                    strict: true,
-                });
-            }
-        }
-    }
-
-    // Settings default is still a settings value, so it wins over layered agent definitions.
-    const { model: defaultModelId, provider: defaultProvider } = modelPreferences.defaults(projectRoot);
-    if (defaultModelId) {
-        candidateModels.push({
-            model: defaultProvider ? `${defaultProvider}/${defaultModelId}` : defaultModelId,
-            source: "settings default model",
-            strict: true,
-        });
-    }
-
-    if (agentDef.model) {
-        candidateModels.push({
-            model: agentDef.model,
-            source: `agent definition model for "${agentDef.displayName || agentName || agentDef.name}"`,
-            strict: false,
-        });
-    }
-
-    for (const candidate of candidateModels) {
-        const parsed = parseProviderModel(candidate.model);
-        if (!parsed.ok) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    parsed: false,
-                    selected: false,
-                    failedReason: "invalid_candidate",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: { reason: "invalid_candidate", source: candidate.source },
-                });
-                throw new Error(`Invalid ${candidate.source}: ${candidate.model}. Use provider/id.`);
-            }
-            continue;
-        }
-
-        if (isRemovedAgyProvider(parsed.provider)) {
-            throw removedAgyModelError(
-                candidate.model,
-                `Replace the ${candidate.source} or choose a supported model with /model.`,
-            );
-        }
-        // Reject remote CLI selections from every source before discovery or a backend can start.
-        assertModelExecutionBackendSupported({ provider: parsed.provider, id: parsed.id });
-        let found = modelRegistry.find(parsed.provider, parsed.id);
-        let discovered = false;
-        if (!found) {
-            try {
-                found = await discoverProviderModel(modelRegistry, parsed.provider, parsed.id);
-                discovered = Boolean(found);
-            } catch (error) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "candidate_evaluated",
-                    agentName,
-                    details: {
-                        source: candidate.source,
-                        strict: candidate.strict,
-                        parsed: true,
-                        found: false,
-                        discovered: false,
-                        selected: false,
-                        failedReason: "discovery_error",
-                    },
-                });
-                if (candidate.strict) {
-                    const message = error instanceof Error ? error.message : String(error);
-                    await recordModelMetric({
-                        category: "model_selection",
-                        event: "selection_failed",
-                        agentName,
-                        details: { reason: "unknown_candidate", source: candidate.source, parsed: true },
-                    });
-                    throw new Error(`Unknown ${candidate.source}: ${candidate.model}. ${message}`);
-                }
-            }
-        }
-
-        if (!found) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    parsed: true,
-                    found: false,
-                    discovered: false,
-                    selected: false,
-                    failedReason: "unknown_candidate",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: { reason: "unknown_candidate", source: candidate.source, parsed: true },
-                });
-                throw new Error(`Unknown ${candidate.source}: ${candidate.model}`);
-            }
-            continue;
-        }
-
-        const authConfigured = modelRegistry.hasConfiguredAuth(found);
-        const selectable =
-            typeof modelRegistry.isSelectable === "function" ? modelRegistry.isSelectable(found) : authConfigured;
-        if (!selectable) {
-            await recordModelMetric({
-                category: "model_selection",
-                event: "candidate_evaluated",
-                agentName,
-                details: {
-                    source: candidate.source,
-                    strict: candidate.strict,
-                    provider: found.provider,
-                    model: found.id,
-                    parsed: true,
-                    found: true,
-                    discovered,
-                    authConfigured,
-                    selectable: false,
-                    selected: false,
-                    failedReason: "missing_auth",
-                },
-            });
-            if (candidate.strict) {
-                await recordModelMetric({
-                    category: "model_selection",
-                    event: "selection_failed",
-                    agentName,
-                    details: {
-                        reason: "missing_auth",
-                        source: candidate.source,
-                        provider: found.provider,
-                        model: found.id,
-                    },
-                });
-                throw new Error(`No API key configured for ${candidate.source}: ${found.provider}/${found.id}`);
-            }
-            continue;
-        }
-
-        await recordModelMetric({
-            category: "model_selection",
-            event: "candidate_evaluated",
-            agentName,
-            details: {
-                source: candidate.source,
-                strict: candidate.strict,
-                provider: found.provider,
-                model: found.id,
-                parsed: true,
-                found: true,
-                discovered,
-                authConfigured,
-                selectable: true,
-                selected: true,
-            },
-        });
-        await recordModelMetric({
-            category: "model_selection",
-            event: "selection_resolved",
-            agentName,
-            details: {
-                source: candidate.source,
-                provider: found.provider,
-                model: found.id,
-                discovered,
-            },
-        });
-        if (found && typeof found === "object") modelSelectionSourceByModel.set(found, candidate.source);
-        resolvedModel = found;
-        break;
-    }
-
-    if (resolvedModel) return resolvedModel;
-
-    await recordModelMetric({
-        category: "model_selection",
-        event: "selection_failed",
-        agentName,
-        details: { reason: "no_configured_model", candidateCount: candidateModels.length },
-    });
-    throw new Error(
-        `No configured model found${agentName ? ` for agent "${agentName}"` : ""}. Select one with /model, ` +
-            "or configure activeModelPreset/modelPresets, agents.<agent>.model, defaultProvider/defaultModel, " +
-            "or an agent definition model.",
-    );
 }
 
 function removePromptPlaceholders(text: string): string {
@@ -1325,17 +927,12 @@ export async function buildAgentSession({
 
     const modelRuntime = await getModelRuntime();
     const modelRegistry = getNativeModelRegistry();
-    const resolvedModel = withModelCompatibility(
-        await resolveModel(
-            modelOverride,
-            agentDef,
-            agentName,
-            modelRegistry,
-            targetHostedSession || undefined,
-            sessionCwd,
-            { ignoreManualModelOverride: ignoreManualModelOverride === true },
-        ),
+    const selection = await selectInvocationModel(
+        { projectRoot: sessionCwd, agent: agentDef, agentName, modelOverride, registry: modelRegistry },
+        targetHostedSession || undefined,
+        ignoreManualModelOverride,
     );
+    const resolvedModel = withModelExecutionCompatibility(selection.model);
     assertModelExecutionBackendSupported(resolvedModel);
     const activeModelSupportsImages = modelSupportsImageInput(resolvedModel);
     const visionFallbackModelRef = activeModelSupportsImages ? undefined : modelPreferences.visionFallback(sessionCwd);
@@ -1739,10 +1336,10 @@ export async function buildAgentSession({
     }
 
     // Apply thinking level — invocation overrides take priority for isolated delegated sessions.
-    const { resolvedThinkingLevel, thinkingLevelSource } = resolveExecutionThinkingLevel({
+    const { resolvedThinkingLevel, thinkingLevelSource } = invocationModels.resolveThinking({
         agentName,
-        cwd: sessionCwd,
-        agentDef,
+        projectRoot: sessionCwd,
+        agent: agentDef,
         thinkingLevelOverride,
     });
     if (resolvedThinkingLevel) {
@@ -1766,16 +1363,10 @@ export async function buildAgentSession({
             details: {
                 provider: resolvedModel?.provider,
                 model: resolvedModel?.id,
-                source:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                source: selection.source,
                 selectedProvider: resolvedModel?.provider,
                 selectedModel: resolvedModel?.id,
-                selectedSource:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                selectedSource: selection.source,
                 imageMode,
                 hasVisionFallback: Boolean(visionFallbackModelRef),
                 resolvedThinkingLevel,
@@ -1939,22 +1530,23 @@ export async function buildExecutionSession(
         ? await agentRegistry.isolated.load(opts.subAgentDefinition.id, opts.subAgentDefinition.options)
         : await agentRegistry.get(opts.agentName, sessionCwd);
     const modelRegistry = getNativeModelRegistry();
-    const resolvedModel = withModelCompatibility(
-        await resolveModel(
-            opts.modelOverride,
-            agentDef,
-            opts.agentName,
-            modelRegistry,
-            targetHostedSession || undefined,
-            sessionCwd,
-            { ignoreManualModelOverride: opts.ignoreManualModelOverride === true },
-        ),
+    const selection = await selectInvocationModel(
+        {
+            projectRoot: sessionCwd,
+            agent: agentDef,
+            agentName: opts.agentName,
+            modelOverride: opts.modelOverride,
+            registry: modelRegistry,
+        },
+        targetHostedSession || undefined,
+        opts.ignoreManualModelOverride,
     );
+    const resolvedModel = withModelExecutionCompatibility(selection.model);
     assertModelExecutionBackendSupported(resolvedModel);
-    const backendThinking = resolveExecutionThinkingLevel({
+    const backendThinking = invocationModels.resolveThinking({
         agentName: opts.agentName,
-        cwd: sessionCwd,
-        agentDef,
+        projectRoot: sessionCwd,
+        agent: agentDef,
         thinkingLevelOverride: opts.thinkingLevelOverride,
     }).resolvedThinkingLevel;
     const backend = resolvedModel?.executionBackend || "pi";
@@ -2023,16 +1615,10 @@ export async function buildExecutionSession(
             details: {
                 provider: resolvedModel.provider,
                 model: resolvedModel.id,
-                source:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                source: selection.source,
                 selectedProvider: resolvedModel.provider,
                 selectedModel: resolvedModel.id,
-                selectedSource:
-                    resolvedModel && typeof resolvedModel === "object"
-                        ? modelSelectionSourceByModel.get(resolvedModel)
-                        : undefined,
+                selectedSource: selection.source,
                 imageMode: "blocked",
                 hasVisionFallback: false,
                 resolvedThinkingLevel: backendThinking,

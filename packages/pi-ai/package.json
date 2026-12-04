@@ -4,6 +4,7 @@
     "type": "module",
     "exports": {
         ".": "./index.ts",
+        "./invocation-models": "./invocation-models.ts",
         "./coding-agent": "./coding-agent.ts",
         "./mcp": "./mcp.ts",
         "./model-presets": "./model-presets.ts",
@@ -19,6 +20,7 @@
         "@earendil-works/pi-coding-agent": "1.6.0",
         "@earendil-works/pi-mcp": "1.6.0",
         "@modelcontextprotocol/sdk": "1.32.0",
+        "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/projects": "workspace:*",

@@ -2,10 +2,8 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.ts";
 import { runStandaloneReviewerRound } from "../../src/shared/workflow/standalone-reviewer.ts";
-import type {
-    ReviewerConfigurationOptions,
-    StandaloneReviewerResult,
-} from "../../src/shared/workflow/standalone-reviewer.ts";
+import type { StandaloneReviewerResult } from "../../src/shared/workflow/standalone-reviewer.ts";
+import type { ReviewerConfigurationOptions } from "../../src/shared/workflow/reviewer-configuration.ts";
 import type { ReviewerFixture } from "./fixtures.ts";
 import type { MaterializedProject } from "./materialize.ts";
 import { readReviewMeasurements } from "./measurements.ts";
