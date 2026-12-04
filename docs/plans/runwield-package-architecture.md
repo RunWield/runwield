@@ -54,28 +54,32 @@ files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript 
 direct production module references to root `src/`. Session Runtime had 248 plus one JSDoc type reference.
 Those counts include type-only imports. Pi-AI and ACP each had six direct references from package tests.
 
-At the December 3, 2026 checkpoint `78d9e07c7`, Git tracked 1,936 files under `src/`, including 882 TypeScript test
-files, and no files under `apps/`. Workflow had 47 direct production references to root `src/`. Session Runtime had
-153 direct production references and 30 test references. The largest remaining groups included `src/shared/session/`
-(57 Runtime references), `src/shared/workflow/` (48 Runtime and 18 Workflow references), and `src/plan-store/`
-(14 Runtime and 17 Workflow references).
+At the December 4, 2026 main checkpoint `a3b15e57d94d4a9e9186b41662787c9f955973a8`
+(14:43 UTC, 9:43 a.m. ET, merge of [#770](https://github.com/RunWield/runwield/pull/770)), Git tracked 1,878 files
+under root `src/`, including 877 TypeScript test files, and zero files under `apps/`. Count tracked paths in that
+tree and direct TypeScript module references from `packages/` into root `src/`, including type-only imports and
+re-exports. Session Runtime had 62 production references and Workflow had 18. Both had zero direct test and JSDoc
+references. The largest groups were `src/shared/workflow/` (31 Runtime and 11 Workflow references),
+`src/shared/session/` (18 Runtime references), and `src/plan-store/` (six Runtime and four Workflow references).
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
 traces imports and type references from their source and tests to root `src/` and checks production package
-cycles. Pi-AI’s remote model test exercises its public bindings over loopback HTTP. Plans opens the Project Plan Store.
-The application resolves command checkouts, admits Projects for host operations, supplies authenticated SSH
-transport, and wires local search. [Boundary check](../../scripts/check-package-boundaries.ts) ·
-[Plan Store opener](../../packages/plans/store.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
+cycles. Plans owns the Project Plan Store, including the Work Record collection and derived index, checked checkout
+document reads, and published Plan and Work Record source reads. Workflow owns publication transitions and receipts.
+The application resolves command checkouts, admits Projects for host operations, supplies authenticated SSH transport,
+and wires local search. [Boundary check](../../scripts/check-package-boundaries.ts) · [Work Records](#work-records) ·
+[Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md) ·
+[Published delivery sources](runwield-package-architecture/published-delivery-sources.md)
 
-Workflow still uses host validation, publication, and execution code under `src/shared/workflow/`. Session
-Runtime owns the [native file store](../../packages/session-runtime/persistence.ts). Pi session construction
-and parts of remote managed integration still depend on code under `src/`. ACP now has
-zero direct source or test references to root `src/`. Its remaining indirect references run through Session Runtime.
-Move the remaining dependencies to their owners before extending the independence check to Workflow, Session Runtime,
-and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
-[Session Runtime](../../packages/session-runtime/hosted-session.ts) ·
-[Native Session selection contract](../architecture.md#persisted-agent-and-model-selection) · [ACP connections](#acp-connections)
+Pi-AI owns model selection for an invocation. Session Runtime owns native Session persistence and live transport.
+Its native hosts still import root code for Pi Session construction, agent switching, validation and execution
+composition, and Plan lifecycle operations. Workflow still imports root validation, execution start, publication
+composition, and Plan lifecycle code. ACP has zero direct references to root `src/`, and its dependency on Session
+Runtime still reaches root code. Moving the remaining implementations to their owners makes full independence checks
+possible for Workflow, Session Runtime, and ACP. [Invocation model selection](#invocation-model-selection) ·
+[Live Session transport](runwield-package-architecture/session-live-transport.md) ·
+[Workflow host binding](../../packages/workflow/project-host.ts) · [ACP connections](#acp-connections)
 
 Session Runtime tests use package imports, Node assertions, and real Pi transcripts. Storage and aggregate projection
 tests exercise the native Session store directly. Session Runtime owns the
