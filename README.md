@@ -5,11 +5,13 @@
 > **v0.14.0: RunWield is open source under MIT.** The CLI, TUI, personal Workspace, and ACP server remain free forever.
 > [Read the announcement](https://runwield.dev/blog/runwield-is-open-source) · [MIT license](LICENSE)
 
-**Keep your coding agent. Ship changes you can maintain.**
+**Review what the AI plans to do before it touches your code. Then prove it did it.**
 
-Claude Code, Codex, Pi, and OpenCode are general-purpose coding tools. RunWield is a specialized engineering workflow
-for changes you’ll have to live with: agree on a plan before coding, run the project’s checks, review the diff against
-the plan, and keep a record of what passed and why the change was made.
+Millions of developers now spend their days reviewing code they didn't write, from AI agents that never explained what
+they were building. RunWield fixes that. It's a senior tech lead in a box: it reads your repo, writes a plan you approve
+before any code changes, has specialized agents build it, and won't call the work done until CI and a separate reviewer
+confirm it matches the plan. Every decision is recorded, so the next change starts from what your team already learned.
+The core is free, runs locally, and it works with any model.
 
 Ceremony scales with risk: quick fixes stay quick, and only risky work gets a plan. Big implementations get an expert
 architect review and a series of plans to implement in manageable chunks.
@@ -28,6 +30,12 @@ ideate -> plan -> execute -> record -> use records to plan better
 ---
 
 ## Install in 30 seconds
+
+**Keep your coding agent. Ship changes you can maintain.**
+
+Claude Code, Codex, Pi, and OpenCode are general-purpose coding tools. RunWield is a specialized engineering workflow
+for changes you’ll have to live with: agree on a plan before coding, run the project’s checks, review the diff against
+the plan, and keep a record of what passed and why the change was made.
 
 ### 1. Try it in Claude Code
 
