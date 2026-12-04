@@ -12,7 +12,10 @@ import {
     openNativeSessionFileStore,
     type NativeSessionFileStore,
 } from "@runwield/session-runtime/persistence/host";
-import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
+import {
+    sessionTranscriptRollover,
+    type ActiveSegmentRolloverOptions,
+} from "@runwield/session-runtime/transcript/host";
 import type {
     FileActivationProof,
     ProcessKind,
@@ -460,7 +463,6 @@ class RemoteSessionOwner {
                 getTutorialContext: () => managed.tutorialContext || null,
                 getRootSessionManager: () => manager,
                 dehydrateManagedSession() {},
-                replaceManagedTranscriptSegment() {},
                 setManagedMetadata: (metadata) => {
                     managed = metadata;
                 },
@@ -486,26 +488,33 @@ class RemoteSessionOwner {
     }
 
     /** Commit successor lineage under the existing laptop lock, refusing remote saves during handoff. */
-    async rollover(
-        options: Omit<
-            Parameters<typeof rollSessionTranscriptSegment>[0],
-            "ownerCoordinationStore" | "ownerInstanceId" | "ownerProcessKind" | "operationId" | "activeProof"
-        >,
-    ) {
+    async rollover(options: Omit<ActiveSegmentRolloverOptions, "ownerCoordinationStore" | "activeProof">) {
         if (this.#settled || !this.#hydrated) throw new Error("Remote Session is not active");
         if (this.#failure) throw this.#failure;
         if (this.#store.readActiveSessionTranscript(this.#proof) !== this.#contents) {
             throw new Error("Session transcript evidence changed");
         }
+        if (options.expectedGeneration !== undefined && options.expectedGeneration !== this.#proof.expectedGeneration)
+            throw new Error("Session generation changed; refresh and retry");
         this.#settled = true;
         remoteOperations.delete(this.operation);
-        return await rollSessionTranscriptSegment({
-            ...options,
-            ownerCoordinationStore: this.#store,
-            ownerInstanceId: this.#proof.ownerInstanceId,
-            ownerProcessKind: this.#proof.ownerProcessKind,
-            activeProof: this.#proof,
-        });
+        try {
+            return await sessionTranscriptRollover.rollActive({
+                ...options,
+                ownerCoordinationStore: this.#store,
+                activeProof: this.#proof,
+            });
+        } catch (error) {
+            try {
+                // This owner retired its operation and can settle the trusted proof after failed package admission.
+                this.#store.markSessionUncertain(this.#proof, {
+                    reason: error instanceof Error ? error.message : String(error),
+                });
+            } catch {
+                // The transaction may already have settled its admitted proof.
+            }
+            throw error;
+        }
     }
 
     checkpoint(): void {

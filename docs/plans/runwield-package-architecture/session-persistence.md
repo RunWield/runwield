@@ -143,6 +143,29 @@ Recovery can drop an interrupted final JSONL fragment after checking the complet
 truncated final UTF-8 code point. If recovery encounters malformed UTF-8 or a leading byte-order mark, it leaves the
 saved bytes and any published generation intact. [JSONL contract](../../../packages/session-runtime/persistence/session-jsonl.ts)
 
+## Native transcript rollover
+
+`@runwield/session-runtime/transcript/host` exports `sessionTranscriptRollover` for the managed Runtime and the laptop
+Session owner. The host supplies the existing native store, its Session state, and the typed continuation from Workflow.
+The package owns activation validation, the Pi successor, synchronization, lineage publication, and the managed metadata
+update. The SSH adapter keeps authentication, ordered input validation, and conversion to a receipt without native paths or
+proofs. [Rollover entry](../../../packages/session-runtime/segment-rollover.ts)
+
+| Operation | Contract |
+| --- | --- |
+| `rollManaged(options: ManagedSegmentRolloverOptions)` | Acquire a standalone writer for the hosted Session's current segment and expected generation. Commit and release it. |
+| `rollActive(options: ActiveSegmentRolloverOptions)` | Verify the existing writer's Session, phase, and any supplied generation before using or settling its lock. Commit under that lock. Accept the admitted laptop directory and transfer the lock to a new operation when requested. |
+
+Both operations return `SegmentRolloverResult` with the stable RunWield Session ID, Project ID, predecessor and successor
+segment IDs, new Pi ID and transcript path, published generation, and continuation. A transferred lock also returns its
+successor proof. `SegmentRolloverHost` provides managed metadata, workflow and tutorial context, and manager settlement.
+An optional clock supplies the generation publication time. The writer checks that the predecessor is still current and
+seals its exact bytes. It syncs the successor's versioned Pi transcript and publishes its lineage and generation together.
+A restart reads the committed successor through the file store. A failed write can leave a successor candidate for the
+store's existing lineage inspection and discard operations, which verify ownership before deleting any file. A rejected
+proof cannot settle a valid writer. [Managed rollover](../../../src/shared/session/segment-rollover.test.ts) ·
+[Laptop lock and recovery](../../../src/shared/session/remote-session-lifecycle.test.ts)
+
 ## Managed SSH Session contract
 
 **Artifact provenance compatibility.** A well-formed `artifact` request may supply a string or null
@@ -303,5 +326,5 @@ Prepared Plan evidence contains `planId`, `planName`, `revision`, `status`, and 
 | Session Runtime and TUI | Local create, resume and replay use the package's catalog, locator and manager. Explicit resume accepts RunWield or Pi IDs through `resolveSessionContinuation`. Forks and rollover keep Project and segment admission and the same publication boundary. Runtime still wires host settings, model and tool execution, and Workflow continuation through app code. |
 | ACP | The CLI opens the package file store and passes it to Session Runtime. ACP retains its connection and Session ID behavior. |
 | Workspace | Owner coordination delegates live Session storage to the package and supplies SQLite registration, access state, receipts, and search projections. The older SQLite Session catalog remains a legacy adapter. Workspace owns request admission and live handoff to TUI or ACP. |
-| Managed SSH | Laptop control owns authentication, operation admission and cancellation, transport sequence and receipts, and rollover handoff. Its `FileSessionStore` adds `createRemoteSessionOwner(proof)` and `recoverRemoteSession(sessionId, ownerInstanceId, ownerProcessKind?)` to the same store. The remote bridge hydrates a guarded in-memory Pi manager. Workflow rollover orchestration and the authenticated laptop owner remain in the application host. |
+| Managed SSH | Laptop control owns authentication, operation admission and cancellation, transport sequence and receipts, and rollover handoff. Its `FileSessionStore` adds `createRemoteSessionOwner(proof)` and `recoverRemoteSession(sessionId, ownerInstanceId, ownerProcessKind?)` to the same store. The remote bridge hydrates a guarded in-memory Pi manager. The authenticated laptop owner stays in the application host and invokes the native transaction in Session Runtime. Workflow owns the handoff payload and continuation rules. |
 | Factory | The Factory worker and durable-provider recovery remain separate work. The current persistence contract is the local file store. |

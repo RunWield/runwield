@@ -7,7 +7,7 @@ import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
 import { resolveNamedInvocation } from "../../../src/shared/session/named-invocation.ts";
 import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
-import { rollSessionTranscriptSegment } from "../../../src/shared/session/segment-rollover.ts";
+import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segment-rollover.ts";
 import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
@@ -652,16 +652,7 @@ export class RuntimeTurns {
         return result;
     }
 
-    async rollManagedSessionSegment(
-        sessionId: string,
-        options: {
-            kind: "execution" | "semantic_repair";
-            transcriptCwd?: string;
-            continuation: import("@runwield/workflow/segment-handoff").SegmentHandoffPayload;
-            expectedGeneration?: number | null;
-            lineageGroupKey?: string | null;
-        },
-    ) {
+    async rollManagedSessionSegment(sessionId: string, options: SegmentRolloverRequest) {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.rollManagedSessionSegment: session not found");
         if (this.services.remotePersistence) {
@@ -670,7 +661,7 @@ export class RuntimeTurns {
             return await this.services.remotePersistence.rollover(hostedSession, options);
         }
         if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
-        return await rollSessionTranscriptSegment({
+        return await sessionTranscriptRollover.rollManaged({
             hostedSession,
             ownerCoordinationStore: this.services.sessionStore,
             ownerInstanceId: this.services.ownerInstanceId,

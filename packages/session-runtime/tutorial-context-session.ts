@@ -1,3 +1,5 @@
+import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
+
 export const TUTORIAL_CONTEXT_CUSTOM_TYPE = "runwield.tutorial_context";
 export const TUTORIAL_CONTEXT_VERSION = 1;
 
@@ -27,10 +29,7 @@ type TutorialSessionEntry = {
     data?: TutorialContextCandidate | null;
 };
 
-type TutorialSessionManager = Pick<
-    import("./host.ts").MinimalSessionManagerLike,
-    "getBranch" | "getEntries" | "appendCustomEntry"
->;
+type TutorialSessionManager = SessionTranscriptReader & SessionTranscriptWriter;
 
 function isStringArray(value: TutorialContextCandidateValue | undefined): value is string[] {
     return Array.isArray(value) && value.every((entry) => typeof entry === "string");

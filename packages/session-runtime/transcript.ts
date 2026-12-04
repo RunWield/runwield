@@ -1,6 +1,6 @@
+export { captureTranscriptEvidence } from "./persistence/transcript-evidence.ts";
 export {
     buildProjectedSessionInfo,
-    captureTranscriptEvidence,
     createReplayEvents,
     getCommittedTranscriptAuthorityFacts,
     projectCommittedTranscript,

@@ -1018,3 +1018,27 @@ test("native Workflow segment handoffs reject root host and Session Runtime depe
     assert(diagnostics.some(({ message }) => message.includes(`${handoff} -> src/host.ts`)));
     assert(diagnostics.some(({ file, message }) => file === browser && message.includes("only to native hosts")));
 });
+
+test("native Session transcript rollover is independent of application code and unavailable to browser code", async (context) => {
+    const entry = "@runwield/session-runtime/transcript/host";
+    const rollover = "packages/session-runtime/segment-rollover.ts";
+    const helper = "packages/session-runtime/rollover-helper.ts";
+    const browser = "src/ui/workspace/browser/rollover.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./transcript/host": "./segment-rollover.ts" },
+        }),
+        [rollover]: 'import "./rollover-helper.ts";',
+        [helper]: 'import type { Writer } from "../../src/writer.ts";',
+        "src/writer.ts": "export type Writer = string;",
+        "src/native.ts": `import "${entry}";`,
+        [browser]: `import type { Writer } from "${entry}";\nimport "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${rollover} -> ${helper} -> src/writer.ts`)));
+});

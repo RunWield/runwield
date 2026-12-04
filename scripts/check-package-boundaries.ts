@@ -592,6 +592,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ),
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
+    const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const sessionRecoveryFiles = new Set(
         session &&
             ["execution-workflow-recovery.ts", "workflow-context-recovery.ts"].map((file) =>
@@ -824,6 +825,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     });
                 }
                 if (
+                    path === "@runwield/session-runtime/transcript/host" ||
+                    destinations.some((destination) => destination === sessionRolloverFile)
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Session transcript rollover is available only to native hosts.",
+                    });
+                }
+                if (
                     path === "@runwield/session-runtime/workflow-recovery" ||
                     path === "@runwield/workflow/checkout" ||
                     destinations.some(
@@ -987,6 +998,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => sessionRecoveryFiles.has(file)),
                         fileDependencies,
                         (target) => !recoveryHostContracts.has(target),
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === sessionRolloverFile),
+                        fileDependencies,
+                        (target) => target !== join(boundary.directory, "hosted-session.ts"),
                     ),
                     // Follow test-only imports until they reach code used by an existing production entry point.
                     ...checkRootSourceDependencies(

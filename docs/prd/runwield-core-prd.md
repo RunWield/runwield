@@ -3746,7 +3746,8 @@ A save fault remains sticky for the operation, including swallowed recorder erro
 Identical request retries do not duplicate entries; conflicting or stale requests are refused. Recovery discards remote
 memory and reconciles laptop evidence under the existing lock. It retains complete saved entries, handles an interrupted
 final append or migration from exact evidence, and never replays a model request, tool call, or external effect.
-Rollover retains laptop ownership while committing predecessor evidence and successor lineage.
+Rollover retains laptop ownership while committing predecessor evidence and successor lineage. The writer must authorize
+the rollover before it can change the transcript or settle the lock.
 
 **Acceptance scenarios:**
 
@@ -3756,7 +3757,7 @@ Rollover retains laptop ownership while committing predecessor evidence and succ
   remain stopped for that manager. A fresh operation hydrates only laptop evidence, without repeating the earlier
   effect or overwriting newer saved history on reconnect.
 - Given a duplicate request, the saved bytes do not change; conflicting content or an old operation cannot alter a
-  successor. A second OS process cannot acquire the held native lock.
+  successor. A rejected writer proof cannot release the current writer. A second OS process cannot acquire its held lock.
 - Given a saved attachment and a fresh remote manager, vision reads use laptop bytes without a remote Session path;
   project-relative image reads still use the remote project.
 - Given a remote Plan review, its artifact, Plan Association, and last-review reference are saved on the laptop. A fresh

@@ -1,9 +1,11 @@
 import {
     syncTranscriptFileAndParent,
     createRootSessionManager,
+    openNativeSessionFileStore,
     openPersistedRootSession,
     resolveCreatedRootSessionPath,
 } from "@runwield/session-runtime/persistence/host";
+import { sessionTranscriptRollover } from "@runwield/session-runtime/transcript/host";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -14,7 +16,6 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { type SessionManagerExtensions, HostedSession } from "@runwield/session-runtime/host";
 
-import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
 import {
     captureTranscriptEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
@@ -26,11 +27,14 @@ import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 type ManagedFixture = Awaited<ReturnType<typeof createManagedFixture>>;
 
-async function createManagedFixture(tutorialContext: ReturnType<typeof readPersistedTutorialContext> = null) {
+async function createManagedFixture(
+    tutorialContext: ReturnType<typeof readPersistedTutorialContext> = null,
+    ownerStore?: ReturnType<typeof openOwnerCoordinationStore>,
+) {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-segment-rollover-"));
     const root = join(dir, "repo");
     await fsMkdir(root);
-    const store = openOwnerCoordinationStore({ dbPath: join(dir, "owner.sqlite3") });
+    const store = ownerStore ?? openOwnerCoordinationStore({ dbPath: join(dir, "owner.sqlite3") });
     const project = store.projects.register({ root, now: () => "t0" });
     const manager = await createRootSessionManager("new", root);
     manager.appendMessage({ role: "user", timestamp: Date.now(), content: [{ type: "text", text: "before" }] });
@@ -125,7 +129,7 @@ test("segment rollover keeps aggregate projection readable and rolls managed met
         try {
             const before = await readProjection(fixture);
             assert(before.ok);
-            const result = await rollSessionTranscriptSegment({
+            const result = await sessionTranscriptRollover.rollManaged({
                 hostedSession: fixture.hosted,
                 ownerCoordinationStore: fixture.store,
                 ownerInstanceId: "owner-1",
@@ -196,7 +200,7 @@ test("segment rollover does not dehydrate a hosted manager when activation acqui
             });
             await assertRejects(
                 async () =>
-                    await rollSessionTranscriptSegment({
+                    await sessionTranscriptRollover.rollManaged({
                         hostedSession: hosted,
                         ownerCoordinationStore: fixture.store,
                         ownerInstanceId: "owner-1",
@@ -226,7 +230,7 @@ test("segment rollover uses one generic continuation path for execution and sema
         };
         const fixture = await createManagedFixture(tutorialContext);
         try {
-            const execution = await rollSessionTranscriptSegment({
+            const execution = await sessionTranscriptRollover.rollManaged({
                 hostedSession: fixture.hosted,
                 ownerCoordinationStore: fixture.store,
                 ownerInstanceId: "owner-1",
@@ -234,7 +238,7 @@ test("segment rollover uses one generic continuation path for execution and sema
                 kind: "execution",
                 continuation: { mode: "execution" },
             });
-            const repair = await rollSessionTranscriptSegment({
+            const repair = await sessionTranscriptRollover.rollManaged({
                 hostedSession: fixture.hosted,
                 ownerCoordinationStore: fixture.store,
                 ownerInstanceId: "owner-1",
@@ -273,7 +277,7 @@ test("consecutive rollovers preserve one unsealed current segment and continuous
         const fixture = await createManagedFixture();
         try {
             for (let index = 0; index < 3; index += 1) {
-                await rollSessionTranscriptSegment({
+                await sessionTranscriptRollover.rollManaged({
                     hostedSession: fixture.hosted,
                     ownerCoordinationStore: fixture.store,
                     ownerInstanceId: "owner-1",
@@ -293,6 +297,194 @@ test("consecutive rollovers preserve one unsealed current segment and continuous
             const projected = await readProjection(fixture);
             assert(projected.ok);
         } finally {
+            await cleanupFixture(fixture);
+        }
+    });
+});
+
+test("a stale rollover proof cannot settle or close the native writer that owns its operation", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const fixture = await createManagedFixture();
+        try {
+            const proof = fixture.store.acquireSessionActivation({
+                runwieldSessionId: fixture.session.runwieldSessionId,
+                projectId: fixture.project.projectId,
+                ownerInstanceId: "existing-owner",
+                ownerProcessKind: "test",
+                expectedGeneration: 0,
+                expectedCurrentSegmentId: fixture.segment.segmentId,
+                phase: "preparing",
+            });
+            const original = fixture.store.readActiveSessionTranscript(proof);
+            await assertRejects(
+                () =>
+                    sessionTranscriptRollover.rollActive({
+                        hostedSession: fixture.hosted,
+                        ownerCoordinationStore: fixture.store,
+                        activeProof: { ...proof, fence: proof.fence - 1 },
+                        kind: "execution",
+                        continuation: { next: "engineer" },
+                    }),
+                Error,
+                "Session writer proof was rejected",
+            );
+            assertEquals(fixture.store.readActiveSessionTranscript(proof), original);
+            assertEquals(fixture.store.inspectSessionActivation(proof.runwieldSessionId).activation?.state, "active");
+            assertEquals(fixture.store.listSessionTranscriptSegments(proof.runwieldSessionId), [fixture.segment]);
+            fixture.store.releaseUnchangedActivation(proof);
+        } finally {
+            await cleanupFixture(fixture);
+        }
+    });
+});
+
+test("rollover admission preserves foreign, ineligible, and newer native writers", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const first = await createManagedFixture();
+        const second = await createManagedFixture(null, first.store);
+        const store = first.store;
+        try {
+            const firstWriter = store.acquireSessionActivation({
+                runwieldSessionId: first.session.runwieldSessionId,
+                projectId: first.project.projectId,
+                ownerInstanceId: "first-writer",
+                ownerProcessKind: "test",
+                expectedGeneration: 0,
+                expectedCurrentSegmentId: first.segment.segmentId,
+                phase: "preparing",
+            });
+            const secondWriter = store.acquireSessionActivation({
+                runwieldSessionId: second.session.runwieldSessionId,
+                projectId: second.project.projectId,
+                ownerInstanceId: "second-writer",
+                ownerProcessKind: "test",
+                expectedGeneration: 0,
+                expectedCurrentSegmentId: second.segment.segmentId,
+                phase: "preparing",
+            });
+            const options = {
+                ownerCoordinationStore: store,
+                kind: "execution",
+                continuation: { next: "engineer" },
+            } as const;
+            const firstContents = store.readActiveSessionTranscript(firstWriter);
+            const secondContents = store.readActiveSessionTranscript(secondWriter);
+
+            await assertRejects(
+                () =>
+                    sessionTranscriptRollover.rollActive({
+                        ...options,
+                        hostedSession: first.hosted,
+                        activeProof: secondWriter,
+                    }),
+                Error,
+                "Rollover writer identity was rejected",
+            );
+            await assertRejects(
+                () =>
+                    sessionTranscriptRollover.rollActive({
+                        ...options,
+                        hostedSession: second.hosted,
+                        activeProof: secondWriter,
+                        expectedGeneration: null,
+                    }),
+                Error,
+                "Session generation changed; refresh and retry",
+            );
+            const firstHydrated = store.changeSessionActivationPhase(firstWriter, "hydrated");
+            const firstTurning = store.changeSessionActivationPhase(firstHydrated, "turning");
+            await assertRejects(
+                () =>
+                    sessionTranscriptRollover.rollActive({
+                        ...options,
+                        hostedSession: first.hosted,
+                        activeProof: firstTurning,
+                    }),
+                Error,
+                "Rollover writer identity was rejected",
+            );
+            assertEquals(store.readActiveSessionTranscript(firstTurning), firstContents);
+            assertEquals(store.readActiveSessionTranscript(secondWriter), secondContents);
+            assertEquals(
+                store.getCurrentSessionSegment(firstWriter.runwieldSessionId)?.segmentId,
+                first.segment.segmentId,
+            );
+            assertEquals(
+                store.getCurrentSessionSegment(secondWriter.runwieldSessionId)?.segmentId,
+                second.segment.segmentId,
+            );
+            const rolled = await sessionTranscriptRollover.rollActive({
+                ...options,
+                hostedSession: second.hosted,
+                activeProof: secondWriter,
+                expectedGeneration: 0,
+            });
+            assertEquals(rolled.generation, 1);
+            assertEquals(store.readActiveSessionTranscript(firstTurning), firstContents);
+            store.releaseUnchangedActivation(firstTurning);
+        } finally {
+            await cleanupFixture(first);
+            await fsRm(second.dir, { recursive: true });
+        }
+    });
+});
+
+test("a fresh store finds an interrupted rollover without discarding committed history", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const fixture = await createManagedFixture();
+        const saved = openNativeSessionFileStore({ baseDir: fixture.store.sessionStorageDirectory });
+        try {
+            const identity = {
+                runwieldSessionId: fixture.session.runwieldSessionId,
+                projectId: fixture.project.projectId,
+            };
+            const before = fixture.store.inspectSessionActivation(identity.runwieldSessionId).generation;
+            const options = {
+                hostedSession: fixture.hosted,
+                ownerCoordinationStore: fixture.store,
+                ownerInstanceId: "retry-owner",
+                ownerProcessKind: "test",
+                kind: "execution",
+                continuation: { next: "engineer" },
+            } as const;
+            await assertRejects(
+                () =>
+                    sessionTranscriptRollover.rollManaged({
+                        ...options,
+                        now() {
+                            throw new Error("interrupted before publication");
+                        },
+                    }),
+                Error,
+                "interrupted before publication",
+            );
+            assertEquals(saved.inspectSessionActivation(identity.runwieldSessionId).generation, before);
+            assertEquals(
+                saved.getCurrentSessionSegment(identity.runwieldSessionId)?.segmentId,
+                fixture.segment.segmentId,
+            );
+            const candidates = await saved.findOrphanRolloverCandidates({ ...identity, transcriptCwd: fixture.root });
+            assertEquals(candidates.length, 1);
+            const [orphan] = candidates;
+            assertEquals(orphan.parentSegmentId, fixture.segment.segmentId);
+            await assertRejects(
+                () =>
+                    saved.discardOrphanRolloverCandidate({
+                        ...identity,
+                        transcriptPath: fixture.segment.transcriptPath,
+                    }),
+                Error,
+                "Committed Session transcript cannot be discarded",
+            );
+            await saved.discardOrphanRolloverCandidate({ ...identity, transcriptPath: orphan.transcriptPath });
+            const retried = await sessionTranscriptRollover.rollManaged({ ...options, ownerCoordinationStore: saved });
+            assertEquals(retried.generation, 1);
+            assertEquals(
+                saved.listSessionTranscriptSegments(identity.runwieldSessionId).map((segment) => segment.segmentId),
+                [fixture.segment.segmentId, retried.successorSegmentId],
+            );
+        } finally {
+            saved.close();
             await cleanupFixture(fixture);
         }
     });
