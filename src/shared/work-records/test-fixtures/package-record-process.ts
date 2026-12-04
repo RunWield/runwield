@@ -15,12 +15,14 @@ mock.module("node:fs/promises", () => ({
     },
 }));
 const { withWorkRecordOwner } = await import("@runwield/plans/work-record-files");
-const { importWorkRecords } = await import("../import.ts");
+const { checkoutWorkRecords } = await import("@runwield/plans/checkout-work-records");
 const { createWorkRecordMnemotecaFixture } = await import("./mnemoteca-port.ts");
 await withWorkRecordOwner(request.identity.checkoutRoot, request.identity, async () => {
     if (request.readyPath) await fs.writeFile(request.readyPath, "ready");
-    const result = await importWorkRecords(request.identity.checkoutRoot, request.path, {
-        mnemotecaPort: createWorkRecordMnemotecaFixture(),
-    });
-    console.log(JSON.stringify(result.map((item) => item.record.attrs.recordId)));
+    const result = await checkoutWorkRecords.import(
+        request.identity.checkoutRoot,
+        request.path,
+        createWorkRecordMnemotecaFixture(),
+    );
+    console.log(JSON.stringify(result.map((item) => item.recordId)));
 });

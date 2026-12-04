@@ -30,6 +30,7 @@ import {
 } from "./work-records/checkout-sources.ts";
 import type { WorkRecordSource } from "./work-records.ts";
 import { previewBackfill } from "./work-records/backfill.ts";
+import { importWorkRecords } from "./work-records/import.ts";
 import { recordWorkRecord } from "./work-records/recording.ts";
 import { workRecordCollections } from "./project-store-collections.ts";
 
@@ -52,6 +53,7 @@ export type {
     WorkRecordRecordingStage,
     WorkRecordRecordingTarget,
 } from "./work-records/recording.ts";
+export type { WorkRecordImportResult } from "./work-records/import.ts";
 export type { WorkRecordSkipReason } from "./work-records/eligibility.ts";
 
 interface InPlaceWorkRecordOptions {
@@ -254,8 +256,10 @@ async function resolveBacklinkPath(cwd: string, backlink: PlanFrontMatter["workR
     );
 }
 
-/** Work Record delivery and source authority at a Plan checkout. */
+/** Work Record operations and delivery source authority at a Plan checkout. */
 export const checkoutWorkRecords = {
+    /** Import one Markdown file or a directory of Markdown files into the admitted personal store. */
+    import: importWorkRecords,
     /** Record a completed delivery through its admitted owner. */
     record: recordWorkRecord,
     /** Review completed Plan sources and link estimates through passive owner reads. */
