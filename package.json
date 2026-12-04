@@ -110,7 +110,7 @@
         "@earendil-works/pi-tui": "1.6.0",
         "@lezer/common": "1.5.3",
         "@lezer/highlight": "1.2.5",
-        "@modelcontextprotocol/sdk": "1.32.0",
+        "@modelcontextprotocol/sdk": "1.32.2",
         "@runwield/acp": "workspace:*",
         "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
