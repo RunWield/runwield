@@ -1,6 +1,5 @@
-import { decodeSessionTranscript, sessionDigest } from "./persistence/session-jsonl.ts";
-import { open as fsOpen } from "node:fs/promises";
-import { stat as fsStat } from "node:fs/promises";
+import { captureTranscriptEvidence, type TranscriptCaptureOptions } from "./persistence/transcript-evidence.ts";
+export { captureTranscriptEvidence } from "./persistence/transcript-evidence.ts";
 /*
  * @module session-runtime/session-transcript-projection
  * Non-mutating committed-prefix Session Transcript reader and semantic projector.
@@ -30,7 +29,7 @@ import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
 import { REQUEST_ATTEMPT_CUSTOM_TYPE } from "./request-attempts.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
-import type { TranscriptEntry, TranscriptRecord } from "./transcript-records.ts";
+import type { TranscriptRecord } from "./transcript-records.ts";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 import type {
@@ -173,12 +172,6 @@ type ProjectedEventWithAbsentFields<
 
 /** A display event derived from a transcript entry and addressable by a stable cursor. */
 export type ProjectedRuntimeEvent = ProjectedEventWithAbsentFields<ProjectedEventVariant>;
-
-interface TranscriptCaptureOptions {
-    transcriptPath: string;
-    transcriptCwd: string;
-    byteLength?: number;
-}
 
 type CommittedEvidence = Pick<TranscriptEvidence, "byteLength" | "terminalEntryId" | "digestHex"> &
     Required<Pick<TranscriptEvidence, "generation">>;
@@ -750,58 +743,6 @@ export function createReplayEvents(
         }
     }
     return events;
-}
-
-async function readPrefixBytes(path: string, byteLength: number) {
-    const file = await fsOpen(path, "r");
-    try {
-        const stat = await file.stat();
-        if (stat.size < byteLength) throw new Error("Committed transcript prefix is shorter than published evidence");
-        const bytes = new Uint8Array(byteLength);
-        let offset = 0;
-        while (offset < byteLength) {
-            const { bytesRead } = await file.read(bytes, offset, byteLength - offset, offset);
-            if (bytesRead === 0) break;
-            offset += bytesRead;
-        }
-        if (offset !== byteLength) throw new Error("Unable to read committed transcript prefix");
-        return bytes;
-    } finally {
-        await file.close();
-    }
-}
-
-function parseJsonlPrefix(bytes: Uint8Array): TranscriptEntry[] {
-    const text = decodeSessionTranscript(bytes);
-    if (text.length > 0 && !text.endsWith("\n")) {
-        throw new Error("Committed transcript prefix must end at a JSONL boundary");
-    }
-    return text
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
-}
-
-function terminalEntryId(entries: TranscriptEntry[]) {
-    const last = entries.at(-1);
-    return last && typeof last === "object" && typeof (last as ReplayTranscriptEntry).id === "string"
-        ? (last as ReplayTranscriptEntry).id!
-        : null;
-}
-
-/** Read the committed prefix and record the evidence needed to verify it later. */
-export async function captureTranscriptEvidence(options: TranscriptCaptureOptions) {
-    const path = resolve(options.transcriptPath);
-    const stat = await fsStat(path);
-    const byteLength = options.byteLength ?? stat.size;
-    const bytes = await readPrefixBytes(path, byteLength);
-    const entries = parseJsonlPrefix(bytes);
-    return {
-        byteLength,
-        terminalEntryId: terminalEntryId(entries),
-        digestHex: sessionDigest(bytes),
-        entries,
-    };
 }
 
 /**

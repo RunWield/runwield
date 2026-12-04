@@ -25,6 +25,7 @@
         "./request-attempts": "./request-attempts.ts",
         "./services": "./services.ts",
         "./transcript": "./transcript.ts",
+        "./transcript/host": "./segment-rollover.ts",
         "./workflow-recovery": "./execution-workflow-recovery.ts"
     },
     "dependencies": {

@@ -163,7 +163,7 @@ export interface RuntimeClientReport {
     reviewCount?: number;
     reviewKind?: string;
     canReopen?: boolean;
-    rollover?: import("../session/segment-rollover.ts").SegmentRolloverResult;
+    rollover?: import("@runwield/session-runtime/transcript/host").SegmentRolloverResult;
     workflowContext?: import("@runwield/session-runtime/events").WorkflowContext | null;
     tutorialContext?: TutorialContext | null;
     activeWorkflow?: import("@runwield/workflow/state").ActiveExecutionWorkflow | null;

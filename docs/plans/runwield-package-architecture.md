@@ -78,9 +78,11 @@ and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
 [Native Session selection contract](../architecture.md#persisted-agent-and-model-selection) · [ACP connections](#acp-connections)
 
 Session Runtime tests use package imports, Node assertions, and real Pi transcripts. Storage and aggregate projection
-tests exercise the native Session store directly. The CLI host owns managed rollover, execution handoff, and recovery
-tests. The SSH host owns remote reconnect and record-read tests. The boundary check follows test-only imports
-through package-local and repository helpers. It stops at code reachable from public Session Runtime entry points.
+tests exercise the native Session store directly. Session Runtime owns the
+[native transcript rollover transaction](runwield-package-architecture/session-persistence.md#native-transcript-rollover).
+The CLI host exercises managed rollover, execution handoff, and recovery. The SSH host owns remote reconnect and
+record-read tests. The boundary check follows test-only imports through package-local and repository helpers. It stops
+at code reachable from public Session Runtime entry points.
 Native persistence keeps its full transitive check. Moving the native host implementations will let the check
 follow the remaining production imports.
 [Segment persistence](../../packages/session-runtime/segment-persistence.test.ts) ·

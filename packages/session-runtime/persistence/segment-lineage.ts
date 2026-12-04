@@ -7,6 +7,9 @@ export interface SessionSegmentLineageEvidence {
     kind?: "planning" | "execution" | "semantic_repair";
 }
 
+/** Laptop Project and Pi segment identity embedded in a saved remote transcript. */
+export const REMOTE_SESSION_IDENTITY_ENTRY = "runwield.remote_identity";
+
 export const SEGMENT_LINEAGE_CUSTOM_TYPE = "runwield.segment_lineage";
 
 export const PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE = "runwield.pending_segment_continuation";

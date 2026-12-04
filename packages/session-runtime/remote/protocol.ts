@@ -5,7 +5,11 @@ import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
 import type { PlanAssociatedSession } from "../plan-session-lookup.ts";
 import type { ManifestPlanAssociation } from "../plan-association.ts";
 import type { SessionExport } from "../session-export.ts";
-import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
+import type { CommittedSegmentRollover as RemoteRolloverResult } from "../segment-rollover.ts";
+export type {
+    CommittedSegmentRollover as RemoteRolloverResult,
+    SegmentRolloverRequest as RemoteRolloverOptions,
+} from "../segment-rollover.ts";
 import type {
     LastPlanReviewReference,
     RegisterSessionArtifactOptions,
@@ -16,7 +20,7 @@ import { MAX_SESSION_BYTES } from "../persistence/session-jsonl.ts";
 export const MAX_SESSION_SNAPSHOT_BYTES = MAX_SESSION_BYTES * 6 + 4096;
 export const MAX_PLAN_REVIEW_IMAGE_BASE64 = Math.ceil(MAX_REVIEW_IMAGE_BYTES / 3) * 4;
 export const MAX_PLAN_REVIEW_IMAGE_PART = 4 * 1024 * 1024;
-export const REMOTE_SESSION_IDENTITY_ENTRY = "runwield.remote_identity";
+export { REMOTE_SESSION_IDENTITY_ENTRY } from "../persistence/segment-lineage.ts";
 export interface RemoteSessionRequest {
     operation: string;
     sequence: number;
@@ -62,22 +66,6 @@ export interface RemotePlanReviewAppend {
     digest: string;
 }
 
-export interface RemoteRolloverOptions {
-    kind: "execution" | "semantic_repair";
-    transcriptCwd?: string;
-    continuation: SegmentHandoffPayload;
-    expectedGeneration?: number | null;
-    lineageGroupKey?: string | null;
-}
-export interface RemoteRolloverResult {
-    runwieldSessionId: string;
-    projectId: string;
-    predecessorSegmentId: string;
-    successorSegmentId: string;
-    piSessionId: string;
-    generation: number;
-    continuation: SegmentHandoffPayload;
-}
 export interface RemoteRolloverReceipt {
     operation: string;
     result: RemoteRolloverResult;
