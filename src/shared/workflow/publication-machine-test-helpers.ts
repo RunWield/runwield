@@ -37,7 +37,11 @@ export const CRASH_BOUNDARIES = [
 
 type PublicationMode = "remote" | "local";
 
-export async function runDriver(configPath: string, crashAfter?: string): Promise<number> {
+export async function runDriver(
+    configPath: string,
+    crashAfter?: string,
+    env?: Record<string, string>,
+): Promise<number> {
     const config = JSON.parse(await fsReadFile(configPath, "utf8")) as Record<string, string>;
     if (crashAfter) config.crashAfter = crashAfter;
     else delete config.crashAfter;
@@ -45,6 +49,7 @@ export async function runDriver(configPath: string, crashAfter?: string): Promis
     const output = await captureForegroundProcess(process.execPath, {
         args: runtimeSourceArgs(["run", "-A", "--node-modules-dir=manual", DRIVER, configPath]),
         cwd: getCwd(),
+        env,
     });
     if (output.code !== 0 && output.code !== 86) {
         throw new Error(new TextDecoder().decode(output.stderr) || new TextDecoder().decode(output.stdout));
