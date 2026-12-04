@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import {
@@ -11,7 +12,6 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { moveCheckoutEpicArtifacts } from "@runwield/plans/artifact-files";
 import { openPlanLifecycleForCheckout, openPlanStoreForCheckout } from "./index.ts";
@@ -104,7 +104,7 @@ test("Epic Artifact moves to archive and back without becoming a Plan", async ()
             await fsReadFile(join(projectRoot, "docs", "plans", "archived", "epic", "manual-qa.md"), "utf8"),
             "# QA\n\n- [ ] Check\n",
         );
-        assertEquals(await loadPlan(projectRoot, "epic/manual-qa"), null);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic/manual-qa"), null);
 
         const restored = await moveCheckoutEpicArtifacts(projectRoot, "epic", false);
         assertEquals(restored.length, 1);
@@ -192,7 +192,7 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
 
 test("retained artifact revisions reject edits from a stale checkout read", async () => {
     await withEpicFixture(async (root) => {
-        const id = plans.identity.parse((await loadPlan(root, "epic"))?.attrs.planId)!;
+        const id = plans.identity.parse((await checkoutPlanDocuments.open(root).load("epic"))?.attrs.planId)!;
         const { artifacts } = openPlanStoreForCheckout(root)!;
         const saved = await artifacts.save(id, "integration-report.md", "\ufeff# First report\n");
         assertEquals((await artifacts.read(id, "integration-report.md"))?.body, saved.body);

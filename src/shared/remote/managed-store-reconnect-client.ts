@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /** A reconnect starts a fresh remote process and reuses only the admitted personal owner. */
 import { equal, ok, rejects } from "node:assert/strict";
 import {
@@ -27,9 +28,9 @@ const input:
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
 async function verifySavedAttempt(probe: Extract<typeof input, { savedAttempt: PlanExecutionContext }>) {
-    const { planDocumentsForCheckout, readFrozenPlanExecutionDocuments } = await import("../../plan-store/index.ts");
+    const { readFrozenPlanExecutionDocuments } = await import("../../plan-store/index.ts");
     const { savedAttempt, expectedPlanName, cwd } = probe;
-    const before = await planDocumentsForCheckout(cwd).load(expectedPlanName);
+    const before = await checkoutPlanDocuments.open(cwd).load(expectedPlanName);
     ok(before);
     await rejects(
         checkoutPlanAccess.withAccess(
@@ -89,7 +90,7 @@ async function verifySavedAttempt(probe: Extract<typeof input, { savedAttempt: P
         (error) => error instanceof PlanAccessMismatchError && /different owner/.test(error.message),
     );
     equal(entered, false);
-    equal((await planDocumentsForCheckout(cwd).load(expectedPlanName))?.revision, before.revision);
+    equal((await checkoutPlanDocuments.open(cwd).load(expectedPlanName))?.revision, before.revision);
 }
 
 try {
@@ -101,11 +102,10 @@ try {
 
 async function verifyReconnectedStore(probe: Extract<typeof input, { planId: string }>) {
     const input = probe;
-    const { planDocumentsForCheckout, openProjectPlanLifecycle, readPlanResource } =
-        await import("../../plan-store/index.ts");
+    const { openProjectPlanLifecycle, readPlanResource } = await import("../../plan-store/index.ts");
     const { openProjectPlanStore } = await import("@runwield/plans/store");
     const { archiveSavedPlan, restoreSavedPlan } = await import("../testing/plan-query-fixture.ts");
-    const plan = await planDocumentsForCheckout(input.cwd).load(input.planId);
+    const plan = await checkoutPlanDocuments.open(input.cwd).load(input.planId);
     if (!plan || plan.path !== input.expectedPath || !plan.path.startsWith(input.resources.globalRoot))
         throw new Error("Reconnect changed canonical ownership.");
     await checkoutPlanAccess.withWorkflow(input.cwd, input.planId, async () => {

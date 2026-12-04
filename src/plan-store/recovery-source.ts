@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { type PlanFrontMatter } from "@runwield/plans";
-import { loadPlan } from "../plan-store.ts";
+
 import { slugify } from "@runwield/project-runtime/retained-worktree-git";
 import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
 import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
@@ -74,7 +75,10 @@ async function discoverAttachedPlanWorktree(
         if (!isOwnExecutionBranch(record.branch)) continue;
         const recordPath = await findExistingProjectPath(record.path);
         if (!recordPath || recordPath === projectPath) continue;
-        const executionPlan = await loadPlan(record.path, plan.planName).catch(() => null);
+        const executionPlan = await checkoutPlanDocuments
+            .open(record.path)
+            .load(plan.planName)
+            .catch(() => null);
         if (!executionPlan || executionPlan.attrs.executionMode !== "worktree") continue;
         const attrs = executionPlan.attrs;
         if (

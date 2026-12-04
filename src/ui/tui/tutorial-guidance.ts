@@ -1,10 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
 import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { getCustomSetting } from "../../shared/settings.ts";
 import type { UiAPI } from "./api.ts";
@@ -135,7 +135,8 @@ async function readVerifiedTutorialPlan(
 ): Promise<VerifiedTutorialPlan | null> {
     const association = snapshot.planAssociations?.find((entry) => entry.planId === planId);
     if (!association?.planName) return null;
-    const plan = await planDocumentsForCheckout(projectRoot)
+    const plan = await checkoutPlanDocuments
+        .open(projectRoot)
         .evidenceById(planId)
         .catch(() => null);
     if (!plan || plan.planName !== association.planName || plan.attrs.planId !== planId) return null;

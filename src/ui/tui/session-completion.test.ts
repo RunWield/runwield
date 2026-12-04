@@ -1,7 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import process from "node:process";
 import { writeFile as fsWriteFile } from "node:fs/promises";
@@ -48,7 +47,7 @@ for (const columns of [60, 140]) {
                                 path: "docs/work-records/existing.md",
                             },
                         });
-                        const plan = await loadPlan(projectRoot, "record-retry");
+                        const plan = await checkoutPlanDocuments.open(projectRoot).load("record-retry");
                         assert(plan);
                         await seedPlanState(
                             projectRoot,

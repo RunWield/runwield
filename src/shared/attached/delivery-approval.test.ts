@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -6,7 +7,6 @@ import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { approveSemantic, toDelivery } from "./delivery-test-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 test("Attached code review rejects an approval after the worktree changes", async () => {
     const fixture = await attachedValidationFixture();
@@ -20,7 +20,10 @@ test("Attached code review rejects an approval after the worktree changes", asyn
             answer: { outcome: "approved" },
         });
         assert(!rejected.ok, JSON.stringify(rejected));
-        assertEquals((await loadPlan(fixture.root, "p"))?.attrs.publicationReceipt ?? null, null);
+        assertEquals(
+            (await checkoutPlanDocuments.open(fixture.root).load("p"))?.attrs.publicationReceipt ?? null,
+            null,
+        );
         const revalidating = await fixture.call("start_validation", await fixture.status());
         assert(revalidating.ok && revalidating.workflow.nextAction.kind === "validation", JSON.stringify(revalidating));
         assertEquals(revalidating.workflow.nextAction.request.kind, "reviewer");
@@ -129,7 +132,10 @@ for (const committed of [false, true]) {
             assert(resumed.ok && resumed.workflow.nextAction.kind === "validation", JSON.stringify(resumed));
             assertEquals(resumed.workflow.nextAction.request.kind, "reviewer");
             assertEquals(await fixture.ciCount(), 2);
-            assertEquals((await loadPlan(fixture.root, "p"))?.attrs.publicationReceipt ?? null, null);
+            assertEquals(
+                (await checkoutPlanDocuments.open(fixture.root).load("p"))?.attrs.publicationReceipt ?? null,
+                null,
+            );
             const reviewed = await approveSemantic(fixture, resumed.workflow);
             assertEquals(reviewed.workflow.nextAction.kind, "code_review");
         } finally {

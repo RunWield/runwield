@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -8,7 +9,6 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -83,7 +83,7 @@ for (const scenario of [
                     await git(root, ["commit", "-m", "Plan"]);
                     await git(root, ["worktree", "add", "-b", "execution", checkout]);
                     await enterProjectRuntime(checkout);
-                    const checkoutPlan = await loadPlan(checkout, "feature");
+                    const checkoutPlan = await checkoutPlanDocuments.open(checkout).load("feature");
                     if (!checkoutPlan) throw new Error("Expected execution Plan.");
                     await seedPlan(
                         checkout,
@@ -243,13 +243,16 @@ for (const scenario of [
                             ? "recorded"
                             : "inactive",
                     );
-                    assertEquals((await loadPlan(root, "feature"))?.attrs.planDeviations?.length || 0, 0);
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(root).load("feature"))?.attrs.planDeviations?.length || 0,
+                        0,
+                    );
                     if (scenario !== "missing_checkout") {
                         assertEquals(
                             (scenario === "unattached_checkout"
                                 ? parsePlanFrontMatter(await fsReadFile(`${checkout}/docs/plans/feature.md`, "utf8"))
                                       .attrs
-                                : (await loadPlan(checkout, "feature"))?.attrs
+                                : (await checkoutPlanDocuments.open(checkout).load("feature"))?.attrs
                             )?.planDeviations?.length || 0,
                             scenario === "matching" || scenario === "implemented" || scenario === "legacy_pair" ? 1 : 0,
                         );

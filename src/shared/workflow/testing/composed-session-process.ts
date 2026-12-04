@@ -1,9 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { ok, equal } from "node:assert/strict";
 import { createServer } from "node:http";
 import { openFileSessionStore } from "../../session/file-session-store.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { loadPlan } from "../../testing/plan-query-fixture.ts";
 
 const [command, root, locator] = process.argv.slice(2);
 const store = openFileSessionStore();
@@ -30,7 +30,7 @@ try {
             transcriptCwd: locator,
             continuation: { mode: "repair" },
         });
-        const plan = await loadPlan(root, "delivery");
+        const plan = await checkoutPlanDocuments.open(root).load("delivery");
         ok(plan?.attrs.planId);
         await runtime.recordPlanAssociation(loaded.sessionId, {
             planId: plan.attrs.planId,
@@ -60,7 +60,7 @@ try {
                 loaded.cwd,
                 root,
                 JSON.stringify({
-                    plan: (await loadPlan(root, "delivery"))?.attrs,
+                    plan: (await checkoutPlanDocuments.open(root).load("delivery"))?.attrs,
                     associations: store.listSessionPlanAssociations(session.runwieldSessionId),
                     projectRoot: store.requireSessionProjectRoot(session.projectId),
                 }),

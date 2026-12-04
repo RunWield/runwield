@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
 /**
  * @module plan-deviation
@@ -13,7 +14,7 @@ import {
     supportsHostedSessionInteraction,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import { recordPlanDeviation, planDocumentsForCheckout } from "../plan-store/index.ts";
+import { recordPlanDeviation } from "../plan-store/index.ts";
 import { syncEpicChildPlanDeviations } from "../plan-store/index.ts";
 import { formatPlanDeviationForPrompt, type PlanDeviation } from "@runwield/plans/format";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -97,7 +98,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
             const executionCwd = workflow.executionCwd || "";
             const planName = workflow.planName;
 
-            const current = await planDocumentsForCheckout(executionCwd).load(planName);
+            const current = await checkoutPlanDocuments.open(executionCwd).load(planName);
             if (!current) {
                 return deviationResult(
                     `Plan not found in the active execution checkout: ${planName}. Pause; no deviation was recorded.`,
@@ -196,7 +197,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     { decision: "stale", reason: "execution_context_changed" },
                 );
             }
-            const latest = await planDocumentsForCheckout(executionCwd).load(planName);
+            const latest = await checkoutPlanDocuments.open(executionCwd).load(planName);
             if (!latest || latest.revision !== current.revision) {
                 return deviationResult(
                     "The Plan changed before the confirmed deviation could be saved. Reload the effective Plan and ask for confirmation again.",

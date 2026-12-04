@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { planSessionArtifactAlias } from "../plan-store/index.ts";
@@ -45,7 +46,7 @@ import { pathToFileURL as toFileUrl } from "node:url";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
 import { CLI_BIN } from "../constants.ts";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../plan-store/index.ts";
+import { ensurePlanIdentity } from "../plan-store/index.ts";
 import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
@@ -259,7 +260,7 @@ async function resolveTriageMeta(
 ): Promise<TriageMeta> {
     let meta = triageMeta || {};
     try {
-        const plan = await planDocumentsForCheckout(cwd).load(planName);
+        const plan = await checkoutPlanDocuments.open(cwd).load(planName);
         if (plan?.attrs) {
             const planAttrs: TriageMeta = { ...plan.attrs };
             if (planAttrs.workKind === undefined || planAttrs.workKind === null) delete planAttrs.workKind;
@@ -458,7 +459,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 }
 
                 if (Object.keys(policyOverrides).length > 0) {
-                    const loadedPlan = await planDocumentsForCheckout(reviewCwd).load(planName);
+                    const loadedPlan = await checkoutPlanDocuments.open(reviewCwd).load(planName);
                     if (!loadedPlan?.revision) {
                         return textResult(
                             `plan_written: could not load docs/plans/${planName}.md for execution-policy persistence. Call plan_written again after saving the Plan.`,
@@ -542,7 +543,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 let sequenceReopened = false;
                 for (const document of sequenceDocuments ?? [undefined]) {
                     const name = document?.planName ?? planName;
-                    const documents = planDocumentsForCheckout(reviewCwd);
+                    const documents = checkoutPlanDocuments.open(reviewCwd);
                     const current = document
                         ? {
                               attrs: document.frontmatter,
@@ -581,7 +582,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 );
                 const canonicalReviewEvidence =
                     initialReviewEvidence.kind === "success" ? initialReviewEvidence.evidence : null;
-                const currentReviewPlan = (await planDocumentsForCheckout(reviewCwd).load(planName))?.markdown;
+                const currentReviewPlan = (await checkoutPlanDocuments.open(reviewCwd).load(planName))?.markdown;
                 if (currentReviewPlan === undefined) throw new Error(`Plan not found: ${planName}`);
                 const planVersions = reviewPlanVersions.get(planName) ?? [];
                 if (planVersions.at(-1)?.plan !== currentReviewPlan) {
@@ -921,7 +922,8 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 let approvedDefinition: TriageMeta | undefined;
                 if (action === PLAN_APPROVAL_ACTIONS.RUN && reviewResult.revision) {
                     // Execution needs the approved affected paths to confirm local changes before starting.
-                    const savedApproval = await planDocumentsForCheckout(reviewCwd)
+                    const savedApproval = await checkoutPlanDocuments
+                        .open(reviewCwd)
                         .load(planName)
                         .catch(() => null);
                     if (

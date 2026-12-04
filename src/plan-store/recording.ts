@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readManagedRecordingContext, settleManagedPublication } from "@runwield/plans/managed-publication";
 import { readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
@@ -93,7 +94,7 @@ export async function recordPlanWorkRecord(
 ): Promise<void> {
     const { recordRetainedRecordingBacklink } = await import("./retained-recording.ts");
     if (await recordRetainedRecordingBacklink(source, workRecord)) return;
-    const { loadPlan, updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
+    const { updateArchivedPlanFrontMatter } = await import("../plan-store.ts");
     const { withPlanLock } = await import("@runwield/plans/checkout-locks");
     const { runPlanFrontMatterTransition } = await import("./transitions.ts");
     await withLocalProjectAction(cwd, () =>
@@ -106,7 +107,7 @@ export async function recordPlanWorkRecord(
             const plan =
                 source.sourceKind === "archived"
                     ? await readLocalArchivedPlan(cwd, source.name)
-                    : await loadPlan(cwd, source.name);
+                    : await checkoutPlanDocuments.open(cwd).load(source.name);
             if (!plan || plan.attrs.planId !== source.planId)
                 throw new Error("Work Record source Plan identity changed.");
             if (source.sourceKind === "archived") {

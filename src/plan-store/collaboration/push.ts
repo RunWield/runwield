@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import type { PlanPushIntent, PlanPushTargetOptions } from "@runwield/plans/collaboration-push";
 /** Publish a shared Plan revision under its Project owner. */
@@ -29,7 +30,7 @@ import {
 import { prepareWorktreeRegistry } from "../worktree-identities.ts";
 import { admitManagedPlanCheckout, pushManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { listPlans, listPlanResources } from "../queries.ts";
+
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 
 export interface PushPlanRevisionOptions extends PlanPushTargetOptions {
@@ -149,10 +150,10 @@ export async function executeOwnedPlanPush(
             throw new Error("Managed push belongs to a different Plan.");
     }
     const boundId = expectedPlanId ?? intent.planId;
-    const selected = selectActivePushPlan(await listPlans(cwd), intent, boundId);
+    const selected = selectActivePushPlan(await checkoutPlanDocuments.open(cwd).list(), intent, boundId);
     await prepareCollaborationPlan(cwd, selected.name, boundId);
     await collaborationPlanLocation(cwd, selected.name);
-    const resource = selectActivePushPlan(await listPlanResources(cwd), intent, boundId);
+    const resource = selectActivePushPlan(await checkoutPlanDocuments.open(cwd).resources(), intent, boundId);
     const selectedId = plans.identity.parse(selected.attrs.planId);
     if (selectedId !== undefined && resource.attrs.planId !== selectedId) throw new PlanNotFoundError(selectedId);
     const { attrs, body, planName } = resource;

@@ -14,16 +14,14 @@ export {
 export { readPlanDocuments, savePlanDocument, readPlanDocumentLink, saveReviewedPlanDocument } from "./documents.ts";
 export { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "./imports.ts";
 export {
-    resolveSiblingChildPlanDependencies,
     onboardExternalPlan,
     createPulledCollaborationPlan,
     updatePlanCollaborationMetadata,
     clearPlanCollaborationMetadata,
 } from "../plan-store.ts";
-export type { PlanBodyResource, PlanWriteOptions } from "../plan-store.ts";
+export type { PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 
-export { planDocumentReference } from "./access.ts";
 export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
 export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
 export {
@@ -193,9 +191,7 @@ export { receiveManagedRuntimeTransfer, acknowledgeManagedRuntimeRetirement } fr
 
 export { readOwnedWorkRecord, listOwnedWorkRecords } from "./recording.ts";
 
-export { savePlanBodyById } from "./queries.ts";
-
-export { readPlanMenuDocument } from "./queries.ts";
+export { savePlanBodyById } from "./checkout-mutations.ts";
 
 export { settleRetainedExecutionCleanup } from "./managed.ts";
 
@@ -219,7 +215,7 @@ export {
 
 export { inspectRetainedFamilyMember, type RetainedFamilyMember } from "./retained-family.ts";
 
-export { ensurePlanIdentity } from "./queries.ts";
+export { ensurePlanIdentity } from "./checkout-mutations.ts";
 
 export { inspectManagedImportSource, type ManagedImportPreparationRequest } from "./import-source.ts";
 
@@ -234,7 +230,7 @@ export { readExecutionRetention, type RetentionContext } from "./retention.ts";
 
 export { pendingPruneRequest, confirmPruneRequest } from "./prune-requests.ts";
 
-export { planDocumentsForCheckout, listSelectablePlanDocuments, openPlanStoreForCheckout } from "./project-plans.ts";
+export { openPlanStoreForCheckout } from "./project-plans.ts";
 export {
     openProjectPlanLifecycle,
     applyObservedPlanEvent,

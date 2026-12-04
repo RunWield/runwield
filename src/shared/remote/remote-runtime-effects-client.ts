@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { parseProjectId } from "@runwield/projects";
 /** Separate process. Exercise workflow boundaries with a real remote managed operation. */
@@ -22,7 +23,7 @@ import type { PhaseContext } from "../workflow/validation-types.ts";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
 import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { git } from "../workflow/validation-test-helpers.ts";
@@ -109,7 +110,7 @@ async function runScenario() {
                         } else {
                             const manager = session.getRootSessionManager() as SessionManager | null;
                             if (!manager) throw new Error("Missing root manager");
-                            let plan = await planDocumentsForCheckout(input.cwd).load("effect-gate");
+                            let plan = await checkoutPlanDocuments.open(input.cwd).load("effect-gate");
                             if (!plan) throw new Error("Missing fixture Plan");
                             const planWorkflow = await openCheckoutWorkflow({
                                 cwd: session.cwd,
@@ -134,7 +135,7 @@ async function runScenario() {
                                         hostedSession: session,
                                     })
                                 ).acceptCompletion({});
-                                plan = (await planDocumentsForCheckout(executionCwd).load("effect-gate"))!;
+                                plan = (await checkoutPlanDocuments.open(executionCwd).load("effect-gate"))!;
                             }
                             const args = {
                                 hostedSession: session,
@@ -169,7 +170,7 @@ async function runScenario() {
                                 { planName: "effect-gate", planId: "effect-gate-plan", status: plan.attrs.status },
                                 { persist: true },
                             );
-                            const canonicalPlan = await planDocumentsForCheckout(executionCwd).load("effect-gate");
+                            const canonicalPlan = await checkoutPlanDocuments.open(executionCwd).load("effect-gate");
                             const beforePlan = await readFile(join(executionCwd, "docs/plans/effect-gate.md"), "utf8");
                             const beforeRefs = await git(input.cwd, ["show-ref"]);
                             const beforeCommands = await readFile(input.commandLog, "utf8");

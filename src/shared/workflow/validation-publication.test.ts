@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -31,7 +32,6 @@ import { buildVerifiedResult } from "./validation-publication.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { classifyValidationOperationalError, type GitPublicationErrorKind } from "@runwield/workflow/decisions";
 import { decideValidationRecovery, DEFAULT_VALIDATION_RETRY_POLICY } from "./validation-recovery.ts";
@@ -208,7 +208,7 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                             const session = createValidationSessionPort(hostedSession);
                             try {
                                 const sourceRoot = worktree?.path || projectRoot;
-                                const existing = await loadPlan(sourceRoot, planName);
+                                const existing = await checkoutPlanDocuments.open(sourceRoot).load(planName);
                                 await seedPlan(
                                     sourceRoot,
                                     planName,
@@ -253,10 +253,14 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 }
                                 if (epic) {
                                     assertEquals(
-                                        (await loadPlan(sourceRoot, ownerName))?.attrs.epicCompletionMode,
+                                        (await checkoutPlanDocuments.open(sourceRoot).load(ownerName))?.attrs
+                                            .epicCompletionMode,
                                         "done_enough",
                                     );
-                                    assertEquals((await loadPlan(sourceRoot, planName))?.attrs.workRecord, undefined);
+                                    assertEquals(
+                                        (await checkoutPlanDocuments.open(sourceRoot).load(planName))?.attrs.workRecord,
+                                        undefined,
+                                    );
                                 }
                                 await fsMkdir(`${sourceRoot}/docs/work-records`, { recursive: true });
                                 const invalidRecord = "# Existing invalid record without front matter\n";
@@ -270,7 +274,7 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 assertEquals(recording.status, "failed");
                                 assertStringIncludes(recording.error || "", "invalid.md");
                                 assertEquals(recording.targetPlanName, ownerName);
-                                const saved = await loadPlan(sourceRoot, ownerName);
+                                const saved = await checkoutPlanDocuments.open(sourceRoot).load(ownerName);
                                 assertEquals(saved?.attrs.status, worktree ? "reviewed" : "verified");
                                 assertEquals(saved?.attrs.workRecord?.status, "failed");
                                 assertStringIncludes(saved?.attrs.workRecord?.error || "", "invalid.md");
@@ -335,7 +339,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         "invalid.md",
                                     );
                                     await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true });
-                                    assertEquals((await loadPlan(projectRoot, ownerName))?.attrs.workRecord, undefined);
+                                    assertEquals(
+                                        (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.attrs
+                                            .workRecord,
+                                        undefined,
+                                    );
                                 }
                                 session.setCurrentProgress(
                                     createValidationProgress({ kind: "workflow", stage: "merge" }),
@@ -371,7 +379,8 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 if (remote && remoteRoot) {
                                     const primaryHead = await git(projectRoot, ["rev-parse", "HEAD"]);
                                     const remoteHead = await git(remoteRoot, ["rev-parse", "main"]);
-                                    const originalBody = (await loadPlan(projectRoot, ownerName))?.body;
+                                    const originalBody = (await checkoutPlanDocuments.open(projectRoot).load(ownerName))
+                                        ?.body;
                                     if (primaryCopy === "missing") {
                                         await fsRm(`${projectRoot}/docs/plans/${planName}.md`);
                                         if (epic) await fsRm(`${projectRoot}/docs/plans/${ownerName}.md`);
@@ -392,10 +401,14 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                     assertEquals(retried.status, "generated", retried.message);
                                     assertEquals((await listWorkRecords(projectRoot)).length, 1);
                                     if (primaryCopy === "stale") {
-                                        assertEquals((await loadPlan(projectRoot, ownerName))?.body, originalBody);
+                                        assertEquals(
+                                            (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.body,
+                                            originalBody,
+                                        );
                                     } else {
                                         assertEquals(
-                                            (await loadPlan(projectRoot, ownerName))?.attrs.planId,
+                                            (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.attrs
+                                                .planId,
                                             epic ? "parent-plan" : "completed-plan",
                                         );
                                     }

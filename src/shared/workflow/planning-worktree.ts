@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
@@ -21,7 +22,7 @@ import {
     bindPlanningDocument,
     installPlanningDocument,
 } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
@@ -143,13 +144,13 @@ async function preparePlanningWorktreeForPlanEntered(
             }
             const target = await prepareExistingTargetSnapshot(projectRoot, targetBranchForPlan(planAttrs));
             const targetPlan = canonicalPlan
-                ? await planDocumentsForCheckout(projectRoot).load(planName)
+                ? await checkoutPlanDocuments.open(projectRoot).load(planName)
                 : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
             if (!targetPlan || targetPlan.attrs.planId !== planId || existing.baseBranch !== target.baseBranch) {
                 throw new Error(`Target Plan ${planName} does not match the saved planning identity.`);
             }
             existing = await refreshPlanningWorktree(projectRoot, existing, target.baseRef, target.targetRef);
-            const renamed = await planDocumentsForCheckout(existing.path).load(planName);
+            const renamed = await checkoutPlanDocuments.open(existing.path).load(planName);
             if (!renamed || renamed.attrs.planId !== planId) {
                 throw new Error(`Refreshed planning worktree is missing ${planName}. Your saved work is preserved.`);
             }
@@ -161,7 +162,7 @@ async function preparePlanningWorktreeForPlanEntered(
             });
         }
         if (await planningCheckoutExists(existing.path)) {
-            const plan = await planDocumentsForCheckout(existing.path).load(planName);
+            const plan = await checkoutPlanDocuments.open(existing.path).load(planName);
             if (!plan) throw new Error(`Registered worktree is missing its Plan: ${existing.path}`);
             if (plan.attrs.planId !== planId) {
                 throw new Error(`Registered worktree contains a different Plan ID. Your files were not changed.`);
@@ -187,7 +188,7 @@ async function preparePlanningWorktreeForPlanEntered(
                 }
             }
             const entry = await refreshPlanningWorktree(projectRoot, existing, target.baseRef, target.targetRef);
-            const refreshedPlan = await planDocumentsForCheckout(entry.path).load(planName);
+            const refreshedPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
             if (!refreshedPlan) throw new Error(`Registered worktree is missing its Plan: ${entry.path}`);
             return { entry, plan: refreshedPlan, reused: true };
         }
@@ -205,7 +206,7 @@ async function preparePlanningWorktreeForPlanEntered(
         ? { baseRef: interrupted.baseCommit, baseBranch: interrupted.baseBranch, targetRef: interrupted.baseRef }
         : await prepareExistingTargetSnapshot(projectRoot, targetBranch);
     const targetPlan = canonicalPlan
-        ? await planDocumentsForCheckout(projectRoot).load(planName)
+        ? await checkoutPlanDocuments.open(projectRoot).load(planName)
         : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
     if (!targetPlan) throw new Error(`Plan ${planName} does not exist on target ${target.baseBranch}.`);
     if (targetPlan.attrs.planId && targetPlan.attrs.planId !== planId) {
@@ -230,7 +231,7 @@ async function preparePlanningWorktreeForPlanEntered(
                         `Planning worktree for ${planName} found a different registered Plan: ${concurrentExisting.planName}.`,
                     );
                 }
-                const plan = await planDocumentsForCheckout(concurrentExisting.path).load(planName);
+                const plan = await checkoutPlanDocuments.open(concurrentExisting.path).load(planName);
                 if (!plan) throw new Error(`Registered worktree is missing its Plan: ${concurrentExisting.path}`);
                 if (plan.attrs.planId !== planId) {
                     throw new Error(`Registered worktree contains a different Plan ID. Your files were not changed.`);
@@ -268,7 +269,7 @@ async function preparePlanningWorktreeForPlanEntered(
                 status: entry.status,
             });
             if (canonicalPlan) {
-                const plan = await planDocumentsForCheckout(projectRoot).load(planName);
+                const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
                 if (!plan || plan.attrs.planId !== planId)
                     throw new Error("Canonical Plan identity changed during planning preparation.");
                 return { entry, plan, reused: false };
@@ -309,7 +310,7 @@ async function preparePlanningWorktreeForPlanEntered(
                     worktreeId: entry.id,
                 });
             }
-            const plan = await planDocumentsForCheckout(entry.path).load(planName);
+            const plan = await checkoutPlanDocuments.open(entry.path).load(planName);
             if (!plan) throw new Error(`Planning worktree is missing its Plan after preparation: ${entry.path}`);
             await bindPlanningDocument(projectRoot, planName, planId, entry.id);
             await markEffect("controller_document_worktree_recorded", { worktreeId: entry.id });

@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/workflow-slicer
  * Slicer pseudo-agent orchestration for PROJECT plans.
@@ -10,11 +11,7 @@ import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
-import {
-    finalizePlanDecomposition,
-    materializePlanChildren,
-    planDocumentsForCheckout,
-} from "../../plan-store/index.ts";
+import { finalizePlanDecomposition, materializePlanChildren } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
@@ -312,7 +309,7 @@ export async function runSlicerAgent({
     }
     if (markHandledIfDispatched()) return { ok: true };
     try {
-        const epic = await planDocumentsForCheckout(projectRoot).load(planName);
+        const epic = await checkoutPlanDocuments.open(projectRoot).load(planName);
         if (!epic) throw new Error(`Epic plan not found: ${planName}`);
         if (!isEpicPlan(epic.attrs)) throw new Error(`Plan is not a PROJECT Epic: ${planName}`);
         if (
@@ -322,7 +319,7 @@ export async function runSlicerAgent({
                 epic.attrs.status !== "ready_for_decomposition")
         )
             throw new Error(SAVED_APPROVAL_CHANGED);
-        const children = (await planDocumentsForCheckout(projectRoot).children(planName))
+        const children = (await checkoutPlanDocuments.open(projectRoot).children(planName))
             .filter((child) => isPlannedChangeClassification(child.attrs.classification))
             .map(summarizeChild);
         boundary = beginSlicerContextPhase({ planName, hostedSession, sessionManager });
@@ -424,7 +421,7 @@ export async function openSlicerDecomposition({
     // Read and parse plan file
     let currentPlan;
     try {
-        const loaded = await planDocumentsForCheckout(hostedSession.cwd).load(planName);
+        const loaded = await checkoutPlanDocuments.open(hostedSession.cwd).load(planName);
         currentPlan = loaded ? { attrs: loaded.attrs, body: loaded.body } : undefined;
     } catch {
         // fall through to validation / error below

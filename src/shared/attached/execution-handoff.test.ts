@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { compactStatus } from "./presentation.ts";
@@ -9,7 +10,6 @@ import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { addEntry, findById, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { EVIDENCE, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
 import { locateAttachedWorkflows, type AttachedWorkflowRecord } from "./record-store.ts";
@@ -28,8 +28,8 @@ test("approved handoff captures baseline, preserves invoking files, and checkpoi
         await fsWriteFile(join(root, "scratch.txt"), "Untracked user work\n");
         const beforeBranch = await git(root, "branch", "--show-current");
         const beforeHead = await git(root, "rev-parse", "HEAD");
-        const primaryPlanPath = (await loadPlan(root, "dark-mode-toggle"))!.path;
-        const primaryPlan = (await loadPlan(root, "dark-mode-toggle"))!;
+        const primaryPlanPath = (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))!.path;
+        const primaryPlan = (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))!;
         const started = await runOperation("start_execution", root, executionInput(ready, "start"));
         assert(started.ok && started.workflow.nextAction.kind === "implementation", JSON.stringify(started));
         const execution = started.workflow.execution;
@@ -38,18 +38,21 @@ test("approved handoff captures baseline, preserves invoking files, and checkpoi
         // Core records delivery identity before handing authority to the worker.
         // This is the only permitted change to the invoking Plan.
         const preparedPrimaryBytes = await fsReadFile(primaryPlanPath, "utf8");
-        const preparedPrimaryPlan = (await loadPlan(root, "dark-mode-toggle"))!;
+        const preparedPrimaryPlan = (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))!;
         assertEquals(preparedPrimaryPlan.body, primaryPlan.body);
         assertEquals(preparedPrimaryPlan.attrs.createdAt, primaryPlan.attrs.createdAt);
         assertEquals(preparedPrimaryBytes, primaryPlan.markdown);
-        assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.targetBranch, "main");
+        assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.targetBranch, "main");
         // Canonical attempts record their landing in the execution owner; no checkout Plan branch is created.
         assertEquals((await findById(root, execution.worktreeId))?.baseBranch, "main");
         assertEquals(
             (await findById(root, execution.worktreeId))?.branch,
             await git(execution.executionCwd, "branch", "--show-current"),
         );
-        assertEquals((await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs.status, "in_progress");
+        assertEquals(
+            (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.status,
+            "in_progress",
+        );
         assertEquals((await findById(root, execution.worktreeId))?.executionBaselineTree, execution.baselineTree);
         assertEquals(await git(execution.executionCwd, "cat-file", "-t", execution.baselineTree), "tree");
         assertStringIncludes(await fsReadFile(primaryPlanPath, "utf8"), "# Toggle");
@@ -60,7 +63,10 @@ test("approved handoff captures baseline, preserves invoking files, and checkpoi
         const completed = await runOperation("task_completed", root, completionInput(started.workflow));
         assert(completed.ok, JSON.stringify(completed));
         assertEquals(completed.workflow.state, "implemented");
-        assertEquals((await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs.status, "implemented");
+        assertEquals(
+            (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.status,
+            "implemented",
+        );
         assertEquals((await findById(root, execution.worktreeId))?.status, "completed");
         assertEquals(await git(execution.executionCwd, "show", "HEAD:toggle.ts"), "export const dark = true;");
         assertEquals(await fsReadFile(join(root, "README.md"), "utf8"), "Invoking dirty work\n");
@@ -77,7 +83,7 @@ test("approved handoff captures baseline, preserves invoking files, and checkpoi
         );
         assert(!duplicate.ok && duplicate.rejection.code === "revision_conflict");
         assertEquals((await listEntries(root)).length, 1);
-        const events = (await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs;
+        const events = (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs;
         assertEquals(events?.executionMode, "worktree");
         assert(events?.implementedAt, "Canonical implementation_finished evidence must be present.");
         assertStringIncludes(events?.executionReport || "", "Added the toggle");
@@ -121,7 +127,7 @@ for (const change of ["body", "identity", "status", "branch", "registry-path", "
             const execution = started.workflow.execution;
             assert(execution?.executionCwd && execution.worktreeId);
             const worktree = execution.executionCwd;
-            const planPath = (await loadPlan(root, "dark-mode-toggle"))!.path;
+            const planPath = (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))!.path;
             if (change === "body") {
                 await fsWriteFile(planPath, (await fsReadFile(planPath, "utf8")) + "\nChanged approved scope\n");
             }
@@ -132,7 +138,8 @@ for (const change of ["body", "identity", "status", "branch", "registry-path", "
                     { planId: crypto.randomUUID() },
                     {},
                     {
-                        expectedRevision: (await loadPlan(worktree, "dark-mode-toggle"))?.revision,
+                        expectedRevision: (await checkoutPlanDocuments.open(worktree).load("dark-mode-toggle"))
+                            ?.revision,
                     },
                 );
             }
@@ -143,7 +150,8 @@ for (const change of ["body", "identity", "status", "branch", "registry-path", "
                     { status: "on_hold" },
                     {},
                     {
-                        expectedRevision: (await loadPlan(worktree, "dark-mode-toggle"))?.revision,
+                        expectedRevision: (await checkoutPlanDocuments.open(worktree).load("dark-mode-toggle"))
+                            ?.revision,
                     },
                 );
             }
@@ -152,7 +160,7 @@ for (const change of ["body", "identity", "status", "branch", "registry-path", "
                 // Seed a matching issued revision at a Core-invalid position. Only shared finalization guards it.
                 const path = join(locateAttachedWorkflows(root).workflowsDir, `${started.workflow.workflowId}.json`);
                 const record: AttachedWorkflowRecord = JSON.parse(await fsReadFile(path, "utf8"));
-                const invalidPlan = await loadPlan(worktree, "dark-mode-toggle");
+                const invalidPlan = await checkoutPlanDocuments.open(worktree).load("dark-mode-toggle");
                 assert(record.execution && invalidPlan);
                 record.execution.planRevision = invalidPlan.revision;
                 await fsWriteFile(path, JSON.stringify(record));
@@ -184,7 +192,10 @@ test("completion restores a deleted execution Plan from its recorded baseline th
             await fsRm(join(execution.executionCwd, "docs/plans/dark-mode-toggle.md"));
             const result = await runOperation("task_completed", root, completionInput(started.workflow));
             assert(result.ok, JSON.stringify(result));
-            assertEquals((await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs.status, "implemented");
+            assertEquals(
+                (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.status,
+                "implemented",
+            );
             assertEquals((await findById(root, execution.worktreeId))?.status, "completed");
         }),
     );

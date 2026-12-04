@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { assertEquals } from "./testing/assertions.ts";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { join } from "node:path";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { injectFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
-import { listPlanResources } from "./shared/testing/plan-query-fixture.ts";
+
 import { savePlan } from "./plan-store.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 
@@ -135,7 +136,7 @@ test("Plan catalog reads remain available during a writer while identity backfil
                 await finish;
             });
             await held;
-            const reading = listPlanResources(root);
+            const reading = checkoutPlanDocuments.open(root).resources();
             let backfilled = false;
             const backfilling = ensurePlanIdentity(root, "missing-id").then(() => (backfilled = true));
             try {

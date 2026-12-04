@@ -1,11 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import process from "node:process";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
@@ -101,7 +100,7 @@ test("automatic Work Record generation writes a canonical record and Plan backli
         assertEquals(records[0].attrs.provenance?.sourcePlans, ["plan-standalone"]);
         assertStringIncludes(records[0].summary, "real automatic generation path");
         assertEquals(
-            (await loadPlan(projectRoot, "standalone"))?.attrs.workRecord?.recordId,
+            (await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord?.recordId,
             records[0].attrs.recordId,
         );
     });
@@ -135,7 +134,7 @@ test("automatic Work Record generation reads acceptance from the registered work
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
             });
-            const plan = await loadPlan(path, "accepted");
+            const plan = await checkoutPlanDocuments.open(path).load("accepted");
             if (!plan) throw new Error("Missing fixture Plan");
             await seedPlanState(
                 path,
@@ -166,9 +165,12 @@ test("automatic Work Record generation reads acceptance from the registered work
             assertEquals(records.length, 1);
             assertEquals(records[0].attrs.completionMode, "user_verified");
             assertStringIncludes(records[0].summary, "Shipped through the release PR.");
-            assertEquals((await loadPlan(path, "accepted"))?.attrs.workRecord?.recordId, records[0].attrs.recordId);
-            assertEquals((await loadPlan(projectRoot, "accepted"))?.attrs.status, "in_progress");
-            assertEquals((await loadPlan(projectRoot, "accepted"))?.attrs.workRecord, undefined);
+            assertEquals(
+                (await checkoutPlanDocuments.open(path).load("accepted"))?.attrs.workRecord?.recordId,
+                records[0].attrs.recordId,
+            );
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("accepted"))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("accepted"))?.attrs.workRecord, undefined);
         } finally {
             await git(projectRoot, ["worktree", "remove", "--force", path]);
         }
@@ -199,8 +201,14 @@ test("automatic child completion generates only the terminal parent Epic record"
         const records = await listWorkRecords(projectRoot);
         assertEquals(records.length, 1);
         assertEquals(records[0].attrs.provenance?.sourcePlans, ["plan-epic"]);
-        assertEquals((await loadPlan(projectRoot, "epic/01-child"))?.attrs.workRecord, undefined);
-        assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.workRecord?.recordId, records[0].attrs.recordId);
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("epic/01-child"))?.attrs.workRecord,
+            undefined,
+        );
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.workRecord?.recordId,
+            records[0].attrs.recordId,
+        );
     });
 });
 
@@ -218,7 +226,7 @@ test("automatic child completion waits for its real parent Epic to become termin
         assertEquals(result.status, "skipped");
         assertEquals(result.reason, "parent_not_terminal");
         assertEquals(await listWorkRecords(projectRoot, { createDir: false }), []);
-        assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.workRecord, undefined);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.workRecord, undefined);
     });
 });
 
@@ -236,7 +244,7 @@ test("automatic generation honors the project Work Record setting", async () => 
 
         assertEquals(result.status, "disabled");
         assertEquals(await listWorkRecords(projectRoot, { createDir: false }), []);
-        assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.workRecord, undefined);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
     });
 });
 
@@ -347,7 +355,7 @@ test("automatic generation preserves terminal Plan state when Recorder fails", a
         assertStringIncludes(result.message, "wld wr retry");
         assertStringIncludes(result.message, "wld wr backfill command regenerates");
         assertEquals(await listWorkRecords(projectRoot), []);
-        const plan = await loadPlan(projectRoot, "standalone");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("standalone");
         assertEquals(plan?.attrs.status, "verified");
         assertEquals(plan?.attrs.workRecord?.status, "failed");
         assertEquals(calls, 2);
@@ -387,7 +395,10 @@ test("Recorder corrects a text-only response once using the original source cont
         assertEquals(result.status, "generated");
         assertEquals(calls, 2);
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
-        assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.workRecord?.status, "generated");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord?.status,
+            "generated",
+        );
     });
 });
 
@@ -410,7 +421,7 @@ for (const stopReason of ["error", "aborted"] as const) {
             assertEquals(result.status, "failed");
             assertEquals(calls, 1);
             assertEquals(await listWorkRecords(projectRoot), []);
-            assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.status, "verified");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.status, "verified");
         });
     });
 }

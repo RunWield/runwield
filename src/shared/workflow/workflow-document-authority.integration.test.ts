@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -6,8 +7,6 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-
-import { findPlansByParent, loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { createGitPort } from "../git-port.ts";
@@ -70,7 +69,7 @@ for (const event of ["manual_user_verified", "validation_passed"] as const) {
                 await git(root, ["worktree", "add", "-b", "worktree/b", b]);
                 await register(root, a, "a", "epic/a");
                 await register(root, b, "b", "epic/b");
-                const sibling = await loadPlan(b, "epic/b");
+                const sibling = await checkoutPlanDocuments.open(b).load("epic/b");
                 assert(sibling);
                 await seedPlanState(
                     b,
@@ -81,13 +80,13 @@ for (const event of ["manual_user_verified", "validation_passed"] as const) {
                         expectedRevision: sibling.revision,
                     },
                 );
-                const primary = await loadPlan(root, "epic");
+                const primary = await checkoutPlanDocuments.open(root).load("epic");
                 assert(primary);
-                assertEquals((await findPlansByParent(a, "epic")).map((plan) => plan.name).sort(), [
+                assertEquals((await checkoutPlanDocuments.open(a).children("epic")).map((plan) => plan.name).sort(), [
                     "epic/a",
                     "epic/b",
                 ]);
-                const child = await loadPlan(a, "epic/a");
+                const child = await checkoutPlanDocuments.open(a).load("epic/a");
                 assert(child);
                 await recordPlanEvent({
                     cwd: root,
@@ -106,11 +105,11 @@ for (const event of ["manual_user_verified", "validation_passed"] as const) {
                     },
                 });
                 assertEquals(
-                    (await loadPlan(a, "epic/a"))?.attrs.status,
+                    (await checkoutPlanDocuments.open(a).load("epic/a"))?.attrs.status,
                     event === "validation_passed" ? "verified" : "user_verified",
                 );
-                assertEquals((await loadPlan(a, "epic"))?.attrs.status, "verified");
-                assertEquals((await loadPlan(root, "epic"))?.markdown, primary.markdown);
+                assertEquals((await checkoutPlanDocuments.open(a).load("epic"))?.attrs.status, "verified");
+                assertEquals((await checkoutPlanDocuments.open(root).load("epic"))?.markdown, primary.markdown);
             });
         } finally {
             for (const tree of [a, b]) await git(root, ["worktree", "remove", "--force", tree]).catch(() => {});
@@ -146,7 +145,7 @@ for (const surface of ["primary", "execution"]) {
                 await git(root, ["worktree", "add", "-b", "worktree/current", current]);
                 await register(root, retired, "retired", "demo", true);
                 await register(root, current, "current", "demo");
-                const plan = await loadPlan(current, "demo");
+                const plan = await checkoutPlanDocuments.open(current).load("demo");
                 assert(plan);
                 await seedPlanState(
                     current,
@@ -158,7 +157,7 @@ for (const surface of ["primary", "execution"]) {
                     },
                 );
                 await fsWriteFile(join(current, "app.ts"), "// implemented\n");
-                const implemented = await loadPlan(current, "demo");
+                const implemented = await checkoutPlanDocuments.open(current).load("demo");
                 assert(implemented);
                 session.setActiveExecutionWorkflow({
                     planName: "demo",
@@ -190,10 +189,10 @@ for (const surface of ["primary", "execution"]) {
                     workRecordMnemotecaPort: { run: () => Promise.reject(new Error("publication is not expected")) },
                 });
                 assertEquals(ciRuns, 1);
-                const afterCi = await loadPlan(current, "demo");
+                const afterCi = await checkoutPlanDocuments.open(current).load("demo");
                 assertEquals(afterCi?.attrs.status, "implemented");
                 assertEquals(afterCi?.attrs.validationPhase, "semantic");
-                assertEquals((await loadPlan(retired, "demo"))?.attrs.status, "ready_for_work");
+                assertEquals((await checkoutPlanDocuments.open(retired).load("demo"))?.attrs.status, "ready_for_work");
             });
         } finally {
             session.dispose();

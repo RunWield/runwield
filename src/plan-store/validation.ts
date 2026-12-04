@@ -1,5 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { loadPlan, updatePlanFrontMatter } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
@@ -21,7 +22,8 @@ export async function withPlanPublication<T>(
     if (options.lockEpicFamily && hasRetainedCheckoutSource(cwd)) {
         const attempt = await readLegacyActiveCheckoutWorktree(cwd, name);
         const roots = [...new Set([cwd, ...(attempt ? [attempt.path] : [])])];
-        const parentAt = async (root: string) => (await loadPlan(root, name))?.attrs.parentPlan?.trim();
+        const parentAt = async (root: string) =>
+            (await checkoutPlanDocuments.open(root).load(name))?.attrs.parentPlan?.trim();
         const family = await Promise.all(roots.map(async (root) => ({ root, parent: await parentAt(root) })));
         const resources = family.flatMap<TransitionResource>(({ root, parent }) => [
             { kind: "plan", root, id: name },
@@ -55,7 +57,7 @@ export async function restartPlanValidation(
     planId?: string,
 ): Promise<void> {
     await withPlanLock(cwd, name, async () => {
-        const plan = await loadPlan(cwd, name);
+        const plan = await checkoutPlanDocuments.open(cwd).load(name);
         if (!plan || plan.attrs.planId !== planId) throw new Error("Publication Plan identity changed.");
         const checkpoint = plan.attrs.validationCheckpoint;
         const updates = buildPlanEventUpdates("validation_invalidated", plan.attrs.status);

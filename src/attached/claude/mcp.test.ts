@@ -1,5 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -223,7 +224,7 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
         });
-        const saved = await loadPlan(mcpProject, "saved-sequence");
+        const saved = await checkoutPlanDocuments.open(mcpProject).load("saved-sequence");
         assert(saved?.attrs.planId);
         const openRequest = {
             name: "open_sequence_review",

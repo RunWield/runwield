@@ -1,4 +1,4 @@
-import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess, PlanAccessMismatchError, type PlanAccess } from "@runwield/plans/checkout-access";
 import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { projects } from "@runwield/projects";
@@ -196,7 +196,7 @@ export async function resumeSavedAttempt(
     if (attemptId) return await resumeAttempt(location, { attemptId, hostedSession }, source, project);
     if (!reviewOperationId || (!workflow.nonGitInPlace && workflow.executionMode !== "non_git_in_place"))
         throw new SavedExecutionOriginError();
-    const attrs = source?.attrs ?? (await planDocumentsForCheckout(location.cwd).load(location.planName))?.attrs;
+    const attrs = source?.attrs ?? (await checkoutPlanDocuments.open(location.cwd).load(location.planName))?.attrs;
     const proof = attrs?.retainedReviewExecution;
     if (
         attrs?.executionMode !== "non_git_in_place" ||
@@ -231,7 +231,7 @@ async function resumeSelectedAttempt(
         throw new WorkflowAttemptChangedError();
     }
     const executionCwd = entry?.path ?? projectRoot;
-    const loadPlan = () => planDocumentsForCheckout(executionCwd).load(planName);
+    const loadPlan = () => checkoutPlanDocuments.open(executionCwd).load(planName);
     const attrs = source?.attrs ?? (await loadPlan())?.attrs;
     if (planId && attrs?.planId && attrs.planId !== planId)
         throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");

@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { withPlanCommandFixture } from "./plans-command-test-fixture.ts";
 import { runPlansCommand } from "./index.ts";
-import { listPlans } from "../../shared/testing/plan-query-fixture.ts";
+
 import { getDeliveryCopyPolicy, getExactProjectCustomSetting } from "../../shared/settings.ts";
 
 test("public Plan import preserves sources and retries without duplicate packages or implicit copy consent", async () => {
@@ -13,12 +14,12 @@ test("public Plan import preserves sources and retries without duplicate package
         const source = join(folder, "proposal.md");
         await fs.mkdir(folder, { recursive: true });
         await fs.writeFile(source, "# Proposal\n");
-        deepEqual(await listPlans(projectRoot), []);
+        deepEqual(await checkoutPlanDocuments.open(projectRoot).list(), []);
         await runPlansCommand(["import", source]);
-        const first = await listPlans(projectRoot);
+        const first = await checkoutPlanDocuments.open(projectRoot).list();
         equal(first.length, 1);
         await runPlansCommand(["import", folder]);
-        const second = await listPlans(projectRoot);
+        const second = await checkoutPlanDocuments.open(projectRoot).list();
         equal(second.length, 1);
         equal(second[0].attrs.planId, first[0].attrs.planId);
         equal(await fs.readFile(source, "utf8"), "# Proposal\n");
@@ -63,7 +64,7 @@ for (const answer of ["", "yes", "no", null] as const) {
                 deepEqual(getDeliveryCopyPolicy(projectRoot), { plans: expected ?? false, workRecords: false });
                 await runPlansCommand(["import", folder]);
                 equal(prompts, answer === null ? 2 : 1);
-                equal((await listPlans(projectRoot)).length, 1);
+                equal((await checkoutPlanDocuments.open(projectRoot).list()).length, 1);
             } finally {
                 globalThis.prompt = originalPrompt;
                 if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
@@ -81,12 +82,12 @@ test("explicit import assigns an idless legacy draft without changing its source
         await fs.mkdir(folder, { recursive: true });
         await fs.writeFile(source, markdown);
         await runPlansCommand(["import", source]);
-        const plans = await listPlans(projectRoot);
+        const plans = await checkoutPlanDocuments.open(projectRoot).list();
         equal(plans.length, 1);
         equal(plans[0].name, "idless");
         equal(typeof plans[0].attrs.planId, "string");
         equal(await fs.readFile(source, "utf8"), markdown);
         await runPlansCommand(["import", source]);
-        equal((await listPlans(projectRoot))[0].attrs.planId, plans[0].attrs.planId);
+        equal((await checkoutPlanDocuments.open(projectRoot).list())[0].attrs.planId, plans[0].attrs.planId);
     });
 });

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { capturePlanReviewInput } from "../../shared/testing/plan-query-fixture.ts";
 import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
@@ -14,7 +15,6 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -118,7 +118,7 @@ test("a Session reopens the current saved Plan after its pending review process 
                 assertEquals(killed.success, false);
 
                 // A newer saved version, not the pending request's original text, must be reviewed.
-                const savedBeforeEdit = await loadPlan(projectRoot, "target");
+                const savedBeforeEdit = await checkoutPlanDocuments.open(projectRoot).load("target");
                 assert(savedBeforeEdit);
                 await seedPlan(
                     projectRoot,
@@ -149,7 +149,7 @@ test("a Session reopens the current saved Plan after its pending review process 
                                 assertEquals(request._meta?.planName, "target");
                                 assertEquals(request._meta?.planningAgentName, "planner");
                                 reviewedContent = await fsReadFile(String(request._meta?.planPath), "utf8");
-                                const current = await loadPlan(projectRoot, "target");
+                                const current = await checkoutPlanDocuments.open(projectRoot).load("target");
                                 assert(current);
                                 const result = await applySharedPlanReviewDecision({
                                     cwd: projectRoot,
@@ -171,7 +171,10 @@ test("a Session reopens the current saved Plan after its pending review process 
                     assertEquals(result.kind, "complete", result.message);
                     assertStringIncludes(reviewedContent, "Updated after crash.");
                     assertEquals(modelTurns, 0);
-                    assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                        "ready_for_work",
+                    );
                 } finally {
                     await runtime.closeAllSessionsWhenIdle();
                     ownerStore.close();
@@ -277,7 +280,7 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                 worker.kill("SIGKILL");
                 assertEquals((await worker.status).success, false);
 
-                const previous = await loadPlan(projectRoot, "target");
+                const previous = await checkoutPlanDocuments.open(projectRoot).load("target");
                 assert(previous);
                 await seedPlan(
                     projectRoot,
@@ -289,7 +292,7 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                     },
                     { expectedRevision: previous.revision },
                 );
-                const updated = await loadPlan(projectRoot, "target");
+                const updated = await checkoutPlanDocuments.open(projectRoot).load("target");
                 assert(updated);
                 let modelTurns = 0;
                 setModelResponseFactory(() => {
@@ -438,13 +441,17 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                             JSON.stringify({
                                 activationState: currentActivation.activation?.state,
                                 generation: currentActivation.generation?.generation,
-                                planStatus: (await loadPlan(projectRoot, "target"))?.attrs.status,
+                                planStatus: (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs
+                                    .status,
                             }),
                         );
                     }
                     assert(completed, "Workspace review did not complete");
                     phase = "verify approved Plan";
-                    assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                        "ready_for_work",
+                    );
                     assertEquals(modelTurns, 0);
                 } catch (error) {
                     // Report before shutdown: a failed poll may leave a review awaiting

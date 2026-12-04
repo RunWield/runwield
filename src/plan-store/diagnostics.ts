@@ -1,9 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 
-import { listPlans } from "./queries.ts";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
 /** Read-only identity evidence for repairing a registry that cannot route normal reads. */
 import { join } from "node:path";
@@ -72,7 +72,7 @@ async function inspectDocumentsInProject(
     attempts: DiagnosticAttempt[],
 ): Promise<PlanIdentityDocument[]> {
     if (managedPlanStoreActive()) {
-        const documents: PlanIdentityDocument[] = await listPlans(projectRoot);
+        const documents: PlanIdentityDocument[] = await checkoutPlanDocuments.open(projectRoot).list();
         for (const attempt of attempts) {
             if (documents.some((plan) => plan.attrs.planId === attempt.planId)) continue;
             const retained = await readManagedRetainedExecution(
@@ -88,7 +88,7 @@ async function inspectDocumentsInProject(
         }
         return documents;
     }
-    if (currentPackageProject()) return await listPlans(projectRoot);
+    if (currentPackageProject()) return await checkoutPlanDocuments.open(projectRoot).list();
     const primary = await readDocuments(projectRoot);
     const primaryPaths = new Set(primary.map((plan) => plan.path));
     const selected = attempts.filter((attempt) => attempt.status !== "abandoned" || attempt.documentSelected);

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     WorktreeRegistryAmbiguityError,
     inspectWorktreeRegistryAtPath,
@@ -20,7 +21,7 @@ import { test } from "node:test";
 import process from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import { dirname, join } from "node:path";
-import { listPlans } from "./testing/plan-query-fixture.ts";
+
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -520,7 +521,7 @@ test("worktree registry migration preserves name-only and unattached pointer evi
             );
             const primaryPath = join(projectRoot, "docs/plans/demo-plan.md");
             const beforePlan = await fsReadFile(primaryPath, "utf8");
-            assertEquals(await listPlans(projectRoot), []);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
 
             const beforeRegistry = await fsReadFile(path, "utf8");
             await listEntries(projectRoot);
@@ -533,7 +534,7 @@ test("worktree registry migration preserves name-only and unattached pointer evi
             const unattached = await prepareWorktreeRegistry(projectRoot);
             assertEquals(unattached[0].planId, undefined);
             assertEquals(await fsReadFile(path, "utf8"), beforeRegistry);
-            assertEquals(await listPlans(projectRoot), []);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
         } finally {
             await fsRm(projectRoot, { recursive: true });
         }

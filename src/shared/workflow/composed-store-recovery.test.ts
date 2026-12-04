@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
@@ -9,7 +10,6 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { importPlans } from "../../plan-store/index.ts";
-import { loadPlan, listPlans } from "../testing/plan-query-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Recovery composition\n" });
 const driver = new URL("./testing/composed-runtime-process.ts", import.meta.url).pathname;
@@ -105,12 +105,12 @@ for (const boundary of ["copying", "published"]) {
                     "retained bytes\n".repeat(2048),
                 );
             await rejects(stat(join(sourceRoot, "internal")), { code: "ENOENT" });
-            equal((await listPlans(root)).length, 0);
+            equal((await checkoutPlanDocuments.open(root).list()).length, 0);
             equal((await importPlans(root, join(root, "docs/plans/request.md"))).kind, "committed");
             await importPlans(root, join(root, "docs/plans/request.md"));
-            equal((await listPlans(linked)).length, 1);
-            equal((await loadPlan(linked, "request"))?.attrs.planId, "recovery-plan");
-            ok((await loadPlan(linked, "request"))?.markdown.includes("Retained request"));
+            equal((await checkoutPlanDocuments.open(linked).list()).length, 1);
+            equal((await checkoutPlanDocuments.open(linked).load("request"))?.attrs.planId, "recovery-plan");
+            ok((await checkoutPlanDocuments.open(linked).load("request"))?.markdown.includes("Retained request"));
             equal(await readFile(join(root, "docs/plans/request.md"), "utf8"), legacy);
             equal(await readFile(join(root, ".wld/settings.json"), "utf8"), '{"custom":{}}\n');
             equal(await readFile(join(root, ".wld/agents/personal.md"), "utf8"), "Personal override\n");

@@ -1,13 +1,8 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { readOwnerDeliverySources } from "@runwield/plans/published-sources";
 import { retainPublishedWorkRecordSource } from "@runwield/plans/published-recording-source";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
-import {
-    listLocalArchivedPlans,
-    listLocalPlanDocuments,
-    readLocalArchivedPlan,
-    readPlanResourceCatalog,
-} from "@runwield/plans/project-plan-catalog";
 import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import {
@@ -44,7 +39,7 @@ import { archiveProjectCatalogPlan } from "./archiving.ts";
 import { readPlanRecordingContext } from "./recording.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { confirmManagedPublication } from "./retained-proof.ts";
-import { loadPlan, listPlans } from "../plan-store.ts";
+
 import {
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
@@ -325,7 +320,6 @@ export class PreparedProjectStore {
             this.cwd,
             async () => {
                 const identity = currentPackageProject();
-                const files = identity && projectPlanFiles.forOwner(identity);
                 if (command.kind === "inspect-owner") {
                     const catalog = await listPlanPackages(owner, true);
                     return {
@@ -417,27 +411,14 @@ export class PreparedProjectStore {
                         ),
                     };
                 }
-                if (command.kind === "list-plan-documents") return { plans: await listLocalPlanDocuments(this.cwd) };
+                const checkoutDocuments = checkoutPlanDocuments.open(this.cwd);
+                if (command.kind === "list-plan-documents") return { plans: await checkoutDocuments.listSaved() };
                 if (command.kind === "read-workflow-attempts") {
                     const { readOwnerWorkflowAttempts } = await import("@runwield/plans/workflow-observations");
                     return { workflowAttempts: await readOwnerWorkflowAttempts(owner, command.planIds) };
                 }
-                if (command.kind === "list-plans") {
-                    const catalog = files
-                        ? await files.listWorkflowPlans(currentPackageSelection())
-                        : await listPlans(this.cwd);
-                    return { plans: catalog };
-                }
-                if (command.kind === "resolve-plan") {
-                    const catalog = await listLocalPlanDocuments(this.cwd);
-                    const selected = catalog.find(
-                        (plan) =>
-                            plan.name === command.reference ||
-                            plan.attrs.planId === command.reference ||
-                            plan.path === command.reference,
-                    );
-                    return { plan: selected ? await loadPlan(this.cwd, selected.name) : null };
-                }
+                if (command.kind === "list-plans") return { plans: await checkoutDocuments.list() };
+                if (command.kind === "resolve-plan") return { plan: await checkoutDocuments.saved(command.reference) };
                 if (
                     command.kind === "read-retained-family-controller" ||
                     command.kind === "checkpoint-retained-family-controller"
@@ -988,19 +969,11 @@ export class PreparedProjectStore {
                         ),
                     );
                 }
-                if (command.kind === "archive-catalog") return { archives: await listLocalArchivedPlans(this.cwd) };
-                if (command.kind === "read-archive") {
-                    const archived = files
-                        ? await files.readArchivedResource(command.reference)
-                        : await readLocalArchivedPlan(this.cwd, command.reference);
-                    return { archived };
-                }
-                if (command.kind === "plan-resource-catalog") {
-                    const resourceCatalog = files
-                        ? await files.readResourceCatalog()
-                        : await readPlanResourceCatalog(this.cwd);
-                    return { resourceCatalog };
-                }
+                if (command.kind === "archive-catalog") return { archives: await checkoutDocuments.archives() };
+                if (command.kind === "read-archive")
+                    return { archived: await checkoutDocuments.archived(command.reference) };
+                if (command.kind === "plan-resource-catalog")
+                    return { resourceCatalog: await checkoutDocuments.catalog() };
                 if (command.kind === "create-project-work-record")
                     return await withPlanPackageCatalogDiscovery(owner, async () => {
                         const records = workRecordFiles.forOwner(owner).workRecords;
@@ -1072,7 +1045,7 @@ export class PreparedProjectStore {
                                                 sourceWorktree: command.sourceWorktree,
                                                 currentWorktree,
                                             });
-                                        const document = await loadPlan(this.cwd, name);
+                                        const document = await checkoutDocuments.load(name);
                                         if (!document)
                                             throw new ProjectStorePreconditionError("Reviewed Plan is unavailable.");
                                         return await applySharedPlanReviewDecision({
@@ -1200,9 +1173,7 @@ export class PreparedProjectStore {
                                 }
                                 const plan = await selectedPackage({ planId: command.planId });
                                 const planName = plan.metadata.name;
-                                const members = await (
-                                    await import("../plan-store.ts")
-                                ).findPlansByParent(this.cwd, planName);
+                                const members = await checkoutDocuments.children(planName);
                                 return await packageWorkflowLocks(
                                     [planName, ...members.map((member) => member.name)],
                                     async () => {
@@ -1224,7 +1195,7 @@ export class PreparedProjectStore {
                                         }
                                         const documents = await Promise.all(
                                             command.documents.map(async (document) => {
-                                                const current = await loadPlan(this.cwd, document.planName);
+                                                const current = await checkoutDocuments.load(document.planName);
                                                 if (!current || current.attrs.planId !== document.planId)
                                                     throw new Error("Sequence member identity changed.");
                                                 return { ...document, planPath: current.path };
@@ -1268,8 +1239,7 @@ export class PreparedProjectStore {
                     );
                 const plan = await selectedPackage({ planId: command.planId });
                 if (command.kind === "plan-resource") {
-                    const { findPlanEvidenceById } = await import("../plan-store.ts");
-                    return { planResource: await findPlanEvidenceById(this.cwd, command.planId) };
+                    return { planResource: await checkoutDocuments.evidenceById(command.planId) };
                 }
                 if (command.kind === "review-presentation") {
                     const { readPlanReviewPresentation } = await import("./resources.ts");
@@ -1304,7 +1274,7 @@ export class PreparedProjectStore {
                     await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
                         assertPackagePublicationOwner(command.claim),
                     );
-                    return { plan: await loadPlan(this.cwd, plan.metadata.name) };
+                    return { plan: await checkoutDocuments.load(plan.metadata.name) };
                 }
                 if (command.kind === "read-publication") {
                     if (command.reference.planId !== command.planId) throw new Error("Publication Plan mismatch.");
@@ -1647,11 +1617,11 @@ export class PreparedProjectStore {
                             } else if (command.kind === "rename-plan") {
                                 if ((await readPlanDocuments(command.planId)).revision !== command.expectedRevision)
                                     throw new Error("Plan revision changed.");
-                                const { findPlanEvidenceById } = await import("../plan-store.ts");
+
                                 if (plan.metadata.archive && !plan.metadata.archive.restoredAt) {
                                     const { renamePlanPackage } = await import("@runwield/plans/package-storage");
                                     assertSharedPlanWriteAllowed(
-                                        (await findPlanEvidenceById(this.cwd, command.planId)).attrs,
+                                        (await checkoutDocuments.evidenceById(command.planId)).attrs,
                                     );
                                     await renamePlanPackage(
                                         owner,
@@ -1684,7 +1654,7 @@ export class PreparedProjectStore {
                                 if ((binding?.attemptId ?? null) !== command.attemptId)
                                     throw new Error("Recovery names another reserved attempt.");
                                 const recover = async () => {
-                                    const current = await loadPlan(this.cwd, plan.metadata.name);
+                                    const current = await checkoutDocuments.load(plan.metadata.name);
                                     if (
                                         !current ||
                                         current.revision !== command.expectedRevision ||
@@ -1786,7 +1756,7 @@ export class PreparedProjectStore {
                                 if (plan.metadata.workflow?.attempt?.attemptId !== command.attemptId)
                                     throw new Error("Review recovery belongs to another execution attempt.");
                                 await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, async () => {
-                                    const current = await loadPlan(this.cwd, plan.metadata.name);
+                                    const current = await checkoutDocuments.load(plan.metadata.name);
                                     if (!current || current.revision !== command.expectedRevision)
                                         throw new Error("Review recovery Plan changed.");
                                     await (

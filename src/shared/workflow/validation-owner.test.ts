@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     validationCheckpointCanResume,
     makeValidationCheckpoint,
@@ -15,8 +16,6 @@ import { assertEquals, assertExists, assertRejects, assertThrows } from "../../t
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { workflowEvents } from "@runwield/workflow/events";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import {
@@ -45,7 +44,7 @@ test("validation checkpoint survives a new Plan load", async () => {
             status: "implemented",
             worktreeId: "wt-demo",
         });
-        const plan = await loadPlan(root, "demo");
+        const plan = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "wt-demo",
@@ -60,7 +59,7 @@ test("validation checkpoint survives a new Plan load", async () => {
             expectedRevision: plan.revision,
         });
 
-        const reopened = await loadPlan(root, "demo");
+        const reopened = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(reopened);
         const value = reopened.attrs.validationCheckpoint;
         assert(value && typeof value === "object" && !Array.isArray(value));
@@ -109,7 +108,7 @@ test("semantic feedback commits open Review Issues with the lifecycle transition
             "# Demo",
             root,
         );
-        const plan = await loadPlan(root, "demo");
+        const plan = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "wt-demo",
@@ -149,7 +148,7 @@ test("semantic feedback commits open Review Issues with the lifecycle transition
             },
         });
 
-        const reopened = await loadPlan(root, "demo");
+        const reopened = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(reopened);
         assertEquals(reopened.attrs.status, "implemented");
         assertEquals(reopened.attrs.validationCheckpoint?.state, "awaiting_repair");
@@ -168,7 +167,7 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
             status: "implemented",
             worktreeId: "wt-demo",
         });
-        const plan = await loadPlan(root, "demo");
+        const plan = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "wt-demo",
@@ -214,7 +213,7 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
             report: "This duplicate must not replace the first receipt.",
         });
 
-        const reopened = await loadPlan(root, "demo");
+        const reopened = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(reopened);
         assertEquals(reopened.attrs.validationCheckpoint?.state, "ready");
         assertEquals(reopened.attrs.validationCheckpoint?.repairCompletedOperationId, "repair-one");
@@ -245,7 +244,7 @@ test("a busy validation owner and a failed journal write both leave the exact re
         classification: "PLANNED_CHANGE",
         status: "implemented",
     });
-    const plan = await loadPlan(root, "demo");
+    const plan = await checkoutPlanDocuments.open(root).load("demo");
     assertExists(plan);
     const checkpoint = makeValidationCheckpoint({
         attemptId: "in-place",
@@ -294,7 +293,7 @@ test("a busy validation owner and a failed journal write both leave the exact re
         const args = { projectRoot: root, planName: "demo", repairGeneration: "repair-one" };
         const error = await assertRejects(() => settleClaimedValidationRepair(args, session, first), Error);
         assertEquals(error.constructor.name, "ValidationAlreadyRunningError");
-        const stillOwned = await loadPlan(root, "demo");
+        const stillOwned = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(stillOwned);
         assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
         const retry = claimPendingTaskCompletion(session, agent);
@@ -314,7 +313,8 @@ test("a busy validation owner and a failed journal write both leave the exact re
         try {
             await assertRejects(() => settleClaimedValidationRepair(args, session, retry), Error);
             assertEquals(
-                (await loadPlan(root, "demo"))?.attrs.validationCheckpoint?.repairCompletedOperationId,
+                (await checkoutPlanDocuments.open(root).load("demo"))?.attrs.validationCheckpoint
+                    ?.repairCompletedOperationId,
                 "repair-one",
             );
             const failedAcknowledgment = claimPendingTaskCompletion(session, agent);

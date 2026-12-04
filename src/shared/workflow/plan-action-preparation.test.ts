@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { strictEqual } from "node:assert/strict";
@@ -5,7 +6,7 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -70,7 +71,7 @@ test("lifecycle action prepares before checking revisions, then preserves the bo
             };
             const stale = await executePlanAction(root, request);
             strictEqual(stale.kind, "refresh_required");
-            const prepared = await loadPlan(root, "demo");
+            const prepared = await checkoutPlanDocuments.open(root).load("demo");
             strictEqual(prepared?.readAvailability?.kind, "ready");
             strictEqual(prepared?.attrs.executionReport, "Original workflow evidence");
             strictEqual(await readFile(join(root, "docs/plans/demo.md"), "utf8"), markdown);
@@ -79,7 +80,7 @@ test("lifecycle action prepares before checking revisions, then preserves the bo
                 expectedRevision: await getPlanRevisionForText(markdown),
             });
             strictEqual(changed.kind, "success");
-            const held = await loadPlan(root, "demo");
+            const held = await checkoutPlanDocuments.open(root).load("demo");
             strictEqual(held?.attrs.status, "on_hold");
             strictEqual(held?.attrs.createdAt, "2020-01-01T00:00:00.000Z");
             strictEqual(held?.body, body);

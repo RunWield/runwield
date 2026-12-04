@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 /**
  * @module cmd/load-plan/plan-execution
@@ -10,7 +11,7 @@ import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts
 
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
@@ -207,7 +208,7 @@ export async function validateCompletedExecution(
     let effectiveMeta = triageMeta;
     let latestPlan = null;
     try {
-        latestPlan = await planDocumentsForCheckout(authorityRoot).load(planName);
+        latestPlan = await checkoutPlanDocuments.open(authorityRoot).load(planName);
         planContent = latestPlan?.markdown || latestPlan?.body || fallbackPlanContent;
         if (latestPlan?.attrs) effectiveMeta = latestPlan.attrs;
     } catch {
@@ -308,7 +309,7 @@ export async function validateCompletedExecution(
             throw error;
         }
         try {
-            latestPlan = await planDocumentsForCheckout(authorityRoot).load(planName);
+            latestPlan = await checkoutPlanDocuments.open(authorityRoot).load(planName);
             planContent = latestPlan?.markdown || latestPlan?.body || fallbackPlanContent;
             if (latestPlan?.attrs) effectiveMeta = latestPlan.attrs;
         } catch {

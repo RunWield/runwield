@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { savePlanWithReadiness } from "../testing/ready-plan-fixture.ts";
@@ -18,7 +19,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import {
@@ -151,7 +152,7 @@ test("execution preparation progress reports fresh worktree setup before launchi
                 );
                 // An `engineer`-owned Plan runs under the workflow-only Plan Engineer.
                 assertEquals(hostedSession.getRootAgentName(), "plan-engineer");
-                const executionPlan = await loadPlan(executionCwd, "fresh-progress");
+                const executionPlan = await checkoutPlanDocuments.open(executionCwd).load("fresh-progress");
                 assertEquals(executionPlan?.attrs.status, "in_progress");
             } finally {
                 console.warn = originalWarn;
@@ -195,7 +196,7 @@ test("execution from a linked worktree checkpoints the selected Plan even when G
             });
             assert(workflow.executionCwd);
             executionCwd = workflow.executionCwd;
-            assertEquals((await loadPlan(executionCwd, planName))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(executionCwd).load(planName))?.attrs.status, "in_progress");
             assertEquals(
                 parsePlanFrontMatter(await git(executionCwd, ["show", `HEAD:${planPath}`])).attrs.status,
                 "in_progress",
@@ -234,7 +235,7 @@ test("execution preparation progress reports reused worktree without claiming cr
                 ports: createExecutionStartPorts(),
             });
             executionCwd = firstWorkflow.executionCwd || "";
-            const inProgressPlan = await loadPlan(projectRoot, "reuse-progress");
+            const inProgressPlan = await checkoutPlanDocuments.open(projectRoot).load("reuse-progress");
             assert(inProgressPlan);
             await seedPlanState(
                 projectRoot,
@@ -322,7 +323,7 @@ test("restart resumes a dirty ready-for-work worktree without repeating preparat
                 ports: createExecutionStartPorts(),
             });
 
-            const executionPlan = await loadPlan(worktree.path, "restart-progress");
+            const executionPlan = await checkoutPlanDocuments.open(worktree.path).load("restart-progress");
             assertEquals(executionPlan?.attrs.status, "in_progress");
             assertEquals(
                 await fsReadFile(`${worktree.path}/implemented.txt`, "utf8"),
@@ -459,7 +460,10 @@ test("restart accepts an existing Plan-only preparation commit", async () => {
                 ports: createExecutionStartPorts(),
             });
 
-            assertEquals((await loadPlan(worktree.path, "prepared-restart"))?.attrs.status, "in_progress");
+            assertEquals(
+                (await checkoutPlanDocuments.open(worktree.path).load("prepared-restart"))?.attrs.status,
+                "in_progress",
+            );
             assertEquals(workflow.baselineTree, worktree.baseTree);
             assertEquals(
                 await git(worktree.path, ["merge-base", "--is-ancestor", firstPreparation.preparationCommit, "HEAD"]),
@@ -503,7 +507,7 @@ for (const checkpointed of [false, true]) {
                     await createWorktreeGitArtifacts({ projectRoot, planName, planId: PLAN_ID }),
                 );
                 executionCwd = worktree.path;
-                const parent = await loadPlan(worktree.path, parentName);
+                const parent = await checkoutPlanDocuments.open(worktree.path).load(parentName);
                 assert(parent);
                 const revisedParent = `${parent.markdown}\nRecording remains opt-in, as requested by the owner.\n`;
                 await fsWriteFile(parent.path, revisedParent);
@@ -534,11 +538,17 @@ for (const checkpointed of [false, true]) {
 
                 assertEquals(workflow.executionCwd, worktree.path);
                 assertEquals(workflow.executionStarted, true);
-                assertEquals((await loadPlan(worktree.path, planName))?.attrs.status, "in_progress");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(worktree.path).load(planName))?.attrs.status,
+                    "in_progress",
+                );
                 assertEquals(await fsReadFile(parent.path, "utf8"), expectedParent);
                 assertEquals(await git(worktree.path, ["show", `HEAD:${parentPath}`]), expectedParent.trim());
                 assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
-                assertEquals((await loadPlan(projectRoot, parentName))?.markdown, parent.markdown);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load(parentName))?.markdown,
+                    parent.markdown,
+                );
             } finally {
                 hostedSession.dispose();
                 if (executionCwd) {
@@ -579,7 +589,7 @@ test("reused child preparation does not require a local copy of its parent", asy
             assertEquals(workflow.executionStarted, true);
             assertEquals(workflow.executionCwd, worktree.path);
             assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
-            assertEquals(await loadPlan(worktree.path, "epic"), null);
+            assertEquals(await checkoutPlanDocuments.open(worktree.path).load("epic"), null);
         } finally {
             hostedSession.dispose();
             if (executionCwd) {
@@ -626,10 +636,10 @@ test("execution starts with registered sibling scope moves and leftover planning
             );
             worktrees.push(worktree.path);
             await updateWorktreeRegistryEntry(projectRoot, worktree.id, { status: "planning" });
-            const sibling = await loadPlan(worktree.path, siblingName);
+            const sibling = await checkoutPlanDocuments.open(worktree.path).load(siblingName);
             assert(sibling);
             await fsWriteFile(sibling.path, `${sibling.markdown}\nUse the laptop-owned save bridge from child 03.\n`);
-            const legacy = await loadPlan(worktree.path, "legacy-plan");
+            const legacy = await checkoutPlanDocuments.open(worktree.path).load("legacy-plan");
             assert(legacy);
             await seedPlanState(
                 worktree.path,
@@ -657,16 +667,25 @@ test("execution starts with registered sibling scope moves and leftover planning
 
             assertEquals(workflow.executionStarted, true);
             assertEquals(workflow.executionCwd, worktree.path);
-            assertEquals((await loadPlan(worktree.path, planName))?.attrs.status, "in_progress");
-            assertStringIncludes((await loadPlan(siblingWorktree.path, siblingName))!.body, "laptop-owned save bridge");
-            assertEquals((await loadPlan(siblingWorktree.path, siblingName))?.attrs.status, "draft");
-            assertEquals((await loadPlan(worktree.path, "legacy-plan"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(worktree.path).load(planName))?.attrs.status, "in_progress");
+            assertStringIncludes(
+                (await checkoutPlanDocuments.open(siblingWorktree.path).load(siblingName))!.body,
+                "laptop-owned save bridge",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(siblingWorktree.path).load(siblingName))?.attrs.status,
+                "draft",
+            );
+            assertEquals((await checkoutPlanDocuments.open(worktree.path).load("legacy-plan"))?.attrs.status, "draft");
             assertStringIncludes(
                 await git(worktree.path, ["show", "HEAD:docs/plans/save-proof.md"]),
                 "Earlier planning proof",
             );
             assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
-            assertEquals((await loadPlan(projectRoot, "legacy-plan"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("legacy-plan"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             hostedSession.dispose();
             for (const path of worktrees) {
@@ -798,7 +817,7 @@ for (const tutorial of [false, true]) {
                         }),
                         true,
                     );
-                    const plan = await loadPlan(executionCwd, "init-context");
+                    const plan = await checkoutPlanDocuments.open(executionCwd).load("init-context");
                     assert(plan);
                     await startActiveExecutionWorkflow({
                         planName: "init-context",
@@ -816,7 +835,7 @@ for (const tutorial of [false, true]) {
                         "printf repaired",
                     );
                     assertEquals(await fsReadFile(join(projectRoot, ".wld/settings.json"), "utf8"), settings);
-                    const resumed = await loadPlan(executionCwd, "init-context");
+                    const resumed = await checkoutPlanDocuments.open(executionCwd).load("init-context");
                     assert(resumed);
                     await seedPlanState(
                         executionCwd,

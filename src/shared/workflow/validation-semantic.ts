@@ -1,4 +1,4 @@
-import { planDocumentReference } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 /**
  * @module shared/workflow/validation-semantic
@@ -672,7 +672,7 @@ export async function runReviewerRound(
             args.planContent,
             inspection,
             epicContext?.section || "",
-            args.hostTurn ? await planDocumentReference(context.executionCwd, args.planName) : undefined,
+            args.hostTurn ? await checkoutPlanDocuments.open(context.executionCwd).reference(args.planName) : undefined,
         );
         const correction = nudgeReason;
         nudgeReason = undefined;

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
@@ -15,13 +16,7 @@ import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
-async function assertManagedBatchActivity(
-    project: ProjectWorkflows,
-    activePlanId: PlanId,
-    idlePlanId: PlanId,
-    activeAttemptId: string,
-    cwd: string,
-) {
+async function observeManagedStore<Result>(read: () => Promise<Result>) {
     const fetchOwner = globalThis.fetch;
     const commands: string[] = [];
     const routes: string[] = [];
@@ -37,15 +32,29 @@ async function assertManagedBatchActivity(
         { preconnect: fetchOwner.preconnect },
     );
     try {
-        const activity = await project.readActivity([idlePlanId, activePlanId]);
-        equal(activity.get(activePlanId)?.attemptId, activeAttemptId);
-        equal(activity.get(activePlanId)?.status, "active");
-        equal(activity.has(idlePlanId), false);
-        deepEqual(routes, ["/project-store"]);
-        deepEqual(commands, ["read-workflow-attempts"]);
+        return { result: await read(), commands, routes };
     } finally {
         globalThis.fetch = fetchOwner;
     }
+}
+
+async function assertManagedBatchActivity(
+    project: ProjectWorkflows,
+    activePlanId: PlanId,
+    idlePlanId: PlanId,
+    activeAttemptId: string,
+    cwd: string,
+) {
+    const {
+        result: activity,
+        routes,
+        commands,
+    } = await observeManagedStore(() => project.readActivity([idlePlanId, activePlanId]));
+    equal(activity.get(activePlanId)?.attemptId, activeAttemptId);
+    equal(activity.get(activePlanId)?.status, "active");
+    equal(activity.has(idlePlanId), false);
+    deepEqual(routes, ["/project-store"]);
+    deepEqual(commands, ["read-workflow-attempts"]);
     const { readFile, writeFile } = await import("node:fs/promises");
     const { getWorktreeRegistryPath } = await import("@runwield/project-runtime/test-fixtures");
     const path = getWorktreeRegistryPath(cwd);
@@ -179,8 +188,7 @@ async function executeManagedFixture() {
         } = await import("../../plan-store/index.ts");
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-        const { loadPlan, listPlans } = await import("../testing/plan-query-fixture.ts");
-        const before = await listPlans(input.cwd);
+        const before = await checkoutPlanDocuments.open(input.cwd).list();
         if (before.length) throw new Error("Passive catalog must remain empty before authoring.");
         const canonicalStore = openPlanStoreForCheckout(input.cwd);
         ok(canonicalStore);
@@ -220,7 +228,7 @@ async function executeManagedFixture() {
             retainedAttempt.id,
             async () => {
                 if (
-                    (await loadPlan(input.cwd, "retained"))?.attrs.executionReport !==
+                    (await checkoutPlanDocuments.open(input.cwd).load("retained"))?.attrs.executionReport !==
                     "Retained implementation checkpoint."
                 )
                     throw new Error("Saved pre-cutover admission lost its original controller.");
@@ -260,7 +268,7 @@ async function executeManagedFixture() {
             savedRetainedAccess,
             retainedAttempt.id,
             async () => {
-                const retained = await loadPlan(input.cwd, "retained");
+                const retained = await checkoutPlanDocuments.open(input.cwd).load("retained");
                 if (
                     !retained ||
                     retained.attrs.planId !== retainedPlanId ||
@@ -270,7 +278,7 @@ async function executeManagedFixture() {
                     throw new Error("Retained execution did not restore its original controller and worktree.");
                 if (
                     input.recordParent &&
-                    (await loadPlan(input.cwd, "retained-parent"))?.attrs.executionReport !==
+                    (await checkoutPlanDocuments.open(input.cwd).load("retained-parent"))?.attrs.executionReport !==
                         "Original parent controller."
                 )
                     throw new Error("Related original parent lost its own controller admission.");
@@ -294,7 +302,7 @@ async function executeManagedFixture() {
                     humanReviewDecision: "skipped",
                     humanReviewedAt: null,
                 });
-                const checkpointed = await loadPlan(input.cwd, "retained");
+                const checkpointed = await checkoutPlanDocuments.open(input.cwd).load("retained");
                 if (checkpointed?.attrs.humanReviewDecision !== "skipped")
                     throw new Error("Retained checkpoint did not reach its laptop controller.");
                 const { retainPublicationCompletion } = await import("../../plan-store/index.ts");
@@ -323,7 +331,10 @@ async function executeManagedFixture() {
                 } catch {
                     refusedConfidence = true;
                 }
-                if (!refusedConfidence || (await loadPlan(input.cwd, "retained"))?.attrs.verifiedAt)
+                if (
+                    !refusedConfidence ||
+                    (await checkoutPlanDocuments.open(input.cwd).load("retained"))?.attrs.verifiedAt
+                )
                     throw new Error("A retained client verdict was accepted without independent Git publication.");
                 await seedFile(seedPath(retainedAttempt.path, "resumed-sentinel.txt"), "Original execution resumed.\n");
                 const { checkpointExecutionWorktree } = await import("@runwield/project-runtime/test-fixtures");
@@ -384,7 +395,7 @@ async function executeManagedFixture() {
                 if (existingRecordId) {
                     const { savePlanValidationCheckpoint } = await import("../../plan-store/index.ts");
                     const { recorderCheckpoint } = await import("../work-records/test-fixtures/package-records.ts");
-                    const child = await loadPlan(input.cwd, "retained");
+                    const child = await checkoutPlanDocuments.open(input.cwd).load("retained");
                     if (!child) throw new Error("Retained child is missing.");
                     await savePlanValidationCheckpoint(
                         input.cwd,
@@ -464,7 +475,7 @@ async function executeManagedFixture() {
         });
         if (retriedRetained.recordId !== retainedRecordId)
             throw new Error(`Retained record retry lost identity: ${JSON.stringify(retriedRetained)}`);
-        if ((await listPlans(input.cwd)).length)
+        if ((await checkoutPlanDocuments.open(input.cwd).list()).length)
             throw new Error("Retained execution became a canonical Plan implicitly.");
         await authorCheckoutPlan(input.cwd, {
             planName: "public-tool",
@@ -472,7 +483,7 @@ async function executeManagedFixture() {
             validationMarkdown: "Initial validation\n",
             definition: { targetBranch: "main" },
         });
-        const plan = await loadPlan(input.cwd, "public-tool");
+        const plan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!plan?.attrs.planId) throw new Error("Authored Plan cannot be read through its owner.");
         if (!plan.path.startsWith(`${input.resources.globalRoot}/projects/`))
             throw new Error("Plan locator did not use the mounted personal store.");
@@ -488,7 +499,7 @@ async function executeManagedFixture() {
             "Run the real Git fixture.\n",
         );
         await savePlanProse(input.cwd, "public-tool", "# Public owner\nUpdated prose.\n", edited.revision);
-        const updated = await loadPlan(input.cwd, "public-tool");
+        const updated = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!updated) throw new Error("Edited Plan is unavailable.");
         await savePlanDefinition(
             input.cwd,
@@ -498,12 +509,10 @@ async function executeManagedFixture() {
         );
         const { capturePlanReviewInput, applyPlanReviewForExecution } =
             await import("../testing/plan-query-fixture.ts");
-        const reviewPlan = await loadPlan(input.cwd, "public-tool");
+        const reviewPlan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!reviewPlan) throw new Error("Review Plan is unavailable.");
         const { assertAuthorizedPlanPath, assertReadablePlanResource, loadPlanDetail, readPlanReviewPresentation } =
             await import("../../plan-store/index.ts");
-        const { findPlanEvidenceById, readPlanResourceCatalog, resolvePlan } =
-            await import("../testing/plan-query-fixture.ts");
         const detail = await loadPlanDetail(input.cwd, plan.attrs.planId);
         const presented = await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", () =>
             readPlanReviewPresentation(),
@@ -512,9 +521,9 @@ async function executeManagedFixture() {
             detail.resource.planId !== plan.attrs.planId ||
             !detail.bodyEditing ||
             presented?.planName !== "public-tool" ||
-            (await findPlanEvidenceById(input.cwd, plan.attrs.planId)).path !== plan.path ||
-            (await readPlanResourceCatalog(input.cwd)).resources.length !== 1 ||
-            (await resolvePlan(input.cwd, "public-tool")).planName !== "public-tool"
+            (await checkoutPlanDocuments.open(input.cwd).evidenceById(plan.attrs.planId)).path !== plan.path ||
+            (await checkoutPlanDocuments.open(input.cwd).catalog()).resources.length !== 1 ||
+            (await checkoutPlanDocuments.open(input.cwd).resolve("public-tool")).planName !== "public-tool"
         )
             throw new Error("Browser Plan queries lost their managed owner.");
         await assertAuthorizedPlanPath(input.cwd, reviewPlan.path, "public-tool");
@@ -558,7 +567,7 @@ async function executeManagedFixture() {
         const attemptId = await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", () =>
             reservePlanExecution("public-tool", { targetBranch: "main" }),
         );
-        const ready = await loadPlan(input.cwd, "public-tool");
+        const ready = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!ready || !ready.markdown.includes("Accepted browser edit.") || ready.attrs.status !== "ready_for_work")
             throw new Error("Approved browser edits and readiness must share the canonical Plan.");
         const attempt = await (
@@ -601,7 +610,10 @@ async function executeManagedFixture() {
         } catch {
             nonGitCompletionRejected = true;
         }
-        if (!nonGitCompletionRejected || (await loadPlan(input.cwd, "public-tool"))?.attrs.status !== "reviewed")
+        if (
+            !nonGitCompletionRejected ||
+            (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "reviewed"
+        )
             throw new Error("Git execution completed without matching publication proof.");
         await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", async () => {
             const { openPublication } = await import("@runwield/workflow/publication-runtime");
@@ -666,7 +678,10 @@ async function executeManagedFixture() {
             } catch {
                 refusedUnpublished = true;
             }
-            if (!refusedUnpublished || (await loadPlan(input.cwd, "public-tool"))?.attrs.status !== "reviewed")
+            if (
+                !refusedUnpublished ||
+                (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "reviewed"
+            )
                 throw new Error("Unpublished Git was incorrectly accepted as delivery.");
             attempt = await deliveries.resume(attempt).commitCopies();
             await publishExecutionWorktreeIsolated({
@@ -692,13 +707,13 @@ async function executeManagedFixture() {
             await settlePackagePublication(input.cwd, attempt);
             const cleanup = await deliveries.resume(attempt).cleanup();
             if (!cleanup.complete) throw new Error(`Managed cleanup did not finish: ${cleanup.details.join("; ")}`);
-            if ((await loadPlan(input.cwd, "public-tool"))?.attrs.status !== "verified")
+            if ((await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.status !== "verified")
                 throw new Error("Laptop Plan did not receive confirmed remote Git publication.");
         });
         const { readWorkRecord } = await import("../work-records/store.ts");
         const { basename } = await import("node:path");
         const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
-        const recordId = (await loadPlan(input.cwd, "public-tool"))?.attrs.workRecord?.recordId;
+        const recordId = (await checkoutPlanDocuments.open(input.cwd).load("public-tool"))?.attrs.workRecord?.recordId;
         if (!recordId) throw new Error("Completed Plan lost its record backlink.");
         const canonical = workRecordCollections.forCheckout(input.cwd);
         if (!(await canonical.list()).some((entry) => entry.attrs.recordId === recordId))
@@ -719,16 +734,15 @@ async function executeManagedFixture() {
             throw new Error("Public record search omitted confirmed delivery.");
         const { renamePlan } = await import("../../plan-store/index.ts");
         const { archiveSavedPlan, restoreSavedPlan } = await import("../testing/plan-query-fixture.ts");
-        const { listArchivedPlans, loadArchivedPlan, deleteArchivedPlanUnit } =
-            await import("../testing/plan-query-fixture.ts");
-        const delivered = await loadPlan(input.cwd, "public-tool");
+        const { deleteArchivedPlanUnit } = await import("../testing/plan-query-fixture.ts");
+        const delivered = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!delivered) throw new Error("Published Plan is unavailable for archive.");
         await renamePlan(input.cwd, "public-tool", "renamed-public-tool", delivered.revision);
         await archiveSavedPlan(input.cwd, "renamed-public-tool", { force: true });
         if (
-            (await listPlans(input.cwd)).length ||
-            (await listArchivedPlans(input.cwd)).length !== 1 ||
-            !(await loadArchivedPlan(input.cwd, plan.attrs.planId))
+            (await checkoutPlanDocuments.open(input.cwd).list()).length ||
+            (await checkoutPlanDocuments.open(input.cwd).archives()).length !== 1 ||
+            !(await checkoutPlanDocuments.open(input.cwd).archived(plan.attrs.planId))
         )
             throw new Error("Archive ownership was lost.");
         let retained = false;
@@ -740,8 +754,9 @@ async function executeManagedFixture() {
         if (!retained) throw new Error("Name-only deletion bypassed the retention preview.");
         await restoreSavedPlan(input.cwd, plan.attrs.planId);
         if (
-            (await listArchivedPlans(input.cwd)).length ||
-            (await loadPlan(input.cwd, "renamed-public-tool"))?.attrs.planId !== plan.attrs.planId
+            (await checkoutPlanDocuments.open(input.cwd).archives()).length ||
+            (await checkoutPlanDocuments.open(input.cwd).load("renamed-public-tool"))?.attrs.planId !==
+                plan.attrs.planId
         )
             throw new Error("Archive restoration did not preserve identity.");
         const historyStore = openPlanStoreForCheckout(input.cwd)!.history;
@@ -755,7 +770,7 @@ async function executeManagedFixture() {
         const edit = await savePlanProse(input.cwd, "renamed-public-tool", "# Later live edit\n", history.revision);
         const restoredRevision = await historyStore.restore(historyPlanId, approvedVersion.version, edit);
         const replay = await historyStore.restore(historyPlanId, approvedVersion.version, edit);
-        const restoredDocument = await loadPlan(input.cwd, "renamed-public-tool");
+        const restoredDocument = await checkoutPlanDocuments.open(input.cwd).load("renamed-public-tool");
         if (
             restoredRevision !== replay ||
             restoredDocument?.revision !== restoredRevision ||
@@ -769,7 +784,6 @@ async function executeManagedFixture() {
             definition: { classification: "PROJECT", type: "sequence", targetBranch: "main" },
         });
         const { saveChildFeaturePlans } = await import("../../plan-store/index.ts");
-        const { findPlansByParent } = await import("../testing/plan-query-fixture.ts");
         const children = await saveChildFeaturePlans(input.cwd, "managed-sequence", [
             {
                 title: "First",
@@ -795,7 +809,7 @@ async function executeManagedFixture() {
         if (
             children.length !== 2 ||
             children.some((child) => !child.path.startsWith(input.resources.globalRoot)) ||
-            (await findPlansByParent(input.cwd, "managed-sequence")).length !== 2
+            (await checkoutPlanDocuments.open(input.cwd).children("managed-sequence")).length !== 2
         )
             throw new Error("Managed child family did not retain its owner.");
         const { prepareSequenceReview, applySequenceReviewDecision } = await import("../testing/plan-query-fixture.ts");
@@ -813,7 +827,8 @@ async function executeManagedFixture() {
         if (
             !sequenceDecision.approved ||
             sequenceDecision.recoveryRequired ||
-            (await loadPlan(input.cwd, "managed-sequence/first"))?.attrs.status !== "ready_for_work"
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-sequence/first"))?.attrs.status !==
+                "ready_for_work"
         )
             throw new Error(`Managed Sequence review failed: ${JSON.stringify(sequenceDecision)}`);
         const sequenceReplay = await applySequenceReviewDecision({
@@ -827,9 +842,48 @@ async function executeManagedFixture() {
         });
         if (
             sequenceReplay.revision !== sequenceDecision.revision ||
-            (await findPlansByParent(input.cwd, "managed-sequence")).some((child) => child.attrs.worktreeId)
+            (await checkoutPlanDocuments.open(input.cwd).children("managed-sequence")).some(
+                (child) => child.attrs.worktreeId,
+            )
         )
             throw new Error("Sequence replay changed its decision or started a later child.");
+        const documents = checkoutPlanDocuments.open(input.cwd);
+        const first = await documents.load("managed-sequence/first");
+        ok(first?.attrs.planId);
+        const firstId = first.attrs.planId;
+        const parentDirectory = join(input.cwd, "docs", "plans", "managed-sequence");
+        const checkoutCopy = join(parentDirectory, "first.md");
+        const { readFile, rm } = await import("node:fs/promises");
+        const expectedDependency = {
+            dependency: "first",
+            planId: firstId,
+            planName: "managed-sequence/first",
+            path: first.path,
+            status: "ready_for_work",
+            state: "unverified",
+        };
+        await rejects(readFile(checkoutCopy), { code: "ENOENT" });
+        const siblingRead = await observeManagedStore(() =>
+            documents.siblingDependencies("managed-sequence", ["first", firstId, "missing"]),
+        );
+        deepEqual(siblingRead.result, [
+            expectedDependency,
+            { ...expectedDependency, dependency: firstId },
+            { dependency: "missing", state: "missing" },
+        ]);
+        deepEqual(siblingRead.routes, ["/project-store"]);
+        deepEqual(siblingRead.commands, ["list-plans"]);
+        await seedDirectory(parentDirectory, { recursive: true });
+        const stale = `---\nplanId: ${firstId}\nparentPlan: managed-sequence\nstatus: verified\n---\n# Stale checkout copy\n`;
+        await writeFile(checkoutCopy, stale);
+        try {
+            deepEqual(await documents.siblingDependencies("managed-sequence", ["first"]), [expectedDependency]);
+            equal(await readFile(checkoutCopy, "utf8"), stale);
+            equal((await documents.load("managed-sequence/first"))?.revision, first.revision);
+        } finally {
+            await rm(checkoutCopy);
+        }
+
         await authorCheckoutPlan(input.cwd, {
             planName: "managed-epic",
             contextMarkdown: "# Epic\n\n## Objective\nDeliver the family.\n",
@@ -863,7 +917,7 @@ async function executeManagedFixture() {
         ]);
         if (decomposed.updated.status !== "ready_for_work" || decomposed.childNames.length !== 1)
             throw new Error("Managed Epic decomposition did not finalize its family.");
-        const slice = await loadPlan(input.cwd, "managed-epic/slice");
+        const slice = await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice");
         if (!slice) throw new Error("Managed Epic child is unavailable.");
         await recordPlanDeviation(
             input.cwd,
@@ -880,7 +934,7 @@ async function executeManagedFixture() {
         await recordIntegrationNotes(input.cwd, "managed-epic", "managed-epic/slice", [
             { check: "Verify the integrated family.", where: "assembled Epic" },
         ]);
-        const projected = await loadPlan(input.cwd, "managed-epic");
+        const projected = await checkoutPlanDocuments.open(input.cwd).load("managed-epic");
         if (
             !projected?.markdown.includes("Updated requirement") ||
             !projected.markdown.includes("Verify the integrated family.")
@@ -996,7 +1050,8 @@ async function executeManagedFixture() {
         });
         if (
             !shared.reviewerUrl ||
-            (await loadPlan(input.cwd, "managed-epic/slice"))?.attrs.collaborationSpaceId !== shared.spaceId
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice"))?.attrs.collaborationSpaceId !==
+                shared.spaceId
         )
             throw new Error("Managed collaboration did not retain canonical ownership.");
         const collaborationOptions = { cwd: input.cwd, target: "managed-epic/slice", projectSecrets: true };
@@ -1069,7 +1124,7 @@ async function executeManagedFixture() {
             nextPull.planId !== childId ||
             nextPull.action !== "updated" ||
             nextPull.revision !== 3 ||
-            (await loadPlan(input.cwd, "managed-epic/slice"))?.body !== remoteBody
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice"))?.body !== remoteBody
         )
             throw new Error("A completed earlier pull concealed new remote feedback.");
         const externalPlanId = plans.identity.parse(crypto.randomUUID())!;
@@ -1090,7 +1145,7 @@ async function executeManagedFixture() {
             role: MAINTAINER_SCOPE,
         });
         const linkPull = await sharing.pullFromLink(maintainerLink, { preferredName: "external-review" });
-        const linkPlan = await loadPlan(input.cwd, "external-review");
+        const linkPlan = await checkoutPlanDocuments.open(input.cwd).load("external-review");
         const repeatedImport = await sharing.pullFromLink(maintainerLink);
         if (
             linkPull.planId !== externalPlanId ||
@@ -1113,7 +1168,10 @@ async function executeManagedFixture() {
             } catch (error) {
                 declined = error instanceof Error && error.message.includes("cancelled");
             }
-            if (!declined || !(await loadPlan(input.cwd, "managed-epic/slice"))?.attrs.collaborationSpaceId)
+            if (
+                !declined ||
+                !(await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice"))?.attrs.collaborationSpaceId
+            )
                 throw new Error("Declining managed unshare changed shared ownership.");
         } finally {
             globalThis.prompt = originalPrompt;
@@ -1128,7 +1186,7 @@ async function executeManagedFixture() {
         if (
             !unshared.localMetadataCleared ||
             !unshared.deletedSecretCount ||
-            (await loadPlan(input.cwd, "managed-epic/slice"))?.attrs.collaborationSpaceId
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice"))?.attrs.collaborationSpaceId
         )
             throw new Error("Managed unshare did not clear owner metadata and secrets.");
         const reopenedShare = await openPlanSharing({
@@ -1137,7 +1195,8 @@ async function executeManagedFixture() {
         if (
             !reopenedShare.links?.reviewerUrl ||
             reopenedShare.planId !== childId ||
-            (await loadPlan(input.cwd, "managed-epic/slice"))?.attrs.collaborationSpaceId !== reopenedShare.spaceId
+            (await checkoutPlanDocuments.open(input.cwd).load("managed-epic/slice"))?.attrs.collaborationSpaceId !==
+                reopenedShare.spaceId
         )
             throw new Error("The Plan sharing opener did not bind the managed Project's Plan owner.");
         await unsharePlan({ cwd: input.cwd, target: childId, force: true });
@@ -1171,7 +1230,7 @@ async function executeManagedFixture() {
             await import("../../plan-store/index.ts");
         if ((await reconcilePlanExecutionBinding(input.cwd, "recovery", recoveryAttempt)).legacyExecutionMode)
             throw new Error("Managed execution repair lost its Git mode.");
-        const recreateSource = await loadPlan(input.cwd, "recovery");
+        const recreateSource = await checkoutPlanDocuments.open(input.cwd).load("recovery");
         if (!recreateSource) throw new Error("Recreation source is unavailable.");
         const recoveryPlanId = plans.identity.parse(recreateSource.attrs.planId);
         if (!recoveryPlanId) throw new Error("The recovery Plan is missing its identity.");
@@ -1212,11 +1271,11 @@ async function executeManagedFixture() {
             next.id === recoveryAttempt ||
             next.path === original.path ||
             (await findById(input.cwd, recoveryAttempt))?.status !== "abandoned" ||
-            (await loadPlan(input.cwd, "recovery"))?.attrs.status !== "ready_for_work"
+            (await checkoutPlanDocuments.open(input.cwd).load("recovery"))?.attrs.status !== "ready_for_work"
         )
             throw new Error(`Managed recreation failed: ${JSON.stringify(recreated)}`);
         await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd });
-        const recoveryBefore = await loadPlan(input.cwd, "recovery");
+        const recoveryBefore = await checkoutPlanDocuments.open(input.cwd).load("recovery");
         if (!recoveryBefore) throw new Error("Recovery Plan is unavailable.");
         const { reopenPlanReview, detachPlanExecution } = await import("../../plan-store/index.ts");
         let rejectedWrongAttempt = false;
@@ -1231,10 +1290,13 @@ async function executeManagedFixture() {
         } catch {
             rejectedWrongAttempt = true;
         }
-        if (!rejectedWrongAttempt || (await loadPlan(input.cwd, "recovery"))?.revision !== recoveryBefore.revision)
+        if (
+            !rejectedWrongAttempt ||
+            (await checkoutPlanDocuments.open(input.cwd).load("recovery"))?.revision !== recoveryBefore.revision
+        )
             throw new Error("Review reopening accepted another execution attempt.");
         await reopenPlanReview(input.cwd, "recovery", next.id, recoveryBefore.attrs.status, recoveryBefore.revision);
-        const recoveredReview = await loadPlan(input.cwd, "recovery");
+        const recoveredReview = await checkoutPlanDocuments.open(input.cwd).load("recovery");
         if (
             recoveredReview?.attrs.status !== "draft" ||
             (
@@ -1272,9 +1334,9 @@ async function executeManagedFixture() {
         if (replacement === next.id) throw new Error("Proven abandonment did not release the recreated attempt.");
         await recoveryWorkflow.startOrResume({ executionCheckout: input.cwd });
         await updateEntry(input.cwd, replacement, { status: "abandoned" });
-        const beforeReset = await loadPlan(input.cwd, "recovery");
+        const beforeReset = await checkoutPlanDocuments.open(input.cwd).load("recovery");
         await resetPlanExecutionMetadata(input.cwd, "recovery", "stop", beforeReset!.revision);
-        if ((await loadPlan(input.cwd, "recovery"))?.attrs.status !== "ready_for_work")
+        if ((await checkoutPlanDocuments.open(input.cwd).load("recovery"))?.attrs.status !== "ready_for_work")
             throw new Error("Managed reset did not retain its recovery lifecycle.");
         const resetAttempt = replacement;
         replacement = await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
@@ -1289,12 +1351,12 @@ async function executeManagedFixture() {
             currentStatus: "in_progress",
             details: { userVerificationNote: "Fixture owner accepted this work." },
         });
-        const userAccepted = await loadPlan(input.cwd, "recovery");
+        const userAccepted = await checkoutPlanDocuments.open(input.cwd).load("recovery");
         if (!userAccepted || userAccepted.attrs.status !== "user_verified" || userAccepted.attrs.verifiedAt)
             throw new Error("User verification fabricated Git publication confidence.");
         const { retainUserVerifiedPlan } = await import("../../plan-store/index.ts");
         await retainUserVerifiedPlan(input.cwd, "recovery", userAccepted.revision, replacement);
-        if ((await loadPlan(input.cwd, "recovery"))?.attrs.status !== "user_verified")
+        if ((await checkoutPlanDocuments.open(input.cwd).load("recovery"))?.attrs.status !== "user_verified")
             throw new Error("User verification recovery lost its accepted status.");
         const {
             importPlans,
@@ -1315,7 +1377,7 @@ async function executeManagedFixture() {
                 "# Explicit external proposal\n\nPreserve source bytes.\n"
         )
             throw new Error("Managed explicit import changed source bytes or identity.");
-        const importedPlan = await loadPlan(input.cwd, imported.planIds[0]);
+        const importedPlan = await checkoutPlanDocuments.open(input.cwd).load(imported.planIds[0]);
         if (
             !importedPlan ||
             !importedPlan.path.startsWith(input.resources.globalRoot) ||
@@ -1437,7 +1499,7 @@ async function executeManagedFixture() {
             ["abandoned-original", savedAbandonedAccess, seededAttempts.abandoned.id],
             ["retained", savedRetainedAccess, retainedAttempt.id],
         ] as const) {
-            const beforeResume = await loadPlan(input.cwd, planName);
+            const beforeResume = await checkoutPlanDocuments.open(input.cwd).load(planName);
             let rejected = false;
             let resumed = false;
             try {
@@ -1454,7 +1516,11 @@ async function executeManagedFixture() {
             } catch {
                 rejected = true;
             }
-            if (!rejected || resumed || (await loadPlan(input.cwd, planName))?.revision !== beforeResume?.revision)
+            if (
+                !rejected ||
+                resumed ||
+                (await checkoutPlanDocuments.open(input.cwd).load(planName))?.revision !== beforeResume?.revision
+            )
                 invalidResumes.push(planName);
         }
         if (invalidResumes.length)
@@ -1467,16 +1533,17 @@ async function executeManagedFixture() {
             retainedExecutionCwd: retainedAttempt.path,
             planId: plan.attrs.planId,
             attemptId,
-            recordId: (await loadPlan(input.cwd, "renamed-public-tool"))?.attrs.workRecord?.recordId,
+            recordId: (await checkoutPlanDocuments.open(input.cwd).load("renamed-public-tool"))?.attrs.workRecord
+                ?.recordId,
             executionCwd: execution.executionCwd,
             registryPath: resolveProjectRuntimeLayout(input.cwd).primary.worktreeRegistryPath,
             legacyRuntime: getRunWieldRuntimeDir(input.cwd),
-            plans: await listPlans(input.cwd),
+            plans: await checkoutPlanDocuments.open(input.cwd).list(),
         };
         clear();
         let closedRejected = false;
         try {
-            await listPlans(input.cwd);
+            await checkoutPlanDocuments.open(input.cwd).list();
         } catch {
             closedRejected = true;
         }

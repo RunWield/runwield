@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -7,7 +8,6 @@ import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promis
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import { findWorkRecordById, listWorkRecords, restoreWorkRecordDocument } from "../../shared/work-records/index.ts";
@@ -173,7 +173,7 @@ test("wld wr backfill --dry-run previews a real completed Plan without writing",
         assertStringIncludes(output, "standalone");
         assertStringIncludes(output, "Dry run only");
         assertEquals(await listWorkRecords(projectRoot), []);
-        assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.workRecord, undefined);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
     });
 });
 
@@ -205,7 +205,7 @@ test("wld wr backfill names an invalid existing record without crashing or writi
         assertStringIncludes(output, "Summary");
         assertStringIncludes(output, "No files were changed");
         assertEquals(await fsReadFile(path, "utf8"), invalid);
-        assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.workRecord, undefined);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
     });
 });
 
@@ -231,7 +231,7 @@ test("wld wr backfill --yes writes a Work Record and its Plan backlink", async (
         const records = await listWorkRecords(projectRoot);
         assertEquals(records.length, 1);
         assertEquals(records[0].attrs.provenance?.sourcePlans, ["plan-standalone"]);
-        const backlink = (await loadPlan(projectRoot, "standalone"))?.attrs.workRecord;
+        const backlink = (await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord;
         assertEquals(backlink?.recordId, records[0].attrs.recordId);
         assertEquals(await findWorkRecordById(projectRoot, records[0].attrs.recordId), records[0]);
     });
@@ -426,7 +426,7 @@ test("wld wr retry regenerates only its completed Plan and is idempotent", async
             classification: "PLANNED_CHANGE",
             status: "verified",
         });
-        const unrelated = (await loadPlan(projectRoot, "unrelated"))!.markdown;
+        const unrelated = (await checkoutPlanDocuments.open(projectRoot).load("unrelated"))!.markdown;
         setModelMessages([
             fauxAssistantMessage(
                 fauxToolCall("work_record_completed", {
@@ -437,9 +437,9 @@ test("wld wr retry regenerates only its completed Plan and is idempotent", async
         ]);
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         assertStringIncludes(await captureCommand(["retry", "standalone"], options), "Work Record generated");
-        assertEquals((await loadPlan(projectRoot, "standalone"))?.attrs.status, "verified");
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.status, "verified");
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
-        assertEquals((await loadPlan(projectRoot, "unrelated"))!.markdown, unrelated);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("unrelated"))!.markdown, unrelated);
         assertStringIncludes(await captureCommand(["retry", "standalone"], options), "existing_backlink");
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
     });

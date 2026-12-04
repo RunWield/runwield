@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/orchestrator
  * Workflow Orchestrator for Triage outcomes.
@@ -27,7 +28,7 @@ import { routeInteractiveTriage } from "@runwield/workflow/routing";
 import { agentRegistry } from "@runwield/agents";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { switchActiveAgent } from "../session/agent-switching.ts";
@@ -569,7 +570,7 @@ export async function dispatchPostTriage({
                     },
                 };
             }
-            const approvedPlan = await planDocumentsForCheckout(projectRoot).load(planName);
+            const approvedPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
             const evidence = await loadPlanActionEvidence(projectRoot, approvedPlan?.attrs.planId || "");
             checkCanceled();
             if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -662,7 +663,7 @@ export async function dispatchPostTriage({
         }
         if (executionDecision.kind === "run_validation") {
             const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-            const plan = await planDocumentsForCheckout(validationRoot).load(planName);
+            const plan = await checkoutPlanDocuments.open(validationRoot).load(planName);
             const validationTriageMeta = plan?.attrs ? { ...decisionTriageMeta, ...plan.attrs } : decisionTriageMeta;
             if (shouldRunWorkflowValidation(decisionTriageMeta)) {
                 const validationResult = await runWorkflowValidationToStableBoundary({

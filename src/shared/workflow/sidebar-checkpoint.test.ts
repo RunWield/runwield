@@ -1,9 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { createGitPort } from "../git-port.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { HostedSession } from "@runwield/session-runtime/host";
 import { continueWorkflowValidation } from "./validation.ts";
 import { makeValidationProjectRoot, NO_ISOLATED_AGENT_PORT } from "./validation-test-helpers.ts";
@@ -31,7 +32,7 @@ test("canceling Code Review settles a paused checkpoint and reopening skips fini
     });
     try {
         for (let round = 1; round <= 2; round++) {
-            const plan = await loadPlan(root, "sample");
+            const plan = await checkoutPlanDocuments.open(root).load("sample");
             assertExists(plan);
             session.setWorkflowExecutionContext({ planName: "sample", triageMeta: plan.attrs });
             const result = await continueWorkflowValidation({
@@ -51,7 +52,7 @@ test("canceling Code Review settles a paused checkpoint and reopening skips fini
                 },
             });
             assertEquals(result.kind, "paused");
-            const saved = await loadPlan(root, "sample");
+            const saved = await checkoutPlanDocuments.open(root).load("sample");
             assertEquals(saved?.attrs.status, "reviewed");
             assertEquals(saved?.attrs.humanReviewDecision, null);
             assertEquals(session.getActiveExecutionWorkflow()?.triageMeta?.validationCheckpoint?.state, "paused");

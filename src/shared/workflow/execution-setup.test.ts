@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -7,7 +8,6 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
@@ -128,7 +128,7 @@ test("fresh execution bootstraps dependencies before hooks and never repeats pre
         const cwd = workflow.executionCwd!;
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
         assert.equal(await readFile(join(cwd, "node_modules/hook-runs"), "utf8"), "hook\n");
-        assert.equal((await loadPlan(cwd, planName))?.attrs.status, "in_progress");
+        assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
         assert.equal((await readExecutionSetup(cwd))?.state, "prepared");
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         assert.equal(await git(cwd, ["rev-list", "--count", `${workflow.worktreeBaseCommit}..HEAD`]), "1");
@@ -150,7 +150,7 @@ test("failed bootstrap preserves its worktree and retries before execution or a 
         assert(attempt);
         assert.equal(attempt.status, "execution_failed");
         assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
-        assert.equal((await loadPlan(f.root, planName))?.attrs.status, "ready_for_work");
+        assert.equal((await checkoutPlanDocuments.open(f.root).load(planName))?.attrs.status, "ready_for_work");
         assert.equal((await readExecutionSetup(attempt.path))?.state, "pending");
         await writeFile(join(attempt.path, "node_modules/allow"), "retry");
         const workflow = await f.start();
@@ -496,7 +496,7 @@ test("ignored Plan and setup settings survive a postcommit receipt interruption 
         const receipt = await readExecutionSetup(cwd);
         assert(receipt);
         const head = await git(cwd, ["rev-parse", "HEAD"]);
-        assert.equal((await loadPlan(cwd, planName))?.attrs.status, "in_progress");
+        assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
         assert.equal(await git(cwd, ["ls-tree", "--name-only", "HEAD", planPath]), "");
         assert.equal(
             JSON.parse(await git(cwd, ["show", "HEAD:.wld/settings.json"])).worktree_setup_command,
@@ -528,7 +528,7 @@ test("setup writing ignored legacy Markdown preserves the canonical Plan", async
         const workflow = await f.start();
         const cwd = workflow.executionCwd!;
         assert.match(await readFile(join(cwd, planPath), "utf8"), /Setup changed the Plan/);
-        const plan = await loadPlan(cwd, planName);
+        const plan = await checkoutPlanDocuments.open(cwd).load(planName);
         assert.equal(plan?.attrs.status, "in_progress");
         assert.doesNotMatch(plan.body, /Setup changed the Plan/);
         assert.equal(await git(cwd, ["ls-tree", "--name-only", "HEAD", planPath]), "");

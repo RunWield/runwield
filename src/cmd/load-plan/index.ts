@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
@@ -33,12 +34,8 @@ import {
     archiveObservedPlan,
     observeCheckoutPlan,
     ensurePlanIdentity,
-    listSelectablePlanDocuments,
-    readPlanMenuDocument,
     openPlanStoreForCheckout,
     onboardExternalPlan,
-    resolveSiblingChildPlanDependencies,
-    planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
@@ -140,8 +137,8 @@ export async function runLoadPlanCommand(
         return;
     }
 
-    let selectedPlan: Awaited<ReturnType<typeof listSelectablePlanDocuments>>[number] | undefined;
-    let planCatalog: Awaited<ReturnType<typeof listSelectablePlanDocuments>> | undefined;
+    let selectedPlan: SelectableCheckoutPlan | undefined;
+    let planCatalog: SelectableCheckoutPlan[] | undefined;
     let [planArg] = parsedArgs._.map(String);
     const explicitlyLoaded = Boolean(planArg);
     if (!planArg) {
@@ -156,7 +153,7 @@ export async function runLoadPlanCommand(
             }
             const activeSnapshot = sessionRuntime.getSessionSnapshot(runtimeSessionId);
             if (!activeSnapshot) throw new Error("runLoadPlanCommand runtime session is missing");
-            planCatalog = await listSelectablePlanDocuments(activeSnapshot.cwd);
+            planCatalog = await checkoutPlanDocuments.open(activeSnapshot.cwd).selectable();
             const plans = planCatalog.filter((plan) => !isPlanArchivePending(activeSnapshot.cwd, plan.name));
             if (plans.length === 0) {
                 options.uiAPI.appendSystemMessage("No plans available, start one by entering a new request");
@@ -321,7 +318,7 @@ export async function runLoadPlanCommand(
             ) {
                 throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
             }
-            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot, "canonical"));
+            const catalog = planCatalog ?? (await checkoutPlanDocuments.open(projectRoot).selectable("canonical"));
             const entry = catalog.find(
                 (candidate) =>
                     (candidate.name === planArg || candidate.attrs.planId === planArg || candidate.path === planArg) &&
@@ -329,7 +326,7 @@ export async function runLoadPlanCommand(
                     isProjectPlan(candidate.attrs),
             );
             if (entry) {
-                const plan = await readPlanMenuDocument(projectRoot, entry);
+                const plan = await checkoutPlanDocuments.open(projectRoot).menu(entry);
                 const nextOptions = { ...options, uiAPI, sessionRuntime: runtime, sessionId: activeSessionId };
                 const loadChildPlan = (name: string) => runLoadPlanCommand(name ? [name] : [], nextOptions);
                 const runAction = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -506,7 +503,8 @@ export async function runLoadPlanCommand(
         const recordedAttempt = await resolveRecoveryWorktree(projectRoot, plan);
         let cleanupPending = isPublicationCleanupPending(recordedAttempt?.publication);
         if (recordedAttempt?.path && !cleanupPending) {
-            const executionPlan = await planDocumentsForCheckout(recordedAttempt.path)
+            const executionPlan = await checkoutPlanDocuments
+                .open(recordedAttempt.path)
                 .load(plan.planName)
                 .catch(() => null);
             if (executionPlan) {
@@ -652,7 +650,7 @@ export async function runLoadPlanCommand(
 
         if (plan.attrs.parentPlan) {
             try {
-                const parentPlan = await planDocumentsForCheckout(projectRoot).resolve(plan.attrs.parentPlan);
+                const parentPlan = await checkoutPlanDocuments.open(projectRoot).resolve(plan.attrs.parentPlan);
                 if (parentPlan.attrs.status === "on_hold") {
                     uiAPI.appendSystemMessage(
                         `Parent Epic "${parentPlan.planName}" is on hold. Resume the parent before working on child Planned Change "${plan.planName}".`,
@@ -804,12 +802,7 @@ export async function runLoadPlanCommand(
             if (result === "handled") return;
         }
 
-        const dependenciesConfirmed = await confirmChildFeatureDependencies(
-            projectRoot,
-            plan,
-            uiAPI,
-            resolveSiblingChildPlanDependencies,
-        );
+        const dependenciesConfirmed = await confirmChildFeatureDependencies(projectRoot, plan, uiAPI);
         if (!dependenciesConfirmed) return;
 
         const directReviewEligibility = getDirectPlanReviewEligibility(plan);

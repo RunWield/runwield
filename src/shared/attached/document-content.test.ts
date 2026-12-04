@@ -242,7 +242,7 @@ test("Recorder document reads retain all-status Work Record access without advan
     try {
         await writeFile(join(fixture.cwd, "marker"), "pass");
         const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok);
+        assert(started.ok, started.ok ? "" : JSON.stringify(started.rejection));
         const ready = await approveSemantic(fixture, started.workflow);
         assert(ready.ok && ready.workflow.nextAction.kind === "recorder");
         const archived = await restoreWorkRecordDocument(

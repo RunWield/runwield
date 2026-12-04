@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdir, writeFile as fsWriteFile } from "node:fs/promises";
@@ -23,7 +24,7 @@ import {
     submitReview,
     withProject,
 } from "./attached-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes a changed child", async () => {
@@ -49,7 +50,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
                 collaborationRecommendation: "autonomous",
             });
         }
-        const parent = await loadPlan(root, "browser-sequence");
+        const parent = await checkoutPlanDocuments.open(root).load("browser-sequence");
         assert(parent?.attrs.planId);
         const opened = await runOperation("open_sequence_review", root, {
             operationId: "open-browser-sequence",
@@ -101,7 +102,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
             assertEquals(polled.status, 200);
             assertStringIncludes(await polled.text(), replyText);
 
-            const changed = await loadPlan(root, "browser-sequence/second");
+            const changed = await checkoutPlanDocuments.open(root).load("browser-sequence/second");
             assert(changed);
             await fsWriteFile(
                 changed.path,
@@ -184,7 +185,7 @@ test("the production decision route acknowledges only a committed Attached outco
             const conversation = await fetch(new URL(`/api/review/conversation${url.search}`, url));
             assertEquals(conversation.status, 200);
             await conversation.text();
-            const oldPlan = await loadPlan(root, "dark-mode-toggle");
+            const oldPlan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(oldPlan);
             const oldView = await readReviewPagePayload(url);
             const response = await fetch(new URL(`/api/review/deny${url.search}`, url), {
@@ -234,7 +235,10 @@ test("the production decision route acknowledges only a committed Attached outco
             });
             assertEquals(staleTab.status, 409);
             await staleTab.text();
-            assertStringIncludes((await loadPlan(root, "dark-mode-toggle"))?.body ?? "", "Add a selector.");
+            assertStringIncludes(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.body ?? "",
+                "Add a selector.",
+            );
             const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
@@ -247,7 +251,10 @@ test("the production decision route acknowledges only a committed Attached outco
             });
             assertEquals(approved.status, 200);
             await approved.text();
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                "ready_for_work",
+            );
             const committed = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(committed.status === "found");
             assertEquals(committed.record.review?.outcome, { kind: "approved", approvalAction: "run" });
@@ -303,7 +310,7 @@ test("the production stale-review response preserves the pending durable round",
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
-            const plan = await loadPlan(root, "dark-mode-toggle");
+            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(plan);
             const url = new URL(hosted.url);
             const oldView = await readReviewPagePayload(url);
@@ -351,7 +358,10 @@ test("the production stale-review response preserves the pending durable round",
             });
             assertEquals(accepted.status, 200);
             await accepted.text();
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                "ready_for_work",
+            );
         } finally {
             await stopHostedAttachedReviews();
         }

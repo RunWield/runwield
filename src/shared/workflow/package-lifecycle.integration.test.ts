@@ -1,17 +1,18 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { savePlanBodyById } from "../../plan-store/index.ts";
-import { listFixturePlanHistory, readFixtureMilestone, loadPlanBodyById } from "../testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import {
     updatePlanPackageMetadata,
     readPlanPackageInput,
     readPlanPackage,
     renamePlanPackage,
 } from "@runwield/plans/package-storage";
-import { findPlansByParent } from "../testing/plan-query-fixture.ts";
+
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import {
     applyPlanReviewConversation,
@@ -426,7 +427,7 @@ test("live ID relationships survive rename and unrelated sibling edits without s
                 await renamePlanPackage(f.identity, parent.metadata.planId, 1, "renamed-parent");
                 equal((await loadPackageWorkflowPlan("one")).attrs.parentPlan, "renamed-parent");
                 deepEqual(
-                    (await findPlansByParent(f.root, "renamed-parent")).map((p) => p.attrs.planId),
+                    (await checkoutPlanDocuments.open(f.root).children("renamed-parent")).map((p) => p.attrs.planId),
                     ["plan-one", "sibling"],
                 );
                 equal((await loadPackageWorkflowPlan("sibling")).body, "# Immediate sibling edit\n");
@@ -480,12 +481,12 @@ test("internal load/actions and ordinary body save keep selected package authori
         );
         await withPackageWorkflow(f.root, selection, async () => {
             equal((await loadPlanActionEvidence(f.root, p.metadata.planId)).kind, "success");
-            const body = await loadPlanBodyById(f.root, p.metadata.planId);
+            const body = await checkoutPlanDocuments.open(f.root).bodyById(p.metadata.planId);
             const prose = "---\nstatus: verified\nplanId: forged\n---\n# Plain user text\n";
             await savePlanBodyById(f.root, p.metadata.planId, prose, body.bodyHash, {
                 expectedRevision: body.revision,
             });
-            equal((await loadPlanBodyById(f.root, p.metadata.planId)).body, prose);
+            equal((await checkoutPlanDocuments.open(f.root).bodyById(p.metadata.planId)).body, prose);
             equal((await loadPackageWorkflowPlan("one")).attrs.status, "draft");
             equal((await read(f.identity)).metadata.revision, 1);
         });

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { attachEpicChildren, buildActiveWorkRecordSource } from "@runwield/plans/work-records";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
@@ -32,7 +33,7 @@ import {
     renderPlanDeviationsForWorkRecord,
 } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
@@ -300,15 +301,15 @@ export function evaluateWorkRecordSource(
 
 export async function discoverWorkRecordSources(cwd: string): Promise<WorkRecordSource[]> {
     const sources: WorkRecordSource[] = [];
-    for (const entry of await planDocumentsForCheckout(cwd).list()) {
-        const loaded = await planDocumentsForCheckout(cwd).load(entry.name);
+    for (const entry of await checkoutPlanDocuments.open(cwd).list()) {
+        const loaded = await checkoutPlanDocuments.open(cwd).load(entry.name);
         if (!loaded) continue;
         sources.push(buildActiveWorkRecordSource(entry.name, loaded));
     }
     // Repository archives retain their legacy owner; admitted retries use package sources only.
     if (checkoutPlanAccess.capture()) return sources;
-    for (const entry of await planDocumentsForCheckout(cwd).archives()) {
-        const loaded = await planDocumentsForCheckout(cwd).archived(entry.name);
+    for (const entry of await checkoutPlanDocuments.open(cwd).archives()) {
+        const loaded = await checkoutPlanDocuments.open(cwd).archived(entry.name);
         if (!loaded) continue;
         sources.push({
             sourceKind: "archived",

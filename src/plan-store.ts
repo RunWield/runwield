@@ -1,7 +1,8 @@
+import { checkoutPlanDocuments, type PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
 import {
-    loadPlan as loadPlanFromPlans,
-    loadPlanFileStrict as loadPlanFileStrictFromPlans,
-    loadPlanStrict as loadPlanStrictFromPlans,
+    loadPlan,
+    loadPlanFileStrict,
+    loadPlanStrict,
     getPlanDocumentRoot,
     planControllerLocation,
     PlanFileIssueError,
@@ -9,12 +10,9 @@ import {
 import {
     ARCHIVED_DIR_NAME,
     assertNoDuplicatePlanIds,
-    findPlanById as findPlanByIdFromPlans,
+    findPlanById,
     groupExistingPlanIds,
-    listPlans as listPlansFromPlans,
-    listPlansWithTargetChildren,
-    listPlanResources as listPlanResourcesFromPlans,
-    readPlanResourceCatalog as readPlanResourceCatalogFromPlans,
+    listPlans,
     getArchivedPlanLocation,
     getArchivedPlansDir,
     readLocalArchivedPlan as loadArchivedPlan,
@@ -23,9 +21,8 @@ import {
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { writeObservedCheckoutMarkdown } from "@runwield/plans/checkout-markdown";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import type { PlanListEntry, PlanResource } from "@runwield/plans/project-plan-catalog";
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
-import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 import type { ChildPlanWriteOptions } from "@runwield/plans/authoring";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
@@ -37,8 +34,6 @@ import { projects } from "@runwield/projects";
 import { type PlanFrontMatter, type PlanFrontMatterInput, type PlanFrontMatterWithCustomFields } from "@runwield/plans";
 
 import type { MoveEpicArtifactResult } from "@runwield/plans/artifact-files";
-
-import type { FrontMatterValue } from "./shared/front-matter.ts";
 
 type CreatePulledCollaborationPlanOptions = {
     preferredName?: string;
@@ -53,14 +48,6 @@ type CreatePulledCollaborationPlanResult = {
     attrs: PlanFrontMatter;
     body: string;
     markdown: string;
-};
-
-type LoadExternalPlanResult = {
-    path: string;
-    markdown: string;
-    attrs: PlanFrontMatter;
-    body: string;
-    revision: string;
 };
 
 type UpdatePlanCollaborationMetadataOptions = { body?: string; expectedPlanId?: string; expectedRevision?: string };
@@ -102,17 +89,6 @@ type OnboardExternalPlanOptions = { idGenerator?: () => string; now?: () => Date
 
 type OnboardExternalPlanResult = { resource: PlanResource; onboarded: boolean };
 
-type ResolvePlanResult = {
-    path: string;
-    markdown: string;
-    attrs: PlanFrontMatter;
-    body: string;
-    revision: string;
-    planName: string;
-    hasFrontMatter?: boolean;
-    readAvailability?: PlanReadAvailability;
-};
-
 interface StoredPlanName {
     name: string;
     segments: string[];
@@ -147,19 +123,6 @@ interface ValidatedChildPlan extends Pick<StoredPlanLocation, "name" | "filePath
     child: ChildFeaturePlanDescriptor;
 }
 
-export interface PlanResourceEntry extends PlanListEntry {
-    /** Alias for name used by resource consumers. */
-    planName: string;
-    /** Project-relative markdown path, e.g. docs/plans/name.md. */
-    relativePath: string;
-    /** Durable resource identity. */
-    planId: string;
-    /** Parsed markdown body when loaded by identity helpers. */
-    body?: string;
-    /** Full markdown when loaded by identity helpers. */
-    markdown?: string;
-}
-
 export interface ArchivePlanOptions {
     reason?: string;
     force?: boolean;
@@ -183,24 +146,6 @@ export interface BulkArchivePlansResult {
     failed: BulkArchivePlanFailure[];
 }
 
-export type PlanBodyResource = PlanResource & { bodyHash: string };
-
-interface ChildPlanStatus {
-    attrs?: Partial<Pick<PlanFrontMatter, "status" | "planId">>;
-    status?: string;
-}
-
-type PlanDependencyInput = readonly FrontMatterValue[] | null | undefined;
-
-interface SiblingPlan extends ChildPlanStatus, Partial<Pick<PlanResource, "planName" | "planId" | "path">> {
-    name: string;
-}
-
-export interface PlanDependencyState extends Partial<Pick<SiblingPlan, "planName" | "planId" | "path" | "status">> {
-    dependency: string;
-    state: "verified" | "user_verified" | "unverified" | "missing";
-}
-
 import {
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,
@@ -217,13 +162,10 @@ import {
     getPlanRevisionForText,
     isTerminalArchivableStatus,
     isRecoverableWorktreeStatus,
-    compareChildPlansByOrder,
     isHiddenPlanName,
-    resolveSiblingChildPlanDependencyStates,
     isProjectPlan,
     normalizeTicketReferences,
     assertNotReservedEpicArtifactPlanName,
-    isEpicArtifactPlanName,
     PLANS_DIR_NAME,
     COLLABORATION_FRONT_MATTER_KEYS,
     COLLABORATION_STATE_REMOTE_CANONICAL,
@@ -234,7 +176,6 @@ import {
     normalizeNonNegativeInteger,
     normalizeOptionalBoolean,
     normalizeStringList,
-    stripSequencePrefix,
 } from "@runwield/plans/store-format";
 
 import { saveLocalPlan, saveLocalPulledPlan } from "@runwield/plans/project-plan-authoring";
@@ -242,9 +183,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { atomicWriteTextFileIfAbsent, syncDirectory } from "@runwield/resources/fs";
 
-import { missingHomePlan } from "./plan-store/access.ts";
-
-import { commitPulledPlanPackage, listPlanPackages, savePlanPackageDocument } from "@runwield/plans/package-storage";
+import { commitPulledPlanPackage, savePlanPackageDocument } from "@runwield/plans/package-storage";
 
 import {
     selectedPackage,
@@ -276,9 +215,8 @@ import {
 
 import { extractYaml, test as hasFrontMatter } from "./shared/front-matter.ts";
 
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-import { CLI_BIN } from "./constants.ts";
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
 import { toolRegistry } from "@runwield/tools";
 
@@ -291,8 +229,6 @@ import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 
 import { effectivePlanLifecycleAttrs, pickControllerState, stripRuntimeFields } from "@runwield/plans/controller-state";
-
-import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 import {
     assertControllerDocumentAvailable,
@@ -396,73 +332,10 @@ async function prepareStoredPlan(cwd: string, planName: string) {
     return { ...plan, ...(await prepareControllerMetadata(plan.path, parsePlanFrontMatter(plan.markdown).attrs)) };
 }
 
-export function loadPlan(cwd: string, name: string) {
-    return loadPlanFromPlans(cwd, name);
-}
-
-export function loadPlanFileStrict(path: string, documentOnly?: boolean) {
-    return loadPlanFileStrictFromPlans(path, documentOnly);
-}
-
-export function loadPlanStrict(cwd: string, name: string) {
-    return loadPlanStrictFromPlans(cwd, name);
-}
-
-export function findPlanById(cwd: string, planId: string) {
-    return findPlanByIdFromPlans(cwd, planId);
-}
-
-export function listPlans(cwd: string) {
-    return listPlansFromPlans(cwd);
-}
-
-export function listPlanResources(cwd: string) {
-    return listPlanResourcesFromPlans(cwd);
-}
-
-export function readPlanResourceCatalog(cwd: string) {
-    return readPlanResourceCatalogFromPlans(cwd);
-}
-
-/** Read one Plan document without controller imports or writes.
- * @param {string} filePath
- */
-export async function inspectPlanFileStrict(filePath: string) {
-    const result = await loadPlanFileStrict(filePath);
-    return result.kind === "loaded"
-        ? { ...result, pendingControllerRepairs: result.pendingControllerRepairs || [] }
-        : result;
-}
-
 /** @param {unknown} result */
 function planIssueMessage(result: PlanFileIssue | null | undefined) {
     const issue: PlanFileIssue = result || {};
     return issue.message || issue.error?.message || issue.path || "Plan file issue";
-}
-
-/** Read raw Plan facts without controller imports or cleanup.
- * @param {string} cwd
- * @param {string} planName
- */
-export async function inspectPlanStrict(cwd: string, planName: string) {
-    return await readLocalHomeStore(
-        cwd,
-        () => inspectPlanStrictInProject(cwd, planName),
-        () => missingHomePlan(getStoredPlanPath(cwd, planName)),
-    );
-}
-
-/**
- * @param {string} cwd
- * @param {string} planName
- * @returns {ReturnType<typeof loadPlanStrict>}
- */
-async function inspectPlanStrictInProject(cwd: string, planName: string) {
-    const project = currentPackageProject();
-    if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
-    const { name, filePath } = getStoredPlanLocation(cwd, planName);
-    if (isEpicArtifactPlanName(name)) return { kind: "not_found" as const, path: filePath };
-    return await inspectPlanFileStrict(filePath);
 }
 
 /**
@@ -982,32 +855,6 @@ export async function saveNewPulledCollaborationPlan(
     const loaded = await loadPlan(cwd, planName);
     if (!loaded) throw new Error(`Failed to create pulled Plan: ${planName}`);
     return { planName, path, attrs: loaded.attrs, body: loaded.body, markdown: loaded.markdown };
-}
-
-/**
- * Load an external plan (a pre-existing markdown file not created by RunWield)
- * from any path. Applies defaults if front matter is missing.
- *
- * @param {string} absolutePath - Absolute path to the plan file
- * @returns {Promise<{ path: string, markdown: string, attrs: PlanFrontMatter, body: string, revision: string }>}
- */
-export async function loadExternalPlan(absolutePath: string): Promise<LoadExternalPlanResult> {
-    const markdown = await fsReadFile(absolutePath, "utf8");
-    const { attrs, body } = parsePlanFrontMatter(markdown, {
-        missingOrigin: "external",
-    });
-    // If front matter was missing, rewrite with defaults injected
-    if (!hasFrontMatter(markdown)) {
-        const withFm = injectFrontMatter(markdown, { origin: "external" });
-        return {
-            path: absolutePath,
-            markdown: withFm,
-            attrs,
-            body,
-            revision: await getPlanRevisionForText(withFm),
-        };
-    }
-    return { path: absolutePath, markdown, attrs, body, revision: await getPlanRevisionForText(markdown) };
 }
 
 /**
@@ -1937,7 +1784,7 @@ export async function ensurePlanIdentity(
     if (checkoutPlanAccess.requiresWorkflow(cwd))
         return await checkoutPlanAccess.withWorkflow(cwd, planName, () => ensurePlanIdentity(cwd, planName, options));
     if (currentPackageProject())
-        return await findPlanEvidenceById(cwd, (await selectedPackage(planName)).metadata.planId);
+        return await checkoutPlanDocuments.open(cwd).evidenceById((await selectedPackage(planName)).metadata.planId);
     return await withPlanCatalogLock(cwd, async () => await ensurePlanIdentityLocked(cwd, planName, options));
 }
 
@@ -2014,99 +1861,6 @@ export async function onboardExternalPlan(
             onboarded: Boolean(resource),
         };
     });
-}
-
-/**
- * Find a Plan by durable ID without writing missing identity metadata.
- *
- * @param {string} cwd
- * @param {string} planId
- * @returns {Promise<PlanResource>}
- */
-export async function findPlanEvidenceById(cwd: string, planId: string): Promise<PlanResource> {
-    return await readLocalHomeStore(
-        cwd,
-        () => findPlanEvidenceByIdInProject(cwd, planId),
-        () => {
-            throw new PlanNotFoundError(planId);
-        },
-    );
-}
-
-/** @param {string} cwd @param {string} planId @returns {Promise<PlanResource>} */
-async function findPlanEvidenceByIdInProject(cwd: string, planId: string): Promise<PlanResource> {
-    const owner = currentPackageProject();
-    if (owner) return await projectPlanFiles.forOwner(owner).readResource({ planId });
-    return await withProjectRuntimeReadScope(async () => {
-        const normalized = normalizePlanId(planId);
-        if (!normalized) throw new Error("Plan ID cannot be empty");
-        const plans = await listPlans(cwd);
-        const matches = plans.filter((plan) => {
-            if (plan.attrs.planId === normalized) return true;
-            const stripped = stripSequencePrefix(plan.attrs.planId || "");
-            return stripped === normalized;
-        });
-        if (matches.length > 1) {
-            throw new Error(
-                `Duplicate planId values found for ${normalized}; repair plan front matter before continuing.`,
-            );
-        }
-        if (matches.length === 0) throw new Error(`Plan not found for planId: ${normalized}`);
-        // Catalog entries can be Git snapshots. Resolve their document authority without writing or fetching.
-        const { plan: loaded } = await resolveWorkflowPlanLocation(cwd, matches[0].name, { readOnly: true });
-        if (!loaded) throw new Error(`Plan not found for planId: ${normalized}`);
-        const durableId = loaded.attrs.planId;
-        if (!durableId) {
-            throw new Error(
-                "Plan is missing durable planId metadata; adopt or repair it locally before remote action.",
-            );
-        }
-        return {
-            planName: matches[0].name,
-            name: matches[0].name,
-            relativePath: `${PLANS_DIR_NAME}/${matches[0].name}.md`,
-            path: loaded.path,
-            planId: durableId,
-            attrs: loaded.attrs,
-            body: loaded.body,
-            markdown: loaded.markdown,
-            revision: loaded.revision,
-            readAvailability: loaded.readAvailability,
-        };
-    });
-}
-
-/**
- * Load editable body metadata for a non-archived Plan by durable planId.
- * @param {string} cwd
- * @param {string} planId
- * @returns {Promise<PlanBodyResource>}
- */
-export async function loadPlanBodyById(cwd: string, planId: string): Promise<PlanBodyResource> {
-    return await readLocalHomeStore(
-        cwd,
-        () => loadPlanBodyByIdInProject(cwd, planId),
-        () => {
-            throw new PlanNotFoundError(planId);
-        },
-    );
-}
-
-/** @param {string} cwd @param {string} planId @returns {Promise<PlanBodyResource>} */
-async function loadPlanBodyByIdInProject(cwd: string, planId: string): Promise<PlanBodyResource> {
-    const resource = await findPlanById(cwd, planId);
-    if (!currentPackageProject() && isProjectPlan(resource.attrs)) {
-        throw new Error("Epic Plan bodies are not editable in the workspace body editor.");
-    }
-    const markdown = resource.markdown;
-    if (!currentPackageProject()) parsePlanFrontMatter(markdown);
-    const body = currentPackageProject() ? markdown : splitPlanMarkdownBody(markdown).body;
-    return {
-        ...resource,
-        body,
-        markdown,
-        bodyHash: await hashPlanBody(body),
-    };
 }
 
 /**
@@ -2188,114 +1942,4 @@ export async function savePlanBodyById(
             };
         });
     });
-}
-
-/**
- * Find child plans by their loose parentPlan pointer.
- *
- * @param {string} cwd
- * @param {string} parentPlan
- * @returns {Promise<Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>>}
- */
-export async function findPlansByParent(cwd: string, parentPlan: string): Promise<Array<PlanListEntry>> {
-    return await readLocalHomeStore(
-        cwd,
-        () => findPlansByParentInProject(cwd, parentPlan),
-        () => [],
-    );
-}
-
-/**
- * @param {string} cwd
- * @param {string} parentPlan
- * @returns {ReturnType<typeof findPlansByParent>}
- */
-async function findPlansByParentInProject(cwd: string, parentPlan: string): Promise<Array<PlanListEntry>> {
-    const packageSelection = currentPackageProject();
-    if (packageSelection) {
-        const parent = await selectedPackage(parentPlan);
-        const catalog = await listPlanPackages(packageSelection);
-        if (catalog.issues.length) throw new Error(catalog.issues[0].message);
-        return (
-            await Promise.all(
-                catalog.packages
-                    .filter((p) => p.metadata.parentPlanId === parent.metadata.planId)
-                    .map(async (p) => ({ name: p.metadata.name, ...(await loadPackageWorkflowPlan(p.metadata.name)) })),
-            )
-        ).sort(compareChildPlansByOrder);
-    }
-    const { name } = canonicalizeStoredPlanName(parentPlan);
-    const plans = await listPlansWithTargetChildren(cwd, name);
-    return plans.filter((plan) => plan.attrs.parentPlan === name).sort(compareChildPlansByOrder);
-}
-
-/**
- * Resolve child FEATURE dependencies relative to a shared parent Epic.
- *
- * @param {string} cwd
- * @param {string} parentPlan
- * @param {unknown} dependencies
- * @returns {Promise<Array<{ dependency: string, planId?: string, planName?: string, path?: string, status?: string, state: "verified" | "user_verified" | "unverified" | "missing" }>>}
- */
-export async function resolveSiblingChildPlanDependencies(
-    cwd: string,
-    parentPlan: string,
-    dependencies: PlanDependencyInput,
-): Promise<PlanDependencyState[]> {
-    const { name: parentPlanName } = canonicalizeStoredPlanName(parentPlan);
-    const siblings = await findPlansByParent(cwd, parentPlanName);
-    return resolveSiblingChildPlanDependencyStates(parentPlanName, dependencies, siblings);
-}
-
-/**
- * Resolve a plan name or path argument to a loadable plan.
- * Stored plans are tried first, including nested names such as
- * `project-breakdown-epic/feature1`. If no stored plan matches and the
- * argument looks like a path (contains / or \, or ends with .md), load it as
- * an external markdown file.
- *
- * @param {string} cwd
- * @param {string} arg - Plan name (e.g., "add-dark-mode" or "epic/feature1") or file path
- * @returns {Promise<{ path: string, markdown: string, attrs: PlanFrontMatter, body: string, revision: string, planName: string, hasFrontMatter?: boolean, readAvailability?: PlanReadAvailability }>}
- */
-export async function resolvePlan(cwd: string, arg: string): Promise<ResolvePlanResult> {
-    return await readLocalHomeStore(
-        cwd,
-        () => resolvePlanInProject(cwd, arg),
-        () => {
-            throw new Error(`Plan not found: ${arg}. Import an external Plan explicitly first.`);
-        },
-    );
-}
-
-/** @param {string} cwd @param {string} arg */
-async function resolvePlanInProject(cwd: string, arg: string): Promise<ResolvePlanResult> {
-    if (currentPackageProject()) return { ...(await loadPackageWorkflowPlan(arg)), planName: arg };
-    try {
-        const plan = await loadPlan(cwd, arg);
-        if (plan) {
-            const { name } = canonicalizeStoredPlanName(arg);
-            return { ...plan, planName: name };
-        }
-    } catch (error) {
-        if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
-        // Not a valid stored plan name. Fall through to external path handling.
-    }
-
-    const isPath = arg.includes("/") || arg.includes("\\") || arg.endsWith(".md");
-
-    if (isPath) {
-        const absPath = resolve(cwd, arg);
-        const projectRelative = relative(cwd, absPath).replaceAll("\\", "/");
-        if (projectRelative === "plans" || projectRelative.startsWith("plans/")) {
-            throw new Error(
-                `Legacy Plan path is not supported: ${projectRelative}. RunWield reads Plans only from ${PLANS_DIR_NAME}/.`,
-            );
-        }
-        const plan = await loadExternalPlan(absPath);
-        const planName = basename(absPath, ".md");
-        return { ...plan, planName };
-    }
-
-    throw new Error(`Plan not found: ${arg}. Use '${CLI_BIN} plans' to list available plans.`);
 }

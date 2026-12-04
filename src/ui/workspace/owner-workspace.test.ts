@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import {
     preparePlanReviewVersion,
@@ -5,7 +6,7 @@ import {
     prepareSequenceReviewVersion,
 } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -898,7 +899,7 @@ test("owner Workspace rejects stale live Plan review before answering Runtime", 
             publicOrigin: "http://127.0.0.1:8787",
             store,
         });
-        const plan = await loadPlan(projectRoot, "owner-plan");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("owner-plan");
         const openedRevision = plan.revision;
         const { displayedVersion: planReviewVersion } = await preparePlanReviewVersion(
             projectRoot,
@@ -958,7 +959,7 @@ test("owner Workspace rejects stale live Plan review before answering Runtime", 
         assertStringIncludes(stale.message, "Plan Status changed after review opened");
         assertEquals(resolved, false);
         assertStringIncludes(rejectedMessage, "Plan Status changed after review opened");
-        assertEquals((await loadPlan(projectRoot, "owner-plan"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("owner-plan"))?.attrs.status, "approved");
     } finally {
         await appObject?.close();
         store.close();
@@ -1040,7 +1041,7 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
         };
         await assertRejects(() => service.answerInteraction(request), Error, "Plan documents changed");
         assertEquals(answers.length, 0);
-        assertEquals((await loadPlan(root, "sequence/first"))?.attrs.status, "draft");
+        assertEquals((await checkoutPlanDocuments.open(root).load("sequence/first"))?.attrs.status, "draft");
         await fsWriteFile(second.planPath, second.plan);
         await service.answerInteraction({ ...request, requestId: "current-sequence" });
         assertEquals(answers.length, 1);
@@ -1048,7 +1049,7 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
             answers[0]._meta.sequenceDecision.documents.map((doc) => doc.planId),
             documents.map((doc) => doc.planId),
         );
-        assertEquals((await loadPlan(root, "sequence"))?.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(root).load("sequence"))?.attrs.status, "ready_for_work");
         const laterDocuments = await prepareSequenceReviewPresentation(root, "sequence");
         const laterVersion = await prepareSequenceReviewVersion(root, "sequence", laterDocuments, "sequence-session");
         service.operations.set("sequence-review", {

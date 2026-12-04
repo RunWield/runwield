@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -19,7 +20,6 @@ import { executePlan } from "../../shared/workflow/plan-executor.ts";
 import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { preparePlanningWorktreeForPlan } from "../../shared/workflow/planning-worktree.ts";
 import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
@@ -72,7 +72,7 @@ test("reopened Sequence refreshes and applies the complete group from its regist
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
-            assertEquals(await loadPlan(repo, "sequence"), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             for (const id of ["sequence-id", "first-id"]) {
                 const evidence = await loadPlanActionEvidence(planning.entry.path, id);
                 assertEquals(evidence.kind, "success", JSON.stringify({ id, evidence }));
@@ -101,7 +101,9 @@ test("reopened Sequence refreshes and applies the complete group from its regist
                             browser: {
                                 async open(url) {
                                     const before = await readReviewPagePayload(url);
-                                    const child = (await loadPlan(planning.entry.path, "sequence/first"))!;
+                                    const child = (await checkoutPlanDocuments
+                                        .open(planning.entry.path)
+                                        .load("sequence/first"))!;
                                     await fsWriteFile(
                                         child.path,
                                         child.markdown.replace("Review this child.", "Review the updated child."),
@@ -138,13 +140,19 @@ test("reopened Sequence refreshes and applies the complete group from its regist
                 });
                 const result = await runtime.reopenPlanReview(sessionId);
                 assertEquals(result.kind, "complete", result.message);
-                assertEquals((await loadPlan(planning.entry.path, "sequence"))?.attrs.status, "ready_for_work");
-                assertEquals((await loadPlan(planning.entry.path, "sequence/first"))?.attrs.status, "ready_for_work");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence"))?.attrs.status,
+                    "ready_for_work",
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.attrs.status,
+                    "ready_for_work",
+                );
                 assertStringIncludes(
-                    (await loadPlan(planning.entry.path, "sequence/first"))?.body || "",
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.body || "",
                     "Review the updated child.",
                 );
-                assertEquals(await loadPlan(repo, "sequence"), null);
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -161,7 +169,7 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
-            assertEquals(await loadPlan(repo, "sequence/first"), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
             const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
             const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
             try {
@@ -196,8 +204,11 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 assertEquals(result.kind, "complete", result.message);
                 assertEquals(result.executionToStart?.options.planName, "sequence/first");
                 assertEquals(result.executionToStart?.options.approvalEvidence?.planId, "first-id");
-                assertEquals((await loadPlan(planning.entry.path, "sequence/first"))?.attrs.status, "ready_for_work");
-                assertEquals(await loadPlan(repo, "sequence/first"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.attrs.status,
+                    "ready_for_work",
+                );
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
                 const childWorkflow = await openCheckoutWorkflow({
                     cwd: repo,
                     planName: "sequence/first",
@@ -223,9 +234,15 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 assertEquals(execution.executionComplete, true, execution.error);
                 const executionCwd = execution.executionContext?.executionCwd;
                 assert(executionCwd && executionCwd !== repo);
-                assertEquals((await loadPlan(executionCwd, "sequence/first"))?.attrs.status, "implemented");
-                assertEquals((await loadPlan(executionCwd, "sequence"))?.attrs.planId, "sequence-id");
-                assertEquals(await loadPlan(repo, "sequence/first"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(executionCwd).load("sequence/first"))?.attrs.status,
+                    "implemented",
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(executionCwd).load("sequence"))?.attrs.planId,
+                    "sequence-id",
+                );
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -243,7 +260,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
                 targetBranch: "review-target",
             });
             const documents = await prepareSequenceReviewPresentation(planning.entry.path, "sequence");
-            assertEquals(await loadPlan(repo, "sequence"), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot: repo });
             const store = fixture.openStore();
             const service = new WorkspaceSessionContinuationService({ store });
@@ -326,7 +343,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
                     JSON.parse(new TextDecoder().decode(output.stdout).trim())._meta.sequenceDecision.approved,
                     true,
                 );
-                assertEquals(await loadPlan(repo, "sequence"), null);
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             } finally {
                 if (!finished) {
                     child.kill("SIGTERM");

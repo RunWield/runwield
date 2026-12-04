@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -29,7 +30,7 @@ import {
     type AttachedOperationResult,
 } from "../../shared/attached/operations.ts";
 import { type HostedAttachedReview } from "../../shared/attached/review-host.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import process from "node:process";
@@ -200,7 +201,7 @@ for (const approvalAction of ["run", "later"] as const) {
             const interrupted = await loadAttachedWorkflowRecord(location, workflowId);
             assert(interrupted.status === "found" && interrupted.record.review?.status === "pending");
             assertEquals(interrupted.record.review.submission?.planId, submitted.plan?.planId);
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status, "approved");
             const beforeInspection = await readRecordBytes(root, workflowId);
 
             const restored = await connect(root);
@@ -210,14 +211,20 @@ for (const approvalAction of ["run", "later"] as const) {
                 assertEquals(inspected.workflow.state, "awaiting_review");
                 assertEquals(inspected.workflow.originHost, EVIDENCE.host);
                 assertEquals(await readRecordBytes(root, workflowId), beforeInspection);
-                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "approved");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                    "approved",
+                );
 
                 const recovered = await call(restored, "status", { workflowId });
                 assert(recovered.ok, JSON.stringify(recovered));
                 assertEquals(recovered.workflow.plan?.planId, submitted.plan?.planId);
                 assertEquals(recovered.workflow.review?.outcome, "approved");
                 assertEquals(recovered.review, undefined);
-                assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
+                    "ready_for_work",
+                );
                 assertEquals(await listEntries(root), []);
 
                 const action = recovered.workflow.nextAction;

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -375,8 +376,10 @@ test("Workspace progress retains saved publication proof after cleanup and inval
             const execution = await loadProgress(projectRoot, options);
             assertEquals(execution.plan.status, "in_progress");
             assertEquals(execution.overall.settled, false);
-            const { findPlanById } = await import("../../shared/testing/plan-query-fixture.ts");
-            assertEquals((await findPlanById(projectRoot, "receipt-id")).attrs.publicationReceipt ?? null, null);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).byId("receipt-id")).attrs.publicationReceipt ?? null,
+                null,
+            );
         } finally {
             await fsRm(projectRoot, { recursive: true, force: true });
         }

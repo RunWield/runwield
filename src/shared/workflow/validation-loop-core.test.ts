@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -23,7 +24,6 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { setCustomSetting } from "../settings.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createGitPort } from "../git-port.ts";
@@ -200,7 +200,7 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
             return await withRetainedPlanFixture(fixture.projectRoot, async () => {
                 let obstruction = "";
                 try {
-                    const plan = await loadPlan(fixture.executionCwd, "p");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                     if (!plan) throw new Error("Missing execution Plan");
                     await seedPlan(
                         fixture.executionCwd,
@@ -284,7 +284,10 @@ for (const interruption of ["abandoned catalog lock", "Git commit hook"]) {
                         );
                         assertEquals(getCurrentValidationProgress(fixture.hostedSession)?.outcome, "paused");
                         assertEquals(await git(fixture.projectRoot, ["rev-parse", "main"]), mainBefore);
-                        assertEquals((await loadPlan(fixture.executionCwd, "p"))?.attrs.status, "reviewed");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(fixture.executionCwd).load("p"))?.attrs.status,
+                            "reviewed",
+                        );
                         assertEquals(
                             await fsReadFile(`${fixture.executionCwd}/delivered.txt`, "utf8"),
                             "reviewed implementation\n",
@@ -315,7 +318,7 @@ for (const malformed of [false, true])
                 let secondRemoved = false;
                 let nextRead = false;
                 try {
-                    const plan = await loadPlan(fixture.executionCwd, "p");
+                    const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                     if (!plan) throw new Error("Missing execution Plan");
                     await seedPlan(
                         fixture.executionCwd,
@@ -467,7 +470,7 @@ for (const sealed of [false, true]) {
                         targetHeadAtSeal: mainBefore,
                     });
                 }
-                const plan = await loadPlan(worktree.path, "p");
+                const plan = await checkoutPlanDocuments.open(worktree.path).load("p");
                 if (!plan) throw new Error("Missing execution Plan");
                 await seedPlan(
                     worktree.path,
@@ -493,7 +496,7 @@ for (const sealed of [false, true]) {
                     assertEquals(result.result.continueValidation, true);
                     assertEquals(await git(projectRoot, ["rev-parse", "release/next"]), mainBefore);
                     assertEquals(await openPublication(projectRoot).attempt(worktree.id).load(), null);
-                    const currentPlan = await loadPlan(worktree.path, "p");
+                    const currentPlan = await checkoutPlanDocuments.open(worktree.path).load("p");
                     assertEquals(currentPlan?.attrs.status, "implemented");
                     assertEquals(currentPlan?.attrs.targetBranch, "release/next");
                     assertEquals(await fsReadFile(`${worktree.path}/delivered.txt`, "utf8"), "late target edit\n");
@@ -515,7 +518,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
             try {
                 await git(fixture.projectRoot, ["branch", "release/next"]);
                 const mainBefore = await git(fixture.projectRoot, ["rev-parse", "main"]);
-                const plan = await loadPlan(fixture.executionCwd, "p");
+                const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("p");
                 if (!plan) throw new Error("Missing execution Plan");
                 // The Session, registry and primary Plan still describe the old target.
                 // Only the execution document changes after the workflow was loaded.
@@ -588,7 +591,7 @@ for (const targetBranch of ["release/next", " origin/release/next ", undefined])
 test("startActiveExecutionWorkflow seeds footer workflow context from Plan front matter", async () => {
     const projectRoot = await footerExecutionRepo.checkout({ prefix: "footer-context-start-" });
     return await withRetainedPlanFixture(projectRoot, async () => {
-        const plan = await loadPlan(projectRoot, "footer-plan");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("footer-plan");
         const uiAPI = makeUi();
         const hostedSession = attachRecorder(
             new HostedSession({ id: "footer-context-start-test", cwd: projectRoot }),
@@ -652,7 +655,7 @@ test("shouldContinueParentEpicAfterValidation ignores standalone FEATURE plans",
         semanticReviewPort: NO_ISOLATED_AGENT_PORT,
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "verified");
     assertEquals(result.epicContinuation, undefined);
     assertEquals(plan?.attrs.status, "verified");
@@ -672,7 +675,7 @@ test("runValidationLoop shows why FEATURE validation fails when workflow diff is
                 semanticReviewPort: NO_ISOLATED_AGENT_PORT,
             });
 
-            const plan = await loadPlan(executionCwd, "p");
+            const plan = await checkoutPlanDocuments.open(executionCwd).load("p");
             assertEquals(result.kind, "failed");
             assertStringIncludes(result.reason || "", "No implementation changes detected");
             assertEquals(plan?.attrs.status, "implemented");
@@ -698,7 +701,7 @@ test("runValidationLoop fails PROJECT validation when workflow diff only changes
         await git(projectRoot, ["add", "."]);
         await git(projectRoot, ["commit", "-m", "validation baseline"]);
         const baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
-        const baselinePlan = await loadPlan(projectRoot, "p");
+        const baselinePlan = await checkoutPlanDocuments.open(projectRoot).load("p");
         await seedPlan(
             projectRoot,
             "p",
@@ -732,7 +735,7 @@ test("runValidationLoop fails PROJECT validation when workflow diff only changes
             semanticReviewPort: NO_ISOLATED_AGENT_PORT,
         });
 
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertEquals(result.kind, "failed");
         assertStringIncludes(result.reason || "", "only plan document changes");
         assertEquals(plan?.attrs.status, "implemented");
@@ -764,7 +767,7 @@ test("runValidationLoop starts at implemented and records only the mechanical pa
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(ciCalls, 1);
     assertEquals(result.kind, "paused");
     const { validationProgress, ...workflowContext } = hostedSession.getWorkflowContext() || {};
@@ -819,7 +822,7 @@ test("validation recovers an unregistered execution checkout before selecting a 
             const branch = "runwield/worktree/footer-plan-recovered";
             await git(projectRoot, ["worktree", "add", "-b", branch, executionCwd, "HEAD"]);
             await enterProjectRuntime(executionCwd);
-            const executionPlan = await loadPlan(executionCwd, "footer-plan");
+            const executionPlan = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
             await seedPlan(
                 executionCwd,
                 "footer-plan",
@@ -861,7 +864,7 @@ test("validation recovers an unregistered execution checkout before selecting a 
             assertEquals(ciCwd, await fsRealpath(executionCwd));
             assertEquals(result.kind, "paused");
             assertEquals(result.continueValidation, true);
-            const recovered = await loadPlan(executionCwd, "footer-plan");
+            const recovered = await checkoutPlanDocuments.open(executionCwd).load("footer-plan");
             assertEquals(recovered?.attrs.validationPhase, "semantic");
             assertEquals(recovered?.attrs.worktreeId, "recovered-validation-attempt");
             assertEquals(await fsReadFile(join(projectRoot, "docs/plans/footer-plan.md"), "utf8"), primaryBefore);

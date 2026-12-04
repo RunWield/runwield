@@ -1,4 +1,5 @@
-import { readWorkflowPlanStrict as loadPlanStrict } from "@runwield/plans/project-plan-read-access";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+
 import { captureForegroundProcess } from "@runwield/resources/process";
 /** Recover formatting-only drift left by older controller writes after sealing. */
 import { extractYaml } from "../shared/front-matter.ts";
@@ -38,7 +39,7 @@ export async function recoverSealedPlanFormatting(args: FormattingRecovery): Pro
             // here is an unstaged serialization change to the exact sealed Plan.
             if (!(await git(["diff", "--quiet", args.sealedExecutionCommit, "HEAD", "--", path])).success) return;
             if (!(await git(["diff", "--cached", "--quiet", "--", path])).success) return;
-            const current = await loadPlanStrict(args.executionCwd, planName);
+            const current = await checkoutPlanDocuments.open(args.executionCwd).strict(planName);
             if (current.kind !== "loaded") return;
             const blob = await git(["show", `${args.sealedExecutionCommit}:${path}`]);
             if (!blob.success) return;

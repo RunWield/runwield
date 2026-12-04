@@ -1,3 +1,5 @@
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { MANAGED_LIFECYCLE_DECISIONS } from "@runwield/plans/lifecycle";
 import type { ManagedExecutionCheckpoint, ManagedLifecycleDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
@@ -32,9 +34,9 @@ import {
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
 import { preparePlanWorkflow } from "./preparation.ts";
-import { loadPlan as queryPlan } from "./queries.ts";
+
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { updatePlanFrontMatter, updateRetainedPlanFrontMatter, loadPlan } from "../plan-store.ts";
+import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "../plan-store.ts";
 import {
     isPlannedChangeClassification,
     isProjectPlan,
@@ -143,7 +145,7 @@ async function advanceParentEpicWhenAllChildrenVerified({
     const parentPlanName = typeof updatedAttrs.parentPlan === "string" ? updatedAttrs.parentPlan : "";
     if (!parentPlanName) return;
 
-    const parent = await loadPlan(cwd, parentPlanName);
+    const parent = await checkoutPlanDocuments.open(cwd).load(parentPlanName);
     if (!parent || !isProjectPlan(parent.attrs)) return;
     if (isPlanDependencySatisfiedStatus(parent.attrs.status)) return;
     if (parent.attrs.status !== "ready_for_work") return;
@@ -230,7 +232,7 @@ export async function recordManagedExecutionCheckpoint(
             selected.metadata.workflow.attempt.executionMode !== "non_git_in_place"
         )
             throw new Error("Managed in-place completion requires its reserved non-Git attempt.");
-        const before = await loadPlan(cwd, planName);
+        const before = await checkoutPlanDocuments.open(cwd).load(planName);
         if (!before) throw new Error("Plan is unavailable.");
         if (before.revision !== expectedRevision) throw new StalePlanWriteError(expectedRevision, before.revision);
         const planId = plans.identity.parse(selected.metadata.planId);
@@ -455,7 +457,7 @@ async function recordPlanEventCommit(
         )
             throw new Error("This lifecycle event requires execution-host evidence.");
         return await packageWorkflowLocks([planName], async () => {
-            const before = await loadPlan(cwd, planName);
+            const before = await checkoutPlanDocuments.open(cwd).load(planName);
             if (!before) throw new Error("Plan is unavailable.");
             if (expectedRevision && before.revision !== expectedRevision)
                 throw new StalePlanWriteError(expectedRevision, before.revision);
@@ -517,7 +519,7 @@ async function recordPlanEventCommit(
      * @param {Awaited<ReturnType<typeof loadPlan>>} beforePlan
      * @returns {Promise<{ attrs: import('@runwield/plans').PlanFrontMatter, details: Record<string, unknown> }>}
      */
-    const applyChildEvent = async (beforePlan: Awaited<ReturnType<typeof loadPlan>>): Promise<AppliedEvent> => {
+    const applyChildEvent = async (beforePlan: LoadedPlan | null): Promise<AppliedEvent> => {
         if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
         const canonicalStatus = beforePlan.attrs.status;
         if (currentStatus && currentStatus !== canonicalStatus) {
@@ -592,7 +594,7 @@ async function recordPlanEventCommit(
     };
     try {
         if (event === "validation_passed" || event === "manual_user_verified") {
-            const preflightPlan = await loadPlan(cwd, planName);
+            const preflightPlan = await checkoutPlanDocuments.open(cwd).load(planName);
             const parentPlanName =
                 preflightPlan &&
                 !isProjectPlan(preflightPlan.attrs) &&
@@ -640,7 +642,7 @@ async function recordPlanEventCommit(
                     /** @type {{ name: string, revision: string | undefined, attrs: import('@runwield/plans').PlanFrontMatter }[]} */
                     let childrenBeforeWrite: CompletionChild[] = [];
                     /** @type {Awaited<ReturnType<typeof loadPlan>>} */
-                    let lockedParent: Awaited<ReturnType<typeof loadPlan>> = null;
+                    let lockedParent: LoadedPlan | null = null;
                     /** @type {Record<string, unknown> | null} */
                     let parentUpdates: Partial<PlanFrontMatter> | null = null;
                     if (parentPlanName && !isProjectPlan(beforePlan.attrs)) {
@@ -651,7 +653,7 @@ async function recordPlanEventCommit(
                         ) {
                             throw new Error(`Child Plan set changed while applying ${event} for ${planName}.`);
                         }
-                        lockedParent = await loadPlan(cwd, parentPlanName);
+                        lockedParent = await checkoutPlanDocuments.open(cwd).load(parentPlanName);
                         childrenBeforeWrite = await Promise.all(
                             lockedSiblings.map(async (child) => {
                                 if (child.name === planName) {
@@ -661,10 +663,9 @@ async function recordPlanEventCommit(
                                 if (child.path.includes(":docs/plans/")) {
                                     return { name: child.name, revision: undefined, attrs: child.attrs };
                                 }
-                                const lockedChild = await loadPlan(
-                                    currentPackageSelection() ? cwd : getPlanDocumentRoot(child.path),
-                                    child.name,
-                                );
+                                const lockedChild = await checkoutPlanDocuments
+                                    .open(currentPackageSelection() ? cwd : getPlanDocumentRoot(child.path))
+                                    .load(child.name);
                                 if (!lockedChild) throw new Error(`Child Plan disappeared: ${child.name}`);
                                 return { name: child.name, revision: lockedChild.revision, attrs: lockedChild.attrs };
                             }),
@@ -795,7 +796,7 @@ export async function stageValidationPassedInExecutionWorktree({
 }: StageValidationRequest): Promise<ValidationPassedStagingResult> {
     await preparePlanWorkflow(executionCwd, planName);
     const planPath = `docs/plans/${planName}.md`;
-    const executionPlan = await queryPlan(executionCwd, planName);
+    const executionPlan = await checkoutPlanDocuments.open(executionCwd).load(planName);
     if (!executionPlan) throw new Error(`Plan not found in its execution worktree: ${planName}`);
     if (executionPlan.attrs.status !== "reviewed" && executionPlan.attrs.status !== "validated") {
         throw new Error(`Cannot prepare publication for ${planName} at "${executionPlan.attrs.status}".`);
@@ -837,7 +838,7 @@ export async function stageValidationPassedInExecutionWorktree({
             });
     const planPaths = [planPath];
     if (attrs.parentPlan) {
-        const parent = await loadPlan(executionCwd, attrs.parentPlan);
+        const parent = await checkoutPlanDocuments.open(executionCwd).load(attrs.parentPlan);
         if (parent?.attrs.status === "reviewed" && parent.attrs.epicCompletionMode === "done_enough") {
             planPaths.push(`docs/plans/${attrs.parentPlan}.md`);
         }

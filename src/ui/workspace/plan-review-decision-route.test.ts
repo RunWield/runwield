@@ -1,4 +1,5 @@
 // @ts-nocheck: Owner-service result records have implicit types.
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,7 +7,6 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -142,7 +142,7 @@ async function withOpenReview(run) {
 
 test("Workspace rejects an approval if the reviewed Plan body changes while the review is open", async () => {
     await withOpenReview(async ({ fixture, answer, app, operationId, review }) => {
-        const before = await loadPlan(fixture.projectRoot, "saved");
+        const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
         await seedPlan(
             fixture.projectRoot,
             "saved",
@@ -159,7 +159,10 @@ test("Workspace rejects an approval if the reviewed Plan body changes while the 
             collaborationRecommendation: "autonomous",
         });
         assert(response.status >= 400, await response.clone().text());
-        assertStringIncludes((await loadPlan(fixture.projectRoot, "saved")).body, "New content not reviewed.");
+        assertStringIncludes(
+            (await checkoutPlanDocuments.open(fixture.projectRoot).load("saved")).body,
+            "New content not reviewed.",
+        );
         assertEquals(fixture.modelRequests.length, 0);
         const latest = await app.sessionContinuation.getLivePlanReview({
             projectId: fixture.project.projectId,
@@ -215,13 +218,13 @@ for (const includeApproved of [true, false]) {
 for (const approved of ["false", "true", 1, {}, [], null]) {
     test(`Workspace rejects malformed Plan approval ${JSON.stringify(approved)} without consuming the review`, async () => {
         await withOpenReview(async ({ fixture, answer, app, operationId, review }) => {
-            const before = await loadPlan(fixture.projectRoot, "saved");
+            const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
             const response = await answer("malformed-approval", { approved, approvalAction: "run" });
             const nested = await answer("malformed-nested-approval", {
                 outcome: "accepted",
                 _meta: { approved, approvalAction: "run" },
             });
-            const after = await loadPlan(fixture.projectRoot, "saved");
+            const after = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
             assertEquals(
                 response.status,
                 409,

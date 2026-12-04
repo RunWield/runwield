@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -27,8 +28,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
@@ -128,7 +127,7 @@ async function saveExecutablePlan(
         await recordPlanEvent({ cwd: projectRoot, planName, event: "readiness_passed", currentStatus: "approved" });
     });
     if (attrs.status && attrs.status !== "ready_for_work") {
-        const plan = await loadPlan(projectRoot, planName);
+        const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
         assert(plan);
         await seedPlanState(projectRoot, planName, { status: attrs.status }, plan.attrs, {
             expectedRevision: plan.revision,
@@ -175,7 +174,7 @@ test("an engineer-owned Plan runs under Plan Engineer while the Plan keeps sayin
             assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.executionAgent, "engineer");
             const executionCwd = result.executionContext?.executionCwd;
             assert(executionCwd);
-            const persisted = await loadPlan(executionCwd, "backend-feature");
+            const persisted = await checkoutPlanDocuments.open(executionCwd).load("backend-feature");
             assertEquals(persisted?.attrs.executionAgent, "engineer");
 
             // Plan Engineer's task_completed was accepted, not rejected as a wrong owner.
@@ -194,7 +193,7 @@ test("a legacy segment handoff announces Plan Engineer before resuming", async (
         async ({ projectRoot, setModelResponseFactories }) => {
             await initializeGitProject(projectRoot);
             await saveExecutablePlan(projectRoot, "legacy-handoff");
-            const savedPlan = await loadPlan(projectRoot, "legacy-handoff");
+            const savedPlan = await checkoutPlanDocuments.open(projectRoot).load("legacy-handoff");
             const planId = savedPlan?.attrs.planId;
             assert(savedPlan && planId);
             const fixture = createExecutionFixture(projectRoot);
@@ -273,7 +272,10 @@ test("a frontend-owned Plan runs under Frontend Engineer", async () => {
             assertStringIncludes(fixture.turns[0]?.systemPrompt ?? "", "You are the Frontend Engineer");
             assertEquals(fixture.agentChanges.includes("plan-engineer"), false);
             assertEquals(result.executionContext?.executionAgent, "frontend-engineer");
-            assertEquals((await loadPlan(projectRoot, "visual-feature"))?.attrs.executionAgent, "frontend-engineer");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("visual-feature"))?.attrs.executionAgent,
+                "frontend-engineer",
+            );
         } finally {
             fixture.hostedSession.dispose();
         }
@@ -321,7 +323,10 @@ test("Plan Engineer reaches a real Pair checkpoint through production dispatch",
             assertEquals(result.checkpointPending, true);
             assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
             assertEquals(fixture.agentChanges.includes("engineer"), false);
-            assertEquals((await loadPlan(projectRoot, "paired-feature"))?.attrs.executionAgent, "engineer");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("paired-feature"))?.attrs.executionAgent,
+                "engineer",
+            );
         } finally {
             fixture.hostedSession.dispose();
         }
@@ -334,7 +339,7 @@ test("managed Pair discussion restores the owner, tool, cwd, and checkpoint cont
         async ({ projectRoot, setModelResponseFactories }) => {
             await initializeGitProject(projectRoot);
             await saveExecutablePlan(projectRoot, "managed-pair", { collaborationRecommendation: "pair" });
-            const managedPlan = await loadPlan(projectRoot, "managed-pair");
+            const managedPlan = await checkoutPlanDocuments.open(projectRoot).load("managed-pair");
             if (!managedPlan) throw new Error("Expected managed Pair Plan");
             const approvalEvidence = await loadPlanActionEvidence(projectRoot, String(managedPlan.attrs.planId));
             if (approvalEvidence.kind !== "success") throw new Error(approvalEvidence.message);
@@ -576,7 +581,7 @@ test("restored autonomous Plan execution retains Plan Deviation availability", a
         async ({ projectRoot, setModelResponseFactories }) => {
             await initializeGitProject(projectRoot);
             await saveExecutablePlan(projectRoot, "restored-autonomous");
-            const plan = await loadPlan(projectRoot, "restored-autonomous");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("restored-autonomous");
             if (!plan) throw new Error("Expected Plan.");
             const evidence = await loadPlanActionEvidence(projectRoot, String(plan.attrs.planId));
             if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -667,7 +672,8 @@ test("autonomous validation repair receives a real Plan Deviation tool", async (
                 });
                 assertEquals(toolLists[0]?.includes("record_plan_deviation"), true);
                 assertEquals(
-                    (await loadPlan(projectRoot, "repair-deviation"))?.attrs.planDeviations?.[0].replacementRequirement,
+                    (await checkoutPlanDocuments.open(projectRoot).load("repair-deviation"))?.attrs.planDeviations?.[0]
+                        .replacementRequirement,
                     "Keep navigation.",
                 );
                 assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairPauseReason, undefined);
@@ -701,7 +707,8 @@ for (const confirmed of [false, true]) {
                     requestInteraction: async (request) => {
                         assertEquals(request.type, "plan_deviation_confirmation");
                         assertEquals(
-                            (await loadPlan(projectRoot, "review-deviation"))?.attrs.planDeviations,
+                            (await checkoutPlanDocuments.open(projectRoot).load("review-deviation"))?.attrs
+                                .planDeviations,
                             undefined,
                         );
                         confirmations++;
@@ -746,7 +753,7 @@ for (const confirmed of [false, true]) {
                     assertEquals(result.taskReport.completed, false);
                     assertStringIncludes(result.taskReport.report, "until a deviation is confirmed");
                     assertEquals(confirmations, 1);
-                    const plan = await loadPlan(projectRoot, "review-deviation");
+                    const plan = await checkoutPlanDocuments.open(projectRoot).load("review-deviation");
                     assertEquals(plan?.attrs.planDeviations?.length || 0, confirmed ? 1 : 0);
                     if (confirmed)
                         assertEquals(plan?.attrs.planDeviations?.[0].replacementRequirement, "Keep navigation.");
@@ -795,7 +802,7 @@ for (const legacy of [false, true]) {
             async ({ projectRoot, setModelResponseFactories }) => {
                 await initializeGitProject(projectRoot);
                 await saveExecutablePlan(projectRoot, "restored-autonomous");
-                const plan = await loadPlan(projectRoot, "restored-autonomous");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("restored-autonomous");
                 if (!plan) throw new Error("Expected Plan.");
                 const evidence = await loadPlanActionEvidence(projectRoot, String(plan.attrs.planId));
                 if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -869,12 +876,15 @@ for (const legacy of [false, true]) {
                     const workflow = restored.getRuntimeActiveExecutionWorkflow(loaded.sessionId);
                     assert(workflow?.executionCwd);
                     assertEquals(
-                        (await loadPlan(workflow.executionCwd, "restored-autonomous"))?.attrs.planDeviations?.length,
+                        (await checkoutPlanDocuments.open(workflow.executionCwd).load("restored-autonomous"))?.attrs
+                            .planDeviations?.length,
                         1,
                     );
                     assertEquals(
-                        (await loadPlan(projectRoot, "restored-autonomous"))?.attrs.planDeviations,
-                        (await loadPlan(workflow.executionCwd, "restored-autonomous"))?.attrs.planDeviations,
+                        (await checkoutPlanDocuments.open(projectRoot).load("restored-autonomous"))?.attrs
+                            .planDeviations,
+                        (await checkoutPlanDocuments.open(workflow.executionCwd).load("restored-autonomous"))?.attrs
+                            .planDeviations,
                     );
                 } finally {
                     await restored?.closeAllSessionsWhenIdle?.();

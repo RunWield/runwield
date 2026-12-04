@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/validation-helpers
  *
@@ -10,7 +11,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { runIsolatedAgentSession } from "../session/session.ts";
 import { type LocalCIPort, runLocalCI } from "./validation-local-ci.ts";
@@ -261,7 +261,8 @@ export async function runFeaturePostVerificationHandoffs({
     mnemotecaPort,
     pendingPublication,
 }: RunFeaturePostVerificationHandoffsOptions) {
-    const plan = await planDocumentsForCheckout(projectRoot)
+    const plan = await checkoutPlanDocuments
+        .open(projectRoot)
         .load(planName)
         .catch(() => null);
     const isEpicChild = typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim().length > 0;

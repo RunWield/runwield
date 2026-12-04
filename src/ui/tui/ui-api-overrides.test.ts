@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveModelState } from "@runwield/pi-ai";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -15,7 +16,6 @@ import { installUiApiOverrides } from "./ui-api-overrides.ts";
 
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { createScriptedReviewBrowser } from "../review/review-test-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 
@@ -187,7 +187,7 @@ for (const type of ["plan_review", "code_review"] as const) {
                                 cwd: projectRoot,
                                 executionCwd: projectRoot,
                                 planName: "feature",
-                                planPath: (await loadPlan(projectRoot, "feature"))!.path,
+                                planPath: (await checkoutPlanDocuments.open(projectRoot).load("feature"))!.path,
                                 diffText: "diff --git a/a b/a\n",
                                 onSurfaceReady: () => {
                                     surfaceReady = true;

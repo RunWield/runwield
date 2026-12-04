@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { planFixtureDocumentRoot } from "../testing/plan-state-fixture.ts";
@@ -19,7 +20,7 @@ import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from 
 import { dirname, join } from "node:path";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 
-import { archivePlan, listPlans } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "../testing/plan-query-fixture.ts";
 import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
@@ -980,7 +981,7 @@ testRetainedPlanning("planning document is selected by load and catalog", async 
     await fsWriteFile(planPath, (await fsReadFile(planPath, "utf8")).replace("TARGET PLAN BODY", "SAVED CATALOG BODY"));
 
     const location = await resolveWorkflowPlanLocation(repo, "epic/01-child");
-    const plans = await listPlans(repo);
+    const plans = await checkoutPlanDocuments.open(repo).list();
     const listed = plans.find((item) => item.name === "epic/01-child");
 
     assertEquals(location.documentRoot, planning.entry.path);
@@ -1016,7 +1017,7 @@ testRetainedPlanning("execution evidence and catalog reads do not fetch Epic bra
     const fetchHead = join(repo, ".git", "FETCH_HEAD");
     await fsWriteFile(fetchHead, "previous explicit fetch\n");
 
-    const plans = await listPlans(repo);
+    const plans = await checkoutPlanDocuments.open(repo).list();
     assertEquals(
         plans.find((plan) => plan.name === "epic/01-child")?.path,
         join(planning.entry.path, "docs/plans/epic/01-child.md"),
@@ -1047,7 +1048,11 @@ testRetainedPlanning("target discovery errors stop the catalog before stale over
     await git(repo, ["commit", "-m", "break target identity"]);
     await git(repo, ["switch", "main"]);
 
-    await assertRejects(() => listPlans(repo), Error, "Target Plan epic/01-child has a different Plan ID");
+    await assertRejects(
+        () => checkoutPlanDocuments.open(repo).list(),
+        Error,
+        "Target Plan epic/01-child has a different Plan ID",
+    );
 });
 
 testRetainedPlanning("planning preparation serializes duplicate callers", async (repo) => {

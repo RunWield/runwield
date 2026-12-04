@@ -108,7 +108,7 @@ test("applications import Plan catalog types through the package entry", () => {
 test("managed catalog reads and history restores stay behind their store adapters", () => {
     const catalog = 'import { readManagedResourceCatalog } from "@runwield/plans/managed-plan-catalog";';
     const restore = 'import { restoreManagedPlanMilestone } from "@runwield/plans/managed-plan-history";';
-    equal(inspectPlanStoreImports("src/plan-store/queries.ts", catalog).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-documents.ts", catalog).length, 0);
     equal(inspectPlanStoreImports("src/cmd/plan/list.ts", catalog).length, 1);
     equal(inspectPlanStoreImports("packages/plans/local-history.ts", restore).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", restore).length, 1);
@@ -227,8 +227,11 @@ test("project Work Record and publication operations are restricted to their nam
 
 test("direct lifecycle writes cannot be reexported through the Plan store", () => {
     const surface = "src/plan-store/index.ts";
-    equal(inspectPlanStoreImports(surface, 'export { archivePlan as archive } from "./queries.ts";').length, 1);
-    equal(inspectPlanStoreImports(surface, 'export * from "./queries.ts";').length, 1);
+    equal(
+        inspectPlanStoreImports(surface, 'export { archivePlan as archive } from "./checkout-mutations.ts";').length,
+        1,
+    );
+    equal(inspectPlanStoreImports(surface, 'export * from "./checkout-mutations.ts";').length, 1);
     equal(inspectPlanStoreImports(surface, 'export { recordPlanEvent } from "./events.ts";').length, 1);
     equal(
         inspectPlanStoreImports(surface, 'export { serializePlanReviewVersion } from "./lifecycle-review.ts";').length,
@@ -238,7 +241,7 @@ test("direct lifecycle writes cannot be reexported through the Plan store", () =
         inspectPlanStoreImports(surface, 'export { applyAttachedPlanReview } from "./project-lifecycle.ts";').length,
         1,
     );
-    equal(inspectPlanStoreImports(surface, 'export { listPlanDocuments } from "./queries.ts";').length, 0);
+    equal(inspectPlanStoreImports(surface, 'export { listPlanDocuments } from "./checkout-mutations.ts";').length, 0);
     equal(
         inspectPlanStoreImports(surface, 'export { openProjectPlanLifecycle } from "./project-lifecycle.ts";').length,
         0,
@@ -346,7 +349,7 @@ test("managed Plan document operations are restricted to named adapters", () => 
     equal(inspectPlanStoreImports("src/plan-store/documents.ts", read).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/resources.ts", read).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/resources.ts", save).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/queries.ts", save).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-mutations.ts", save).length, 0);
     equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", save).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", save).length, 1);
     equal(inspectPlanStoreImports("src/ui/workspace/example.ts", read).length, 1);
@@ -408,18 +411,21 @@ test("local Plan owner operations are limited to their named adapters", () => {
     const entry = "@runwield/plans/local-plan-owner";
     const inspection = `import { inspectLocalHomeStore as inspect } from "${entry}";`;
     const mutation = `import { withLocalProjectAction as act } from "${entry}";`;
-    const queries = "src/plan-store/queries.ts";
+    const reads = "packages/plans/checkout-plan-documents.ts";
     const store = "src/plan-store/project-plans.ts";
-    for (const file of ["src/plan-store/access.ts", queries, "packages/plans/project-plan-authoring.ts"])
+    for (const file of ["src/plan-store/access.ts", reads, "packages/plans/project-plan-authoring.ts"])
         equal(inspectPlanStoreImports(file, inspection).length, 0, file);
     equal(inspectPlanStoreImports(store, mutation).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/archiving.ts", mutation).length, 0);
     equal(inspectPlanStoreImports("src/shared/work-records/store.ts", mutation).length, 0);
-    equal(inspectPlanStoreImports(queries, mutation).length, 1);
+    equal(inspectPlanStoreImports(reads, mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/access.ts", mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", mutation.replace("import", "export")).length, 1);
     equal(
-        inspectPlanStoreImports(queries, inspection.replace(entry, "../../packages/plans/local-plan-owner.ts")).length,
+        inspectPlanStoreImports(
+            "src/plan-store/access.ts",
+            inspection.replace(entry, "../../packages/plans/local-plan-owner.ts"),
+        ).length,
         1,
     );
     equal(inspectPlanStoreImports("src/tools/plan-written.ts", inspection).length, 1);
@@ -915,14 +921,14 @@ test("the public Plan store omits historical checkout query exports", async () =
         equal(Object.hasOwn(store, name), false, name);
 });
 
-test("only qualification code can import historical Plan queries through test support", () => {
+test("only qualification code can import Plan mutation fixtures through test support", () => {
     for (const source of [
         'import * as fixture from "../shared/testing/plan-query-fixture.ts";',
         'export * from "../shared/testing/plan-query-fixture.ts";',
         'const fixture = await import("../shared/testing/plan-query-fixture.ts");',
         'const fixture = module.require("../shared/testing/plan-query-fixture.js");',
         'const fixture = module["require"]("../shared/testing/plan-query-fixture.ts");',
-        '/** @import { loadPlan } from "../shared/testing/plan-query-fixture.ts" */\nexport const check = 1;',
+        '/** @import { archivePlan } from "../shared/testing/plan-query-fixture.ts" */\nexport const check = 1;',
         'import fixture = require("../shared/testing/plan-query-fixture.ts");',
         'await import("../shared/testing/plan-query-fixture.ts?raw");',
     ]) {
@@ -932,8 +938,10 @@ test("only qualification code can import historical Plan queries through test su
         equal(inspectPlanStoreImports("src/tools/example.test.ts", source).length, 0, source);
     }
     equal(
-        inspectPlanStoreImports("src/tools/example.test.ts", 'import * as queries from "../plan-store/queries.ts";')
-            .length,
+        inspectPlanStoreImports(
+            "src/tools/example.test.ts",
+            'import * as writes from "../plan-store/checkout-mutations.ts";',
+        ).length,
         1,
     );
 });
@@ -945,4 +953,21 @@ test("retained execution evidence can inspect Plan documents while writes stay u
         const source = `import { ${operation} } from "node:fs/promises"; import { join } from "node:path"; ${operation}(${path}, "utf8");`;
         equal(inspectPlanFilesystemAccess(file, source).length, operation === "readFile" ? 0 : 1);
     }
+});
+
+test("checkout document readers use the admitted catalog and keep explicit file readers in the host", async () => {
+    const consumer = "src/ui/workspace/example.ts";
+    const entry = 'import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";';
+    const files = 'import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";';
+    equal(inspectPlanStoreImports(consumer, entry).length, 0);
+    equal(inspectPlanStoreImports(consumer, entry.replace("import", "export")).length, 1);
+    const privatePath = entry.replace(
+        "@runwield/plans/checkout-plan-documents",
+        "../../../packages/plans/checkout-plan-documents.ts",
+    );
+    equal(inspectPlanStoreImports(consumer, privatePath).length, 1);
+    equal(inspectPlanStoreImports(consumer, files).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/doctor.ts", files).length, 0);
+    const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
+    deepEqual(Object.keys(checkoutPlanDocuments), ["open"]);
 });

@@ -1,10 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { listWorkRecords } from "../work-records/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -47,7 +47,7 @@ test("record retry belongs to the active Session and cancellation preserves deli
             const result = await retry;
             assertEquals(result.status, "failed");
             assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, false);
-            assertEquals((await loadPlan(projectRoot, "delivered"))?.attrs.status, "verified");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("delivered"))?.attrs.status, "verified");
             assertEquals((await listWorkRecords(projectRoot)).length, 0);
         } finally {
             release();

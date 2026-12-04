@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { CollaborationIntent } from "@runwield/plans/collaboration-operation-receipts";
 /** Named personal-owner collaboration operations. Network capabilities never come from the execution checkout. */
 import type { CollaborationResult } from "@runwield/plans/collaboration-operation-receipts";
@@ -44,15 +45,13 @@ export async function executeCollaborationIntent(
 /** Collaboration edits personal documents; only local execution-account sources need workflow preparation. */
 export async function prepareCollaborationPlan(cwd: string, name: string, planId?: PlanId): Promise<void> {
     if (projects.home.current()) {
-        if (!(await (await import("../queries.ts")).loadPlan(cwd, name)))
-            throw new Error("Collaboration Plan is unavailable.");
+        if (!(await checkoutPlanDocuments.open(cwd).load(name))) throw new Error("Collaboration Plan is unavailable.");
         return;
     }
     const selection = planId ? await selectLocalPlanAccess(cwd, planId, true) : undefined;
     await (await import("../preparation.ts")).preparePlanWorkflow(cwd, name, selection);
 }
 export async function collaborationPlanLocation(cwd: string, name: string, options: { readOnly?: boolean } = {}) {
-    if (projects.home.current())
-        return { documentRoot: cwd, plan: await (await import("../queries.ts")).loadPlan(cwd, name) };
+    if (projects.home.current()) return { documentRoot: cwd, plan: await checkoutPlanDocuments.open(cwd).load(name) };
     return await (await import("../location.ts")).resolveWorkflowPlanLocation(cwd, name, options);
 }

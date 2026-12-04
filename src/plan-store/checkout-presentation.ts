@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { plans } from "@runwield/plans";
 import { hashPlanBody } from "@runwield/plans/format";
 import { managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { readProjectPlanDisplayCatalog } from "@runwield/plans/project-plan-catalog";
-import { openPlanStoreForCheckout, planDocumentsForCheckout } from "./project-plans.ts";
-import { savePlanBodyById } from "./queries.ts";
+import { openPlanStoreForCheckout } from "./project-plans.ts";
+import { savePlanBodyById } from "./checkout-mutations.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 interface CheckoutPlanBodyEdit {
@@ -30,7 +31,7 @@ export async function editCheckoutPlanBody(cwd: string, planId: string, edit: Ch
     if (!expectedRevision) throw new Error("Plan body save requires expectedRevision.");
     if (usesRetainedCheckout(cwd)) {
         const resource = await savePlanBodyById(cwd, planId, body, expectedBodyHash, { expectedRevision });
-        return { resource, resources: await planDocumentsForCheckout(cwd).resources() };
+        return { resource, resources: await checkoutPlanDocuments.open(cwd).resources() };
     }
     const store = openPlanStoreForCheckout(cwd);
     if (!store) throw new PlanNotFoundError(planId);

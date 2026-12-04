@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -9,7 +10,6 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
@@ -78,7 +78,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                         worktreeRoot,
                     });
                     await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await loadPlan(tree.path, name);
+                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                     await seedPlan(
                         tree.path,
                         name,

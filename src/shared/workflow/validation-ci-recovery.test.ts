@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { getCwd } from "../../constants.ts";
 import { test } from "node:test";
@@ -7,7 +8,6 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
@@ -148,7 +148,7 @@ test("runValidationLoop preserves Frontend Engineer owner when CI repair pauses"
                 },
             });
 
-            const plan = await loadPlan(projectRoot, "p");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(result.kind, "paused");
             assertEquals(hostedSession.getRootAgentName(), "frontend-engineer");
             assertStringIncludes(prompts[0], "css failed");
@@ -187,7 +187,7 @@ test("runValidationLoop offers a way out when the repair rounds for CI are spent
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     // The user is asked before RunWield gives up, and told what would help.
     assertEquals(uiAPI.promptSelections.length, 1);
     assertEquals(result.kind, "paused");
@@ -244,7 +244,7 @@ test("Retry after the CI rounds run out runs the tests again and carries on", as
     assertEquals(uiAPI.promptSelections.length, 1);
     assertEquals(ciRuns, 3);
     assertEquals(result.kind, "paused");
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 });
 
 test("a stopped test run asks rather than reporting the work as broken", async () => {
@@ -274,7 +274,7 @@ test("a stopped test run asks rather than reporting the work as broken", async (
     assertEquals(result.kind, "paused");
     assertStringIncludes(result.reason || "", "stopped before they finished");
     // Nothing was learned, so nothing is recorded: the Plan stays where it was.
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 });
 
 test("stopped validation can return control to the Engineer session", async () => {
@@ -307,7 +307,7 @@ test("stopped validation can return control to the Engineer session", async () =
     assertEquals(offeredOptions, ["Engineer follow-up", "Retry", "Stop"]);
     assertEquals(hostedSession.getActiveExecutionWorkflow()?.executionAgent, "engineer");
     assertEquals(hostedSession.getActiveExecutionWorkflow()?.validationContinuation, true);
-    assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "implemented");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
 });
 
 test("runValidationPhase keeps canonical progress when a stale checkpoint still names Mechanical Validation", async () => {
@@ -340,7 +340,7 @@ test("runValidationPhase keeps canonical progress when a stale checkpoint still 
             currentStatus: "implemented",
             details: { triageMeta: { classification: "QUICK_FIX", status: "implemented" } },
         });
-        const advanced = await loadPlan(projectRoot, "p");
+        const advanced = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(advanced);
         assertEquals(advanced.attrs.status, "implemented");
         const checkpoint = makeValidationCheckpoint({
@@ -377,7 +377,7 @@ test("runValidationPhase keeps canonical progress when a stale checkpoint still 
 
         assertEquals(second.kind, "paused");
         assertEquals(ciExitCodes.length, 1, "Expected CI not to run again for checks the Plan already records.");
-        const settled = await loadPlan(projectRoot, "p");
+        const settled = await checkoutPlanDocuments.open(projectRoot).load("p");
         assertExists(settled);
         assertEquals(settled.attrs.status, "reviewed");
     });

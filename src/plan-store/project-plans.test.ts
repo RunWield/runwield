@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
 import {
     PlanNotFoundError,
@@ -18,7 +19,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     openPlanLifecycleForCheckout,
     openPlanStoreForCheckout,
-    planDocumentsForCheckout,
     preparePlanReviewVersion,
     readPlanDocuments,
     savePlanProse,
@@ -28,18 +28,13 @@ import {
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";
+import { git } from "../shared/git-test-fixture.ts";
 import { create, packageFixture, tree } from "../shared/testing/plan-package-fixture.ts";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { openProjectPlanLifecycle } from "./index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import {
-    archiveSavedPlan,
-    restoreSavedPlan,
-    listArchivedPlans,
-    listPlans,
-    readPlanResourceCatalog,
-} from "../shared/testing/plan-query-fixture.ts";
+import { archiveSavedPlan, restoreSavedPlan } from "../shared/testing/plan-query-fixture.ts";
 
 function ownerDatabaseSnapshot(databasePath: string) {
     const database = new DatabaseSync(databasePath, { readOnly: true });
@@ -160,7 +155,7 @@ test("a project-bound store preserves Plan identity and guards each write across
         equal((await lstat(layoutMarkerPath)).isFile(), true);
         const id = created.planId;
         equal(created.attrs.status, "draft");
-        equal((await planDocumentsForCheckout(fixture.root).load("proposal"))?.attrs.planId, id);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.attrs.planId, id);
         await rejects(second.create({ planName: "proposal", contextMarkdown: "duplicate" }), StalePlanWriteError);
         const foreign = openProjectPlanStore(other.identity.projectId, { admitted: other.identity });
         await rejects(foreign.read(id));
@@ -187,7 +182,7 @@ test("a project-bound store preserves Plan identity and guards each write across
         equal((await review).cancellationReason, "stale_plan_review");
         equal((await second.read(id)).revision, edited.revision);
         equal((await second.history.list(id)).milestones.length, 0);
-        const source = (await planDocumentsForCheckout(fixture.root).load("proposal"))!;
+        const source = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "proposal", source.path, {
             expectedRevision: edited.revision,
         });
@@ -225,7 +220,7 @@ test("a project-bound store preserves Plan identity and guards each write across
         const restored = await lifecycle().restore(id, savedArchive.revision);
         equal(restored.planId, id);
         await rejects(first.readArchived(id));
-        equal((await planDocumentsForCheckout(fixture.root).load("proposal"))?.body, edited.body);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.body, edited.body);
         const current = await open().read(id);
         deepEqual(restored, { planId: current.planId, revision: current.revision });
     } finally {
@@ -291,7 +286,7 @@ for (const operation of ["create", "revise"] as const) {
                     equal(expected.body, contextMarkdown);
                     equal(expected.revision, committed.revision);
                     equal(expected.attrs.title, definition.title);
-                    const document = await planDocumentsForCheckout(fixture.root).load(planName);
+                    const document = await checkoutPlanDocuments.open(fixture.root).load(planName);
                     ok(document);
                     await writeFile(document.path, laterBody);
                 } finally {
@@ -331,12 +326,14 @@ test("canonical display catalogs report damaged packages while workflow and arch
             [{ name: "Plan package", kind: "malformed" }],
         );
         equal("path" in display.diagnostics[0], false);
-        const operational = await readPlanResourceCatalog(fixture.root);
+        const operational = await checkoutPlanDocuments.open(fixture.root).catalog();
         equal(operational.diagnostics.length, 1);
         equal(operational.diagnostics[0].message, `Package resource is not a regular file: ${privatePath}`);
         match(display.diagnostics[0].message, /^Package resource is not a regular file: (?:\[workspace path\])+$/);
-        await rejects(listPlans(fixture.root), { message: operational.diagnostics[0].message });
-        await rejects(listArchivedPlans(fixture.root), { message: operational.diagnostics[0].message });
+        await rejects(checkoutPlanDocuments.open(fixture.root).list(), { message: operational.diagnostics[0].message });
+        await rejects(checkoutPlanDocuments.open(fixture.root).archives(), {
+            message: operational.diagnostics[0].message,
+        });
     } finally {
         await fixture.cleanup();
     }
@@ -469,6 +466,33 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
     }
 });
 
+test("a linked checkout reads saved menu and workflow documents through its admitted owner", async () => {
+    const fixture = await packageFixture();
+    try {
+        const linked = join(fixture.root, ".linked");
+        await git(fixture.root, ["worktree", "add", "-b", "review", linked]);
+        const admitted = await projects.checkout.admit(linked, { context: fixture.identity });
+        equal(admitted.kind, "existing");
+        const plan = await create(fixture.identity, { name: "proposal.v2", planId: "proposal.v2" });
+        const before = await tree(fixture.root);
+        const reader = checkoutPlanDocuments.open(linked);
+        const choices = await reader.selectable();
+        equal(choices.length, 1);
+        equal(choices[0].projectId, fixture.identity.projectId);
+        equal(choices[0].planId, plan.metadata.planId);
+        const picked = await reader.menu(choices[0]);
+        const loaded = await reader.saved(plan.metadata.planId);
+        equal(loaded?.path, picked.path);
+        equal(loaded?.body, picked.body);
+        equal((await reader.evidenceById(plan.metadata.planId)).path, picked.path);
+        const strict = await reader.strict(picked.planName);
+        equal(strict.kind, "loaded");
+        deepEqual(await tree(fixture.root), before);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("a checkout reader and picker keep the Project that admitted the Plan", async () => {
     const first = await packageFixture();
     const second = await packageFixture();
@@ -477,7 +501,7 @@ test("a checkout reader and picker keep the Project that admitted the Plan", asy
         const other = openProjectPlanStore(second.identity.projectId, { admitted: second.identity });
         const saved = await owner.create({ planName: "proposal", contextMarkdown: "First" });
         const foreign = await other.create({ planName: "proposal", contextMarkdown: "Second" });
-        const reader = planDocumentsForCheckout(second.root);
+        const reader = checkoutPlanDocuments.open(second.root);
         equal((await reader.load("proposal"))?.body, "Second");
         await owner.withWorkflow(saved.planId, saved.name, async () => {
             await rejects(() => reader.load("proposal"), /different Project/);
@@ -567,7 +591,7 @@ test("retained submission checks the Session Project and exact Plan before any w
                     ),
                 /requires the canonical Project owner/,
             );
-            const before = await planDocumentsForCheckout(fixture.root).load("proposal");
+            const before = await checkoutPlanDocuments.open(fixture.root).load("proposal");
             equal(before?.attrs.executionAgent, undefined);
             equal(before?.body, "# Retained\n");
             await withPlanSubmission(
@@ -576,7 +600,7 @@ test("retained submission checks the Session Project and exact Plan before any w
                 { expectedProjectId: fixture.identity.projectId, expectedPlanId: retainedId },
                 save,
             );
-            const submitted = await planDocumentsForCheckout(fixture.root).load("proposal");
+            const submitted = await checkoutPlanDocuments.open(fixture.root).load("proposal");
             equal(submitted?.attrs.executionAgent, "engineer");
             equal(submitted?.attrs.planId, retainedId);
         });

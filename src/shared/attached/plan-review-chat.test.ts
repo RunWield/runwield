@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
 import { test } from "node:test";
@@ -18,7 +19,7 @@ import {
 } from "./attached-test-fixture.ts";
 import { conversation, pendingChat, reply, reviewApi, sendChat, status } from "./review-chat-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 test("Plan page chat queues in order, replies through the saved source, and still accepts a structured decision", async () => {
@@ -28,7 +29,7 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
             const before = await conversation(hosted.url);
-            const original = await loadPlan(root, "dark-mode-toggle");
+            const original = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             await sendChat(hosted.url, "First private question");
             await sendChat(hosted.url, "Second private question");
             let current = await status(root, workflow.workflowId);
@@ -36,7 +37,10 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             assertEquals(first.message, "First private question");
             assertEquals(first.selections, [{ file: "implementation.ts", line: 1, text: "Selected value" }]);
             assertEquals(current.review?.status, "pending");
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.markdown, original?.markdown);
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.markdown,
+                original?.markdown,
+            );
             assertEquals((await conversation(hosted.url)).revision, before.revision);
             const loaded = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(loaded.status === "found");
@@ -115,7 +119,7 @@ test("a refreshed Attached Plan tab can send chat after the saved work kind chan
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
             const oldView = await readReviewPagePayload(hosted.url);
-            const before = await loadPlan(root, "dark-mode-toggle");
+            const before = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(before);
             await seedPlanState(
                 root,
@@ -124,7 +128,7 @@ test("a refreshed Attached Plan tab can send chat after the saved work kind chan
                 {},
                 { expectedRevision: before.revision },
             );
-            assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.workKind, "REFACTOR");
+            assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.workKind, "REFACTOR");
             const refreshed = await readReviewPagePayload(hosted.url);
             assert(refreshed.documentRevision !== oldView.documentRevision);
             const stale = await fetch(reviewApi(hosted.url, "deny"), {
@@ -252,7 +256,7 @@ test("a Plan change from chat has no Feedback and opens the next round on the sa
             assertStringIncludes(JSON.stringify(instructions.result.context), "Use a selector");
             assertEquals((await readRecordBytes(root, workflow.workflowId)).includes("PRIVATE_PLAN"), false);
             assertEquals(changed.workflow.review?.outcome, undefined);
-            const plan = await loadPlan(root, "dark-mode-toggle");
+            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
             assert(plan);
             assertEquals(plan.attrs.status, "draft");
             await writeFile(plan.path, plan.markdown.replace("Add a toggle.", "Add a selector."));

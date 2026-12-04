@@ -1,9 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan, loadArchivedPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansReadCommand } from "./read.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
@@ -162,7 +163,7 @@ retainedReadTest("read command reports duplicate archived durable ids from fixtu
     });
 
     await assertRejects(() => runPlansReadCommand(["duplicate-id", "--no-open"]), Error, "Duplicate archived planId");
-    assertEquals((await loadArchivedPlan(projectRoot, "first"))?.body, "# First");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("first"))?.body, "# First");
 });
 
 readTest("read command validates arguments and reports missing fixture Plans", async () => {

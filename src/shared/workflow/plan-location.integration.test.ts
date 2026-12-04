@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, holdPlanFixtureCatalogLock, holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
 import {
     seedPlanState,
@@ -27,8 +28,6 @@ import { ok as assert } from "node:assert/strict";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-
-import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -193,7 +192,7 @@ test("session start rebuilds a missing execution worktree from one rescued branc
             const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
             await git(root, ["switch", "-c", "rescued/demo"]);
             await fsWriteFile(`${root}/app.ts`, "// rescued implementation\n");
-            const plan = await loadPlan(root, "demo");
+            const plan = await checkoutPlanDocuments.open(root).load("demo");
             assert(plan);
             await seedPlanState(root, "demo", { status: "implemented" }, plan.attrs, {
                 expectedRevision: plan.revision,
@@ -228,12 +227,12 @@ test("session start rebuilds a missing execution worktree from one rescued branc
             await assertRejects(() => resolveWorkflowPlanLocation(root, "demo"), Error, "execution Plan is missing");
             const prepared = await prepareSessionPlanningWorktree(root, "demo");
             assertEquals(prepared.documentRoot, executionPath);
-            const listed = await listPlans(root);
+            const listed = await checkoutPlanDocuments.open(root).list();
 
             assertEquals(listed.find((item) => item.name === "demo")?.attrs.status, "implemented");
             assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, executionPath);
             assertEquals(await git(root, ["rev-parse", "worktree/demo-missing"]), rescuedCommit);
-            assertEquals((await loadPlan(root, "demo"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "ready_for_work");
         } finally {
             await git(root, ["worktree", "remove", "--force", executionPath]).catch(() => {});
             await fsRm(container, { recursive: true }).catch(() => {});
@@ -258,7 +257,7 @@ for (const surface of ["primary", "execution"]) {
                     collaborationRecommendation: "autonomous",
                     targetBranch: "main",
                 });
-                const initial = await loadPlan(root, "demo");
+                const initial = await checkoutPlanDocuments.open(root).load("demo");
                 assert(initial);
                 await startActiveExecutionWorkflow({
                     planName: "demo",
@@ -271,7 +270,7 @@ for (const surface of ["primary", "execution"]) {
                 assert(started?.executionCwd && started.worktreeId);
                 trees.push(started.executionCwd);
                 const primaryBytes = await fsReadFile(initial.path, "utf8");
-                const execution = await loadPlan(started.executionCwd, "demo");
+                const execution = await checkoutPlanDocuments.open(started.executionCwd).load("demo");
                 assert(execution);
                 const reviewedMarkdown = execution.markdown.replace(
                     "Implement demo.",
@@ -353,9 +352,14 @@ for (const surface of ["primary", "execution"]) {
                 assert(result?.executionCwd && result.worktreeId);
                 assertEquals(result.worktreeId, started.worktreeId);
                 assertEquals(result.worktreeBranch, started.worktreeBranch);
-                assertEquals((await loadPlan(result.executionCwd, "demo"))?.attrs.status, "in_progress");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(result.executionCwd).load("demo"))?.attrs.status,
+                    "in_progress",
+                );
                 assert(
-                    (await loadPlan(result.executionCwd, "demo"))?.body.includes("The revised approved definition."),
+                    (await checkoutPlanDocuments.open(result.executionCwd).load("demo"))?.body.includes(
+                        "The revised approved definition.",
+                    ),
                 );
                 assertEquals(await fsReadFile(initial.path, "utf8"), primaryBytes);
                 assertEquals(

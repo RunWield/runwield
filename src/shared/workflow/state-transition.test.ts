@@ -1,3 +1,5 @@
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -18,7 +20,7 @@ import { ok as assert } from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { updatePlanFrontMatter } from "../../plan-store.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { savePlan } from "../../plan-store.ts";
 import { getTransitionJournalPath, type TransitionJournalEffect } from "@runwield/plans/transition-journal";
 import {
@@ -36,7 +38,7 @@ import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/proj
 
 import type { TransitionResult } from "../../plan-store/index.ts";
 
-type PlanRevision = Partial<Pick<NonNullable<Awaited<ReturnType<typeof loadPlan>>>, "revision">>;
+type PlanRevision = Partial<Pick<LoadedPlan, "revision">>;
 
 interface JournalBeforeFacts {
     plan?: PlanRevision;
@@ -130,7 +132,7 @@ test("failed transitions leave populated journals in the linked checkout that ow
                     await updatePlanFrontMatter(selected, "demo", { failureReason: "half applied" }, beforePlan.attrs, {
                         expectedRevision: beforePlan.revision,
                     });
-                    const current = await loadPlan(selected, "demo");
+                    const current = await checkoutPlanDocuments.open(selected).load("demo");
                     const externalMarkdown = `${current?.markdown}`.replace(
                         'status: "implemented"',
                         'status: "implemented"\nfailureReason: "hand edited"',
@@ -180,7 +182,7 @@ test("Plan front matter transition commits and removes settled journal", async (
                 updates: { status: "approved" },
             });
             assertEquals(result.status, "committed");
-            assertEquals((await loadPlan(cwd, "demo"))?.attrs.status, "approved");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("demo"))?.attrs.status, "approved");
             assertEquals(await transitionRecovery.list(cwd), []);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
@@ -224,7 +226,7 @@ test("stale transition preconditions block without leaving unresolved recovery j
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "demo", "# Demo", { status: "draft", classification: "PLANNED_CHANGE" });
-            const current = await loadPlan(cwd, "demo");
+            const current = await checkoutPlanDocuments.open(cwd).load("demo");
             assert(current?.revision);
             const result = await runValidationOutcomeTransition({
                 projectRoot: cwd,
@@ -326,7 +328,7 @@ test("implementation checkpoint failure before any effect leaves no recovery jou
             });
             assertEquals(result.status, "rolled_back");
             assertEquals((await transitionRecovery.list(cwd)).length, 0);
-            assertEquals((await loadPlan(cwd, "demo"))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("demo"))?.attrs.status, "in_progress");
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -480,7 +482,7 @@ test("semantic transitions allow nested same-Plan lifecycle events they own", as
                 classification: "PLANNED_CHANGE",
                 planId: "plan-nested",
             });
-            const plan = await loadPlan(cwd, "nested");
+            const plan = await checkoutPlanDocuments.open(cwd).load("nested");
             if (!plan) throw new Error("missing test Plan");
             const transition = await runExecutionPreparationTransition({
                 projectRoot: cwd,
@@ -508,7 +510,7 @@ test("semantic transitions allow nested same-Plan lifecycle events they own", as
                 verifyPreparation: () => ({ planName: "nested" }),
             });
             assertEquals(transition.status, "committed");
-            assertEquals((await loadPlan(cwd, "nested"))?.attrs.status, "in_progress");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("nested"))?.attrs.status, "in_progress");
             assertEquals(await transitionRecovery.list(cwd), []);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
@@ -668,7 +670,7 @@ test("reconciliation closes settled journals but keeps ones with durable effects
                 summary: "s",
                 affectedPaths: [],
             });
-            const plan = await loadPlan(cwd, "demo");
+            const plan = await checkoutPlanDocuments.open(cwd).load("demo");
             const dir = dirname(getTransitionJournalPath(cwd, "x"));
             await fsMkdir(dir, { recursive: true });
             const write = async (id: string, record: ReconciliationFixtureRecord) =>
@@ -710,7 +712,7 @@ test("a transition undoes the Plan write it can prove it made", async () => {
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "demo", "# Demo\n", { status: "implemented", classification: "PLANNED_CHANGE" });
-            const before = await loadPlan(cwd, "demo");
+            const before = await checkoutPlanDocuments.open(cwd).load("demo");
             assert(before);
 
             const failure = await runValidationOutcomeTransition({
@@ -733,7 +735,7 @@ test("a transition undoes the Plan write it can prove it made", async () => {
             });
 
             assertEquals(failure.status, "rolled_back", "an undone partial write must not strand the Plan");
-            const after = await loadPlan(cwd, "demo");
+            const after = await checkoutPlanDocuments.open(cwd).load("demo");
             assertEquals(after?.revision, before.revision, "the Plan is byte-identical to its pre-transaction state");
             assertEquals(after?.attrs.failureReason ?? null, null);
             assertEquals((await transitionRecovery.list(cwd)).length, 0);
@@ -748,7 +750,7 @@ test("a transition refuses to undo Front Matter written outside RunWield", async
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "demo", "# Demo\n", { status: "implemented", classification: "PLANNED_CHANGE" });
-            const before = await loadPlan(cwd, "demo");
+            const before = await checkoutPlanDocuments.open(cwd).load("demo");
             assert(before);
 
             let externalMarkdown = "";
@@ -769,7 +771,7 @@ test("a transition refuses to undo Front Matter written outside RunWield", async
                     // Someone edits the metadata itself outside RunWield's lock. RunWield is
                     // no longer the proven author of the Front Matter, so its partial write
                     // must not be reverted over theirs.
-                    const current = await loadPlan(cwd, "demo");
+                    const current = await checkoutPlanDocuments.open(cwd).load("demo");
                     externalMarkdown = `${current?.markdown}`.replace(
                         'status: "implemented"',
                         'status: "implemented"\nfailureReason: "hand edited"',
@@ -812,7 +814,7 @@ test("a failed transition reverts its own Front Matter without touching an edite
                 status: "implemented",
                 classification: "PLANNED_CHANGE",
             });
-            const before = await loadPlan(cwd, "demo");
+            const before = await checkoutPlanDocuments.open(cwd).load("demo");
             assert(before);
 
             let userBody = "";
@@ -832,7 +834,7 @@ test("a failed transition reverts its own Front Matter without touching an edite
                     );
                     // The user rewrites the body in their own editor, which they are entitled
                     // to do at any time: RunWield owns Front Matter, the user owns the body.
-                    const current = await loadPlan(cwd, "demo");
+                    const current = await checkoutPlanDocuments.open(cwd).load("demo");
                     assert(current);
                     const rewritten = current.markdown.replace("original prose", "prose the user rewrote in vim");
                     await fsWriteFile(before.path, rewritten);
@@ -842,7 +844,7 @@ test("a failed transition reverts its own Front Matter without touching an edite
             });
 
             assertEquals(failure.status, "rolled_back", "reverting our own metadata is a clean rollback");
-            const after = await loadPlan(cwd, "demo");
+            const after = await checkoutPlanDocuments.open(cwd).load("demo");
             assertEquals(after?.attrs.failureReason ?? null, null, "the half-applied metadata is undone");
             assertEquals(after?.body, userBody, "the body the user wrote is left exactly as they wrote it");
             assertEquals(
@@ -864,7 +866,7 @@ test("a user body edit does not block a Front Matter transition", async () => {
                 status: "ready_for_work",
                 classification: "PLANNED_CHANGE",
             });
-            const before = await loadPlan(cwd, "demo");
+            const before = await checkoutPlanDocuments.open(cwd).load("demo");
             assert(before);
             // The Plan RunWield read is the Plan RunWield is about to change — except the
             // user rewrote the prose in between, which is theirs to do.
@@ -880,7 +882,7 @@ test("a user body edit does not block a Front Matter transition", async () => {
             });
 
             assertEquals(result.status, "committed", "body drift is not a lifecycle conflict");
-            const after = await loadPlan(cwd, "demo");
+            const after = await checkoutPlanDocuments.open(cwd).load("demo");
             assertEquals(after?.attrs.status, "on_hold");
             assert(after?.body.includes("rewrote in vim"), "the user's prose survives the lifecycle change");
         } finally {

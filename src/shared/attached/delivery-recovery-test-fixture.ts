@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import process from "node:process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -13,7 +14,7 @@ import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { inspectSemantic, prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
 import { DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { listWorkRecords } from "../work-records/store.js";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { git } from "../git-test-fixture.ts";
 import type { AttachedJsonObject, AttachedOperationName } from "./operations.ts";
 
@@ -155,7 +156,7 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
             ).length,
             1,
         );
-        const plan = await planDocumentsForCheckout(fixture.root).load("p");
+        const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
         assert(plan?.attrs.publicationReceipt);
         await git(fixture.root, ["merge-base", "--is-ancestor", plan.attrs.publicationReceipt.publishedCommit, "main"]);
         const evidence = await fixture.evidence();

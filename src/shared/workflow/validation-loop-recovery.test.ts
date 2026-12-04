@@ -1,7 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 import {
     makeRecordedSession,
     makeUi,
@@ -43,7 +43,7 @@ test("runValidationLoop fails closed when worktree validation context is missing
         },
     });
 
-    const plan = await loadPlan(projectRoot, "p");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertEquals(result.kind, "failed");
     assertStringIncludes(result.reason || "", "recorded worktree identity is incomplete");
     assertEquals(plan?.attrs.status, "implemented");

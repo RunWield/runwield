@@ -153,14 +153,21 @@ const managedPublication = "packages/plans/managed-publication.ts";
 const managedWorkRecords = "packages/plans/managed-work-records.ts";
 const managedPlanAdapter = "src/plan-store/managed.ts";
 const projectPlansAdapter = "src/plan-store/project-plans.ts";
-const planQueriesAdapter = "src/plan-store/queries.ts";
+const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
+const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
+const checkoutMutations = "src/plan-store/checkout-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    [checkoutDocumentFiles]: {
+        [checkoutDocumentCatalog]: ["checkoutPlanDocumentFiles"],
+        "src/plan-store.ts": ["checkoutPlanDocumentFiles"],
+        "src/plan-store/doctor.ts": ["checkoutPlanDocumentFiles"],
+        "src/plan-store/resources.ts": ["checkoutPlanDocumentFiles"],
+        "src/plan-store/review-snapshots.ts": ["checkoutPlanDocumentFiles"],
+        "src/plan-store.test.ts": ["checkoutPlanDocumentFiles"],
+    },
     [checkoutPlanReadAccess]: {
         [workflowObservations]: ["bindCheckoutPlanRead"],
-        [transitionRecovery]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
-        [projectPlansAdapter]: ["bindCheckoutPlanRead"],
-        "src/plan-store/formatting-recovery.ts": ["readWorkflowPlanStrict"],
-        "src/plan-store/transitions.ts": ["readWorkflowPlanStrict"],
+        [checkoutDocumentCatalog]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
     },
     [projectPlanCatalog]: {
         [projectPlansAdapter]: ["readActiveProjectPlan"],
@@ -193,7 +200,16 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "loadTargetPlan",
         ],
         [projectPlanAuthoring]: ["readProjectArchivedPlan"],
-        [planQueriesAdapter]: ["listLocalArchivedPlans", "listLocalPlanDocuments", "readLocalArchivedPlan"],
+        [checkoutDocumentCatalog]: [
+            "findPlanById",
+            "listLocalArchivedPlans",
+            "listLocalPlanDocuments",
+            "listPlans",
+            "listPlansWithTargetChildren",
+            "listPlanResources",
+            "readLocalArchivedPlan",
+            "readPlanResourceCatalog",
+        ],
         "src/plan-store.ts": [
             "ARCHIVED_DIR_NAME",
             "assertNoDuplicatePlanIds",
@@ -211,12 +227,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
         "src/plan-store/archive-retention.ts": ["listLocalArchivedPlans"],
         "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
-        "src/plan-store/project-service.ts": [
-            "listLocalArchivedPlans",
-            "listLocalPlanDocuments",
-            "readLocalArchivedPlan",
-            "readPlanResourceCatalog",
-        ],
         "src/plan-store/recording.ts": ["readLocalArchivedPlan"],
     },
     [projectPlanArtifacts]: {
@@ -270,6 +280,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [retainedPlanLocation]: {
         [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
+        [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
         "src/cmd/load-plan/plan-recovery-flow.ts": ["readMissingExecutionPlan"],
         "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
@@ -376,7 +387,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [activePlanCatalog]: ["readManagedActivePlanDocument"],
         [targetPlanRead]: ["readManagedPlan"],
         [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
-        [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
+        [checkoutDocumentCatalog]: ["readManagedPlan", "readManagedPlanResource"],
         [projectStoreCollections]: ["managedDocumentRoot"],
         "src/plan-store/agent-files.ts": ["managedDocumentRoot", "readManagedPlan"],
         [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
@@ -412,7 +423,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanAuthoring]: ["readManagedResourceCatalog"],
         [projectPlanCatalog]: ["readManagedArchive"],
         [activePlanCatalog]: ["readManagedResourceCatalog"],
-        [planQueriesAdapter]: [
+        [checkoutDocumentCatalog]: [
             "listManagedPlans",
             "readManagedResourceCatalog",
             "listManagedArchives",
@@ -422,7 +433,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [managedPlanDocuments]: {
         [projectPlanAuthoring]: ["readManagedPlanBody", "saveManagedPlanBody"],
-        [planQueriesAdapter]: ["readManagedPlanBody", "saveManagedPlanBody"],
+        [checkoutDocumentCatalog]: ["readManagedPlanBody"],
+        [checkoutMutations]: ["saveManagedPlanBody"],
         "src/plan-store/agent-files.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedDocumentBatch"],
         [projectPlanArtifacts]: ["readManagedDocument"],
         "src/plan-store/documents.ts": ["readManagedDocument", "saveManagedDocument", "saveManagedProse"],
@@ -690,7 +702,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/location.ts": ["inspectLocalHomeStore"],
     "src/plan-store/preparation.ts": ["inspectLocalHomeStore"],
     [projectStoreService]: ["inspectLocalHomeStore", "readLocalHomeStore"],
-    "src/plan-store/queries.ts": ["inspectLocalHomeStore"],
+    [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     "src/plan-store/recording.ts": ["withLocalProjectAction"],
     "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
@@ -763,7 +775,7 @@ const lifecycleDrivers = new Set([
     packageStorage,
     "packages/plans/live-review.ts",
     "src/plan-store.ts",
-    "src/plan-store/queries.ts",
+    checkoutMutations,
     "src/plan-store/managed.ts",
     "src/plan-store/events.ts",
     "src/plan-store/archiving.ts",
@@ -820,7 +832,12 @@ export interface PlanStoreBoundaryViolation {
     message: string;
 }
 function ownerMember(path: string): boolean {
-    return path.startsWith("src/plan-store/") || privateMembers.has(path);
+    return (
+        path === checkoutDocumentCatalog ||
+        path === checkoutDocumentFiles ||
+        path.startsWith("src/plan-store/") ||
+        privateMembers.has(path)
+    );
 }
 function relativeName(path: string): string {
     return relative(root, path).replaceAll("\\", "/");
@@ -1290,6 +1307,18 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Private checkout workflow binding; import the checkout access operations.",
+                });
+            return;
+        }
+        if (target === checkoutDocumentCatalog) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/checkout-plan-documents" || ts.isExportDeclaration(node.parent))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout document reads directly from the Plans entry point.",
                 });
             return;
         }

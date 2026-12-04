@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
@@ -10,7 +11,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
-import { archivePlan, loadPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "../testing/plan-query-fixture.ts";
 
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { findById, listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
@@ -153,7 +154,7 @@ test("completion retry settles the Attached result after Core committed before t
         assertEquals(new TextDecoder().decode(head.stdout).trim(), receipt.implementationCommit);
         assertEquals(await fsReadFile(join(execution.executionCwd, "after-acceptance.txt"), "utf8"), "later work\n");
         assertEquals(
-            (await loadPlan(execution.executionCwd, "dark-mode-toggle"))?.attrs.executionReport,
+            (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.executionReport,
             "- Completed before transport loss",
         );
         assertEquals(await attempt.acceptCompletion({ executionReport: "- A different report" }), receipt);
@@ -203,7 +204,7 @@ test("execution evidence projects Core feedback and later AI review from the wor
         const started = await implementing(root);
         const execution = started.workflow.execution;
         assert(execution?.executionCwd);
-        const plan = await loadPlan(execution.executionCwd, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle");
         assert(plan);
         await seedPlanState(
             execution.executionCwd,
@@ -217,7 +218,7 @@ test("execution evidence projects Core feedback and later AI review from the wor
         const feedback = await runOperation("status", root, { workflowId: started.workflow.workflowId });
         assert(feedback.ok && feedback.workflow.nextAction.kind === "plan");
         assertEquals(feedback.workflow.state, "awaiting_planning");
-        const current = await loadPlan(execution.executionCwd, "dark-mode-toggle");
+        const current = await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle");
         assert(current);
         // Core now keeps mechanical validation at implemented; AI review advances to reviewed.
         await seedPlanState(
@@ -241,7 +242,7 @@ test("partial Core completion retains the handoff and retry finishes checkpoint 
         const started = await implementing(root);
         const execution = started.workflow.execution;
         assert(execution?.executionCwd && execution.worktreeId && started.workflow.plan);
-        const before = await loadPlan(execution.executionCwd, "dark-mode-toggle");
+        const before = await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle");
         assert(before);
         await fsWriteFile(join(execution.executionCwd, "toggle.ts"), "export const enabled = true;\n");
         await recordPlanEvent({
@@ -298,7 +299,7 @@ test("partial Core completion retains the handoff and retry finishes checkpoint 
 test("first preparation retry heals its source journal before selecting an unmaterialized worktree", async () => {
     await withProject(async (root) => {
         const ready = await readyPlan(root);
-        const source = await loadPlan(root, "dark-mode-toggle");
+        const source = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
         assert(source && ready.plan);
         const artifacts = await createWorktreeGitArtifacts({
             projectRoot: root,
@@ -309,7 +310,10 @@ test("first preparation retry heals its source journal before selecting an unmat
             baseBranch: "main",
         });
         const entry = await settleWorktreeAttempt(root, artifacts);
-        assertEquals((await loadPlan(entry.path, "dark-mode-toggle"))?.attrs.planId, ready.plan.planId);
+        assertEquals(
+            (await checkoutPlanDocuments.open(entry.path).load("dark-mode-toggle"))?.attrs.planId,
+            ready.plan.planId,
+        );
         const transitionId = crypto.randomUUID();
         await fsMkdir(resolveProjectRuntimeLayout(root).selected.transitionJournalsDir, { recursive: true });
         await fsWriteFile(
@@ -345,7 +349,10 @@ test("first preparation retry heals its source journal before selecting an unmat
         const current = await runOperation("status", root, { workflowId: ready.workflowId });
         assert(current.ok);
         assertEquals(current.workflow.execution?.worktreeId, entry.id);
-        assertEquals((await loadPlan(entry.path, "dark-mode-toggle"))?.attrs.status, "in_progress");
+        assertEquals(
+            (await checkoutPlanDocuments.open(entry.path).load("dark-mode-toggle"))?.attrs.status,
+            "in_progress",
+        );
         assertEquals((await transitionRecovery.list(root)).length, 0);
         assertEquals((await listEntries(root)).length, 1);
     });
@@ -356,7 +363,7 @@ test("status closes an execution workflow when Core archives its authoritative P
         const started = await implementing(root);
         const execution = started.workflow.execution;
         assert(execution?.executionCwd && execution.worktreeId);
-        const plan = await loadPlan(execution.executionCwd, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle");
         assert(plan);
         await updateEntry(root, execution.worktreeId, { status: "validated" });
         await seedPlanState(
@@ -370,7 +377,7 @@ test("status closes an execution workflow when Core archives its authoritative P
             { expectedRevision: plan.revision },
         );
         await archivePlan(root, "dark-mode-toggle");
-        assertEquals(await loadPlan(execution.executionCwd, "dark-mode-toggle"), null);
+        assertEquals(await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"), null);
         const status = await spawnAttachedCli("status", root, { workflowId: started.workflow.workflowId });
         assert(status.result.ok && status.result.workflow.nextAction.kind === "return_to_host", JSON.stringify(status));
         assertEquals(status.result.workflow.state, "closed");
@@ -451,12 +458,16 @@ test("execution recovers approval committed before readiness without a status wr
             event: "review_approved",
             currentStatus: "draft",
         });
-        const approved = await loadPlan(root, "dark-mode-toggle");
+        const approved = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
         assert(approved);
         const status = await runOperation("status", root, { workflowId: submitted.workflowId });
         assert(status.ok);
         assertEquals(status.workflow.state, "plan_ready");
-        assertEquals(await loadPlan(root, "dark-mode-toggle"), approved, "Reconciliation must be read-only.");
+        assertEquals(
+            await checkoutPlanDocuments.open(root).load("dark-mode-toggle"),
+            approved,
+            "Reconciliation must be read-only.",
+        );
         const started = await runOperation(
             "start_execution",
             root,
@@ -464,7 +475,8 @@ test("execution recovers approval committed before readiness without a status wr
         );
         assert(started.ok && started.workflow.nextAction.kind === "implementation", JSON.stringify(started));
         assertEquals(
-            (await loadPlan(started.workflow.nextAction.executionCwd, "dark-mode-toggle"))?.attrs.status,
+            (await checkoutPlanDocuments.open(started.workflow.nextAction.executionCwd).load("dark-mode-toggle"))?.attrs
+                .status,
             "in_progress",
         );
     });

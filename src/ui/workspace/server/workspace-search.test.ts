@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
@@ -26,7 +27,7 @@ import { assertEquals, assertStringIncludes } from "../../../testing/assertions.
 import { join } from "node:path";
 import { DatabaseSync } from "../../../shared/sqlite.ts";
 import { savePlanProse } from "../../../plan-store/index.ts";
-import { loadPlan } from "../../../shared/testing/plan-query-fixture.ts";
+
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
 import { addEntry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
@@ -402,13 +403,13 @@ test("nested and execution-worktree Plan writes refresh searchable content befor
         const name = "epic/child";
         await authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: "# Fallow refresh\n" });
         assertEquals(await found("Fallow refresh"), true);
-        const first = await loadPlan(fixture.root, name);
+        const first = await checkoutPlanDocuments.open(fixture.root).load(name);
         if (!first) throw new Error("Missing authored child Plan.");
         await savePlanProse(fixture.root, name, "# Marigold refresh\n", first.revision);
         assertEquals(await found("Marigold refresh"), true);
         await git(fixture.root, ["worktree", "add", "--detach", executionRoot, "HEAD"]);
         assertEquals((await projects.checkout.admit(executionRoot)).kind, "existing");
-        const current = await loadPlan(executionRoot, name);
+        const current = await checkoutPlanDocuments.open(executionRoot).load(name);
         if (!current) throw new Error("The linked worktree could not resolve the child Plan.");
         await savePlanProse(executionRoot, name, "# Mica refresh\n", current.revision);
         assertEquals(await found("Mica refresh"), true);
@@ -909,7 +910,7 @@ test("Workspace search uses current authoritative Plan evidence", async () => {
             status: "draft",
         });
         await fixture.search.refresh();
-        const plan = (await loadPlan(fixture.root, "authority"))!;
+        const plan = (await checkoutPlanDocuments.open(fixture.root).load("authority"))!;
         await authorCheckoutPlan(fixture.root, {
             planName: "authority",
             contextMarkdown: plan.markdown.replaceAll("Old authority", "Current authority"),
@@ -931,19 +932,22 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
         const marker = await getWorkspaceSearchRefreshMarker(dir);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
-        const current = await loadPlan(dir, "epic/child");
+        const current = await checkoutPlanDocuments.open(dir).load("epic/child");
         await savePlanProse(dir, "epic/child", "# Updated child\n", current!.revision);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
         const executionRoot = join(dir, "execution-worktree");
         await git(dir, ["worktree", "add", "-b", "execution-refresh", executionRoot]);
-        const updated = await loadPlan(dir, "epic/child");
+        const updated = await checkoutPlanDocuments.open(dir).load("epic/child");
         await authorCheckoutPlan(executionRoot, {
             planName: "epic/child",
             contextMarkdown: "# Execution update\n",
             expectedRevision: updated!.revision,
         });
-        assertEquals((await loadPlan(executionRoot, "epic/child"))?.markdown, "# Execution update\n");
+        assertEquals(
+            (await checkoutPlanDocuments.open(executionRoot).load("epic/child"))?.markdown,
+            "# Execution update\n",
+        );
         assertEquals((await fsStat(marker)).isFile(), true);
     } finally {
         await fsRm(dir, { recursive: true });

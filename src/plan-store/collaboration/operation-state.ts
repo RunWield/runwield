@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { CollaborationIntent } from "@runwield/plans/collaboration-operation-receipts";
 /** Private recovery for local collaboration effects after an external response has been accepted. */
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -5,7 +6,7 @@ import { plans, type PlanId } from "@runwield/plans";
 import { hashPlanBody, normalizeCollaborationFrontMatter, normalizePlanServerUrl } from "@runwield/plans/format";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
-import { findPlanEvidenceById, loadPlan } from "../queries.ts";
+
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { operationDigest } from "@runwield/plans/operation-receipts";
 import {
@@ -59,7 +60,7 @@ async function settleRetainedUnshareMutation(
     if (!owner) throw new Error("Collaboration recovery requires the admitted Plan owner.");
     const { clearPlanCollaborationMetadata } = await import("../../plan-store.ts");
     await packageWorkflowLocks([{ planId }], async () => {
-        const current = await findPlanEvidenceById(cwd, planId);
+        const current = await checkoutPlanDocuments.open(cwd).evidenceById(planId);
         if (current.planId !== planId || current.attrs.planId !== planId)
             throw new Error("Collaboration recovery Plan changed ownership.");
         const observed = normalizeCollaborationFrontMatter(current.attrs);
@@ -128,7 +129,7 @@ export async function settleOwnedPushMutation(cwd: string, pending: Collaboratio
     const desired = operationDigest(JSON.stringify(updates));
     const { updatePlanCollaborationMetadata } = await import("../../plan-store.ts");
     for (let retry = 0; ; retry++) {
-        const current = await findPlanEvidenceById(cwd, pending.planId);
+        const current = await checkoutPlanDocuments.open(cwd).evidenceById(pending.planId);
         if (current.planId !== pending.planId || current.attrs.planId !== pending.planId)
             throw new Error("Collaboration recovery Plan changed ownership.");
         const observed = operationDigest(JSON.stringify(normalizeCollaborationFrontMatter(current.attrs)));
@@ -191,8 +192,9 @@ export async function recoverCollaborationMutation(
         retainCollaborationOperationResult(pending.result);
         return pending.result;
     }
-    const byId = pending.action === "share" ? await findPlanEvidenceById(cwd, pending.planId) : undefined;
-    const current = byId ?? (await loadPlan(cwd, pending.planName));
+    const byId =
+        pending.action === "share" ? await checkoutPlanDocuments.open(cwd).evidenceById(pending.planId) : undefined;
+    const current = byId ?? (await checkoutPlanDocuments.open(cwd).load(pending.planName));
     if (!current || current.attrs.planId !== pending.planId)
         throw new Error("Collaboration recovery Plan changed ownership.");
     const before = operationDigest(JSON.stringify(normalizeCollaborationFrontMatter(pending.beforeAttrs)));

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectPlanFixtureController } from "./shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -6,7 +7,7 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { updateArchivedPlanFrontMatter } from "./plan-store.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { loadArchivedPlan, loadPlan, restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
+import { restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
 import { defineCommittedGitFixture } from "./shared/git-test-fixture.ts";
 
 const planId = "archived-legacy-id";
@@ -22,7 +23,7 @@ for (const action of ["update", "restore"] as const) {
         try {
             await withRetainedPlanFixture(root, async () => {
                 const path = join(root, "docs/plans/archived/demo.md");
-                const pending = await loadArchivedPlan(root, "demo");
+                const pending = await checkoutPlanDocuments.open(root).archived("demo");
                 strictEqual(pending?.readAvailability?.kind, "pending");
                 strictEqual(pending?.attrs.executionReport, undefined);
                 strictEqual(await readFile(path, "utf8"), markdown);
@@ -37,7 +38,9 @@ for (const action of ["update", "restore"] as const) {
                     await restoreArchivedPlan(root, planId, { now });
                 }
                 const loaded =
-                    action === "update" ? await loadArchivedPlan(root, "demo") : await loadPlan(root, "demo");
+                    action === "update"
+                        ? await checkoutPlanDocuments.open(root).archived("demo")
+                        : await checkoutPlanDocuments.open(root).load("demo");
                 ok(loaded);
                 strictEqual(loaded.readAvailability?.kind, "ready");
                 strictEqual(loaded.attrs.executionReport, "Original archived evidence");
@@ -55,7 +58,7 @@ for (const action of ["update", "restore"] as const) {
                 if (action === "update") {
                     await updateArchivedPlanFrontMatter(root, "demo", { archiveReason: "Revised reason" });
                     strictEqual(
-                        (await loadArchivedPlan(root, "demo"))?.attrs.executionReport,
+                        (await checkoutPlanDocuments.open(root).archived("demo"))?.attrs.executionReport,
                         "Original archived evidence",
                     );
                     strictEqual(

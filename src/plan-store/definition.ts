@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { PLAN_DEFINITION_FIELDS } from "@runwield/plans/format";
 import type { PlanDefinitionChanges } from "@runwield/plans/format";
@@ -72,7 +73,6 @@ export async function saveEpicIntegrationReview(
     return await updatePlanFrontMatter(cwd, name, { epicIntegrationReview: review }, {}, precondition);
 }
 
-import { loadPlan } from "../plan-store.ts";
 import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { appendPlanDeviation, type PlanDeviationProposal } from "@runwield/plans/format";
@@ -86,7 +86,7 @@ export async function recordPlanDeviation(
     if (managedPlanStoreActive()) return await recordManagedDeviation(cwd, name, proposal, expectedRevision);
     return await checkoutPlanAccess.withWorkflow(cwd, name, () =>
         withPlanLock(cwd, name, async () => {
-            const plan = await loadPlan(cwd, name);
+            const plan = await checkoutPlanDocuments.open(cwd).load(name);
             if (!plan || plan.revision !== expectedRevision)
                 throw new StalePlanWriteError(expectedRevision, plan?.revision || "missing");
             const appended = appendPlanDeviation(plan.attrs.planDeviations, proposal);

@@ -1,9 +1,6 @@
 import { readActiveProjectPlan } from "@runwield/plans/project-plan-catalog";
-import { bindCheckoutPlanRead } from "@runwield/plans/project-plan-read-access";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import { projectPlanDocuments } from "./checkout-documents.ts";
 
-import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { plans, type PlanId } from "@runwield/plans";
 import type {
     EditProjectPlanBody,
@@ -14,10 +11,9 @@ import type {
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
 import { admitManagedPlanCheckout } from "./managed.ts";
-import { listPlanDocuments } from "./queries.ts";
 
 export function requirePlanId(planId: string): PlanId {
     if (!plans.identity.isValid(planId)) throw new Error("Plan access requires a durable Plan ID.");
@@ -76,28 +72,4 @@ export async function admitPlanStoreForCheckout(cwd: string) {
         if (!store) throw new Error("Plan authoring requires an admitted Project.");
         return Promise.resolve(store);
     });
-}
-
-/** Picker reads are passive. Retained executions expose only their own checkout documents. */
-export async function listSelectablePlanDocuments(cwd: string, scope: "all" | "canonical" = "all") {
-    const retained = managedRetainedExecutionActive() || hasRetainedCheckoutSource(cwd);
-    if (retained && scope === "canonical") return [];
-    const projectId = retained ? undefined : checkoutPlanIdentity(cwd)?.projectId;
-    if (!retained && !projectId) return [];
-    return (await listPlanDocuments(cwd)).map(({ name, path, attrs }) => ({
-        name,
-        path,
-        attrs,
-        planId: attrs.planId,
-        projectId,
-    }));
-}
-
-/** Keep admission failures on the same asynchronous error path as storage failures. */
-export function planDocumentsForCheckout(cwd: string) {
-    try {
-        return projectPlanDocuments(bindCheckoutPlanRead(cwd));
-    } catch (error) {
-        return projectPlanDocuments(() => Promise.reject(error));
-    }
 }

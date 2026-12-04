@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -7,7 +8,6 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { makeValidationProjectRoot } from "../shared/workflow/validation-test-helpers.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
 
 import { applySharedPlanReviewDecision } from "./review.ts";
 
@@ -22,7 +22,7 @@ interface QuestionPlanFixture {
 async function withQuestionPlan(verify: (fixture: QuestionPlanFixture) => Promise<void>) {
     const root = await makeValidationProjectRoot("questions", { status: "draft" });
     try {
-        const initial = await loadPlan(root, "questions");
+        const initial = await checkoutPlanDocuments.open(root).load("questions");
         assert(initial);
         await seedPlan(
             root,
@@ -36,7 +36,7 @@ async function withQuestionPlan(verify: (fixture: QuestionPlanFixture) => Promis
             },
             { expectedRevision: initial.revision },
         );
-        const plan = await loadPlan(root, "questions");
+        const plan = await checkoutPlanDocuments.open(root).load("questions");
         assert(plan);
         const packageInput = await checkoutPlanAccess.withWorkflow(root, "questions", () =>
             capturePlanReviewInput(root, "questions", plan.revision),
@@ -77,7 +77,7 @@ test("approval writes owner and recommended answers to the real Plan file and ca
         const repeated = await decide(decision);
         assertEquals(repeated.approved, false);
         assertEquals(await readFile(path, "utf8"), written);
-        assertEquals((await loadPlan(root, "questions"))?.attrs.status, "approved");
+        assertEquals((await checkoutPlanDocuments.open(root).load("questions"))?.attrs.status, "approved");
     });
 });
 

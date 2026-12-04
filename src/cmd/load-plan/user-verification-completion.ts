@@ -1,6 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "../../plan-store/index.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { cleanupConfirmedCheckoutWorktree } from "./plan-recovery-discard.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -52,7 +53,7 @@ export async function completeUserVerification({
             forceRebuild: true,
         });
     }
-    const retained = await planDocumentsForCheckout(primaryRoot).load(plan.planName);
+    const retained = await checkoutPlanDocuments.open(primaryRoot).load(plan.planName);
     if (!retained || retained.attrs.status !== "user_verified" || retained.attrs.planId !== accepted.attrs.planId)
         throw new Error("The saved User Verified Plan changed before cleanup.");
     Object.assign(plan, retained);
@@ -67,7 +68,7 @@ export async function completeUserVerification({
             { value: "cancel", label: "Keep worktree for now" },
         ]);
         if (answer !== "confirm") {
-            Object.assign(plan, await planDocumentsForCheckout(primaryRoot).load(plan.planName));
+            Object.assign(plan, await checkoutPlanDocuments.open(primaryRoot).load(plan.planName));
             return false;
         }
     }
@@ -105,7 +106,7 @@ export async function completeUserVerification({
             throw new Error(cleanup.message || "User Verification cleanup is incomplete.");
         }
     }
-    const primary = await planDocumentsForCheckout(primaryRoot).load(plan.planName);
+    const primary = await checkoutPlanDocuments.open(primaryRoot).load(plan.planName);
     if (primary) Object.assign(plan, primary);
     return true;
 }

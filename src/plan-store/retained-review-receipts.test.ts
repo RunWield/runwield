@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, open, readFile, readdir, rm, writeFile, type FileHandle } from "node:fs/promises";
@@ -11,7 +12,7 @@ import {
 } from "@runwield/plans/operation-receipts";
 import { getPlanRevisionForText, injectFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
 import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
+
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { applySharedPlanReviewDecision } from "./review.ts";
@@ -34,7 +35,7 @@ for (const change of [
                     classification: "PLANNED_CHANGE",
                     status: "draft",
                 });
-                const source = await loadPlan(fixture.root, name);
+                const source = await checkoutPlanDocuments.open(fixture.root).load(name);
                 ok(source);
                 const after = planDocumentMarkdown(
                     injectFrontMatter("# Reviewed\n", { ...source.attrs, status: "approved" }),

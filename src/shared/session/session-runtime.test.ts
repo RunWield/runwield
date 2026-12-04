@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type {
     RuntimeBusyChangedEvent,
     RuntimeToolEndEvent,
@@ -4597,7 +4598,6 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                 const { create, driver, read } = await import("../testing/plan-package-fixture.ts");
                 const { preparePlanReviewVersion, createPlanReviewSubmission } =
                     await import("../../plan-store/index.ts");
-                const { loadPlan } = await import("../testing/plan-query-fixture.ts");
                 const admitted = await projects.checkout.admit(projectRoot);
                 assert(admitted.kind === "existing");
                 const identity = admitted.identity;
@@ -4636,7 +4636,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                         assert(managed);
                         const { runwieldSessionId, projectId } = managed;
                         await writerRuntime.closeAllSessionsWhenIdle();
-                        const plan = await loadPlan(projectRoot, "one");
+                        const plan = await checkoutPlanDocuments.open(projectRoot).load("one");
                         assert(plan);
                         const { displayedVersion } = await preparePlanReviewVersion(projectRoot, "one", plan.path, {
                             runwieldSessionId,
@@ -4681,7 +4681,10 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             boundary: "accepted-before-ack",
                         });
                         assertEquals(killed.code, 86, killed.output + killed.errors);
-                        assertEquals((await loadPlan(projectRoot, "one"))?.attrs.status, "approved");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("one"))?.attrs.status,
+                            "approved",
+                        );
                         const { seedPlanController } = await import("../testing/plan-state-fixture.ts");
                         const writeBookkeeping = (year: string) =>
                             seedPlanController(
@@ -4701,7 +4704,10 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                                 command: "finish-individual-readiness",
                             });
                             assertEquals(ready.code, 0, ready.output + ready.errors);
-                            assertEquals((await loadPlan(projectRoot, "one"))?.attrs.status, "ready_for_work");
+                            assertEquals(
+                                (await checkoutPlanDocuments.open(projectRoot).load("one"))?.attrs.status,
+                                "ready_for_work",
+                            );
                             await writeBookkeeping("2042");
                         } else if (!readinessOnly) {
                             const interrupted = await driver({
@@ -4722,7 +4728,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             });
                             assertEquals(interrupted.code, 86, interrupted.output + interrupted.errors);
                             if (retained) {
-                                const started = await loadPlan(projectRoot, "one");
+                                const started = await checkoutPlanDocuments.open(projectRoot).load("one");
                                 assert(started);
                                 assertEquals(started.attrs.status, "in_progress");
                                 if (!partial) {
@@ -4799,7 +4805,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
                             submission.operationId,
                         );
-                        const settledPlan = await loadPlan(projectRoot, "one");
+                        const settledPlan = await checkoutPlanDocuments.open(projectRoot).load("one");
                         assertEquals(
                             settledPlan?.attrs.status,
                             approvalAction === "run" ? "in_progress" : "ready_for_work",
@@ -4840,7 +4846,10 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             requestInteraction: () => ({ outcome: "canceled" }),
                         });
                         await new Promise((resolve) => setTimeout(resolve, 30));
-                        assertEquals((await loadPlan(projectRoot, "one"))?.revision, settledPlan?.revision);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("one"))?.revision,
+                            settledPlan?.revision,
+                        );
                         assertEquals(launches, expectedLaunches);
                     } finally {
                         await secondRuntime.closeAllSessionsWhenIdle();
@@ -4866,7 +4875,6 @@ for (const activationFails of [false, true]) {
                 "runtime-slicer-approval-",
                 async ({ projectRoot, settingsPath, setModelResponseFactory }) => {
                     const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
-                    const { loadPlan } = await import("../testing/plan-query-fixture.ts");
                     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
                     const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
                     const { hasRecordedRequestDispatch } = await import("@runwield/session-runtime/request-attempts");
@@ -4956,7 +4964,7 @@ for (const activationFails of [false, true]) {
                         const submission = review?.submission;
                         assert(review && submission);
                         assertEquals(review.handledOperationId, activationFails ? undefined : submission.operationId);
-                        const ready = await loadPlan(projectRoot, planName);
+                        const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
                         assertEquals(ready?.attrs.status, "ready_for_decomposition");
                         assertEquals(launches, activationFails ? 0 : 1);
                         await writer.closeAllSessionsWhenIdle();
@@ -5050,7 +5058,10 @@ for (const activationFails of [false, true]) {
                             );
                         assertEquals(question.length, 1);
                         assertEquals(launches, 1);
-                        assertEquals((await loadPlan(projectRoot, planName))?.revision, ready?.revision);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load(planName))?.revision,
+                            ready?.revision,
+                        );
                         assertEquals(
                             store.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
                             submission.operationId,

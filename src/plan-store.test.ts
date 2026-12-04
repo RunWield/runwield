@@ -1,3 +1,5 @@
+import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -28,9 +30,6 @@ import { type PlanFrontMatter } from "@runwield/plans";
 import {
     ensurePlansDir,
     getPlansDir,
-    inspectPlanFileStrict,
-    loadExternalPlan,
-    loadPlanStrict,
     updateArchivedPlanFrontMatter,
     updatePlanFrontMatter,
     updatePlanStatus,
@@ -60,15 +59,6 @@ import {
     archivePlansByStatus,
     archivePlan,
     deleteArchivedPlanUnit,
-    findPlanById,
-    findPlansByParent,
-    listArchivedPlans,
-    listPlanResources,
-    listPlans,
-    loadArchivedPlan,
-    loadPlan,
-    loadPlanBodyById,
-    resolvePlan,
     restoreArchivedPlan,
 } from "./shared/testing/plan-query-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
@@ -97,14 +87,14 @@ test("controller-only updates preserve a formatted validated Plan byte for byte"
             const markdown =
                 '---\nplanId: "controller-only-plan"\nclassification: "PLANNED_CHANGE"\nstatus: "validated"\naffectedPaths:\n    - "src/example.ts"\ndependencies:\n    - "previous-plan"\ntargetBranch: "main"\n---\n# Already formatted\n';
             await fsWriteFile(path, markdown);
-            const plan = await loadPlan(cwd, "p");
+            const plan = await checkoutPlanDocuments.open(cwd).load("p");
             assert(plan);
             await updatePlanFrontMatter(cwd, "p", { validationCiAttempts: 1 }, plan.attrs, {
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
             assertEquals(await fsReadFile(path, "utf8"), markdown);
-            assertEquals((await loadPlan(cwd, "p"))?.attrs.validationCiAttempts, 1);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("p"))?.attrs.validationCiAttempts, 1);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -159,7 +149,7 @@ async function updatePlanFrontMatterForTest(
     recoveryAttrs: Partial<import("@runwield/plans").PlanFrontMatter> = {},
     options: import("./plan-store.ts").PlanWriteOptions = {},
 ) {
-    const plan = await loadPlan(cwd, planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     return await updatePlanFrontMatter(cwd, planName, updates, recoveryAttrs, {
         ...options,
         expectedRevision: options.expectedRevision || plan?.revision,
@@ -180,7 +170,7 @@ async function updatePlanStatusForTest(
     recoveryAttrs: Partial<import("@runwield/plans").PlanFrontMatter> = {},
     options: import("./plan-store.ts").PlanWriteOptions = {},
 ) {
-    const plan = await loadPlan(cwd, planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     return await updatePlanStatus(cwd, planName, status, recoveryAttrs, {
         ...options,
         expectedRevision: options.expectedRevision || plan?.revision,
@@ -194,8 +184,8 @@ async function updatePlanStatusForTest(
  * @param {string} expectedBodyHash
  */
 async function savePlanBodyByIdForTest(cwd: string, planId: string, body: string, expectedBodyHash: string) {
-    const resource = await findPlanById(cwd, planId);
-    const plan = await loadPlan(cwd, resource.planName || resource.name);
+    const resource = await checkoutPlanDocuments.open(cwd).byId(planId);
+    const plan = await checkoutPlanDocuments.open(cwd).load(resource.planName || resource.name);
     return await savePlanBodyById(cwd, planId, body, expectedBodyHash, { expectedRevision: plan?.revision });
 }
 
@@ -212,7 +202,7 @@ test("Plan storage round-trips escaped YAML values and ANSI output without corru
                 affectedPaths,
                 devServerCommand: failure,
             });
-            const loaded = await loadPlan(cwd, "escaped");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("escaped");
             assertEquals(loaded?.attrs.summary, summary);
             assertEquals(loaded?.attrs.affectedPaths, affectedPaths);
             assertEquals(loaded?.attrs.devServerCommand, failure);
@@ -542,7 +532,7 @@ testWithFs(
                 await savePlan(cwd, "existing", "# Existing", { planId: "existing-id" });
                 await savePlan(cwd, "missing", "# Missing");
                 await savePlan(cwd, "archived/hidden", "# Hidden");
-                const resources = await listPlanResources(cwd);
+                const resources = await checkoutPlanDocuments.open(cwd).resources();
 
                 assertEquals(
                     resources.map((resource) => resource.planName),
@@ -565,13 +555,17 @@ testWithFs("findPlanById resolves non-archived plan resources", async () => {
         try {
             await savePlan(cwd, "lookup", "# Lookup", { planId: "lookup-id" });
             await savePlan(cwd, "prefixed", "# Prefixed", { planId: "01-prefixed-id" });
-            const resource = await findPlanById(cwd, "lookup-id");
+            const resource = await checkoutPlanDocuments.open(cwd).byId("lookup-id");
             assertEquals(resource.planName, "lookup");
             assertEquals(resource.relativePath, "docs/plans/lookup.md");
-            const prefixed = await findPlanById(cwd, "prefixed-id");
+            const prefixed = await checkoutPlanDocuments.open(cwd).byId("prefixed-id");
             assertEquals(prefixed.planName, "prefixed");
 
-            await assertRejects(() => findPlanById(cwd, "missing-id"), Error, "Plan not found for planId");
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).byId("missing-id"),
+                Error,
+                "Plan not found for planId",
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -598,7 +592,7 @@ testWithFs("body-only save preserves front matter bytes and markdown body fideli
             const body =
                 "# Old\n\n- item\n- [ ] task\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n[RunWield](https://runwield.dev)\n\n```js\nconsole.log(1);\n```\n";
             await fsWriteFile(join(cwd, `docs/plans/body.md`), frontMatter + body);
-            const loaded = await loadPlanBodyById(cwd, "body-id");
+            const loaded = await checkoutPlanDocuments.open(cwd).bodyById("body-id");
             const nextBody =
                 "# New\n\n- item\n- [x] task\n\n| A | B |\n| - | - |\n| 3 | 4 |\n\n[RunWield](https://runwield.dev)\n\n```js\nconsole.log(2);\n```\n\n";
 
@@ -621,7 +615,7 @@ testWithFs("body-only save rejects stale hashes duplicate IDs and archived plans
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "editable", "# Original", { planId: "editable-id" });
-            const loaded = await loadPlanBodyById(cwd, "editable-id");
+            const loaded = await checkoutPlanDocuments.open(cwd).bodyById("editable-id");
             await savePlanBodyByIdForTest(cwd, "editable-id", "# External", loaded.bodyHash);
             await assertRejects(
                 () => savePlanBodyByIdForTest(cwd, "editable-id", "# Browser", loaded.bodyHash),
@@ -631,12 +625,20 @@ testWithFs("body-only save rejects stale hashes duplicate IDs and archived plans
 
             await savePlan(cwd, "dup-a", "# A", { planId: "dup" });
             await savePlan(cwd, "dup-b", "# B", { planId: "dup" });
-            await assertRejects(() => loadPlanBodyById(cwd, "dup"), Error, "Duplicate planId values found");
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).bodyById("dup"),
+                Error,
+                "Duplicate planId values found",
+            );
             await fsRm(join(cwd, `docs/plans/dup-a.md`));
             await fsRm(join(cwd, `docs/plans/dup-b.md`));
 
             await savePlan(cwd, "archived/hidden", "# Hidden", { planId: "hidden-id" });
-            await assertRejects(() => loadPlanBodyById(cwd, "hidden-id"), Error, "Plan not found for planId");
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).bodyById("hidden-id"),
+                Error,
+                "Plan not found for planId",
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -703,7 +705,7 @@ testWithFs("plan-store saves and reloads on-hold metadata without normalizing to
                 createdAt: "2026-06-23T00:00:00.000Z",
             });
 
-            const loaded = await loadPlan(cwd, "held-plan");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("held-plan");
             assertEquals(loaded?.attrs.status, "on_hold");
             assertEquals(loaded?.attrs.heldFromStatus, "implemented");
             assertEquals(loaded?.attrs.heldAt, "2026-06-23T01:00:00.000Z");
@@ -741,7 +743,7 @@ testWithFs("plan-store saves and reloads manual closure status without verified 
                 createdAt: "2026-06-23T00:00:00.000Z",
             });
 
-            const loaded = await loadPlan(cwd, "closed-plan");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("closed-plan");
             assertEquals(loaded?.attrs.status, "closed_without_verification");
             assertEquals(loaded?.attrs.verifiedAt, undefined);
         } finally {
@@ -770,19 +772,19 @@ testWithFs("plan-store saves, loads, lists, and resolves project plans", async (
 
             assertEquals(savedPath, join(getPlansDir(cwd), "ship-tests.md"));
 
-            const loaded = await loadPlan(cwd, "ship-tests");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("ship-tests");
             assertEquals(loaded?.attrs.classification, "PROJECT");
             assertEquals(loaded?.attrs.status, "ready_for_work");
             assertEquals(loaded?.body.trim(), "## Context\nCoverage push\n\n## Objective\nGrow coverage");
 
-            const listed = await listPlans(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).list();
             assertEquals(
                 listed.map((plan) => plan.name),
                 ["ship-tests"],
             );
             assertEquals(listed[0].attrs.summary, "Coverage push");
 
-            const resolvedByName = await resolvePlan(cwd, "ship-tests");
+            const resolvedByName = await checkoutPlanDocuments.open(cwd).resolve("ship-tests");
             assertEquals(resolvedByName.planName, "ship-tests");
             assertEquals(resolvedByName.attrs.complexity, "HIGH");
         } finally {
@@ -800,7 +802,7 @@ testWithFs("savePlan refuses unversioned overwrites of existing canonical Plans"
                 () => savePlan(cwd, "requires-cas", "# Overwrite", { status: "draft" }),
                 StalePlanWriteError,
             );
-            const loaded = await loadPlan(cwd, "requires-cas");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("requires-cas");
             if (!loaded) throw new Error("Expected Plan to exist");
             await savePlan(
                 cwd,
@@ -811,7 +813,7 @@ testWithFs("savePlan refuses unversioned overwrites of existing canonical Plans"
                     expectedRevision: loaded.revision,
                 },
             );
-            assertEquals((await loadPlan(cwd, "requires-cas"))?.body.trim(), "# Overwrite");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("requires-cas"))?.body.trim(), "# Overwrite");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -825,7 +827,7 @@ testWithFs("listPlans fails closed with typed parse errors for malformed active 
             await savePlan(cwd, "valid", "# Valid", { status: "draft" });
             await fsWriteFile(`${getPlansDir(cwd)}/broken.md`, "---\nstatus: [unterminated\n---\n# Broken\n");
 
-            await assertRejects(() => listPlans(cwd), PlanFrontMatterParseError, "broken.md");
+            await assertRejects(() => checkoutPlanDocuments.open(cwd).list(), PlanFrontMatterParseError, "broken.md");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -861,7 +863,7 @@ testWithFs("listPlans sorts by status, classification, then name", async () => {
             }
 
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 [
                     "a-failed-project",
                     "z-failed-project",
@@ -909,27 +911,29 @@ testWithFs("plan-store preserves Epic and nested child metadata", async () => {
                 createdAt: "2026-06-16T01:00:00.000Z",
             });
 
-            const epic = await loadPlan(cwd, "project-breakdown-epic");
+            const epic = await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic");
             assertEquals(epic?.attrs.classification, "PROJECT");
 
-            const child = await loadPlan(cwd, "project-breakdown-epic/feature1");
+            const child = await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic/feature1");
             assertEquals(child?.attrs.parentPlan, "project-breakdown-epic");
             assertEquals(child?.attrs.dependencies, ["feature0", "project-breakdown-epic/feature0"]);
 
-            const listed = await listPlans(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).list();
             assertEquals(
                 listed.map((plan) => plan.name),
                 ["project-breakdown-epic", "project-breakdown-epic/feature1"],
             );
 
-            const resolvedChild = await resolvePlan(cwd, "project-breakdown-epic/feature1");
+            const resolvedChild = await checkoutPlanDocuments.open(cwd).resolve("project-breakdown-epic/feature1");
             assertEquals(resolvedChild.planName, "project-breakdown-epic/feature1");
             assertEquals(resolvedChild.attrs.parentPlan, "project-breakdown-epic");
 
-            const resolvedChildWithExtension = await resolvePlan(cwd, "project-breakdown-epic/feature1.md");
+            const resolvedChildWithExtension = await checkoutPlanDocuments
+                .open(cwd)
+                .resolve("project-breakdown-epic/feature1.md");
             assertEquals(resolvedChildWithExtension.planName, "project-breakdown-epic/feature1");
 
-            const children = await findPlansByParent(cwd, "project-breakdown-epic");
+            const children = await checkoutPlanDocuments.open(cwd).children("project-breakdown-epic");
             assertEquals(
                 children.map((plan) => plan.name),
                 ["project-breakdown-epic/feature1"],
@@ -961,13 +965,13 @@ testWithFs("listPlans hides archived plans", async () => {
                 createdAt: "2026-06-17T00:00:00.000Z",
             });
 
-            const listed = await listPlans(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).list();
             assertEquals(
                 listed.map((plan) => plan.name),
                 ["active-plan"],
             );
 
-            const explicitArchived = await loadPlan(cwd, "archived/old-plan");
+            const explicitArchived = await checkoutPlanDocuments.open(cwd).load("archived/old-plan");
             assertEquals(explicitArchived?.attrs.summary, "Hidden plan");
         } finally {
             await fsRm(cwd, { recursive: true });
@@ -994,15 +998,15 @@ testWithFs("archivePlan moves verified nested plans with metadata and hides them
             assertEquals(archived.name, "epic/01-child");
             assertEquals(archived.relativePath, "docs/plans/archived/epic/01-child.md");
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 [],
             );
             assertEquals(
-                (await listArchivedPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).archives()).map((plan) => plan.name),
                 ["epic/01-child"],
             );
 
-            const loaded = await loadArchivedPlan(cwd, "epic/01-child");
+            const loaded = await checkoutPlanDocuments.open(cwd).archived("epic/01-child");
             assertEquals(loaded?.attrs.status, "verified");
             assertEquals(loaded?.attrs.archivedAt, "2026-06-19T00:00:00.000Z");
             assertEquals(loaded?.attrs.archiveReason, "done");
@@ -1022,14 +1026,14 @@ testWithFs("archivePlan allows terminal closure and requires force for non-termi
             await savePlan(cwd, "closed", "# Closed", { status: "closed_without_verification" });
             await archivePlan(cwd, "closed", { now: "2026-06-19T00:00:00.000Z" });
             assertEquals(
-                (await loadArchivedPlan(cwd, "closed"))?.attrs.archivedFromStatus,
+                (await checkoutPlanDocuments.open(cwd).archived("closed"))?.attrs.archivedFromStatus,
                 "closed_without_verification",
             );
 
             await savePlan(cwd, "draft", "# Draft", { status: "draft" });
             await assertRejects(() => archivePlan(cwd, "draft"), Error, "without --force");
             await archivePlan(cwd, "draft", { force: true, now: "2026-06-20T00:00:00.000Z" });
-            assertEquals((await loadArchivedPlan(cwd, "draft"))?.attrs.archivedFromStatus, "draft");
+            assertEquals((await checkoutPlanDocuments.open(cwd).archived("draft"))?.attrs.archivedFromStatus, "draft");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1093,10 +1097,10 @@ testWithFs("archivePlansByStatus archives matching parents with all children and
             );
             assertEquals(result.failed, []);
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 ["draft", "closed"],
             );
-            const archivedChild = await loadArchivedPlan(cwd, "epic/01-child");
+            const archivedChild = await checkoutPlanDocuments.open(cwd).archived("epic/01-child");
             assertEquals(archivedChild?.attrs.archivedAt, "2026-07-04T00:00:00.000Z");
             assertEquals(archivedChild?.attrs.archiveReason, "done");
             assertEquals(archivedChild?.attrs.archivedFromStatus, "draft");
@@ -1123,10 +1127,10 @@ testWithFs("archivePlansByStatus ignores children when parent status does not ma
 
             assertEquals(result, { matched: [], archived: [], failed: [] });
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 ["epic", "epic/01-child"],
             );
-            assertEquals(await listArchivedPlans(cwd), []);
+            assertEquals(await checkoutPlanDocuments.open(cwd).archives(), []);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1157,11 +1161,11 @@ testWithFs("archivePlansByStatus keeps archiving safe matches when other matches
             assertStringIncludes(result.failed[0].message, "worktreeStatus active");
             assertStringIncludes(result.failed[1].message, "already exists");
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 ["blocked", "dup"],
             );
             assertEquals(
-                (await listArchivedPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).archives()).map((plan) => plan.name),
                 ["dup", "ok"],
             );
         } finally {
@@ -1206,7 +1210,7 @@ testWithFs("deleteArchivedPlanUnit removes a top-level archived Epic unit", asyn
             assertEquals(removed, ["docs/plans/archived/epic.md", "docs/plans/archived/epic/01-child.md"]);
             await assertRejects(() => fsStat(join(cwd, "docs", "plans", "archived", "epic.md")), Error, "ENOENT");
             await assertRejects(() => fsStat(join(cwd, "docs", "plans", "archived", "epic")), Error, "ENOENT");
-            assertEquals((await loadArchivedPlan(cwd, "solo"))?.body, "# Solo");
+            assertEquals((await checkoutPlanDocuments.open(cwd).archived("solo"))?.body, "# Solo");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1226,7 +1230,7 @@ testWithFs("deleteArchivedPlanUnit refuses unsafe or partial deletions", async (
             await assertRejects(() => deleteArchivedPlanUnit(cwd, "o/nested"), Error, "top-level");
             await assertRejects(() => deleteArchivedPlanUnit(cwd, "o"), Error, "non-markdown entry");
 
-            assertEquals((await loadArchivedPlan(cwd, "o"))?.body, "# O");
+            assertEquals((await checkoutPlanDocuments.open(cwd).archived("o"))?.body, "# O");
             assertEquals(await fsReadFile(join(cwd, "docs", "plans", "archived", "o", "notes.txt"), "utf8"), "keep\n");
         } finally {
             await fsRm(cwd, { recursive: true });
@@ -1245,7 +1249,7 @@ testWithFs(
                 const restored = await restoreArchivedPlan(cwd, "done-id", { now: "2026-06-20T00:00:00.000Z" });
 
                 assertEquals(restored.relativePath, "docs/plans/done.md");
-                const loaded = await loadPlan(cwd, "done");
+                const loaded = await checkoutPlanDocuments.open(cwd).load("done");
                 assertEquals(loaded?.body, "# Done\n\nBody");
                 assertEquals(loaded?.attrs.archivedAt, undefined);
                 assertEquals(loaded?.attrs.archiveReason, undefined);
@@ -1291,7 +1295,7 @@ testWithFs("archived plan store resolves planId and preserves custom front matte
             );
 
             await archivePlan(cwd, "custom", { now: "2026-06-21T00:00:00.000Z" });
-            const archived = await loadArchivedPlan(cwd, "durable-custom-id");
+            const archived = await checkoutPlanDocuments.open(cwd).archived("durable-custom-id");
             assertEquals(archived?.name, "custom");
             assertEquals(archived?.attrs.archivedAt, "2026-06-21T00:00:00.000Z");
             assertStringIncludes(archived?.markdown || "", "customObject:\n  nested: true");
@@ -1317,13 +1321,13 @@ testWithFs("archived listing skips malformed files while direct reads report par
             await savePlan(cwd, "archived/good", "# Good", { status: "verified", planId: "good-id" });
             await fsWriteFile(`${getPlansDir(cwd)}/archived/bad.md`, "---\nsummary: [unterminated\n---\n# Bad\n");
 
-            const listed = await listArchivedPlans(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).archives();
             assertEquals(
                 listed.map((plan) => plan.name),
                 ["good"],
             );
             await assertRejects(
-                () => loadArchivedPlan(cwd, "bad"),
+                () => checkoutPlanDocuments.open(cwd).archived("bad"),
                 Error,
                 "Malformed archived Plan docs/plans/archived/bad.md",
             );
@@ -1339,7 +1343,7 @@ testWithFs("archive helpers reject traversal and active archive source names", a
         try {
             await savePlan(cwd, "archived/old", "# Old", { status: "verified" });
             await assertRejects(() => archivePlan(cwd, "archived/old"), Error, "active Plan name");
-            await assertRejects(() => loadArchivedPlan(cwd, "../escape"), Error, "cannot escape");
+            await assertRejects(() => checkoutPlanDocuments.open(cwd).archived("../escape"), Error, "cannot escape");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1396,7 +1400,9 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
                 targetBranch: "feature-base",
             });
 
-            const first = await loadPlan(cwd, "project-breakdown-epic/preserve-epic-and-child-metadata");
+            const first = await checkoutPlanDocuments
+                .open(cwd)
+                .load("project-breakdown-epic/preserve-epic-and-child-metadata");
             assertEquals(first?.attrs.classification, "PLANNED_CHANGE");
             assertEquals(first?.attrs.status, "draft");
             assertEquals(first?.attrs.parentPlan, "project-breakdown-epic");
@@ -1410,7 +1416,7 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
             assertEquals(first?.attrs.devServerHmr, true);
             assertEquals(first?.attrs.targetBranch, "feature-base");
 
-            const second = await loadPlan(cwd, "project-breakdown-epic/load-child-features");
+            const second = await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic/load-child-features");
             assertEquals(second?.attrs.dependencies, ["project-breakdown-epic/preserve-epic-and-child-metadata"]);
             assertEquals(second?.attrs.workKind, "DOCUMENTATION");
         } finally {
@@ -1451,7 +1457,7 @@ testWithFs("saveChildFeaturePlans rejects invalid child policies before writing 
                 Error,
                 "Invalid collaborationRecommendation: sometimes",
             );
-            assertEquals(await loadPlan(cwd, "project-breakdown-epic/valid-child"), null);
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic/valid-child"), null);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1471,7 +1477,7 @@ testWithFs("findPlansByParent sorts child plans by order before name", async () 
             await savePlan(cwd, "epic-sort/02-second", "# Second", { parentPlan: "epic-sort", order: 2 });
             await savePlan(cwd, "epic-sort/04-also-second", "# Also Second", { parentPlan: "epic-sort", order: 2 });
 
-            const children = await findPlansByParent(cwd, "epic-sort");
+            const children = await checkoutPlanDocuments.open(cwd).children("epic-sort");
             assertEquals(
                 children.map((child) => child.name),
                 ["epic-sort/02-second", "epic-sort/04-also-second", "epic-sort/03-third", "epic-sort/01-legacy"],
@@ -1505,7 +1511,7 @@ testWithFs("saveChildFeaturePlans updates existing drafts at stable child paths"
             ]);
 
             assertEquals(results[0].action, "updated");
-            const loaded = await loadPlan(cwd, "epic-a/write-draft-plans");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("epic-a/write-draft-plans");
             assertEquals(loaded?.attrs.summary, "Updated summary");
             assertEquals(loaded?.body.trim(), "# Write Draft Plans\n\n## Context\nUpdated summary\n\nUpdated content");
         } finally {
@@ -1612,7 +1618,7 @@ testWithFs("plan-store updates preserve parent-child metadata and unknown front 
             await fsWriteFile(join(cwd, `docs/plans/project-breakdown-epic/feature2.md`), markdown);
 
             await updatePlanStatusForTest(cwd, "project-breakdown-epic/feature2", "approved");
-            const afterStatus = await loadPlan(cwd, "project-breakdown-epic/feature2");
+            const afterStatus = await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic/feature2");
             assertEquals(afterStatus?.attrs.status, "approved");
             assertEquals(afterStatus?.attrs.parentPlan, "project-breakdown-epic");
             assertEquals(afterStatus?.attrs.dependencies, ["feature0"]);
@@ -1661,16 +1667,20 @@ testWithFs("plan-store resolves external plans and injects defaults when front m
             const externalPath = join(cwd, `outside.md`);
             await fsWriteFile(externalPath, "# External plan\n\nBody");
 
-            const loaded = await loadExternalPlan(externalPath);
+            const loaded = await checkoutPlanDocumentFiles.readExternal(externalPath);
             assertEquals(loaded.attrs.origin, "external");
             assertEquals(loaded.attrs.status, "draft");
             assertEquals(loaded.markdown.startsWith("---\n"), true);
 
-            const resolved = await resolvePlan(cwd, "./outside.md");
+            const resolved = await checkoutPlanDocuments.open(cwd).resolve("./outside.md");
             assertEquals(resolved.planName, "outside");
             assertEquals(resolved.attrs.origin, "external");
 
-            await assertRejects(() => resolvePlan(cwd, "missing"), Error, "Plan not found: missing");
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).resolve("missing"),
+                Error,
+                "Plan not found: missing",
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -1756,7 +1766,7 @@ testWithFs("updatePlanFrontMatter preserves body and clears optional fields", as
             assertEquals(attrs.failedAt, undefined);
             assertEquals(attrs.implementedAt, "2026-06-15T00:00:00.000Z");
 
-            const loaded = await loadPlan(cwd, "front-matter");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("front-matter");
             assertEquals(loaded?.body.trim(), "## Body");
         } finally {
             await fsRm(cwd, { recursive: true });
@@ -1820,7 +1830,7 @@ testWithFs("updatePlanFrontMatter preserves and clears Delivery Evidence on part
             assertEquals(reopened.deliveryEvidence, undefined);
             assertEquals(reopened.executionMode, undefined);
 
-            const loaded = await loadPlan(cwd, "delivery");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("delivery");
             assertEquals(loaded?.body.trim(), "## Body");
             assertEquals(loaded?.attrs.deliveryEvidence, undefined);
             assertEquals(loaded?.attrs.executionMode, undefined);
@@ -1845,7 +1855,7 @@ testWithFs("classification updates reject preserved canonical execution policy o
                 Error,
                 "PROJECT Epics are non-executable and must not define executionAgent.",
             );
-            const loaded = await loadPlan(cwd, "feature-policy");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("feature-policy");
             assertEquals(loaded?.attrs.classification, "PLANNED_CHANGE");
             assertEquals(loaded?.attrs.executionAgent, "frontend-engineer");
         } finally {
@@ -1875,13 +1885,13 @@ testWithFs("lifecycle front matter updates preserve unchanged invalid raw policy
             );
 
             await updatePlanStatusForTest(cwd, "invalid-policy", "approved");
-            let loaded = await loadPlan(cwd, "invalid-policy");
+            let loaded = await checkoutPlanDocuments.open(cwd).load("invalid-policy");
             assertEquals(loaded?.attrs.status, "approved");
             assertEquals(loaded?.attrs.executionAgent, "typo-agent");
             assertEquals(loaded?.attrs.collaborationRecommendation, 123);
 
             await updatePlanFrontMatterForTest(cwd, "invalid-policy", { complexity: "HIGH" });
-            loaded = await loadPlan(cwd, "invalid-policy");
+            loaded = await checkoutPlanDocuments.open(cwd).load("invalid-policy");
             assertEquals(loaded?.attrs.complexity, "HIGH");
             assertEquals(loaded?.attrs.executionAgent, "typo-agent");
             assertEquals(loaded?.attrs.collaborationRecommendation, 123);
@@ -1979,17 +1989,17 @@ for (const legacyStatus of ["feedback", "in_review"]) {
 
                 assertEquals(canonicalPlanStatus(legacyStatus), "draft");
                 assertEquals(parsePlanFrontMatter(legacyMarkdown).attrs.status, "draft");
-                const loaded = await loadPlan(cwd, "legacy");
+                const loaded = await checkoutPlanDocuments.open(cwd).load("legacy");
                 assertEquals(loaded?.attrs.status, "draft");
-                assertEquals((await listPlans(cwd))[0].attrs.status, "draft");
-                const inspected = await inspectPlanFileStrict(path);
+                assertEquals((await checkoutPlanDocuments.open(cwd).list())[0].attrs.status, "draft");
+                const inspected = await checkoutPlanDocumentFiles.inspect(path);
                 assert(inspected.kind === "loaded");
                 assertEquals(inspected.attrs.status, "draft");
                 assertEquals(await fsReadFile(path, "utf8"), legacyMarkdown);
 
                 await updatePlanFrontMatterForTest(cwd, "legacy", { status: loaded?.attrs.status });
                 assertStringIncludes(await fsReadFile(path, "utf8"), 'status: "draft"');
-                assertEquals((await loadPlan(cwd, "legacy"))?.body, loaded?.body);
+                assertEquals((await checkoutPlanDocuments.open(cwd).load("legacy"))?.body, loaded?.body);
             } finally {
                 await fsRm(cwd, { recursive: true });
             }
@@ -2012,9 +2022,9 @@ testWithFs("ensurePlanIdentity backfills missing planId while preserving body ex
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "missing-id", "\n\n# Title\n\nBody\n", { summary: "Missing ID" });
-            const before = await loadPlan(cwd, "missing-id");
+            const before = await checkoutPlanDocuments.open(cwd).load("missing-id");
             const resource = await ensurePlanIdentity(cwd, "missing-id", { idGenerator: () => "generated-id" });
-            const after = await loadPlan(cwd, "missing-id");
+            const after = await checkoutPlanDocuments.open(cwd).load("missing-id");
 
             assertEquals(resource.planId, "generated-id");
             assertEquals(after?.attrs.planId, "generated-id");
@@ -2059,7 +2069,7 @@ testWithFs("ensurePlanIdentity skips archived plans and does not backfill them",
 
             const after = await fsReadFile(join(cwd, `docs/plans/archived/old.md`), "utf8");
             assertEquals(after, before);
-            assertEquals((await loadPlan(cwd, "archived/old"))?.attrs.planId, undefined);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("archived/old"))?.attrs.planId, undefined);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2106,7 +2116,7 @@ testWithFs("listPlanResources detects duplicate existing planIds before backfill
             await savePlan(cwd, "missing", "# Missing");
             const before = await fsReadFile(join(cwd, `docs/plans/missing.md`), "utf8");
 
-            await assertRejects(() => listPlanResources(cwd), Error, "Duplicate planId");
+            await assertRejects(() => checkoutPlanDocuments.open(cwd).resources(), Error, "Duplicate planId");
             const after = await fsReadFile(join(cwd, `docs/plans/missing.md`), "utf8");
             assertEquals(after, before);
         } finally {
@@ -2122,15 +2132,23 @@ testWithFs("findPlanById resolves non-archived resources and reports unknown IDs
             await savePlan(cwd, "found", "# Found\n\n## Context\nFound plan\n\nBody", { planId: "lookup-id" });
             await savePlan(cwd, "archived/hidden", "# Hidden", { planId: "hidden-id" });
 
-            const found = await findPlanById(cwd, "lookup-id");
+            const found = await checkoutPlanDocuments.open(cwd).byId("lookup-id");
             assertEquals(found.planName, "found");
             assertEquals(found.relativePath, "docs/plans/found.md");
             assertEquals(found.attrs.summary, "Found plan");
             assertEquals(found.body, "# Found\n\n## Context\nFound plan\n\nBody");
             assertEquals(found.markdown?.includes("lookup-id"), true);
 
-            await assertRejects(() => findPlanById(cwd, "hidden-id"), Error, "Plan not found for planId");
-            await assertRejects(() => findPlanById(cwd, "missing-id"), Error, "Plan not found for planId");
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).byId("hidden-id"),
+                Error,
+                "Plan not found for planId",
+            );
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).byId("missing-id"),
+                Error,
+                "Plan not found for planId",
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2166,7 +2184,7 @@ testWithFs("locked shared plans reject normal save/status/front matter/body writ
             path,
             injectFrontMatter("## Plan\n\nOriginal", { ...lockedPlanFrontMatter(), planId: "plan-1" }),
         );
-        const bodyResource = await loadPlanBodyById(cwd, "plan-1");
+        const bodyResource = await checkoutPlanDocuments.open(cwd).bodyById("plan-1");
         await assertRejects(
             () => savePlanBodyByIdForTest(cwd, "plan-1", "## Plan\n\nChanged", bodyResource.bodyHash),
             SharedPlanLockError,
@@ -2196,7 +2214,7 @@ testWithFs("locked shared plan writes require exact collaboration bypass", async
                 ),
             SharedPlanLockError,
         );
-        const before = await loadPlan(cwd, "locked");
+        const before = await checkoutPlanDocuments.open(cwd).load("locked");
         if (!before) throw new Error("Expected locked Plan to exist");
         await savePlan(
             cwd,
@@ -2208,7 +2226,7 @@ testWithFs("locked shared plan writes require exact collaboration bypass", async
                 expectedRevision: before.revision,
             },
         );
-        const loaded = await loadPlan(cwd, "locked");
+        const loaded = await checkoutPlanDocuments.open(cwd).load("locked");
         if (!loaded) throw new Error("Expected locked Plan to exist");
         assertStringIncludes(loaded.body, "Changed");
     });
@@ -2253,7 +2271,7 @@ testWithFs("saveChildFeaturePlans rejects stale expected child revisions", async
                     content: "# Original",
                 },
             ]);
-            const child = await loadPlan(cwd, "epic/child");
+            const child = await checkoutPlanDocuments.open(cwd).load("epic/child");
             await updatePlanFrontMatterForTest(cwd, "epic/child", { complexity: "HIGH" });
             await assertRejects(
                 () =>
@@ -2274,7 +2292,7 @@ testWithFs("saveChildFeaturePlans rejects stale expected child revisions", async
                     ),
                 StalePlanWriteError,
             );
-            assertEquals((await loadPlan(cwd, "epic/child"))?.attrs.complexity, "HIGH");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/child"))?.attrs.complexity, "HIGH");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2299,7 +2317,7 @@ testWithFs("saveChildFeaturePlans rejects overwriting locked child plans", async
                 ]),
             SharedPlanLockError,
         );
-        const loaded = await loadPlan(cwd, "epic/01-child");
+        const loaded = await checkoutPlanDocuments.open(cwd).load("epic/01-child");
         if (!loaded) throw new Error("Expected child Plan to exist");
         assertStringIncludes(loaded.body, "Original");
     });
@@ -2366,7 +2384,7 @@ testWithFs("updatePlanCollaborationMetadata intentionally refreshes controlled b
         );
         assertEquals(attrs.collaborationRevision, 8);
         assertEquals(attrs.collaborationBodyHash, await hashPlanBody("## Plan\n\nChanged"));
-        const loaded = await loadPlan(cwd, "locked");
+        const loaded = await checkoutPlanDocuments.open(cwd).load("locked");
         if (!loaded) throw new Error("Expected locked Plan to exist");
         assertStringIncludes(loaded.body, "Changed");
     });
@@ -2444,7 +2462,7 @@ testWithFs("updatePlanCollaborationMetadata filters non-front-matter collaborati
             },
             COLLABORATION_LOCK_BYPASS.pull,
         );
-        const loaded = await loadPlan(cwd, "locked");
+        const loaded = await checkoutPlanDocuments.open(cwd).load("locked");
         if (!loaded) throw new Error("Expected locked Plan to exist");
         const markdown = await fsReadFile(loaded.path, "utf8");
 
@@ -2470,7 +2488,7 @@ testWithFs("clearPlanCollaborationMetadata removes lock metadata and preserves b
         const attrs = await clearPlanCollaborationMetadata(cwd, "locked", COLLABORATION_LOCK_BYPASS.unshare, {
             updatedAt: "2026-07-04T12:00:00.000Z",
         });
-        const loaded = await loadPlan(cwd, "locked");
+        const loaded = await checkoutPlanDocuments.open(cwd).load("locked");
         if (!loaded) throw new Error("Expected locked Plan to exist");
         const markdown = await fsReadFile(loaded.path, "utf8");
 
@@ -2518,7 +2536,7 @@ testWithFs("supersedes survives Plan revisions and archival", async () => {
             assertEquals(revised.supersedes, [recordA, recordB]);
 
             await archivePlan(cwd, "superseding-plan", { now: "2026-07-15T00:00:00.000Z" });
-            const archived = await loadArchivedPlan(cwd, "superseding-plan");
+            const archived = await checkoutPlanDocuments.open(cwd).archived("superseding-plan");
             assertEquals(archived?.attrs.supersedes, [recordA, recordB]);
             assertEquals(archived?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
         } finally {
@@ -2554,7 +2572,7 @@ testWithFs("updateArchivedPlanFrontMatter preserves archive metadata while addin
                 },
                 updatedAt: "2026-07-16T00:00:00.000Z",
             });
-            const loaded = await loadArchivedPlan(cwd, "archived-link");
+            const loaded = await checkoutPlanDocuments.open(cwd).archived("archived-link");
 
             assertEquals(attrs.workRecord?.recordId, "11111111-1111-4111-8111-111111111111");
             assertEquals(loaded?.attrs.archivedAt, "2026-07-15T00:00:00.000Z");
@@ -2579,7 +2597,7 @@ testWithFs("Plan front matter normalizes and preserves Ticket References", async
                     /** @type {any} */ "https://example.com/not-an-object",
                 ],
             });
-            const loaded = await loadPlan(cwd, "ticketed");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("ticketed");
             assertEquals(loaded?.attrs.tickets, [
                 { url: "https://example.com/tickets/ABC-123", label: "ABC", count: 1 },
             ]);
@@ -2623,7 +2641,7 @@ testWithFs(
                         content: "# Child updated",
                     },
                 ]);
-                assertEquals((await loadPlan(cwd, "epic/child"))?.attrs.tickets, [
+                assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/child"))?.attrs.tickets, [
                     {
                         url: "https://example.com/tickets/CHILD-1",
                     },
@@ -2639,7 +2657,7 @@ testWithFs(
                         content: "# Child cleared",
                     },
                 ]);
-                assertEquals((await loadPlan(cwd, "epic/child"))?.attrs.tickets, undefined);
+                assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/child"))?.attrs.tickets, undefined);
             } finally {
                 await fsRm(cwd, { recursive: true });
             }
@@ -2653,7 +2671,7 @@ testWithFs("listPlans fails closed for non-regular markdown Plan paths", async (
         try {
             const plansDir = await ensurePlansDir(cwd);
             await fsMkdir(join(plansDir, "dir-plan.md"));
-            await assertRejects(() => listPlans(cwd), Error, "not a markdown file");
+            await assertRejects(() => checkoutPlanDocuments.open(cwd).list(), Error, "not a markdown file");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2668,7 +2686,7 @@ testWithFs("listPlans fails closed for symlink markdown Plan paths", async () =>
             const target = join(cwd, "external.md");
             await fsWriteFile(target, "# External");
             await fsSymlink(target, join(plansDir, "linked.md"));
-            await assertRejects(() => listPlans(cwd), Error, "not a regular markdown file");
+            await assertRejects(() => checkoutPlanDocuments.open(cwd).list(), Error, "not a regular markdown file");
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2735,17 +2753,17 @@ test("a plain markdown file in docs/plans/ is readable and is never claimed by a
             await fsWriteFile(path, bare);
 
             // Reads must tolerate the missing Front Matter rather than panic.
-            const loaded = await loadPlan(cwd, "random");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("random");
             assertEquals(loaded?.attrs.status, "draft", "parsing falls back to defaults");
             assertEquals(loaded?.hasFrontMatter, false, "but the file's un-onboarded state stays visible");
             assertEquals(
-                (await listPlans(cwd)).map((plan) => plan.name),
+                (await checkoutPlanDocuments.open(cwd).list()).map((plan) => plan.name),
                 ["random"],
             );
 
             // Listing is not consent. Backfilling identity here would let opening a Plan
             // Board or reading the worktree registry stamp metadata into the user's file.
-            const resources = await listPlanResources(cwd);
+            const resources = await checkoutPlanDocuments.open(cwd).resources();
             assertEquals(
                 resources.map((resource) => resource.name),
                 ["random"],
@@ -2791,7 +2809,7 @@ test("onboardExternalPlan adopts a plain markdown Plan and preserves the body ex
             assertEquals(parsePlanFrontMatter(await fsReadFile(path, "utf8")).body, bare, "the body is untouched");
 
             // Idempotent: loading a Plan twice must not rewrite metadata the lifecycle set.
-            const onboarded = await loadPlan(cwd, "old");
+            const onboarded = await checkoutPlanDocuments.open(cwd).load("old");
             await updatePlanFrontMatter(
                 cwd,
                 "old",
@@ -2804,7 +2822,11 @@ test("onboardExternalPlan adopts a plain markdown Plan and preserves the body ex
             const again = await onboardExternalPlan(cwd, "old");
             assertEquals(again.onboarded, false);
             assertEquals(again.resource.planId, adopted.resource.planId, "identity is stable");
-            assertEquals((await loadPlan(cwd, "old"))?.attrs.status, "approved", "lifecycle state is not reset");
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load("old"))?.attrs.status,
+                "approved",
+                "lifecycle state is not reset",
+            );
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -2851,19 +2873,19 @@ testWithFs("listPlanResources leaves identity assignment to explicit preparation
                 summary: "s",
                 affectedPaths: [],
             });
-            const before = await loadPlan(cwd, "no-id");
+            const before = await checkoutPlanDocuments.open(cwd).load("no-id");
 
             // A read must stay a read: registry reads and Workspace listings run this
             // from inside lifecycle transactions, and a silent Front Matter write there
             // rewrites bytes the transaction already snapshotted.
-            const listed = await listPlanResources(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).resources();
             assertEquals(listed.length, 1);
             assertEquals(listed[0].planId, "");
-            assertEquals((await loadPlan(cwd, "no-id"))?.revision, before?.revision);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("no-id"))?.revision, before?.revision);
 
             const healed = await ensurePlanIdentity(cwd, "no-id", { idGenerator: () => "minted-id" });
             assertEquals(healed.planId, "minted-id");
-            assertEquals((await loadPlan(cwd, "no-id"))?.attrs.planId, "minted-id");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("no-id"))?.attrs.planId, "minted-id");
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -2878,34 +2900,48 @@ test("legacy plans/ files are ignored, not migrated or accepted", async () => {
             // contract: the legacy directory is neither scanned nor readable.
             await fsMkdir(join(cwd, "plans"), { recursive: true });
             await fsWriteFile(join(cwd, "plans", "legacy.md"), "# Legacy\n");
-            assertEquals(await listPlans(cwd), [], "legacy plans/ files are not listed");
-            assertEquals(await loadPlan(cwd, "legacy"), null, "legacy plans/ files cannot be loaded by name");
-            assertEquals(await resolvePlan(cwd, "legacy").catch(() => null), null, "legacy name resolves to nothing");
+            assertEquals(await checkoutPlanDocuments.open(cwd).list(), [], "legacy plans/ files are not listed");
+            assertEquals(
+                await checkoutPlanDocuments.open(cwd).load("legacy"),
+                null,
+                "legacy plans/ files cannot be loaded by name",
+            );
+            assertEquals(
+                await checkoutPlanDocuments
+                    .open(cwd)
+                    .resolve("legacy")
+                    .catch(() => null),
+                null,
+                "legacy name resolves to nothing",
+            );
             await assertRejects(
-                () => resolvePlan(cwd, "plans/legacy.md"),
+                () => checkoutPlanDocuments.open(cwd).resolve("plans/legacy.md"),
                 Error,
                 "Legacy Plan path is not supported: plans/legacy.md",
             );
             await assertRejects(
-                () => resolvePlan(cwd, join(cwd, "plans", "legacy.md")),
+                () => checkoutPlanDocuments.open(cwd).resolve(join(cwd, "plans", "legacy.md")),
                 Error,
                 "Legacy Plan path is not supported: plans/legacy.md",
             );
-            assertEquals(await listArchivedPlans(cwd), [], "plans/archived/ is not scanned either");
+            assertEquals(await checkoutPlanDocuments.open(cwd).archives(), [], "plans/archived/ is not scanned either");
 
             // The same content under the canonical store is listed and loaded.
             await fsMkdir(join(cwd, "docs", "plans"), { recursive: true });
             const currentMarkdown = injectFrontMatter("# Current\n", { planId: "current-1" });
             await fsWriteFile(join(cwd, "docs", "plans", "current.md"), currentMarkdown);
-            const listed = await listPlans(cwd);
+            const listed = await checkoutPlanDocuments.open(cwd).list();
             assertEquals(
                 listed.map((plan) => plan.name),
                 ["current"],
             );
-            const loaded = await loadPlan(cwd, "current");
+            const loaded = await checkoutPlanDocuments.open(cwd).load("current");
             assertEquals(loaded?.attrs.planId, "current-1");
             // The canonical store path prefix resolves to the same file.
-            assertEquals((await loadPlan(cwd, "docs/plans/current.md"))?.attrs.planId, "current-1");
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).load("docs/plans/current.md"))?.attrs.planId,
+                "current-1",
+            );
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -2920,18 +2956,21 @@ testWithFs("manual-qa Epic Artifact is excluded from Plan loading and listing", 
             await fsMkdir(join(cwd, "docs", "plans", "epic"), { recursive: true });
             await fsWriteFile(join(cwd, "docs", "plans", "epic", "manual-qa.md"), "not front matter");
 
-            assertEquals(await loadPlan(cwd, "epic/manual-qa"), null);
-            assertEquals(await loadPlan(cwd, "docs/plans/epic/manual-qa.md"), null);
-            assertEquals((await loadPlanStrict(cwd, "epic/manual-qa")).kind, "not_found");
-            assertEquals((await loadPlanStrict(cwd, "docs/plans/epic/manual-qa.md")).kind, "not_found");
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("epic/manual-qa"), null);
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("docs/plans/epic/manual-qa.md"), null);
+            assertEquals((await checkoutPlanDocuments.open(cwd).strict("epic/manual-qa")).kind, "not_found");
             assertEquals(
-                (await listPlans(cwd)).some((plan) => plan.name === "epic/manual-qa"),
+                (await checkoutPlanDocuments.open(cwd).strict("docs/plans/epic/manual-qa.md")).kind,
+                "not_found",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(cwd).list()).some((plan) => plan.name === "epic/manual-qa"),
                 false,
             );
 
             await fsWriteFile(join(cwd, "docs", "plans", "epic", "notes.md"), "not front matter");
             assertEquals(
-                (await listPlans(cwd)).some((plan) => plan.name === "epic/notes"),
+                (await checkoutPlanDocuments.open(cwd).list()).some((plan) => plan.name === "epic/notes"),
                 true,
             );
         } finally {
@@ -2998,8 +3037,8 @@ testWithFs("archive rolls back the archived Plan file when Epic Artifact movemen
 
             await assertRejects(() => archivePlan(cwd, "epic"), Error, "Epic Artifact already exists");
 
-            assertEquals((await loadPlan(cwd, "epic"))?.attrs.classification, "PROJECT");
-            assertEquals(await loadArchivedPlan(cwd, "epic"), null);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic"))?.attrs.classification, "PROJECT");
+            assertEquals(await checkoutPlanDocuments.open(cwd).archived("epic"), null);
             assertEquals(
                 await fsReadFile(join(cwd, "docs", "plans", "epic", "manual-qa.md"), "utf8"),
                 "active artifact",
@@ -3027,8 +3066,8 @@ testWithFs("restore rolls back the active Plan file when Epic Artifact movement 
 
             await assertRejects(() => restoreArchivedPlan(cwd, "epic"), Error, "Epic Artifact already exists");
 
-            assertEquals(await loadPlan(cwd, "epic"), null);
-            assertEquals((await loadArchivedPlan(cwd, "epic"))?.name, "epic");
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("epic"), null);
+            assertEquals((await checkoutPlanDocuments.open(cwd).archived("epic"))?.name, "epic");
             assertEquals(
                 await fsReadFile(join(cwd, "docs", "plans", "epic", "manual-qa.md"), "utf8"),
                 "active artifact",
@@ -3054,13 +3093,16 @@ test("legacy done-enough Epic remains deliberately closed without invented verif
                 epicDoneEnoughAt: "2026-01-01T00:00:00.000Z",
                 validatedAt: "2026-01-01T00:00:00.000Z",
             });
-            const plan = await loadPlan(root, "legacy-epic");
+            const plan = await checkoutPlanDocuments.open(root).load("legacy-epic");
             assertEquals(plan?.attrs.status, "closed_without_verification");
             assertEquals(Boolean(plan?.attrs.verifiedAt), false);
-            const inspected = await inspectPlanFileStrict(join(root, "docs/plans/legacy-epic.md"));
+            const inspected = await checkoutPlanDocumentFiles.inspect(join(root, "docs/plans/legacy-epic.md"));
             assert(inspected.kind === "loaded");
             assertEquals(inspected.attrs.status, "closed_without_verification");
-            assertEquals((await listPlans(root))[0].attrs.status, "closed_without_verification");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).list())[0].attrs.status,
+                "closed_without_verification",
+            );
         } finally {
             await fsRm(root, { recursive: true });
         }
@@ -3075,7 +3117,7 @@ test("Plan replacement preserves open readers and publishes the complete new Pla
                 status: "draft",
                 classification: "PLANNED_CHANGE",
             });
-            const initial = await loadPlan(root, "open-reader");
+            const initial = await checkoutPlanDocuments.open(root).load("open-reader");
             assert(initial);
             const reader = await fsOpen(initial.path, "r");
             try {
@@ -3087,7 +3129,7 @@ test("Plan replacement preserves open readers and publishes the complete new Pla
                     { expectedRevision: initial.revision },
                 );
                 assertEquals(await reader.readFile("utf8"), initial.markdown);
-                const replaced = await loadPlan(root, "open-reader");
+                const replaced = await checkoutPlanDocuments.open(root).load("open-reader");
                 assertEquals(replaced?.attrs.status, "approved");
                 assertEquals(replaced?.body, initial.body);
             } finally {
@@ -3121,7 +3163,7 @@ testWithFs("child reorder keeps descriptive paths, identity, and dependency refe
             );
             const before = await ensurePlanIdentity(cwd, "epic/zulu");
             assertEquals(
-                (await findPlansByParent(cwd, "epic")).map((child) => child.name),
+                (await checkoutPlanDocuments.open(cwd).children("epic")).map((child) => child.name),
                 ["epic/zulu", "epic/alpha"],
             );
             await saveChildFeaturePlans(
@@ -3130,11 +3172,11 @@ testWithFs("child reorder keeps descriptive paths, identity, and dependency refe
                 children.map((child) => ({ ...child, order: child.order === 2 ? 10 : 2 })),
             );
             assertEquals(
-                (await findPlansByParent(cwd, "epic")).map((child) => child.name),
+                (await checkoutPlanDocuments.open(cwd).children("epic")).map((child) => child.name),
                 ["epic/alpha", "epic/zulu"],
             );
-            assertEquals((await loadPlan(cwd, "epic/zulu"))?.attrs.planId, before.planId);
-            assertEquals((await loadPlan(cwd, "epic/alpha"))?.attrs.dependencies, ["zulu"]);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/zulu"))?.attrs.planId, before.planId);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/alpha"))?.attrs.dependencies, ["zulu"]);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -3153,13 +3195,13 @@ testWithFs("child regeneration reuses a unique legacy path regardless of its pre
                 written.map((child) => child.name),
                 ["epic/99-zulu"],
             );
-            assertEquals((await loadPlan(cwd, "epic/99-zulu"))?.attrs.planId, "legacy-zulu");
-            assertEquals((await loadPlan(cwd, "epic/99-zulu"))?.attrs.order, 2);
-            assertEquals(await loadPlan(cwd, "epic/zulu"), null);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/99-zulu"))?.attrs.planId, "legacy-zulu");
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/99-zulu"))?.attrs.order, 2);
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("epic/zulu"), null);
             const states = resolveSiblingChildPlanDependencyStates(
                 "epic",
                 ["zulu", "99-zulu", "epic/99-zulu", "legacy-zulu"],
-                await findPlansByParent(cwd, "epic"),
+                await checkoutPlanDocuments.open(cwd).children("epic"),
             );
             assertEquals(
                 states.map((state) => state.planName),
@@ -3190,14 +3232,14 @@ testWithFs("ambiguous legacy children and duplicate slugs fail before any writes
                 Error,
                 "Ambiguous legacy",
             );
-            assertEquals(await loadPlan(cwd, "epic/new"), null);
-            assertEquals((await loadPlan(cwd, "epic/01-zulu"))?.body.trim(), "# Old");
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("epic/new"), null);
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/01-zulu"))?.body.trim(), "# Old");
             await assertRejects(
                 () => saveChildFeaturePlans(cwd, "other", [child, { ...child, title: "Zulu!", order: 4 }]),
                 Error,
                 "Duplicate child",
             );
-            assertEquals(await loadPlan(cwd, "other/zulu"), null);
+            assertEquals(await checkoutPlanDocuments.open(cwd).load("other/zulu"), null);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -3209,10 +3251,10 @@ test("body-only save retains the existing Plan identity", async () => {
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "p", "# Original\n", { planId: "stable-plan-id", status: "draft" });
-            const prior = await loadPlan(cwd, "p");
+            const prior = await checkoutPlanDocuments.open(cwd).load("p");
             assert(prior);
             await savePlan(cwd, "p", "# Revised\n", {}, { expectedRevision: prior.revision });
-            const current = await loadPlan(cwd, "p");
+            const current = await checkoutPlanDocuments.open(cwd).load("p");
             assert(current);
             assertEquals(current.attrs.planId, "stable-plan-id");
             assertEquals(current.body.trim(), "# Revised");
@@ -3230,8 +3272,12 @@ testWithFs("listPlanResources throws repair-oriented duplicate planId errors bef
             await savePlan(cwd, "b", "# B", { planId: "dup" });
             await savePlan(cwd, "missing", "# Missing");
 
-            await assertRejects(() => listPlanResources(cwd), Error, "Duplicate planId values found");
-            assertEquals((await loadPlan(cwd, "missing"))?.attrs.planId, undefined);
+            await assertRejects(
+                () => checkoutPlanDocuments.open(cwd).resources(),
+                Error,
+                "Duplicate planId values found",
+            );
+            assertEquals((await checkoutPlanDocuments.open(cwd).load("missing"))?.attrs.planId, undefined);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -3246,10 +3292,10 @@ testWithFs("ensurePlanIdentity returns the derived path and preserves the retain
                 summary: "Needs id",
                 createdAt: "2026-06-24T00:00:00.000Z",
             });
-            const before = await loadPlan(cwd, "needs-id");
+            const before = await checkoutPlanDocuments.open(cwd).load("needs-id");
 
             const resource = await ensurePlanIdentity(cwd, "needs-id", { idGenerator: () => "generated-id" });
-            const after = await loadPlan(cwd, "needs-id");
+            const after = await checkoutPlanDocuments.open(cwd).load("needs-id");
 
             assertEquals(resource.planId, "generated-id");
             assertEquals(resource.planName, "needs-id");
@@ -3273,7 +3319,7 @@ for (const status of ["in_progress", "validated"] as const) {
                     planId: "keep-id",
                     order: 99,
                 });
-                const before = await loadPlan(cwd, "epic/99-zulu");
+                const before = await checkoutPlanDocuments.open(cwd).load("epic/99-zulu");
                 const child = {
                     title: "Zulu",
                     order: 2,
@@ -3287,8 +3333,8 @@ for (const status of ["in_progress", "validated"] as const) {
                     Error,
                     "non-draft child",
                 );
-                assertEquals((await loadPlan(cwd, "epic/99-zulu"))?.markdown, before?.markdown);
-                assertEquals(await loadPlan(cwd, "epic/first"), null);
+                assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/99-zulu"))?.markdown, before?.markdown);
+                assertEquals(await checkoutPlanDocuments.open(cwd).load("epic/first"), null);
             } finally {
                 await fsRm(cwd, { recursive: true });
             }

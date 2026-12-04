@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
-import { loadPlan, findPlansByParent } from "./queries.ts";
+
 import { saveChildFeaturePlans } from "./children.ts";
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { resolveChildPlanNames, writePlanMarkdownWithRevision, type PlanWriteOptions } from "../plan-store.ts";
@@ -44,7 +45,7 @@ export async function finalizePlanDecomposition(
     descriptors: ChildFeaturePlanDescriptor[] = [],
 ) {
     const runFinalizeBody = async () => {
-        const epic = await loadPlan(cwd, planName);
+        const epic = await checkoutPlanDocuments.open(cwd).load(planName);
         if (!epic) throw new Error(`Epic plan not found: ${planName}`);
         if (!isEpicPlan(epic.attrs)) throw new Error(`Plan is not a PROJECT Epic: ${planName}`);
         if (epic.attrs.status === "draft") throw new Error("Draft Epics cannot be finalized.");
@@ -58,11 +59,11 @@ export async function finalizePlanDecomposition(
             );
         }
         const childDescriptors = descriptors;
-        const beforeChildren = await findPlansByParent(cwd, planName);
+        const beforeChildren = await checkoutPlanDocuments.open(cwd).children(planName);
 
         const beforeSnapshots: PlanChildSnapshot[] = [];
         for (const child of beforeChildren) {
-            const loadedChild = await loadPlan(cwd, child.name);
+            const loadedChild = await checkoutPlanDocuments.open(cwd).load(child.name);
             if (
                 loadedChild?.path &&
                 typeof loadedChild.markdown === "string" &&
@@ -83,7 +84,7 @@ export async function finalizePlanDecomposition(
         try {
             const plannedChildNames = await resolveChildPlanNames(cwd, planName, childDescriptors);
             return await (async () => {
-                const lockedEpic = await loadPlan(cwd, planName);
+                const lockedEpic = await checkoutPlanDocuments.open(cwd).load(planName);
                 if (!lockedEpic) throw new Error(`Epic plan not found while finalizing: ${planName}`);
                 if (lockedEpic.revision !== epic.revision) {
                     throw new Error(`Epic plan changed while finalizing decomposition: ${planName}`);
@@ -93,14 +94,14 @@ export async function finalizePlanDecomposition(
                     beforeSnapshots.map((snapshot) => [snapshot.name, snapshot.revision]),
                 );
                 for (const snapshot of beforeSnapshots) {
-                    const lockedChild = await loadPlan(cwd, snapshot.name);
+                    const lockedChild = await checkoutPlanDocuments.open(cwd).load(snapshot.name);
                     if (!lockedChild || lockedChild.revision !== snapshot.revision) {
                         throw new Error(`Child plan changed while finalizing decomposition: ${snapshot.name}`);
                     }
                 }
                 for (const childName of plannedChildNames) {
                     if (beforeNames.has(childName)) continue;
-                    const unexpectedChild = await loadPlan(cwd, childName);
+                    const unexpectedChild = await checkoutPlanDocuments.open(cwd).load(childName);
                     if (unexpectedChild) {
                         throw new Error(
                             `Child plan was created concurrently while finalizing decomposition: ${childName}`,
@@ -110,7 +111,7 @@ export async function finalizePlanDecomposition(
 
                 const captureWrittenChild = async (writeResult: SavedChildFeaturePlan) => {
                     writeResults.push(writeResult);
-                    const staged = await loadPlan(cwd, writeResult.name);
+                    const staged = await checkoutPlanDocuments.open(cwd).load(writeResult.name);
                     if (staged?.revision) stagedWriteRevisions.set(writeResult.name, staged.revision);
                 };
                 if (childDescriptors.length > 0) {
@@ -126,12 +127,12 @@ export async function finalizePlanDecomposition(
                     for (const writeResult of returnedWriteResults) {
                         if (writeResults.some((captured) => captured.name === writeResult.name)) continue;
                         writeResults.push(writeResult);
-                        const staged = await loadPlan(cwd, writeResult.name);
+                        const staged = await checkoutPlanDocuments.open(cwd).load(writeResult.name);
                         if (staged?.revision) stagedWriteRevisions.set(writeResult.name, staged.revision);
                     }
                 }
 
-                const children = (await findPlansByParent(cwd, planName)).filter((child) =>
+                const children = (await checkoutPlanDocuments.open(cwd).children(planName)).filter((child) =>
                     isPlannedChangeClassification(child.attrs.classification),
                 );
                 if (children.length === 0) {
@@ -170,13 +171,19 @@ export async function finalizePlanDecomposition(
             );
             for (const writeResult of createdResults) {
                 const stagedRevision = stagedWriteRevisions.get(writeResult.name);
-                const current = await loadPlan(cwd, writeResult.name).catch(() => null);
+                const current = await checkoutPlanDocuments
+                    .open(cwd)
+                    .load(writeResult.name)
+                    .catch(() => null);
                 if (!stagedRevision || !current || current.revision !== stagedRevision) continue;
                 await fsRm(writeResult.path).catch(() => {});
             }
             for (const snapshot of beforeSnapshots) {
                 const stagedRevision = stagedWriteRevisions.get(snapshot.name);
-                const current = await loadPlan(cwd, snapshot.name).catch(() => null);
+                const current = await checkoutPlanDocuments
+                    .open(cwd)
+                    .load(snapshot.name)
+                    .catch(() => null);
                 if (!current) {
                     await fsWriteFile(snapshot.path, snapshot.markdown, { flag: "wx" });
                     continue;
@@ -189,10 +196,10 @@ export async function finalizePlanDecomposition(
     };
     const localOwner = inspectLocalHomeStore(cwd);
     const canonicalFinalize = async () => {
-        const before = await loadPlan(cwd, planName);
+        const before = await checkoutPlanDocuments.open(cwd).load(planName);
         const writeResults = await authorPackageChildren(cwd, planName, descriptors, {}, true);
-        const children = await findPlansByParent(cwd, planName);
-        const updated = await loadPlan(cwd, planName);
+        const children = await checkoutPlanDocuments.open(cwd).children(planName);
+        const updated = await checkoutPlanDocuments.open(cwd).load(planName);
         return {
             updated: updated!.attrs,
             children,
@@ -209,7 +216,9 @@ export async function finalizePlanDecomposition(
         : await withPlanCatalogLock(cwd, async () => {
               const childDescriptors = descriptors;
               const plannedChildNames = await resolveChildPlanNames(cwd, planName, childDescriptors);
-              const existingChildNames = (await findPlansByParent(cwd, planName)).map((child) => child.name);
+              const existingChildNames = (await checkoutPlanDocuments.open(cwd).children(planName)).map(
+                  (child) => child.name,
+              );
               const transition = await runEpicDecompositionFinalizeTransition({
                   projectRoot: cwd,
                   planName,

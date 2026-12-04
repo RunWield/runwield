@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
@@ -9,7 +10,7 @@ import { getSettingsManager } from "../../../src/shared/settings.ts";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { preparePlanController } from "../../../src/plan-store/index.ts";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
-import { planDocumentsForCheckout } from "../../../src/plan-store/index.ts";
+
 import { prepareWorktreeRegistry } from "../../../src/plan-store/index.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
@@ -32,7 +33,7 @@ export async function restorePublishedSessionProjectRoot(
         return;
     }
     await preparePlanController(projectRoot, association.planName);
-    const plan = await planDocumentsForCheckout(projectRoot).load(association.planName);
+    const plan = await checkoutPlanDocuments.open(projectRoot).load(association.planName);
     if (
         plan?.attrs.planId !== association.planId ||
         plan.attrs.status !== "verified" ||

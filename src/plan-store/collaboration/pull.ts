@@ -1,3 +1,5 @@
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanPullIntent, PlanPullTargetOptions } from "@runwield/plans/collaboration-pull";
 /** Synchronize a locked Plan under its Project owner. */
 import { plans, type PlanId } from "@runwield/plans";
@@ -30,7 +32,7 @@ import {
     saveNewPulledCollaborationPlan,
     updatePlanCollaborationMetadata,
 } from "../../plan-store.ts";
-import { listPlanResources } from "../queries.ts";
+
 import { admitManagedPlanCheckout, pullManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { prepareCollaborationPlan as preparePlanWorkflow } from "./operations.ts";
@@ -53,7 +55,6 @@ export interface OwnedPlanPullResult extends PulledPlanRevision {
     secretImported: boolean;
 }
 
-type PlanResource = Awaited<ReturnType<typeof listPlanResources>>[number];
 type PlanAttrs = PlanResource["attrs"];
 
 /** The managed wire keeps the historical server hint as a binding assertion for retries. */
@@ -181,9 +182,9 @@ export async function executeOwnedPlanPull(
         resolved = parseMaintainerPullLink(target, pullOptions.planServer);
     } else {
         const findResource = expectedPlanId !== undefined ? findResourceByPlanId : findResourceByNameOrId;
-        const selected = findResource(await listPlanResources(cwd), target);
+        const selected = findResource(await checkoutPlanDocuments.open(cwd).resources(), target);
         if (selected) await preparePlanWorkflow(cwd, selected.planName, expectedPlanId);
-        const resource = findResource(await listPlanResources(cwd), target);
+        const resource = findResource(await checkoutPlanDocuments.open(cwd).resources(), target);
         if (!resource) {
             if (expectedPlanId !== undefined) throw new PlanNotFoundError(expectedPlanId);
             throw new Error(`Active Plan not found: ${target}`);
@@ -234,7 +235,7 @@ async function applyPulledRevision(
     const { revision, planPayload } = download;
     const planId = plans.identity.parse(planPayload.planId);
     if (!planId) throw new Error("Remote Plan is missing a durable Plan ID.");
-    const resources = await listPlanResources(cwd);
+    const resources = await checkoutPlanDocuments.open(cwd).resources();
     const existingById = findResourceByPlanId(resources, planId);
     if (!existingById && !fromLink) throw new PlanNotFoundError(planId);
     const preferredName = fromLink && options.to ? canonicalizeStoredPlanName(options.to).name : undefined;

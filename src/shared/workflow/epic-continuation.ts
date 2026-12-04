@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import { projects } from "@runwield/projects";
@@ -16,7 +17,7 @@ import {
  */
 
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { agentRegistry } from "@runwield/agents";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
@@ -115,7 +116,7 @@ export async function resolveEpicContinuation({
               ? getDeclaredPlanStatus(completedLocation.plan.markdown)
               : undefined);
     if (!completedAttrs) {
-        completedAttrs = (await planDocumentsForCheckout(cwd).list()).find(
+        completedAttrs = (await checkoutPlanDocuments.open(cwd).list()).find(
             (plan) => plan.name === completedPlanName,
         )?.attrs;
     }
@@ -175,7 +176,7 @@ export async function resolveEpicContinuation({
     const family =
         !checkoutPlanAccess.hasCanonicalAccess() && targetBranch && (await isGitRepository(cwd))
             ? await prepareTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)
-            : await planDocumentsForCheckout(cwd).children(parentPlanName);
+            : await checkoutPlanDocuments.open(cwd).children(parentPlanName);
     const siblings = family
         .filter((plan) => isPlannedChangeClassification(plan.attrs.classification))
         .map((plan) =>
@@ -276,7 +277,7 @@ export async function presentEpicChildPlan(
     cwd = hostedSession.cwd,
 ): Promise<LoadedPlan | null> {
     emitSystemStatus(hostedSession, `Loading Plan: ${planName}`, { header: "RunWield" });
-    const plan = await planDocumentsForCheckout(cwd).load(planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     if (!plan) {
         emitSystemStatus(hostedSession, `Epic continuation stopped: child Plan not found: ${planName}`, {
             level: "warning",
@@ -351,7 +352,7 @@ export async function runEpicChildContinuation({
         executionAgentName: hostedSession.getActiveExecutionWorkflow?.()?.executionAgent || primaryAgentIds.ENGINEER,
     });
     if (executionDecision.kind !== "run_validation") return null;
-    const latestPlan = await planDocumentsForCheckout(planRoot).load(planName);
+    const latestPlan = await checkoutPlanDocuments.open(planRoot).load(planName);
     return /** @type {any} */ await continueWorkflowValidation({
         hostedSession,
         planName,

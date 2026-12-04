@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
 /**
  * @module cmd/plans/read
@@ -5,7 +6,7 @@ import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwi
  */
 
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
@@ -83,7 +84,7 @@ export async function runPlansReadCommand(argv: string[]): Promise<void> {
         return;
     }
 
-    const archived = await planDocumentsForCheckout(getCwd()).archived(target);
+    const archived = await checkoutPlanDocuments.open(getCwd()).archived(target);
     if (archived) {
         await openPlanReadSurface(
             {
@@ -97,14 +98,14 @@ export async function runPlansReadCommand(argv: string[]): Promise<void> {
         return;
     }
 
-    const archivedMatches = (await planDocumentsForCheckout(getCwd()).archives()).filter(
+    const archivedMatches = (await checkoutPlanDocuments.open(getCwd()).archives()).filter(
         (plan) => plan.planId === target,
     );
     if (archivedMatches.length > 1) {
         throw new Error(`Duplicate archived planId values found for ${target}; use an archived Plan name instead.`);
     }
     if (archivedMatches.length === 1) {
-        const loaded = await planDocumentsForCheckout(getCwd()).archived(archivedMatches[0].name);
+        const loaded = await checkoutPlanDocuments.open(getCwd()).archived(archivedMatches[0].name);
         if (loaded) {
             await openPlanReadSurface(
                 {
@@ -120,7 +121,7 @@ export async function runPlansReadCommand(argv: string[]): Promise<void> {
     }
 
     try {
-        const activeById = await planDocumentsForCheckout(getCwd()).byId(target);
+        const activeById = await checkoutPlanDocuments.open(getCwd()).byId(target);
         await openPlanReadSurface(
             {
                 title: activeById.planName,

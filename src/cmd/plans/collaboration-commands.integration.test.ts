@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { seedPlan as seedStoredPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -26,7 +27,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { openPlanSharing, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
 import { plans, type PlanId } from "@runwield/plans";
 import type { PlanSharing, SharedPlan, UnsharePlanConfirmation } from "@runwield/plans/sharing";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { create, packageFixture, read } from "../../shared/testing/plan-package-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
@@ -135,12 +136,12 @@ async function createLinkedCheckout(projectRoot: string, linkedRoot: string): Pr
 test("Plan collaboration commands reject incomplete arguments without changing stored Plans", async () => {
     await withRuntimeCommandFixture("collaboration-invalid-command-", async ({ projectRoot }) => {
         await seedPlan(projectRoot);
-        const before = await loadPlan(projectRoot, "demo-plan");
+        const before = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
         await assertRejects(() => runPlansShareCommand([]), Error, "Missing Plan");
         await assertRejects(() => runPlansPullCommand(["one", "two"]), Error, "Unexpected pull argument");
         await assertRejects(() => runPlansPushCommand([]), Error, "Missing Plan");
         await assertRejects(() => runPlansUnshareCommand([]), Error, "Missing Plan");
-        assertEquals(await loadPlan(projectRoot, "demo-plan"), before);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("demo-plan"), before);
         assertEquals(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records), []);
     });
 });
@@ -203,7 +204,9 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
                             await captureConsole(() =>
                                 runPlansPullCommand([maintainerUrl, "--to", "imported-demo"], options),
                             );
-                            const imported = await loadPlan(fixture.alternateRoot, "imported-demo");
+                            const imported = await checkoutPlanDocuments
+                                .open(fixture.alternateRoot)
+                                .load("imported-demo");
                             assert(imported);
                             assertEquals(imported.attrs.collaborationServerUrl, serverUrl);
                             assertEquals(imported.attrs.collaborationRevision, 1);
@@ -227,7 +230,10 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
                                 await assertRejects(refresh, Error, "local maintainer secrets are missing");
                                 assertEquals(originalRequests.length, requestsBeforeMismatch);
                                 assertEquals(defaultRequests, 0);
-                                assertEquals(await loadPlan(fixture.alternateRoot, "imported-demo"), imported);
+                                assertEquals(
+                                    await checkoutPlanDocuments.open(fixture.alternateRoot).load("imported-demo"),
+                                    imported,
+                                );
                                 assertEquals(await readSecretStore(store), mismatchedSecrets);
                             } finally {
                                 await writeSecretStore(store, savedSecrets);
@@ -252,7 +258,10 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
                                         paths.slice(0, index + 1),
                                     );
                                     assertEquals(defaultRequests, 0);
-                                    assertEquals(await loadPlan(fixture.alternateRoot, "imported-demo"), imported);
+                                    assertEquals(
+                                        await checkoutPlanDocuments.open(fixture.alternateRoot).load("imported-demo"),
+                                        imported,
+                                    );
                                     assertEquals(await readSecretStore(store), savedSecrets);
                                 }
                             } finally {
@@ -262,7 +271,9 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
                             fixture.setModelResponse("I reviewed the revised Plan.");
                             const refreshed = await captureConsole(refresh);
                             assertStringIncludes(refreshed.logs.join("\n"), "revision 2");
-                            const updated = await loadPlan(fixture.alternateRoot, "imported-demo");
+                            const updated = await checkoutPlanDocuments
+                                .open(fixture.alternateRoot)
+                                .load("imported-demo");
                             assertEquals(updated?.body, body);
                             assertEquals(updated?.attrs.collaborationServerUrl, serverUrl);
                             assertEquals(updated?.attrs.collaborationRevision, 2);
@@ -705,7 +716,7 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
                         Error,
                         "Unable to fetch remote Shared Space",
                     );
-                    assertEquals(await loadPlan(destination.root, "second-copy"), null);
+                    assertEquals(await checkoutPlanDocuments.open(destination.root).load("second-copy"), null);
                     assertEquals(await readSecretStore(getGlobalSecretStoreLocation()), secretsBefore);
                 }
                 unexpectedComment = undefined;
@@ -735,7 +746,7 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
                 );
                 assertEquals(imported.comments.find(({ id }) => id === unreadable.id)?.readable, false);
 
-                const loaded = await loadPlan(destination.root, "second-copy");
+                const loaded = await checkoutPlanDocuments.open(destination.root).load("second-copy");
                 assert(loaded);
                 assertEquals(loaded.body, body);
                 assertEquals(loaded.attrs.planId, planId);
@@ -757,7 +768,7 @@ test("the Project sharing opener pulls and refreshes a maintainer link by the re
                     () => destinationSharing.pullFromLink(maintainerUrl, { preferredName: "unexpected-copy" }),
                     Error,
                 );
-                assertEquals(await loadPlan(destination.root, "unexpected-copy"), null);
+                assertEquals(await checkoutPlanDocuments.open(destination.root).load("unexpected-copy"), null);
                 assertEquals(await readSecretStore(getGlobalSecretStoreLocation()), currentSecrets);
                 const exactPull = await destinationSharing.pull(planId);
                 assertEquals(exactPull.planName, imported.planName);
@@ -800,7 +811,7 @@ test("share, push, pull, and unshare compose through real Plan, crypto, secret, 
                 assertEquals(reviewer.spaceId, maintainer.spaceId);
                 await assertRejects(() => runPlansShareCommand(["demo-plan"]), Error, "already shared");
 
-                const sharedPlan = await loadPlan(projectRoot, "demo-plan");
+                const sharedPlan = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 assert(sharedPlan);
                 assertEquals(sharedPlan.attrs.collaborationState, "remote_canonical");
                 assertEquals(sharedPlan.attrs.collaborationServerUrl, serverUrl);
@@ -833,7 +844,10 @@ test("share, push, pull, and unshare compose through real Plan, crypto, secret, 
                 assertStringIncludes(pushedOutput.logs.join("\n"), "revision 2");
                 assertStringIncludes(pushedOutput.logs.join("\n"), "role=reviewer");
                 assertEquals(pushedOutput.logs.join("\n").includes(maintainer.bearerCapability), false);
-                assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.collaborationRevision, 2);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.collaborationRevision,
+                    2,
+                );
 
                 const reviewerClient = createCollaborationClient({
                     serverUrl,
@@ -873,7 +887,7 @@ test("share, push, pull, and unshare compose through real Plan, crypto, secret, 
                     runtime.closeAllSessions();
                 }
 
-                const pulledPlan = await loadPlan(alternateRoot, "pulled-demo");
+                const pulledPlan = await checkoutPlanDocuments.open(alternateRoot).load("pulled-demo");
                 assert(pulledPlan);
                 assertEquals(pulledPlan.body.trimEnd(), pushedBody.trimEnd());
                 assertEquals(pulledPlan.attrs.planId, sharedPlan.attrs.planId);
@@ -881,7 +895,7 @@ test("share, push, pull, and unshare compose through real Plan, crypto, secret, 
 
                 const unsharedOutput = await captureConsole(() => runPlansUnshareCommand(["pulled-demo", "--force"]));
                 assertStringIncludes(unsharedOutput.logs.join("\n"), "Cleared local collaboration lock metadata");
-                const unsharedPlan = await loadPlan(alternateRoot, "pulled-demo");
+                const unsharedPlan = await checkoutPlanDocuments.open(alternateRoot).load("pulled-demo");
                 assert(unsharedPlan);
                 assertEquals(unsharedPlan.body.trimEnd(), pushedBody.trimEnd());
                 assertEquals(unsharedPlan.attrs.collaborationState, undefined);
@@ -922,7 +936,7 @@ test("sharing after a lost create reply keeps the original server, secret store,
                 const original = adapter.database.handle.prepare("SELECT id FROM shared_spaces").get();
                 assert(original);
 
-                const edited = await loadPlan(projectRoot, "demo-plan");
+                const edited = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 assert(edited);
                 const planId = plans.identity.parse(edited.attrs.planId);
                 assert(planId);
@@ -969,7 +983,7 @@ test("sharing after a lost create reply keeps the original server, secret store,
                     (await readSecretStore(await getProjectSecretStoreLocation(projectRoot))).records[key].contentKey,
                     maintainer.contentKey,
                 );
-                const local = await loadPlan(projectRoot, "demo-plan");
+                const local = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 assertEquals(local?.body, newBody);
                 assertEquals(local?.attrs.collaborationBodyHash, await hashPlanBody(edited.body));
             },
@@ -994,7 +1008,7 @@ test("sharing requires an upgraded Plan Server and retries the exact original at
                 await assertRejects(share, Error, "Upgrade it and retry");
                 await assertRejects(share, Error, "Upgrade it and retry");
                 assertEquals(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-                const draft = await loadPlan(projectRoot, "demo-plan");
+                const draft = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 assert(draft);
                 assertEquals(draft.attrs.collaborationSpaceId, undefined);
                 assertEquals((await readSecretStore(getGlobalSecretStoreLocation())).records, {});
@@ -1090,7 +1104,10 @@ test("sharing only retires a lost create after the server confirms the Shared Sp
                 proxyStatus = undefined;
                 await assertRejects(share, Error, "The Shared Space from the previous share attempt was removed");
                 assertEquals(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-                assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.collaborationSpaceId, undefined);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.collaborationSpaceId,
+                    undefined,
+                );
                 assertEquals(ids, [ids[0], ids[0], ids[0], ids[0]]);
 
                 const shared = await share();
@@ -1130,7 +1147,10 @@ test("a remembered create response is checked again before publishing local revi
                 adapter.deleteSharedSpace(original.id);
                 await assertRejects(share, Error, "The Shared Space from the previous share attempt was removed");
                 assertEquals(requests, 2);
-                assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.collaborationSpaceId, undefined);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.collaborationSpaceId,
+                    undefined,
+                );
                 assertEquals((await readSecretStore(getGlobalSecretStoreLocation())).records, {});
             },
             async (request, serve) => {
@@ -1156,7 +1176,7 @@ test("a definite rejection after a server upgrade allows a corrected draft to st
                 await assertRejects(share, Error, "Upgrade it and retry");
                 await assertRejects(share, Error, "The Plan Server rejected the Shared Space request");
                 assertEquals(adapter.database.handle.prepare("SELECT id FROM shared_spaces").all(), []);
-                const local = await loadPlan(projectRoot, "demo-plan");
+                const local = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                 assert(local);
                 const correctedBody = "# Smaller draft\n";
                 await fsWriteFile(local.path, correctedBody);
@@ -1208,7 +1228,7 @@ test("named pull and push use a linked checkout's migrated 0.10 capability", asy
                         await createLinkedCheckout(projectRoot, alternateRoot);
                         const linked = await projects.checkout.admit(alternateRoot);
                         assert(linked.kind === "existing");
-                        const existingPlan = await loadPlan(alternateRoot, planName);
+                        const existingPlan = await checkoutPlanDocuments.open(alternateRoot).load(planName);
                         assert(existingPlan);
                         const storedBody = existingPlan.body;
                         const payloadCiphertext = await encryptJsonPayload(
@@ -1255,7 +1275,10 @@ test("named pull and push use a linked checkout's migrated 0.10 capability", asy
                             COLLABORATION_LOCK_BYPASS.share,
                             { body: storedBody },
                         );
-                        assertEquals((await loadPlan(alternateRoot, planName))?.body, storedBody);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(alternateRoot).load(planName))?.body,
+                            storedBody,
+                        );
                         const remoteBody =
                             "# Migrated capability\n\nRemote content encrypted before runtime migration.\n";
                         adapter.appendRevision(
@@ -1319,7 +1342,10 @@ test("named pull and push use a linked checkout's migrated 0.10 capability", asy
                                 await getProjectSecretStoreLocation(alternateRoot),
                             );
                             assertEquals(Object.keys(migratedStore.records), [recordKey]);
-                            assertEquals((await loadPlan(alternateRoot, planName))?.body, storedBody);
+                            assertEquals(
+                                (await checkoutPlanDocuments.open(alternateRoot).load(planName))?.body,
+                                storedBody,
+                            );
                             const pulledOutput = await captureConsole(() =>
                                 runPlansPullCommand([planName, "--project-secrets"], {
                                     sessionRuntime: runtime,
@@ -1330,7 +1356,10 @@ test("named pull and push use a linked checkout's migrated 0.10 capability", asy
                         } finally {
                             runtime.closeAllSessions();
                         }
-                        assertEquals((await loadPlan(alternateRoot, planName))?.body, remoteBody);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(alternateRoot).load(planName))?.body,
+                            remoteBody,
+                        );
 
                         const primaryStorePath =
                             resolveProjectRuntimeLayout(alternateRoot).primary.projectSecretStorePath;
@@ -1342,7 +1371,7 @@ test("named pull and push use a linked checkout's migrated 0.10 capability", asy
                         assertEquals(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records), []);
 
                         const pushedBody = "# Migrated capability\n\nChanged after migration.\n";
-                        const pulledPlan = await loadPlan(alternateRoot, planName);
+                        const pulledPlan = await checkoutPlanDocuments.open(alternateRoot).load(planName);
                         assert(pulledPlan);
                         await fsWriteFile(pulledPlan.path, injectFrontMatter(pushedBody, pulledPlan.attrs));
                         const pushedOutput = await captureConsole(() =>
@@ -1441,9 +1470,9 @@ test("project-local collaboration commands share one primary store across linked
                     );
                     assertEquals(await fsReadFile(globalPath, "utf8"), globalBefore);
 
-                    const sharedPlan = await loadPlan(alternateRoot, "project-secret-plan");
+                    const sharedPlan = await checkoutPlanDocuments.open(alternateRoot).load("project-secret-plan");
                     assert(sharedPlan);
-                    const primaryPlan = await loadPlan(projectRoot, "project-secret-plan");
+                    const primaryPlan = await checkoutPlanDocuments.open(projectRoot).load("project-secret-plan");
                     assert(primaryPlan);
                     await fsWriteFile(primaryPlan.path, sharedPlan.markdown);
                     const pushedBody = "# Demo Plan\n\nEdited in primary checkout.\n";
@@ -1455,7 +1484,7 @@ test("project-local collaboration commands share one primary store across linked
                     });
                     assertEquals(pushed.revision, 2);
 
-                    const primaryAfterPush = await loadPlan(projectRoot, "project-secret-plan");
+                    const primaryAfterPush = await checkoutPlanDocuments.open(projectRoot).load("project-secret-plan");
                     assert(primaryAfterPush);
                     await updatePlanCollaborationMetadata(
                         alternateRoot,
@@ -1470,7 +1499,9 @@ test("project-local collaboration commands share one primary store across linked
                         projectSecrets: true,
                     });
                     assertEquals(pulledByName.revision, 2);
-                    const linkedPulledPlan = await loadPlan(alternateRoot, "project-secret-plan");
+                    const linkedPulledPlan = await checkoutPlanDocuments
+                        .open(alternateRoot)
+                        .load("project-secret-plan");
                     assert(linkedPulledPlan);
                     assertEquals(linkedPulledPlan.body.trimEnd(), pushedBody.trimEnd());
                     assertEquals(linkedPulledPlan.attrs.collaborationRevision, 2);
@@ -1538,9 +1569,12 @@ test("project maintainer URL import writes only the fresh primary store and keep
                     to: "imported-url-plan",
                 });
 
-                const importedPlan = await loadPlan(freshLinked, "imported-url-plan");
+                const importedPlan = await checkoutPlanDocuments.open(freshLinked).load("imported-url-plan");
                 assert(importedPlan);
-                assertEquals((await loadPlan(freshPrimary, "imported-url-plan"))?.path, importedPlan.path);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(freshPrimary).load("imported-url-plan"))?.path,
+                    importedPlan.path,
+                );
                 assertEquals(pulled.secretImported, true);
                 const freshStorePath = resolveProjectRuntimeLayout(freshPrimary).primary.projectSecretStorePath;
                 assertEquals(getProjectSecretStorePath(freshLinked), freshStorePath);
@@ -1701,7 +1735,10 @@ test("declining the real unshare prompt preserves remote and local state", async
             }
 
             await client.getSharedSpace(shared.spaceId);
-            assertEquals((await loadPlan(projectRoot, "keep-shared"))?.attrs.collaborationState, "remote_canonical");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("keep-shared"))?.attrs.collaborationState,
+                "remote_canonical",
+            );
             assert(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records).length > 0);
             await unsharePlan({ target: "keep-shared", cwd: projectRoot, force: true });
         });
@@ -2076,7 +2113,7 @@ test("unshare verifies the saved Plan Server and preserves state when either rem
                     assert(usage);
                     assertEquals(usage.includes("--plan-server"), false);
 
-                    const planBefore = await loadPlan(projectRoot, "demo-plan");
+                    const planBefore = await checkoutPlanDocuments.open(projectRoot).load("demo-plan");
                     const store = getGlobalSecretStoreLocation();
                     const secretsBefore = await readSecretStore(store);
                     const key = `${shared.planId}:${shared.spaceId}`;
@@ -2101,7 +2138,7 @@ test("unshare verifies the saved Plan Server and preserves state when either rem
                     await assertRejects(() => runPlansUnshareCommand(command), Error);
                     assertEquals(methods, []);
                     assertEquals(otherRequests, 0);
-                    assertEquals(await loadPlan(projectRoot, "demo-plan"), planBefore);
+                    assertEquals(await checkoutPlanDocuments.open(projectRoot).load("demo-plan"), planBefore);
                     assertEquals(await readSecretStore(store), misplacedSecrets);
                     await writeSecretStore(store, secretsBefore);
 
@@ -2113,7 +2150,7 @@ test("unshare verifies the saved Plan Server and preserves state when either rem
                         assert(!failure.message.includes(credential.maintainerCapability));
                         assertEquals(methods, method === "GET" ? ["GET"] : ["GET", "POST"]);
                         assertEquals(otherRequests, 0);
-                        assertEquals(await loadPlan(projectRoot, "demo-plan"), planBefore);
+                        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("demo-plan"), planBefore);
                         assertEquals(await readSecretStore(store), secretsBefore);
                         assertEquals(adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
                     }
@@ -2126,7 +2163,10 @@ test("unshare verifies the saved Plan Server and preserves state when either rem
                     assertStringIncludes(output.logs.join("\n"), "Cleared local collaboration lock metadata");
                     assertEquals(methods, ["GET", "POST"]);
                     assertEquals(otherRequests, 0);
-                    assertEquals((await loadPlan(projectRoot, "demo-plan"))?.attrs.collaborationState, undefined);
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load("demo-plan"))?.attrs.collaborationState,
+                        undefined,
+                    );
                     assertEquals((await readSecretStore(store)).records[key], undefined);
                 },
                 (request, serve) => {
@@ -2160,7 +2200,10 @@ test("unshare recovers real local state when the remote Space is already deleted
             const result = await unsharePlan({ target: "deleted-remote", cwd: projectRoot, force: true });
             assertEquals(result.alreadyDeleted, true);
             assertEquals(result.localMetadataCleared, true);
-            assertEquals((await loadPlan(projectRoot, "deleted-remote"))?.attrs.collaborationState, undefined);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("deleted-remote"))?.attrs.collaborationState,
+                undefined,
+            );
             assertEquals(Object.keys((await readSecretStore(getGlobalSecretStoreLocation())).records).length, 0);
         });
     });
@@ -2175,7 +2218,7 @@ test("unstarted shared child refuses push and unshare before changing remote rev
             await withRetainedPlanFixture(repo, async () => {
                 await seedPlan(repo, "epic/child");
                 const shared = await sharePlanForReview({ cwd: repo, target: "epic/child", planServer: serverUrl });
-                const plan = await loadPlan(repo, "epic/child");
+                const plan = await checkoutPlanDocuments.open(repo).load("epic/child");
                 assert(plan);
                 await seedStoredPlan(repo, "epic", "# Epic\n", {
                     planId: "epic-id",

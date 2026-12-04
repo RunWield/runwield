@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { importUnfinishedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -9,7 +10,6 @@ import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
@@ -75,7 +75,7 @@ test("plan_written turns the written Plan into a draft RunWield Plan and records
                 assertEquals(result.workflow.nextAction, { kind: "review", round: 1, planName: "dark-mode-toggle" });
                 assertEquals(result.instructions, undefined);
 
-                const plan = await loadPlan(projectRoot, "dark-mode-toggle");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
                 assert(plan, "Core must find the submitted Plan.");
                 assertEquals(result.workflow.plan, { planId: plan.attrs.planId, planName: "dark-mode-toggle" });
                 assertEquals(plan.attrs.status, "draft");
@@ -113,7 +113,7 @@ test("a fresh process retrieves the durable pending review before a browser is o
         await writePlan(projectRoot);
         const submitted = await submit(projectRoot, planning);
         assert(submitted.ok);
-        const plan = await loadPlan(projectRoot, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
         assert(plan);
         const loaded = await loadAttachedWorkflowRecord(locateAttachedWorkflows(projectRoot), planning.workflowId);
         assert(loaded.status === "found");
@@ -154,7 +154,7 @@ test("plan_written persists policy in the selected unfinished import and records
         assertEquals(await fsReadFile(fixture.packagePath, "utf8"), before);
         const loaded = await loadAttachedWorkflowRecord(locateAttachedWorkflows(projectRoot), planning.workflowId);
         assert(loaded.status === "found");
-        const plan = await loadPlan(projectRoot, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
         assert(plan);
         assertEquals(loaded.record.review?.planRevision, plan.revision);
         assertEquals(loaded.record.review?.controllerRevision, plan.controllerRevision);
@@ -215,7 +215,7 @@ for (const rejectionCase of REJECTIONS) {
             const { planning } = await reachPlanning(projectRoot);
             const options = await rejectionCase.arrange(projectRoot, planning);
             const planPath =
-                (await loadPlan(projectRoot, options.planName ?? "dark-mode-toggle"))?.path ||
+                (await checkoutPlanDocuments.open(projectRoot).load(options.planName ?? "dark-mode-toggle"))?.path ||
                 join(projectRoot, "docs", "plans", `${options.planName ?? "dark-mode-toggle"}.md`);
             const planBefore = await fsReadFile(planPath, "utf8").catch(() => null);
             const recordBefore = await readRecordBytes(projectRoot, planning.workflowId);
@@ -282,7 +282,7 @@ test("concurrent Plan submissions change only the winning Plan", async () => {
         assertEquals(await fsReadFile(paths[loser], "utf8"), PLAN_MARKDOWN);
         const winner = results.findIndex((result) => result.ok);
         assertEquals(await fsReadFile(paths[winner], "utf8"), PLAN_MARKDOWN);
-        assert(Boolean((await loadPlan(projectRoot, names[winner]))?.attrs.planId));
+        assert(Boolean((await checkoutPlanDocuments.open(projectRoot).load(names[winner]))?.attrs.planId));
         const replay = await submit(projectRoot, {
             ...planning,
             planName: names[winner],
@@ -318,10 +318,10 @@ test("Connect plan_written uses the explicitly admitted home Plan and preserves 
             f.root,
             (await checkoutPlanAccess.select(f.root, "plan-one"))!,
             async () => {
-                const core = (await loadPlan(f.root, "dark-mode-toggle"))!;
+                const core = (await checkoutPlanDocuments.open(f.root).load("dark-mode-toggle"))!;
                 assertEquals(core.body, PLAN_MARKDOWN);
                 assertEquals(core.attrs.planId, result.workflow.plan?.planId);
-                const stored = await loadPlan(f.root, "dark-mode-toggle");
+                const stored = await checkoutPlanDocuments.open(f.root).load("dark-mode-toggle");
                 assertEquals(stored?.revision, core.revision);
             },
         );

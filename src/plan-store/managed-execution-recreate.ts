@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { lstat } from "node:fs/promises";
 import { projects } from "@runwield/projects";
 import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 
 import { readManagedExecution } from "@runwield/plans/managed-plan-client";
-import { planDocumentsForCheckout } from "./project-plans.ts";
+
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
 import { replayManagedRecreateTransition, runRecoveryTransition } from "./transitions.ts";
@@ -52,7 +53,7 @@ async function completeManagedRecreation(
     let replacement = await worktrees.forAttempt(intent.replacementAttemptId).read();
     let cleanupMessage = "";
     if (!handoff) {
-        const current = await planDocumentsForCheckout(projectRoot).load(planName);
+        const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
         const execution = await readManagedExecution(projectRoot, planId);
         if (
             current?.attrs.planId !== planId ||
@@ -195,7 +196,7 @@ export async function readManagedRecreationOriginal(
 /** Read the Plan and the replacement reservation confirmed by its canonical owner. */
 export async function readManagedRecreatedPlan(planName: string, planId: string | undefined, attemptId: string) {
     const hostRoot = managedExecutionRoot();
-    const current = await planDocumentsForCheckout(hostRoot).load(planName);
+    const current = await checkoutPlanDocuments.open(hostRoot).load(planName);
     if (
         !current ||
         !planId ||

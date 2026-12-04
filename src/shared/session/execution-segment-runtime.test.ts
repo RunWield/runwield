@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -8,7 +9,6 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { git } from "../git-test-fixture.ts";
@@ -66,7 +66,7 @@ test("managed execution rollover writes one fresh successor and rejects stale Pl
                     classification: "PLANNED_CHANGE",
                     executionAgent: "engineer",
                 });
-                const plan = await loadPlan(fixture.projectRoot, "execution-handoff");
+                const plan = await checkoutPlanDocuments.open(fixture.projectRoot).load("execution-handoff");
                 if (!plan) throw new Error("Expected saved Plan");
                 const evidence = await loadPlanActionEvidence(fixture.projectRoot, "plan-execution-handoff");
                 if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -205,7 +205,7 @@ test("committed execution continuation reloads in one successor and writes one s
                             event: "readiness_passed",
                             currentStatus: "approved",
                         });
-                        const ready = await loadPlan(fixture.projectRoot, "execution-resume");
+                        const ready = await checkoutPlanDocuments.open(fixture.projectRoot).load("execution-resume");
                         if (!ready) throw new Error("Ready Plan missing");
                         return await startActiveExecutionWorkflow({
                             cwd: fixture.projectRoot,
@@ -216,7 +216,7 @@ test("committed execution continuation reloads in one successor and writes one s
                         });
                     },
                 );
-                const plan = await loadPlan(fixture.projectRoot, "execution-resume");
+                const plan = await checkoutPlanDocuments.open(fixture.projectRoot).load("execution-resume");
                 if (!plan) throw new Error("Expected saved Plan");
                 const evidence = await loadPlanActionEvidence(fixture.projectRoot, "plan-execution-resume");
                 if (evidence.kind !== "success") throw new Error(evidence.message);

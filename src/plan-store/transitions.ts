@@ -1,4 +1,6 @@
-import { readWorkflowPlanStrict as loadPlanStrict } from "@runwield/plans/project-plan-read-access";
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { restoreOwnPlanWrite } from "@runwield/plans/checkout-rollback";
@@ -30,7 +32,7 @@ import {
 } from "@runwield/plans/transition-journal";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { loadPlan } from "./queries.ts";
+
 import { readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/state-transition
@@ -90,7 +92,7 @@ interface JournaledResource {
 }
 
 /** Canonical Plan snapshot handed to transition callbacks. */
-type PlanSnapshot = Awaited<ReturnType<typeof loadPlan>>;
+type PlanSnapshot = LoadedPlan | null;
 /** Record a durably-completed external effect in the transition journal. */
 type MarkEffect = (effect: string, proof?: Record<string, unknown>) => Promise<void>;
 
@@ -343,7 +345,7 @@ async function runSemanticTransition<T>({
         transitionId,
         async () =>
             await withOrderedTransitionResources(projectRoot, resources, async () => {
-                const strictBefore = await loadPlanStrict(projectRoot, planName);
+                const strictBefore = await checkoutPlanDocuments.open(projectRoot).strict(planName);
                 // A Plan file RunWield cannot read is a blocked precondition, not a
                 // partial transition: nothing has been applied yet, so there is
                 // nothing to recover. Journaling it would leave a record no evidence
@@ -498,7 +500,7 @@ async function runSemanticTransition<T>({
                             );
                         }
                     }
-                    const afterPlan = await loadPlan(projectRoot, planName);
+                    const afterPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
                     const verificationProof = verify ? await verify(value) : undefined;
                     await writeState("committed", {
                         committedAt: new Date().toISOString(),
@@ -571,7 +573,10 @@ async function runSemanticTransition<T>({
                             });
                         }
                     }
-                    const currentPlan = await loadPlan(projectRoot, planName).catch(() => null);
+                    const currentPlan = await checkoutPlanDocuments
+                        .open(projectRoot)
+                        .load(planName)
+                        .catch(() => null);
                     const currentPlanRevision = currentPlan?.revision;
                     const classify = (planSettled: boolean) =>
                         classifyTransitionFailure({
@@ -703,7 +708,7 @@ async function runPlanTransition<T>({
 }): Promise<TransitionResult> {
     const transitionId = crypto.randomUUID();
     return await withTrackedPlanLock(projectRoot, planName, async () => {
-        const strictBefore = await loadPlanStrict(projectRoot, planName);
+        const strictBefore = await checkoutPlanDocuments.open(projectRoot).strict(planName);
         // Unreadable Plan bytes are a blocked precondition, not partial work. See
         // the matching branch in runSemanticTransition: journaling this would
         // create a record nothing can ever close.
@@ -844,7 +849,10 @@ async function runPlanTransition<T>({
             // belong to normal operation reach here — a stale review decision is
             // the designed outcome of reviewing an edited Plan — and must leave
             // the Plan retryable rather than blocked.
-            const currentPlan = await loadPlan(projectRoot, planName).catch(() => null);
+            const currentPlan = await checkoutPlanDocuments
+                .open(projectRoot)
+                .load(planName)
+                .catch(() => null);
             const currentPlanRevision = currentPlan?.revision;
             // Undoing a partial write is the whole compensation at this layer: the
             // Plan file is the only durable thing `apply` may touch here. When
@@ -910,7 +918,10 @@ export async function runPlanLifecycleEventTransition<T>(
     },
 ): Promise<TransitionResult> {
     if (opts.resources && opts.resources.length > 0) {
-        const plan = opts.event === "validation_passed" ? await loadPlan(opts.projectRoot, opts.planName) : null;
+        const plan =
+            opts.event === "validation_passed"
+                ? await checkoutPlanDocuments.open(opts.projectRoot).load(opts.planName)
+                : null;
         // In-place verification has no Git effect to replay. Complete a stopped
         // metadata write under the normal Plan CAS, without replaying model work.
         const interruptedInPlaceVerification =
@@ -1046,7 +1057,7 @@ export async function runPlanFrontMatterTransition({
             const attrs = await updatePlanFrontMatter(projectRoot, planName, updates, recoveryAttrs, {
                 expectedRevision: beforePlan.revision,
             });
-            const after = await loadPlan(projectRoot, planName);
+            const after = await checkoutPlanDocuments.open(projectRoot).load(planName);
             if (!after) throw new Error(`Plan disappeared during ${operation}: ${planName}`);
             for (const [key, value] of Object.entries(updates)) {
                 if (value === undefined) continue;

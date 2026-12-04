@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
@@ -47,7 +48,7 @@ import {
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import {
     loadPlanActionEvidence,
     readApprovedExecutionEvidence,
@@ -599,14 +600,14 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             let validationTriageMeta = triageMeta;
             try {
                 const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-                const executionPlan = await planDocumentsForCheckout(validationRoot).load(planName);
+                const executionPlan = await checkoutPlanDocuments.open(validationRoot).load(planName);
                 planContent = executionPlan?.markdown || executionPlan?.body || "";
                 if (executionPlan?.attrs) {
                     validationTriageMeta = { ...triageMeta, ...executionPlan.attrs };
                 }
             } catch {
                 try {
-                    planContent = (await planDocumentsForCheckout(projectRoot).load(planName))?.markdown || "";
+                    planContent = (await checkoutPlanDocuments.open(projectRoot).load(planName))?.markdown || "";
                 } catch {
                     // The owner could not supply the Plan; do not substitute a checkout copy.
                 }
@@ -848,7 +849,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 let validationTriageMeta = workflow.triageMeta;
                 if (planned) {
                     try {
-                        const executionPlan = await planDocumentsForCheckout(completionCwd).load(workflow.planName);
+                        const executionPlan = await checkoutPlanDocuments.open(completionCwd).load(workflow.planName);
                         planContent = executionPlan?.markdown || executionPlan?.body || "";
                         if (executionPlan?.attrs) {
                             validationTriageMeta = { ...workflow.triageMeta, ...executionPlan.attrs };
