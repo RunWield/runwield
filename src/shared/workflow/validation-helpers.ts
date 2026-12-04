@@ -13,7 +13,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
 
 import { runIsolatedAgentSession } from "../session/session.ts";
-import { type LocalCIPort, runLocalCI } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { verifyPostMergeCandidatePublished } from "./validation-merge-verification.ts";
 import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 import {
@@ -726,5 +726,3 @@ export async function runMechanicalValidation(
 }
 
 export { verifyPostMergeCandidatePublished };
-
-export { runLocalCI };

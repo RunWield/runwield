@@ -30,10 +30,10 @@ import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./va
 import type { ValidationSessionPort } from "./validation-types.ts";
 import type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
 import type { ValidationLoopArgs as EngineValidationLoopArgs } from "./validation-types.ts";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
-export { runLocalCI, runManualQaChecklistPrompt } from "./validation-helpers.ts";
+export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
 export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openValidationLog, formatValidationOutput } from "./validation-log.ts";
 

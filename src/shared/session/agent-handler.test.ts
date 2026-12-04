@@ -24,7 +24,7 @@ import { workflowEvents } from "@runwield/workflow/events";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 
 import { dispatchPostTriage } from "../workflow/orchestrator.ts";
-import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 
@@ -560,7 +560,7 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
                 triage: { routingIntent: "QUICK_FIX", complexity: "LOW", summary: "Independent fix" },
                 userRequest: "Start independent work.",
                 sessionManager,
-                localCI: systemLocalCIPort,
+                localCI: sessionMechanicalValidation,
             });
             const inProgress = resumed.getActiveExecutionWorkflow();
             assertExists(inProgress);

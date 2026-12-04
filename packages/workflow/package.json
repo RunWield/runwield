@@ -23,6 +23,7 @@
         "./routing": "./routing.ts",
         "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts",
+        "./validation-command": "./validation-command.ts",
         "./validation-host-evidence": "./validation-host-evidence.ts"
     },
     "dependencies": {

@@ -8,7 +8,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
@@ -79,7 +79,11 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
                             : "printf ok",
                         projectRoot,
                     );
-                    const ci = await runLocalCI({ hostedSession, cwd: projectRoot, settingsPolicy: "exact-project" });
+                    const ci = await sessionMechanicalValidation.run({
+                        hostedSession,
+                        cwd: projectRoot,
+                        settingsPolicy: "exact-project",
+                    });
                     if (ciRuns === 1) failureOutput = ci.output;
                     return ci;
                 },

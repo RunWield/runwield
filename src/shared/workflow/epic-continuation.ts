@@ -32,7 +32,7 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { WorkflowValidationResult } from "./validation.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
@@ -360,7 +360,7 @@ export async function runEpicChildContinuation({
         finalAgentName: primaryAgentIds.ROUTER,
         executionContext: executionResult.executionContext,
         git: createGitPort(),
-        localCI: systemLocalCIPort,
+        localCI: sessionMechanicalValidation,
         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
     });

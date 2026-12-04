@@ -15,7 +15,7 @@ import { setExactProjectCustomSetting } from "../settings.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { type SemanticReviewPort } from "./validation-session-adapter.ts";
 import { continueWorkflowValidation } from "./validation.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeStubGitPort, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import process from "node:process";
 
@@ -285,7 +285,7 @@ test("CI repair completion reloads the execution-tree settings command before va
                     assertEquals(repaired?.attrs.validationCheckpoint?.ownerPid, process.pid);
                     assertEquals(repaired?.attrs.validationCheckpoint?.ownerHostname, getLockHostname());
                 }
-                return await runLocalCI(args);
+                return await sessionMechanicalValidation.run(args);
             },
         },
         semanticReviewPort: makeRepairPort(

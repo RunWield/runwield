@@ -55,7 +55,7 @@ import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
@@ -64,7 +64,7 @@ import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 
-export { runLocalCI, runMechanicalValidation } from "./validation.ts";
+export { runMechanicalValidation } from "./validation.ts";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
 const { sanitize: sanitizeSessionName } = toolRegistry.get("set_session_name");

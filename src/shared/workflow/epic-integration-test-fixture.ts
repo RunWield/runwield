@@ -8,7 +8,7 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
 import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
 import type { ReviewFinding, ReviewAdvisory } from "@runwield/tools";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { makeRecordedSession, makeUi } from "./validation-test-helpers.ts";
 

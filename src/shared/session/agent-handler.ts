@@ -15,7 +15,7 @@ import { parseProjectId } from "@runwield/projects";
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
 import { executePlan, runSlicerAgent } from "../workflow/workflow.ts";
 import { dispatchPostTriage } from "../workflow/orchestrator.ts";
-import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import {
@@ -369,7 +369,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         sessionManager,
                         finalAgentName: agentName,
                         git: createGitPort(),
-                        localCI: systemLocalCIPort,
+                        localCI: sessionMechanicalValidation,
                         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                         supportsSemanticRepairHandoff: true,
@@ -418,7 +418,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     userRequest,
                     images,
                     sessionManager,
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     signal,
                 });
                 if (validationResult?.kind === "approved_execution") {
@@ -652,7 +652,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     executionContext: executionResult.executionContext,
                     finalAgentName: agentName,
                     git: createGitPort(),
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
@@ -829,7 +829,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         manualQaName: workflow.manualQaName,
                         manualQaContext: workflow.manualQaContext,
                     },
-                    systemLocalCIPort,
+                    sessionMechanicalValidation,
                 ).catch((error) => {
                     hostedSession.setActiveExecutionWorkflow(workflow);
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
@@ -864,7 +864,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     sessionManager,
                     finalAgentName: agentName,
                     git: createGitPort(),
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,

@@ -3,7 +3,7 @@ import { mkdir, open, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { trimProcessOutputLines, type CapturedProcessStream } from "./process-output.ts";
+import { processOutput, type CapturedProcessStream } from "@runwield/resources/process";
 
 export const VALIDATION_OUTPUT_LIMIT_BYTES = 16_384;
 const VALIDATION_OUTPUT_LIMIT_LINES = 200;
@@ -74,7 +74,7 @@ export async function openValidationLog(cwd: string): Promise<ValidationLog> {
 }
 
 export function formatValidationOutput(captured: CapturedProcessStream, log: ValidationLog): string {
-    const tail = trimProcessOutputLines(captured, VALIDATION_OUTPUT_LIMIT_LINES);
+    const tail = processOutput.trimLines(captured, VALIDATION_OUTPUT_LIMIT_LINES);
     const notices: string[] = [];
     if (tail.truncated) {
         const bytes = new TextEncoder().encode(tail.text).byteLength;

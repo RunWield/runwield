@@ -2,6 +2,21 @@
 
 Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Review and delivery. Plans owns the recorded attempt, checkpoint and user decisions. The interactive host binds Workflow's operations to a live Session. Attached and worker hosts can advance the same attempt through saved requests and reports. [Core validation requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery)
 
+
+## Native Mechanical Validation
+
+| Operation | Caller and contract |
+| --- | --- |
+| `workflowValidationCommand.resolve(cwd, policy)` | Workflow reads the ordinary Project setting or the exact checkout setting. A missing exact command inherits the ordinary Project command and records the checkout settings write for publication. |
+| `workflowValidationCommand.save(cwd, command, policy)` | Workflow saves the user’s answer and retains the checkout evidence. The native preferences writer refreshes an existing Pi settings manager without starting one. |
+| `workflowValidationCommand.run(options)` | Workflow runs the selected command without a Session, reports a missing command to its caller, and awaits candidate observation before launching. The checkout log keeps both pipes. Tool and repair text use a bounded tail. |
+| `sessionMechanicalValidation.run(options)` | Session Runtime asks for a missing command, reports the tool lifecycle, and owns cancellation until the foreground process and its pipes have settled. Core, the Epic gate, and managed Session hosts use the same port. |
+| `processOutput` | Resources captures bounded subprocess output. Execution setup and Epic setup use separate tails. Mechanical Validation uses one combined tail and writes observed chunks to the checkout log. |
+
+Validation can read retained logs through the same checkout file policy during local or attached repair. The Workflow keeps the newest logs and reports log persistence errors alongside the command result.
+
+[Workflow command](../../../packages/workflow/validation-command.ts) · [Validation logs](../../../packages/workflow/validation-log.ts) · [Runtime host](../../../packages/session-runtime/mechanical-validation.ts) · [Process output](../../../packages/resources/process-output.ts)
+
 ## Decisions and state
 
 | Member | Inputs and results |

@@ -9,7 +9,12 @@ import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { REVIEW_DIFF_FORMAT_ARGS } from "@runwield/project-runtime/git-snapshot";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
-import { captureForegroundProcess, spawnForegroundShell } from "@runwield/resources/process";
+import {
+    captureForegroundProcess,
+    processOutput,
+    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
+    spawnForegroundShell,
+} from "@runwield/resources/process";
 import { rm as fsRm } from "node:fs/promises";
 /**
  * @module shared/workflow/epic-integration
@@ -35,11 +40,6 @@ import { inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { getCodeReviewMode } from "../settings.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import {
-    captureProcessStreamTail,
-    formatCapturedProcessOutput,
-    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
-} from "./process-output.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
@@ -48,7 +48,7 @@ import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-cata
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import { defaultEpicBranchName } from "@runwield/plans/epic-branch";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
 import {
     ReviewInspection,
@@ -855,10 +855,10 @@ async function prepareGateCheckout(
         const process = spawnForegroundShell({ command, cwd: checkoutPath, signal: controller.signal });
         const [outcome, stdout, stderr] = await Promise.all([
             process.done,
-            captureProcessStreamTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
-            captureProcessStreamTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
         ]);
-        const output = formatCapturedProcessOutput(stdout, stderr).trim();
+        const output = processOutput.formatTails(stdout, stderr).trim();
         if (output) port.emitStatus(output, "info");
         if (controller.signal.aborted || outcome.terminatedBy !== null || outcome.exitCode !== 0) {
             throw new Error(`Epic gate setup did not complete (exit ${outcome.exitCode}).\n${output}`);
