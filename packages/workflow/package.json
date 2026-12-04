@@ -20,7 +20,8 @@
         "./review-target": "./review-target.ts",
         "./routing": "./routing.ts",
         "./segment-handoff": "./segment-handoff.ts",
-        "./state": "./state.ts"
+        "./state": "./state.ts",
+        "./validation-host-evidence": "./validation-host-evidence.ts"
     },
     "dependencies": {
         "@runwield/agents": "workspace:*",

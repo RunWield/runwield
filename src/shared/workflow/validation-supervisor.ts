@@ -31,7 +31,8 @@ import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
 import { getLockHostname } from "@runwield/resources/locks";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { hostSemanticRepairPrompt, requestHostRepair } from "./validation-host-state.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { requestHostRepair } from "./validation-host-repair.ts";
 import { runValidationLoop } from "./validation-engine.ts";
 import { type ValidationLoopArgs, type WorkflowValidationResult } from "./validation-types.ts";
 import {
@@ -431,7 +432,11 @@ async function rebuildSemanticRepairHandoff(
             return await requestHostRepair(
                 engineArgs,
                 context,
-                hostSemanticRepairPrompt(context, diffText, renderOpenItems(reviewState.reviewLedger)),
+                validationHostEvidence.repair.semanticPrompt(
+                    context,
+                    diffText,
+                    renderOpenItems(reviewState.reviewLedger),
+                ),
                 "semantic",
             );
         } catch (error) {

@@ -43,6 +43,6 @@ export function buildValidationRepairPrompt(input: ValidationRepairPromptInput):
         input.repairsNeeded.trim() || "Validation failed without a detailed error report.",
         "",
         input.completionInstruction ||
-        "When the repair is complete, call task_completed with a concise bullet-point report of the repair and verification result.",
+            "When the repair is complete, call task_completed with a concise bullet-point report of the repair and verification result.",
     ].join("\n");
 }

@@ -774,8 +774,8 @@ Across TUI, Desktop, ACP and workers, the checkout used to execute tools can dif
 
 ### Validation contract
 
-Workflow owns the phase decisions, progress record and host operations used by validation. Plans owns the saved
-checkpoint and decisions. Session and Attached hosts carry out the requested work. [Workflow validation worksheet](runwield-package-architecture/workflow-validation.md)
+Workflow owns the phase decisions, progress record, and host evidence checks used by validation. Plans owns the saved
+checkpoint and decisions. Session and Attached hosts carry out the requested work. [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
 
 ### Review and delivery reports
 

@@ -32,7 +32,6 @@ import {
     buildValidationUserMessage,
     classifyValidationOperationalError,
     validationReviewerPauseMessage,
-    normalizeReviewOutcome,
     reviewCompletionMetricDetails,
     SEMANTIC_REVIEW_CYCLES,
     semanticReviewMode,
@@ -56,7 +55,6 @@ import { clampCycle, emitHalted, emitProgress, emitStatus, repairBlockedReason }
 import { requestInteraction } from "@runwield/workflow/interactions";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
 import {
@@ -66,14 +64,9 @@ import {
     waitForValidationRetryWithSessionCancellation,
 } from "./validation-recovery.ts";
 
-import { sameHostIdentity, ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import {
-    hostReviewerIdentity,
-    hostReviewPlanHash,
-    hostSemanticRepairPrompt,
-    requestHostRepair,
-    saveHostCheckpoint,
-} from "./validation-host-state.ts";
+import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { requestHostRepair } from "./validation-host-repair.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -542,7 +535,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             return await requestHostRepair(
                 args,
                 context,
-                hostSemanticRepairPrompt(context, diffText, findingsSection),
+                validationHostEvidence.repair.semanticPrompt(context, diffText, findingsSection),
                 "semantic",
             );
         }
@@ -690,44 +683,20 @@ export async function runReviewerRound(
             };
             let sessionOutcome: Extract<IsolatedAgentSessionOutcome, { kind: "reviewer" }>;
             if (args.hostTurn) {
-                const checkpoint = args.validationCheckpoint!;
                 const resume = args.hostTurn.resume;
                 const receivingReport = resume?.kind === "reviewer" && !args.hostTurn.consumed;
-                const planTextHash = await hostReviewPlanHash(args.planContent);
-                const retryCount = receivingReport ? checkpoint.hostReview?.retryCount : checkpoint.operationalAttempts;
-                const identity = await hostReviewerIdentity(
-                    checkpoint,
-                    state.semanticRound,
+                const candidate = {
+                    semanticRound: state.semanticRound,
                     reviewMode,
-                    attempt - 1,
-                    diffText,
-                    repairDiffText,
-                    receivingReport && !checkpoint.hostReview?.planTextHash ? undefined : planTextHash,
-                    retryCount,
-                );
+                    correctionCount: attempt - 1,
+                    fullDiff: diffText,
+                    repairDiff: repairDiffText,
+                };
                 if (receivingReport) {
-                    if (!sameHostIdentity(identity, resume.identity)) throw new ValidationHostRejected();
-                    try {
-                        inspection = ReviewInspection.fromRecorded(
-                            requiredFiles.map((file) => ({
-                                scope: requiredScope,
-                                path: file.path,
-                                byteLength: file.byteLength,
-                            })),
-                            requiredScope,
-                            resume.coverage,
-                        );
-                    } catch (error) {
-                        throw new ValidationHostRejected(
-                            `Review is incomplete. ${error instanceof Error ? error.message : String(error)}`,
-                        );
-                    }
-                    const normalized = resume.outcome
-                        ? normalizeReviewOutcome(resume.outcome, state.reviewLedger)
-                        : null;
-                    const coverageFeedback = resume.coverage.length ? inspection.feedback() : "";
-                    if (normalized && !resume.failure && !inspection.feedback()) {
-                        const metricDetails = reviewCompletionMetricDetails(normalized);
+                    const accepted = await validationHostEvidence.reviewer.acceptReport(args, candidate, resume, state);
+                    inspection = accepted.inspection;
+                    if (accepted.coveredReview) {
+                        const metricDetails = reviewCompletionMetricDetails(accepted.coveredReview);
                         if (metricDetails) {
                             await recordWorkflowOutcome(context.projectRoot, {
                                 category: "validation",
@@ -743,45 +712,21 @@ export async function runReviewerRound(
                             });
                         }
                     }
-                    nudgeReason =
-                        coverageFeedback || (normalized && !normalized.accepted ? normalized.message : undefined);
-                    sessionOutcome = resume.failure
-                        ? { kind: "reviewer", outcome: "operational_failure", failure: resume.failure }
-                        : {
-                              kind: "reviewer" as const,
-                              outcome: "completed" as const,
-                              reviewOutcome: normalized?.accepted && !coverageFeedback ? normalized.details : null,
-                              usedDiffTool:
-                                  resume.coverage.some((span) => span.end > span.start) || requiredFiles.length === 0,
-                              trustedOpaqueMcpReview: false,
-                          };
+                    nudgeReason = accepted.nudgeReason;
+                    sessionOutcome = accepted.sessionOutcome;
                     args.hostTurn.consumed = true;
                 } else {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...checkpoint.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt - 1,
-                            correction,
-                            planTextHash,
-                            retryCount,
-                        },
-                    });
-                    throw new ValidationHostWait({
-                        kind: "reviewer",
-                        identity,
-                        prompt: config.prompt,
+                    return await validationHostEvidence.reviewer.wait(args, {
+                        ...candidate,
                         cwd: context.executionCwd,
-                        reviewMode,
-                        requiredScope,
-                        fullDiff: diffText,
-                        repairDiff: repairDiffText,
+                        prompt: config.prompt,
+                        correction,
                     });
                 }
             } else sessionOutcome = await args.session.runIsolatedAgentSession(request);
             if (sessionOutcome.outcome === "operational_failure") {
                 if (args.hostTurn && sessionOutcome.failure.recoveryClass === "transient") {
-                    await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+                    await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
                 }
                 const decision = decideValidationRecovery({
                     failure: sessionOutcome.failure,
@@ -793,7 +738,7 @@ export async function runReviewerRound(
                 await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
                 emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
                 if (decision.action === "retry" && args.hostTurn) {
-                    await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+                    await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
                     return {
                         kind: "paused",
                         result: {
@@ -823,14 +768,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn && sessionOutcome.failure.recoveryClass === "correctable") {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -882,14 +825,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -924,14 +865,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -971,14 +910,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -1268,7 +1205,7 @@ export async function dispatchReviewFeedbackRepair(
         await requestHostRepair(
             args,
             context,
-            buildValidationRepairPrompt({
+            validationHostEvidence.repair.prompt({
                 executionCwd: context.executionCwd,
                 repairCwd: context.executionCwd,
                 worktreeId: context.worktreeId,
@@ -1288,7 +1225,7 @@ export async function dispatchReviewFeedbackRepair(
         const sessionOutcome = await args.session.runIsolatedAgentSession({
             kind: "feedback_engineer",
             agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-            userRequest: buildValidationRepairPrompt({
+            userRequest: validationHostEvidence.repair.prompt({
                 executionCwd: context.executionCwd,
                 repairCwd: context.executionCwd,
                 worktreeId: context.worktreeId,

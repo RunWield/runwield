@@ -24,7 +24,7 @@ import {
     type ValidationSessionPort,
     type ValidationHostTurn,
 } from "./host-contract.ts";
-import { saveHostCheckpoint } from "../../src/shared/workflow/validation-host-state.ts";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 
 /** The Plan and host state used to present or resume a validation decision. */
 export interface ValidationInteractionContext<
@@ -108,7 +108,7 @@ export async function requestInteraction<Metadata extends ValidationInteractionR
         )
             throw new ValidationHostRejected("Invalid text answer.");
         args.hostTurn.consumed = true;
-        await saveHostCheckpoint(
+        await validationHostEvidence.saveCheckpoint(
             args,
             {
                 // Stop and Close pause this call, not every future call for the same round.
@@ -131,7 +131,7 @@ export async function requestInteraction<Metadata extends ValidationInteractionR
         pending && sameHostIdentity(pending.identity, identity)
             ? pending
             : { kind: "decision" as const, identity, interaction: JSON.parse(JSON.stringify(request)) };
-    await saveHostCheckpoint(args, {
+    await validationHostEvidence.saveCheckpoint(args, {
         pendingHostDecision: hostRequest,
         hostDecisionResponses: checkpoint.hostDecisionResponses ?? {},
         ...(request.type === ValidationInteractionTypes.CODE_REVIEW
@@ -183,7 +183,7 @@ export async function pauseForUserAction<Metadata extends ValidationInteractionR
     if (args.hostTurn) {
         // Keep cancellation only until its Retry/Stop prompt has been answered. A
         // fresh process must replay that route, not replay cancellation forever.
-        await saveHostCheckpoint(args, {
+        await validationHostEvidence.saveCheckpoint(args, {
             hostDecisionChoices: Object.fromEntries(
                 Object.entries(args.validationCheckpoint?.hostDecisionChoices || {}).filter(
                     ([, answer]) => answer.outcome !== "canceled",

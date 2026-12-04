@@ -933,3 +933,29 @@ test("Workflow Plan action evidence cannot import the app journal through a help
         lintRepository().some(({ message }) => message.includes("plan-actions.ts") && message.includes("journal.ts")),
     );
 });
+
+test("Workflow validation host evidence cannot reach root src through another package", async (context) => {
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-host-evidence": "./validation-host-evidence.ts" },
+        }),
+        "packages/workflow/validation-host-evidence.ts": 'import "./reviewer-evidence.ts";',
+        "packages/workflow/reviewer-evidence.ts": 'import "@runwield/plans/evidence";',
+        "packages/plans/package.json": JSON.stringify({
+            name: "@runwield/plans",
+            exports: { "./evidence": "./evidence.ts" },
+        }),
+        "packages/plans/evidence.ts": 'import "../../src/plan-store/journal.ts";',
+        "src/plan-store/journal.ts": "export {};",
+        "src/app.ts": 'import "@runwield/workflow/validation-host-evidence";',
+    });
+    assert(
+        lintRepository().some(
+            ({ message }) =>
+                message.includes("packages/workflow/validation-host-evidence.ts") &&
+                message.includes("packages/plans/evidence.ts") &&
+                message.includes("src/plan-store/journal.ts"),
+        ),
+    );
+});

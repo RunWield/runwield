@@ -1,3 +1,4 @@
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -148,12 +149,6 @@ export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {
         : 0;
 }
 
-export function readSemanticRound(meta: Partial<PlanFrontMatter>): number {
-    return typeof meta.validationSemanticRounds === "number" && meta.validationSemanticRounds > 0
-        ? meta.validationSemanticRounds
-        : 0;
-}
-
 export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseContext): SemanticRoundState {
     const activeWorkflow = context.workflowBase;
     const durableReview = readValidationReviewState(args.validationCheckpoint || args.triageMeta.validationCheckpoint);
@@ -166,7 +161,7 @@ export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseC
         };
     }
     return {
-        semanticRound: readSemanticRound(args.triageMeta),
+        semanticRound: validationHostEvidence.reviewer.readLegacyRound(args.triageMeta),
         reviewLedger: normalizeLedger(activeWorkflow.reviewLedger),
         repairBaselineTree:
             typeof activeWorkflow.repairBaselineTree === "string" ? activeWorkflow.repairBaselineTree : "",

@@ -1161,8 +1161,7 @@ ${outcome.feedback || ""}`,
             let acceptedCompletion = claimRepairCompletion();
             if (!acceptedCompletion && mode === "saved_report") return null;
             if (!acceptedCompletion) {
-                const { buildValidationRepairPrompt } =
-                    await import("../../../src/shared/workflow/validation-repair-prompt.ts");
+                const { validationHostEvidence } = await import("@runwield/workflow/validation-host-evidence");
                 const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
                 const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
                 const { createReviewDiffTool } = await import("../../../src/shared/workflow/review-diff-tool.ts");
@@ -1178,7 +1177,7 @@ ${outcome.feedback || ""}`,
                 await runActiveAgentTurn({
                     hostedSession: session,
                     agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-                    userRequest: buildValidationRepairPrompt({
+                    userRequest: validationHostEvidence.repair.prompt({
                         executionCwd,
                         repairCwd: executionCwd,
                         worktreeId: workflow.worktreeId,

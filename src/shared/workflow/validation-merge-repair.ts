@@ -10,13 +10,13 @@ import type { MergeRepairError } from "@runwield/project-runtime/retained-worktr
 import { agentRegistry } from "@runwield/agents";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 
-import { requestHostRepair } from "./validation-host-state.ts";
+import { requestHostRepair } from "./validation-host-repair.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
 import { emitStatus } from "./validation-emit.ts";
 import { buildValidationUserMessage, validationMergeRepairMessage } from "@runwield/workflow/decisions";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,
@@ -265,7 +265,7 @@ export async function dispatchMergeRepair(
     const problem = getMergeFailureKind(failure) === "target_sync_conflict" ? "target_update" : "work_combination";
     emitStatus(args, validationMergeRepairMessage(args.planName, problem), "warning");
     emitStatus(args, buildValidationUserMessage({ kind: "merge_dispatch" }));
-    const prompt = buildValidationRepairPrompt({
+    const prompt = validationHostEvidence.repair.prompt({
         executionCwd: context.executionCwd,
         repairCwd,
         worktreeId: context.worktreeId,
