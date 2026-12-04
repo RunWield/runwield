@@ -25,7 +25,6 @@ import {
     planAction,
     planEffectsAreSettled,
     compensateSequenceMetadata,
-    enteredTransitionJournalPath,
     runSequenceReviewTransition as runPackageSequenceReviewTransition,
     removeJournal,
     retireCommittedTransition,
@@ -37,7 +36,6 @@ import {
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
 
-import { readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/state-transition
  * Transaction boundary helpers for Plan Lifecycle mutations.
@@ -58,13 +56,6 @@ import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
-import type {
-    ManagedRecreateIntent,
-    MarkManagedRecreateEffect,
-    RecoveryJournal,
-} from "../shared/workflow/execution-recovery-proof.ts";
-import { projects } from "@runwield/projects";
-import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 
 export interface TransitionResult {
     status: "committed" | "rolled_back" | "needs_recovery" | "blocked";
@@ -1255,7 +1246,6 @@ export async function runEpicDecompositionFinalizeTransition<T>(
 export async function runRecoveryTransition<T>(
     opts: TransitionOptionsBase & {
         action: "recover" | "reset" | "recreate" | "abandon";
-        managedRecreation?: ManagedRecreateIntent;
         recover: (ctx: RollbackTransitionContext) => Promise<T>;
     },
 ): Promise<TransitionResult> {
@@ -1269,8 +1259,6 @@ export async function runRecoveryTransition<T>(
         resources,
         supersedesUnresolved: true,
         expectedRevision: opts.expectedRevision,
-        postconditions: opts.managedRecreation ? { managedRecreation: opts.managedRecreation } : undefined,
-        irreversibleEffects: opts.managedRecreation ? ["recovery_recreate_prepared"] : undefined,
         apply: async (ctx) => {
             const value = await activeRecoveryPlanSource.run(
                 { planName: opts.planName, snapshot: ctx.beforePlan },
@@ -1280,79 +1268,6 @@ export async function runRecoveryTransition<T>(
             return { postconditions: { action: opts.action }, value };
         },
     });
-}
-
-/** Resume the original host journal under the same locks as the first recovery request. */
-export async function replayManagedRecreateTransition<T>(
-    projectRoot: string,
-    planName: string,
-    transitionId: string,
-    intent: ManagedRecreateIntent,
-    replay: (
-        record: RecoveryJournal,
-        markEffect: MarkManagedRecreateEffect,
-    ) => Promise<{ value: T; complete: boolean }>,
-): Promise<T | null> {
-    return await withOrderedTransitionResources(
-        projectRoot,
-        [
-            { kind: "plan", id: planName },
-            { kind: "attempt", id: intent.originalAttemptId },
-        ],
-        async () => {
-            const path = await enteredTransitionJournalPath(projectRoot, transitionId);
-            const owner = projects.checkout.inspect(projectRoot);
-            if (owner.kind !== "existing") throw new Error("The execution Project identity is unavailable.");
-            await assertManagedRuntimePath(path, owner.identity.executionAccountHome);
-            const record: RecoveryJournal | null = await fsReadFile(path, "utf8")
-                .then((value) => JSON.parse(value))
-                .catch((error) => {
-                    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-                    throw error;
-                });
-            if (!record) return null;
-            const saved = record.intendedPostconditions?.managedRecreation;
-            if (
-                !managedRecreatePending(record) ||
-                record.transitionId !== transitionId ||
-                record.planName !== planName ||
-                saved?.originalAttemptId !== intent.originalAttemptId ||
-                saved.replacementAttemptId !== intent.replacementAttemptId ||
-                saved.baseCommit !== intent.baseCommit ||
-                saved.baseBranch !== intent.baseBranch ||
-                !Array.isArray(record.completedEffects)
-            )
-                throw new Error("Managed worktree recreation journal changed.");
-            const superseded = record.beforeFacts?.supersededTransitionIds ?? [];
-            if (
-                !Array.isArray(superseded) ||
-                superseded.some((id) => !/^[a-f0-9-]{36}$/.test(id) || id === transitionId)
-            )
-                throw new Error("Managed worktree recreation journal names invalid prior operations.");
-            const markEffect: MarkManagedRecreateEffect = async (effect, proof) => {
-                record.completedEffects!.push({
-                    effect,
-                    proof,
-                    completedAt: new Date().toISOString(),
-                });
-                await writeJournal(projectRoot, transitionId, {
-                    ...record,
-                    state: "applying",
-                    updatedAt: new Date().toISOString(),
-                });
-            };
-            const { value, complete } = await replay(record, markEffect);
-            if (complete) {
-                await writeJournal(projectRoot, transitionId, {
-                    ...record,
-                    state: "committed",
-                    committedAt: new Date().toISOString(),
-                });
-                await retireCommittedTransition(projectRoot, transitionId, undefined, superseded);
-            }
-            return value;
-        },
-    );
 }
 
 /**

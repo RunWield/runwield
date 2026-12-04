@@ -1019,6 +1019,24 @@ test("native Workflow segment handoffs reject root host and Session Runtime depe
     assert(diagnostics.some(({ file, message }) => file === browser && message.includes("only to native hosts")));
 });
 
+test("execution recovery evidence stays independent of root hosts and out of the Workspace browser", async (context) => {
+    const entry = "@runwield/plans/execution-recovery-evidence";
+    const recovery = "packages/plans/execution-recovery-evidence.ts";
+    const browser = "src/ui/workspace/browser/execution-recovery.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/plans/package.json": JSON.stringify({
+            name: "@runwield/plans",
+            exports: { "./execution-recovery-evidence": "./execution-recovery-evidence.ts" },
+        }),
+        [recovery]: 'import "../../src/host.ts";',
+        "src/host.ts": "export {};",
+        [browser]: `import "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> src/host.ts`)));
+    assert(diagnostics.some(({ file, message }) => file === browser && message.includes("only to native hosts")));
+});
+
 test("native Session transcript rollover is independent of application code and unavailable to browser code", async (context) => {
     const entry = "@runwield/session-runtime/transcript/host";
     const rollover = "packages/session-runtime/segment-rollover.ts";

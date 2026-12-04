@@ -12,11 +12,21 @@ export interface ExecutionRecreation {
     expectedRevision: string;
 }
 
-/** Identifies the reserved attempt and the state that the execution host must verify. */
-export interface ExecutionRecoveryRequest {
+/** Project, repository and personal owner pinned to the execution host. */
+export interface ManagedExecutionIdentity {
     projectId: string;
     repositoryId: string;
     personalOwner: string;
+}
+
+/** The execution host confirmed the directory belongs to this Project and is outside Git. */
+export interface NonGitExecutionEvidence {
+    identity: ManagedExecutionIdentity;
+    executionMode: "non_git_in_place";
+}
+
+/** Identifies the reserved attempt and the state that the execution host must verify. */
+export interface ExecutionRecoveryRequest extends ManagedExecutionIdentity {
     planId: string;
     planName: string;
     attemptId: string;
@@ -48,6 +58,7 @@ export function validateExecutionRecoveryEvidence(
     const entry = evidence?.entry;
     const recreate = request.recreate;
     if (
+        (request.purpose !== "active" && request.purpose !== "abandoned") ||
         !reply ||
         reply.projectId !== request.projectId ||
         reply.repositoryId !== request.repositoryId ||

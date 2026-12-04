@@ -255,7 +255,7 @@ export async function runRemotePublicationProof(): Promise<void> {
         family?: RetainedFamilyIdentity;
         recovery?: import("@runwield/plans/execution").ExecutionRecoveryRequest;
         importSource?: import("../../plan-store/index.ts").ManagedImportPreparationRequest;
-        nonGit?: import("../workflow/execution-recovery-proof.ts").ManagedExecutionIdentity;
+        nonGit?: import("@runwield/plans/execution").ManagedExecutionIdentity;
         retention?: import("@runwield/plans/project-store-wire").ProjectStoreBinding;
         candidateOnly?: boolean;
         requireCleanup?: boolean;
@@ -299,10 +299,8 @@ export async function runRemotePublicationProof(): Promise<void> {
                 input.nonGit.personalOwner !== input.ownerIdentity
             )
                 throw new Error("Mixed non-Git recovery request.");
-            await (
-                await import("../workflow/execution-recovery-proof.ts")
-            ).inspectNonGitExecution(input.cwd, input.nonGit);
-            console.log(JSON.stringify({ identity: input.nonGit, executionMode: "non_git_in_place" }));
+            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+            console.log(JSON.stringify(await executionRecoveryEvidence.inspectNonGit(input.cwd, input.nonGit)));
             return;
         }
         if (input.importSource) {
@@ -326,9 +324,8 @@ export async function runRemotePublicationProof(): Promise<void> {
         if (input.recovery) {
             if (input.manifest || input.execution || input.recovery.personalOwner !== input.ownerIdentity)
                 throw new Error("Mixed execution recovery proof request.");
-            const evidence = await (
-                await import("../workflow/execution-recovery-proof.ts")
-            ).inspectExecutionRecoveryEvidence(input.cwd, input.recovery);
+            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+            const evidence = await executionRecoveryEvidence.inspect(input.cwd, input.recovery);
             if (input.family) {
                 const entry = await (
                     await import("@runwield/project-runtime/retained-registry")

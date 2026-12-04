@@ -483,6 +483,7 @@ When the execution checkout lives on an SSH host, the laptop can serve the saved
 During recovery the host supplies an observation of the requested attempt. Plans verifies it against the saved Plan
 and binds it to that operation. For Recreate, the host journal links the old and new attempt IDs and Plans owns
 the switch between them. Desktop, TUI, ACP and worker callers continue to use `store.read(planId)`.
+[Managed execution recovery evidence](runwield-package-architecture/managed-execution-recovery-evidence.md)
 
 The CLI computes checkout-relative paths when it displays archived resources.
 

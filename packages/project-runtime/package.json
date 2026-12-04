@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./recovery-checkout-evidence": "./recovery-checkout-evidence.ts",
         ".": "./index.ts",
         "./checkout": "./checkout.ts",
         "./controller-recovery": "./controller-recovery.ts",

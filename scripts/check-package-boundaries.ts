@@ -613,6 +613,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflow = byName.get("@runwield/workflow");
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
+    const plans = byName.get("@runwield/plans");
+    const projectRuntime = byName.get("@runwield/project-runtime");
+    const executionEvidenceFiles = new Set([
+        ...(plans
+            ? ["execution-recovery-evidence.ts", "execution-recovery-journal.ts"].map((file) =>
+                  join(plans.directory, file),
+              )
+            : []),
+        ...(projectRuntime ? [join(projectRuntime.directory, "recovery-checkout-evidence.ts")] : []),
+    ]);
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -856,6 +866,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session command discovery and resource settings are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => executionEvidenceFiles.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Execution recovery evidence is available only to native hosts.",
+                    });
+                }
                 if (
                     path === "@runwield/session-runtime/workflow-recovery" ||
                     path === "@runwield/workflow/checkout" ||
@@ -898,6 +915,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !remoteSaveFiles.has(target) &&
                     target !== mcpHostFile &&
                     target !== workflowSegmentHandoff &&
+                    !executionEvidenceFiles.has(target) &&
                     !isNativeCommandFile(target) &&
                     !nativeSettingsFiles.has(target) &&
                     fileDependencies.has(target)

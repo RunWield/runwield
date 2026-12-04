@@ -20,6 +20,7 @@ export async function recreateManagedFixturePlan(
     let executions = 0;
     let confirmations = 0;
     let selectedRecreate = false;
+    let offeredPlanning = false;
     const errors: string[] = [];
     const executePlan = () => {
         executions++;
@@ -27,6 +28,11 @@ export async function recreateManagedFixturePlan(
     };
     const uiAPI = createSilentUiApi();
     uiAPI.promptSelect = (title, options) => {
+        if (
+            title === "What would you like to do?" &&
+            options.some(({ value, label }) => value === "resume" && label === "Resume planning")
+        )
+            offeredPlanning = true;
         if (confirmation && !selectedRecreate && options.some(({ value }) => value === "reset")) {
             selectedRecreate = true;
             return Promise.resolve("reset");
@@ -54,7 +60,7 @@ export async function recreateManagedFixturePlan(
             await runtime.closeAllSessions();
             await clearMcp();
         }
-        return { confirmations, executions, errors };
+        return { confirmations, executions, errors, ...(offeredPlanning && { offeredPlanning }) };
     }
 
     const loaded = await checkoutPlanDocuments.open(cwd).load(planName);
@@ -87,5 +93,5 @@ export async function recreateManagedFixturePlan(
         session,
         ports: SYSTEM_RECOVERY_FLOW_PORTS,
     });
-    return { confirmations, executions, errors };
+    return { confirmations, executions, errors, ...(offeredPlanning && { offeredPlanning }) };
 }

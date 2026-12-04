@@ -5,12 +5,7 @@ import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
 import type { ExecutionRecoveryAction } from "@runwield/plans/execution";
 import { projects } from "@runwield/projects";
-import {
-    reopenManagedPlanReview,
-    recoverManagedExecution,
-    recreateManagedExecution,
-    settleRetainedExecutionAbandonment,
-} from "./managed.ts";
+import { reopenManagedPlanReview, recoverManagedExecution, settleRetainedExecutionAbandonment } from "./managed.ts";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
@@ -161,24 +156,9 @@ export async function reopenPlanReview(
         throw new Error(result.message || `Review reopen transition failed for ${name}.`);
 }
 
-export interface ManagedExecutionRecreationContext {
-    planId: string;
-    originalAttemptId: string;
-    operationId: string;
-    expectedRevision: string;
-}
-
-/** Restore the owner-captured document into the freshly registered execution attempt. */
-export async function restoreRecreatedPlanExecution(
-    cwd: string,
-    name: string,
-    attemptId: string,
-    managed?: ManagedExecutionRecreationContext,
-) {
-    if (managedPlanStoreActive()) {
-        if (!managed) throw new Error("Recreation requires the saved host recovery operation.");
-        return await recreateManagedExecution(cwd, attemptId, managed);
-    }
+/** Restore the owner-captured document into the freshly registered local execution attempt. */
+export async function restoreRecreatedPlanExecution(cwd: string, name: string, attemptId: string) {
+    if (managedPlanStoreActive()) throw new Error("Managed recreation must settle through its Plan owner.");
     const source = projects.home.current()
         ? await checkoutPlanDocuments.open(cwd).load(name)
         : recoveryPlanSnapshot(name);

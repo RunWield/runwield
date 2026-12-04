@@ -23,13 +23,10 @@ import { executeReadyPlanWithRepair } from "./plan-execution.ts";
 import { retainedWorktreeReference } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
 import {
-    readManagedRecreationOriginal,
-    readManagedRecreatedPlan,
-    recreateManagedWorktree,
-    replayManagedWorktreeRecreation as replayManagedRecreation,
+    executionRecoveryEvidence,
     type ManagedRecreateResult,
-} from "../../plan-store/index.ts";
-
+    type ManagedRecreationCleanup,
+} from "@runwield/plans/execution-recovery-evidence";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { RecoveryWorktreeContext } from "./plan-session-types.ts";
 import type { RecoveryActionContext, RecoveryActionOutcome } from "./plan-recovery-actions.ts";
@@ -52,14 +49,15 @@ interface RecoveryRecreateTransitionValue {
 export async function replayManagedWorktreeRecreation(
     plan: RecoveryFlowPlan,
     mayDiscardOriginal = false,
-): Promise<ManagedRecreateResult | "confirmation" | null> {
-    const result = await replayManagedRecreation(plan.planName, plan.attrs.planId, mayDiscardOriginal);
-    if (result && result !== "confirmation") await refreshRecreatedPlan(plan, result.worktree.id);
+): Promise<ManagedRecreateResult | ManagedRecreationCleanup | "confirmation" | null> {
+    if (!plan.attrs.planId) return null;
+    const result = await executionRecoveryEvidence.recreation.resume({
+        planName: plan.planName,
+        planId: plan.attrs.planId,
+        mayDiscardOriginal,
+    });
+    if (result && result !== "confirmation") Object.assign(plan, result.plan);
     return result;
-}
-
-async function refreshRecreatedPlan(plan: RecoveryFlowPlan, attemptId: string) {
-    Object.assign(plan, await readManagedRecreatedPlan(plan.planName, plan.attrs.planId, attemptId));
 }
 
 type RecoveryExecutionContext = Pick<
@@ -179,10 +177,14 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
         if (resumed === "confirmation") {
             if (!(await confirmWorktreeAction(plan.planName, uiAPI, "Delete/recreate"))) return null;
             resumed = await replayManagedWorktreeRecreation(plan, true);
-            return resumed && resumed !== "confirmation" ? resumed.worktree : null;
+            return resumed && resumed !== "confirmation" && "worktree" in resumed ? resumed.worktree : null;
         }
-        if (resumed) return resumed.worktree;
-        const original = await readManagedRecreationOriginal(plan.planName, plan.attrs.planId, worktreeContext?.id);
+        if (resumed) return "worktree" in resumed ? resumed.worktree : null;
+        const original = await executionRecoveryEvidence.recreation.original({
+            planName: plan.planName,
+            planId: plan.attrs.planId,
+            attemptId: worktreeContext?.id,
+        });
         if (original) return await startManagedWorktreeRecreation(context, original);
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
@@ -352,7 +354,7 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
 
 async function startManagedWorktreeRecreation(
     context: RecoveryActionContext,
-    original: NonNullable<Awaited<ReturnType<typeof readManagedRecreationOriginal>>>,
+    original: NonNullable<Awaited<ReturnType<typeof executionRecoveryEvidence.recreation.original>>>,
 ): Promise<RecoveryWorktreeContext | null> {
     const { plan, worktreeContext, uiAPI } = context;
     const planId = plan.attrs.planId;
@@ -372,8 +374,17 @@ async function startManagedWorktreeRecreation(
         ? await confirmWorktreeAction(plan.planName, uiAPI, "Delete/recreate")
         : await confirmMissingWorktreeRecreate(plan.planName, worktreeContext, uiAPI);
     if (!confirmed) return null;
-    const value = await recreateManagedWorktree(plan.planName, planId, plan.revision, original, baseRef);
-    await refreshRecreatedPlan(plan, value.worktree.id);
+    const value = await executionRecoveryEvidence.recreation.start({
+        planName: plan.planName,
+        planId,
+        expectedRevision: plan.revision,
+        originalAttemptId: original.id,
+        originalPath: original.path,
+        originalBranch: original.branch,
+        baseRef,
+    });
+    Object.assign(plan, value.plan);
+    if ("kind" in value) return null;
     uiAPI.appendSystemMessage(
         buildPlanRecoveryUserMessage({ kind: "worktree_cleanup_result", detail: value.cleanupMessage }),
         false,
