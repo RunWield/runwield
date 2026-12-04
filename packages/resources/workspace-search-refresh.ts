@@ -1,9 +1,16 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { getHomeDir } from "./home.ts";
 
 function refreshDirectory() {
     return join(getHomeDir(), ".runwield-workspace-search-refresh");
+}
+
+function markerPath(directory: string, canonicalRoot: string) {
+    const key = createHash("sha256").update(canonicalRoot).digest("hex").slice(0, 32);
+    return join(directory, key);
 }
 
 /**
@@ -13,18 +20,10 @@ function refreshDirectory() {
  * @param {string} root
  */
 export async function getWorkspaceSearchRefreshMarker(root: string) {
-    let canonical = root;
-    try {
-        canonical = await realpath(root);
-    } catch {
-        // An unresolvable root still gets a stable marker key.
-    }
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
-    const key = [...new Uint8Array(digest)]
-        .slice(0, 16)
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-    return join(refreshDirectory(), key);
+    const directory = refreshDirectory();
+    // An unresolvable root still gets a stable marker key.
+    const canonical = await realpath(root).catch(() => root);
+    return markerPath(directory, canonical);
 }
 
 /**
@@ -35,8 +34,25 @@ export async function getWorkspaceSearchRefreshMarker(root: string) {
 export async function requestWorkspaceSearchRefresh(root: string) {
     try {
         const path = await getWorkspaceSearchRefreshMarker(root);
-        await mkdir(refreshDirectory(), { recursive: true });
+        await mkdir(dirname(path), { recursive: true });
         await writeFile(path, `${Date.now()}\n`);
+    } catch {
+        // Search is derived data. The bounded background scan remains the fallback.
+    }
+}
+
+/** Request a refresh before a synchronous writer returns. */
+export function requestWorkspaceSearchRefreshSync(root: string): void {
+    try {
+        const directory = refreshDirectory();
+        let canonical = root;
+        try {
+            canonical = realpathSync.native(root);
+        } catch {
+            // An unresolvable root still gets a stable marker key.
+        }
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(markerPath(directory, canonical), `${Date.now()}\n`);
     } catch {
         // Search is derived data. The bounded background scan remains the fallback.
     }
