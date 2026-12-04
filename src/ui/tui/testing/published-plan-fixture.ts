@@ -1,3 +1,5 @@
+import type { PlanFrontMatter } from "@runwield/plans";
+import { workRecords } from "@runwield/plans/work-records";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
@@ -50,4 +52,23 @@ export async function readGoldenPublishedPlan(root: string, name: string, remote
             attrs: { ...sources.delivered.attrs, validatedCommit: receipt.validatedCommit },
         };
     });
+}
+
+/** Read the exact execution candidate and the Work Record linked by a published Plan. */
+export async function captureGoldenDeliveryEvidence(
+    root: string,
+    remote: string,
+    remoteHead: string,
+    plan: PlanFrontMatter,
+    artifactPath: string,
+) {
+    const recordPath = plan.workRecord?.path;
+    if (!plan.validatedCommit || !recordPath || !artifactPath)
+        throw new Error(`Published Plan ${plan.planId} must identify its validated artifact and Work Record.`);
+    const [validatedArtifact, recordText] = await Promise.all([
+        remoteGit(root, remote, ["show", `${plan.validatedCommit}:${artifactPath}`]),
+        remoteGit(root, remote, ["show", `${remoteHead}:${recordPath}`]),
+    ]);
+    const record = workRecords.documents.parse(recordText, { path: recordPath, relativePath: recordPath });
+    return { validatedArtifact, workRecord: { path: recordPath, attrs: record.attrs } };
 }

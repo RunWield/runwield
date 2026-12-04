@@ -328,6 +328,7 @@ export interface GoldenWaitForStatusAction {
 export interface GoldenCapturePublicationStateAction {
     type: "capturePublicationState";
     deliveredPath?: string;
+    includeDeliveryEvidence?: boolean;
     key?: string;
     planName?: string;
 }
@@ -524,7 +525,7 @@ export interface GoldenProviderOptions {
     tokensPerSecond?: number;
 }
 import { inspectPlanFixtureController, seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
-import { readGoldenPublishedPlan } from "./published-plan-fixture.ts";
+import { captureGoldenDeliveryEvidence, readGoldenPublishedPlan } from "./published-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../../../shared/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
@@ -3464,6 +3465,15 @@ async function runComposedTuiScenarioInScope(
                         remoteHead,
                         remotePlanStatus: remotePlan.attrs.status,
                         remotePlanAttrs,
+                        deliveryEvidence: typed.includeDeliveryEvidence
+                            ? await captureGoldenDeliveryEvidence(
+                                  getCwd(),
+                                  remotePath,
+                                  remoteHead,
+                                  remotePlanAttrs,
+                                  deliveredPath,
+                              )
+                            : undefined,
                         remotePlanFields: remotePlanText.startsWith("---")
                             ? Object.keys(extractYaml(remotePlanText).attrs)
                             : [],
