@@ -1,9 +1,9 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
 import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { workRecordsForCheckout } from "../../plan-store/index.ts";
-import { isPlanExecutionRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 
 import { getCustomSetting } from "../../shared/settings.ts";
@@ -59,7 +59,7 @@ export function getTutorialExplanation(event: SessionRuntimeEvent): TutorialExpl
     if (
         event.type === RuntimeEventTypes.AGENT_CHANGED &&
         event.rootHandoff === true &&
-        isPlanExecutionRuntimeAgent(event.agentName)
+        executionRoles.isPlanRuntimeAgent(event.agentName)
     ) {
         return {
             id: "implementation",
@@ -198,7 +198,7 @@ export async function presentTutorialEvent({
 
     const activeAssociatedPlanId = associatedPlanId(snapshot);
     const followsExecution =
-        isPlanExecutionRuntimeAgent(snapshot.activeAgent) &&
+        executionRoles.isPlanRuntimeAgent(snapshot.activeAgent) &&
         (event.type === RuntimeEventTypes.SESSION_REPLACED || event.type === RuntimeEventTypes.AGENT_CHANGED);
     const planId =
         followsExecution && activeAssociatedPlanId ? activeAssociatedPlanId : context.planId || activeAssociatedPlanId;

@@ -1,3 +1,4 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-surface
@@ -10,7 +11,6 @@ import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -186,7 +186,7 @@ export async function restorePreviousAgentFlow(
     const workflow = session.getActiveExecutionWorkflow?.() || null;
     // The workflow records the canonical Plan owner; the user talks to the
     // resolved runtime Agent, so restore that one.
-    const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow);
+    const executionAgent = executionRoles.activeRuntimeAgent(workflow);
     if (executionAgent) {
         await session.switchAgent(executionAgent, workflow?.executionCwd ? { cwd: workflow.executionCwd } : {});
         return;

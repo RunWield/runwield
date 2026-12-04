@@ -6,6 +6,7 @@ import type {
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries, type RequestAttemptEntry } from "./request-dispatch.ts";
+import { executionRoles } from "@runwield/workflow/decisions";
 import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
 import { isAcceptedRootTaskCompletionEntry } from "@runwield/workflow/completion-outbox";
 import { readExecutionWorkflowSnapshot, readPersistedActiveAgentName } from "@runwield/session-runtime/transcript";
@@ -313,7 +314,7 @@ export function restorePairExecutionState(hostedSession: HostedSession): Current
     if (snapshot && !snapshot.workflow) return null;
     if (!snapshot) {
         const owner = readPersistedActiveAgentName(hostedSession.getRootSessionManager() || undefined);
-        if (owner && !["engineer", "plan-engineer", "frontend-engineer"].includes(owner)) return null;
+        if (owner && owner !== executionRoles.quickFixAgent && !executionRoles.isPlanRuntimeAgent(owner)) return null;
         let afterReport = false;
         for (const entry of getEntries(getSessionManager(hostedSession)) as PairLifecycleEntry[]) {
             if (entry.type !== "custom") continue;

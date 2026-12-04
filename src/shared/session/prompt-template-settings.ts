@@ -1,3 +1,4 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import {
@@ -8,7 +9,6 @@ import {
 } from "./session.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { formatProviderModelReference } from "@runwield/pi-ai";
-import { resolveActiveWorkflowRuntimeAgent } from "../workflow/execution-agent.ts";
 import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
 import type { PromptTemplateInvocation } from "./named-invocation.ts";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -26,7 +26,7 @@ export async function resolvePromptTemplateSettings(
     const entries = (manager?.getBranch?.() || []) as SessionEntry[];
     const hasConversation = entries.some((entry) => entry.type === "message" && entry.message.role === "user");
     const currentAgent =
-        resolveActiveWorkflowRuntimeAgent(session.getActiveExecutionWorkflow()) ||
+        executionRoles.activeRuntimeAgent(session.getActiveExecutionWorkflow()) ||
         pending.agentName ||
         session.getRootAgentName() ||
         readPersistedActiveAgentName(manager || undefined) ||
@@ -77,7 +77,7 @@ export function promptTemplateWorkflowConflict(session: HostedSession, agentName
     const workflow = session.getActiveExecutionWorkflow();
     const manager = session.getRootSessionManager() as SessionManager | null;
     const currentAgent =
-        resolveActiveWorkflowRuntimeAgent(workflow) ||
+        executionRoles.activeRuntimeAgent(workflow) ||
         session.getRootAgentName() ||
         readPersistedActiveAgentName(manager || undefined) ||
         session.getManagedMetadata()?.activeAgent ||

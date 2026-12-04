@@ -9,11 +9,10 @@ import { openCheckoutWorkflow } from "../../shared/workflow/checkout-workflow.ts
  */
 
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { agentRegistry } from "@runwield/agents";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
-import { decidePostExecution } from "@runwield/workflow/decisions";
+import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "../../shared/workflow/plan-actions.ts";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
@@ -436,11 +435,10 @@ export async function executePostPlanningDecision({
         reviewFeedback: decision.payload.reviewFeedback as string | undefined,
         reviewImages: decision.payload.reviewImages as ReviewImage[] | undefined,
     });
-    const policy = resolvePlanExecutionPolicy(triageMeta);
     const executionDecision = decidePostExecution(execRes, {
         planName,
         triageMeta,
-        executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
+        executionAgentName: executionRoles.recoverPolicyOwner(triageMeta),
     });
     const validationResult = await validatePostExecutionDecision({
         executionDecision,

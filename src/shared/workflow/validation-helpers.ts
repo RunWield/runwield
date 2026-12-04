@@ -15,7 +15,7 @@ import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { runIsolatedAgentSession } from "../session/session.ts";
 import { type LocalCIPort, runLocalCI } from "./validation-local-ci.ts";
 import { verifyPostMergeCandidatePublished } from "./validation-merge-verification.ts";
-import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 import {
     completeValidationProgress,
     createValidationProgress,
@@ -42,8 +42,6 @@ import {
     rejectWorkRecordSupersessionProposal,
 } from "../work-records/supersession.ts";
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
-
-const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
 
@@ -188,7 +186,7 @@ export async function runManualQaChecklistPrompt({
         { runIsolatedAgentSession },
         {
             hostedSession,
-            agentName: primaryAgentIds.OPERATOR,
+            agentName: agentRegistry.ids.primary.OPERATOR,
             userRequest: userRequest + "\nCall manual_qa_completed with the checklist. Do not finish with plain text.",
             cwd,
             sessionManager: SessionManager.inMemory(cwd),
@@ -516,7 +514,7 @@ export async function runMechanicalValidation(
                 checks: { ci: "canceled" },
             });
             emitRunWieldSystemStatus(hostedSession, ciResult.failure.message, "warning", progress);
-            await activateAgent(primaryAgentIds.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: ciResult.failure.message };
         }
         if (ciResult.kind === "canceled") {
@@ -538,7 +536,7 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: false, canceled: true, attempts: repairAttempts },
             });
-            await activateAgent(primaryAgentIds.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: "canceled" };
         }
         if (ciResult.exitCode === 0) {
@@ -584,7 +582,7 @@ export async function runMechanicalValidation(
                 "success",
                 progress,
             );
-            await activateAgent(primaryAgentIds.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: true, attempts: repairAttempts };
         }
 
@@ -607,7 +605,7 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: false, attempts: repairAttempts, reason: "max_repair_attempts" },
             });
-            await activateAgent(primaryAgentIds.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason };
         }
 
@@ -615,7 +613,7 @@ export async function runMechanicalValidation(
         await recordWorkflowMetricImpl({
             category: "validation",
             event: "mechanical_repair_dispatched",
-            agentName: primaryAgentIds.ENGINEER,
+            agentName: executionRoles.quickFixAgent,
             planName: "quick-fix",
             details: { repairAttempt: repairAttempts },
         });
@@ -630,7 +628,7 @@ export async function runMechanicalValidation(
             hostedSession,
             buildValidationUserMessage({
                 kind: "quick_fix_repair",
-                agent: agentRegistry.displayName(primaryAgentIds.ENGINEER, projectRoot),
+                agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 attempt: repairAttempts,
                 maxAttempts: maxRepairAttempts,
             }),
@@ -640,7 +638,7 @@ export async function runMechanicalValidation(
         hostedSession.getManagedOperationCapability?.()?.assertLive();
         const roundId = crypto.randomUUID();
         const completed = await runCompletionGatedRepair({
-            agentName: primaryAgentIds.ENGINEER,
+            agentName: executionRoles.quickFixAgent,
             userRequest:
                 "The no-plan QUICK_FIX failed Mechanical Validation. Fix the following CI errors, do not expand scope, " +
                 "run appropriate verification, then call task_completed when the repair is complete. " +
@@ -664,21 +662,21 @@ export async function runMechanicalValidation(
         });
         if (!completed) {
             const reason = `${agentRegistry.displayName(
-                primaryAgentIds.ENGINEER,
+                executionRoles.quickFixAgent,
                 projectRoot,
             )} stopped on a blocker during the QUICK_FIX repair. Its last message says what stopped it.`;
             progress = updateValidationProgress(progress, {
                 outcome: "paused",
                 message: buildValidationUserMessage({
                     kind: "quick_fix_waiting",
-                    agent: agentRegistry.displayName(primaryAgentIds.ENGINEER, projectRoot),
+                    agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 }),
             });
             emitRunWieldSystemStatus(
                 hostedSession,
                 buildValidationUserMessage({
                     kind: "quick_fix_waiting",
-                    agent: agentRegistry.displayName(primaryAgentIds.ENGINEER, projectRoot),
+                    agent: agentRegistry.displayName(executionRoles.quickFixAgent, projectRoot),
                 }),
                 true,
                 progress,
@@ -692,13 +690,13 @@ export async function runMechanicalValidation(
             hostedSession?.setActiveExecutionWorkflow({
                 planName: "quick-fix",
                 triageMeta: { classification: "QUICK_FIX" },
-                executionAgent: primaryAgentIds.ENGINEER as "engineer",
+                executionAgent: executionRoles.quickFixAgent,
                 executionCwd: validationCwd,
                 validationContinuation: true,
                 manualQaName,
                 manualQaContext,
             });
-            await activateAgent(primaryAgentIds.ENGINEER);
+            await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason };
         }
     }

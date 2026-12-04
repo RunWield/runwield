@@ -700,7 +700,8 @@ Across TUI, Desktop, ACP and workers, the checkout used to execute tools can dif
 
 ### Review and delivery reports
 
-Workflow owns the [review policy, diff inspection, and delivery reports](runwield-package-architecture/workflow-review-and-delivery.md).
+Workflow owns [execution roles and collaboration](runwield-package-architecture/workflow-execution-roles.md),
+as well as [review policy, diff inspection, and delivery reports](runwield-package-architecture/workflow-review-and-delivery.md).
 The entry points take patch text, recorded receipts, and admitted publication evidence. Session Runtime carries the
 policy and report in its public contracts. The host runs the Guide and review tools and presents the results.
 

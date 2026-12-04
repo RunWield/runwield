@@ -1,3 +1,4 @@
+import { executionRoles } from "@runwield/workflow/decisions";
 import { findLatestSavedSession } from "../persistence/local-root-session.ts";
 import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import type { ResumedSession, SetInteractionAdapterResult } from "../contract.ts";
@@ -8,7 +9,6 @@ import {
     readPersistedModelState,
     resolveResumeAgentName,
 } from "../session-agent-selection.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import {
     classifyRootSessionLocator,
     getRootSessionBranchEntries,
@@ -106,7 +106,7 @@ export class RuntimeLifecycleLoading {
         if (!executionCwd || !isAbsolute(executionCwd)) {
             throw new Error("SessionRuntime.replaceSessionForExecutionFollowUp requires an absolute execution cwd");
         }
-        const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow);
+        const executionAgent = executionRoles.activeRuntimeAgent(workflow);
         if (!executionAgent) {
             throw new Error("SessionRuntime.replaceSessionForExecutionFollowUp requires an execution Agent");
         }

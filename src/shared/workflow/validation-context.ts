@@ -14,7 +14,6 @@ import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { agentRegistry } from "@runwield/agents";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
@@ -34,7 +33,7 @@ import type {
 } from "./validation-types.ts";
 import type { ValidationWorkflowState } from "./validation-ports.ts";
 import { emitHalted } from "./validation-emit.ts";
-import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 
 export async function resolvePhaseContext(
     args: ValidationLoopArgs,
@@ -73,10 +72,8 @@ export async function resolvePhaseContext(
         };
     }
     const context = resolution.context;
-    const policyAgent =
-        activeWorkflow?.executionAgent || args.executionContext?.executionAgent || agentRegistry.ids.primary.ENGINEER;
-    const executionAgent =
-        policyAgent === agentRegistry.ids.primary.FRONTEND_ENGINEER ? "frontend-engineer" : "engineer";
+    const policyAgent = activeWorkflow?.executionAgent || args.executionContext?.executionAgent;
+    const executionAgent = executionRoles.isPlanPolicyOwner(policyAgent) ? policyAgent : "engineer";
     const workflowBase: ValidationWorkflowState = {
         ...(activeWorkflow || {}),
         planName: args.planName,

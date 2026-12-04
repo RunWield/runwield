@@ -232,7 +232,7 @@ Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
 [task_completed](../src/tools/task-completed.ts), [Pair tool](../src/tools/pair-checkpoint.ts),
 [Plan Deviation tool](../src/tools/plan-deviation.ts),
-[runtime collaboration](../src/shared/workflow/execution-collaboration.ts).
+[execution ownership and collaboration](../packages/workflow/execution-roles.ts).
 
 ## V0 — Validation owner and resume dispatch
 
