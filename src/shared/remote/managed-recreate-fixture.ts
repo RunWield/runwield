@@ -7,6 +7,7 @@ import type { PlanSessionSurface } from "../../cmd/load-plan/plan-session-types.
 import { createSilentUiApi } from "../../ui/tui/api.ts";
 import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 
 /** Drive Load Plan recovery with scripted user input and stop at the Agent boundary. */
@@ -41,6 +42,7 @@ export async function recreateManagedFixturePlan(
     };
     if (connection) {
         configureRemoteSettingsConnection(connection);
+        const clearMcp = configureRemoteMcpConnection(connection);
         const runtime = createInteractiveSessionRuntime({ remoteSessionControl: new RemoteSessionControl(connection) });
         const { sessionId } = await runtime.createSession({ cwd });
         const loadPlan = getCommandDefinition("load-plan");
@@ -50,6 +52,7 @@ export async function recreateManagedFixturePlan(
             await loadPlan.execute([planName], { uiAPI, sessionRuntime: runtime, sessionId, slashSurface: "tui" });
         } finally {
             await runtime.closeAllSessions();
+            await clearMcp();
         }
         return { confirmations, executions, errors };
     }
