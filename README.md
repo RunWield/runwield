@@ -71,8 +71,6 @@ LM Studio. See [Providers and Models](https://docs.runwield.dev/providers/) for 
 > fix the failing parser test
 ```
 
-macOS and Linux, installs to `~/.local/bin`, no root required.
-
 For setup details, including model provider authentication, runtime helpers, and running from source, see the
 [Quickstart Guide](https://docs.runwield.dev/quickstart/).
 
