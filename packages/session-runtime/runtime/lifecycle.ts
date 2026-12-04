@@ -51,6 +51,21 @@ type RuntimeAgentSettingsDependency = Pick<
 type RuntimeManagedSyncDependency = Pick<RuntimeManagedSync, "synchronizeManagedSession">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "awaitSettlement" | "cancelSession">;
 
+interface ManagedSessionAdoptionOptions {
+    cwd?: string;
+    session: Omit<CatalogedSession, "archivedAt" | "planAssociations">;
+    generation?: number | null;
+    acknowledgedEventId?: string | null;
+    hostedSessionId?: string | null;
+    name?: string | null;
+    activeAgent?: string | null;
+    model?: string | null;
+    provider?: string | null;
+    thinkingLevel?: string | null;
+    workflowContext?: import("../events.ts").WorkflowContext | null;
+    tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
+}
+
 export class RuntimeLifecycle {
     private events!: RuntimeEventsDependency;
     private queues!: RuntimeQueuesDependency;
@@ -296,20 +311,15 @@ export class RuntimeLifecycle {
         return await resolveCreatedRootSessionPath(cwd, sessionManager);
     }
 
-    adoptManagedSession(options: {
-        cwd?: string;
-        session: Omit<CatalogedSession, "archivedAt" | "planAssociations">;
-        generation?: number | null;
-        acknowledgedEventId?: string | null;
-        hostedSessionId?: string | null;
-        name?: string | null;
-        activeAgent?: string | null;
-        model?: string | null;
-        provider?: string | null;
-        thinkingLevel?: string | null;
-        workflowContext?: import("../events.ts").WorkflowContext | null;
-        tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
-    }) {
+    adoptManagedSession(options: ManagedSessionAdoptionOptions) {
+        return this.adoptSavedSession(options);
+    }
+
+    adoptResumedSession(options: ManagedSessionAdoptionOptions, verifiedExecutionCwd?: string) {
+        return this.adoptSavedSession(options, verifiedExecutionCwd);
+    }
+
+    private adoptSavedSession(options: ManagedSessionAdoptionOptions, verifiedExecutionCwd?: string) {
         const cataloged = options?.session;
         if (!cataloged) throw new Error("SessionRuntime.adoptManagedSession requires a cataloged Session");
         const currentSegment = this.services.sessionStore?.getCurrentSessionSegment(cataloged.runwieldSessionId);
@@ -318,7 +328,7 @@ export class RuntimeLifecycle {
                 typeof options.hostedSessionId === "string" && options.hostedSessionId
                     ? options.hostedSessionId
                     : crypto.randomUUID(),
-            cwd: catalogedSessionDirectory(this.services.sessionStore, cataloged, options.cwd),
+            cwd: verifiedExecutionCwd ?? catalogedSessionDirectory(this.services.sessionStore, cataloged, options.cwd),
             sessionManager: null,
             managed: {
                 runwieldSessionId: cataloged.runwieldSessionId,

@@ -1,9 +1,27 @@
 import { projects } from "@runwield/projects";
-import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+    accessSync,
+    closeSync,
+    constants,
+    copyFileSync,
+    fsyncSync,
+    linkSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { platform } from "node:process";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
 import { parse as parseJsonc, type JsonRecord, type JsonValue } from "@runwield/parsing/jsonc";
 import lockfile from "proper-lockfile";
+import { replaceTextAtomically, syncParentDirectory } from "@runwield/resources/fs";
 import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { readRemoteSettingsSnapshot, updateRemoteGlobalSetting, type SettingsUpdate } from "./remote-settings.ts";
 import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
@@ -118,16 +136,13 @@ function acquireSettingsLockSyncWithRetry(path: string): () => void {
 
 /** Ensure a settings file exists before acquiring a proper-lockfile lock. */
 function ensureSettingsFileForLock(path: string) {
+    if (statSync(path, { throwIfNoEntry: false })) return;
+    mkdirSync(dirname(path), { recursive: true });
     try {
-        statSync(path);
-    } catch (_e) {
-        const parentDir = dirname(path);
-        try {
-            mkdirSync(parentDir, { recursive: true });
-        } catch (_e2) {
-            /* ignore */
-        }
-        writeFileSync(path, "{}");
+        writeFileSync(path, "{}", { flag: "wx" });
+    } catch (error) {
+        // Another settings writer may have just published the first settings file.
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
     }
 }
 
@@ -167,8 +182,32 @@ export function migratePiSettingsOnce(options: MigratePiSettingsOnceOptions = {}
 
     try {
         mkdirSync(dirname(runwieldPath), { recursive: true });
-        copyFileSync(piPath, runwieldPath);
-        return { copied: true, skipped: false };
+        const staged = `${runwieldPath}.migration-${randomUUID()}`;
+        copyFileSync(piPath, staged, constants.COPYFILE_EXCL);
+        try {
+            // Flush the complete copy before publishing it. Windows requires a writable
+            // descriptor to flush, but the legacy file's permissions must stay intact.
+            if (platform !== "win32") {
+                const file = openSync(staged, "r");
+                try {
+                    fsyncSync(file);
+                } finally {
+                    closeSync(file);
+                }
+            }
+            try {
+                linkSync(staged, runwieldPath);
+            } catch (error) {
+                if (error instanceof Error && "code" in error && error.code === "EEXIST" && fileExists(runwieldPath)) {
+                    return { copied: false, skipped: true };
+                }
+                throw error;
+            }
+            syncParentDirectory(runwieldPath);
+            return { copied: true, skipped: false };
+        } finally {
+            rmSync(staged, { force: true });
+        }
     } catch (error) {
         return { copied: false, skipped: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -193,21 +232,23 @@ export function readLaptopGlobalSettingsSnapshot() {
     }
 }
 
-/**
- * Apply one structured change under the laptop's own settings lock.
- * The committed snapshot.
- */
+/** Apply one structured change under the personal settings lock and return the committed snapshot. */
 export function applyLaptopGlobalSettingsUpdate(update: SettingsUpdate): string {
     if (remotePersonalResourcesActive()) throw new Error("Laptop settings writer cannot use a remote mount");
     const path = join(getHomeDir(), ".wld", "settings.json");
     migratePiSettingsOnce({ runwieldPath: path });
-    ensureSettingsFileForLock(path);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const release = acquireSettingsLockSyncWithRetry(path);
     try {
-        const content = readSettingsContent(path);
-        let parsed: JsonValue = {};
-        if (content) parsed = parseJsonc(content);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid laptop settings");
+        const existing = lstatSync(path, { throwIfNoEntry: false });
+        const destination = existing ? realpathSync(path) : path;
+        const target = existing ? statSync(destination) : undefined;
+        if (target && !target.isFile()) throw new Error("Personal settings must be a regular file.");
+        const content = existing ? readSettingsContent(destination, true) : undefined;
+        const parsed = content === undefined ? {} : parseJsonc(content);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new SyntaxError("Personal settings must be a JSONC object.");
+        }
         if (update.kind === "set") parsed[update.key] = update.value;
         else if (update.kind === "model") {
             parsed.defaultModel = update.model;
@@ -220,7 +261,11 @@ export function applyLaptopGlobalSettingsUpdate(update: SettingsUpdate): string 
             };
         }
         const snapshot = JSON.stringify(parsed, null, 2);
-        writeSettingsContent(path, snapshot);
+        // Replacing a file by rename requires directory permission. Honor an existing
+        // file's own write permission and leave a settings symlink in place.
+        if (target) accessSync(destination, constants.W_OK);
+        const mode = target ? target.mode & 0o777 : 0o600;
+        replaceTextAtomically(destination, snapshot, mode);
         return snapshot;
     } finally {
         release();
@@ -591,11 +636,23 @@ function validatePositiveIntegerSetting(value: string | number, label: string): 
     return numberValue;
 }
 
-/** Persist the two parts of a remote model default in one laptop transaction. */
-export async function setRemoteDefaultModelSelection(projectRoot: string, model: string, provider: string) {
-    if (!remotePersonalResourcesActive()) throw new Error("Remote model settings require a remote connection");
-    await updateRemoteGlobalSetting({ kind: "model", model, provider });
-    await getSettingsManager(projectRoot).reload();
+type PersonalModelPreferencesUpdate =
+    | Extract<SettingsUpdate, { kind: "model" }>
+    | { kind: "set"; key: "defaultModel" | "defaultThinkingLevel"; value: string }
+    | { kind: "set"; key: "activeModelPreset"; value: string | null };
+
+/** Commit personal model preferences before refreshing loaded Projects with their overrides intact. */
+export async function updatePersonalModelPreferences(update: PersonalModelPreferencesUpdate, projectRoot: string) {
+    if (remotePersonalResourcesActive()) {
+        await updateRemoteGlobalSetting(update);
+        await getSettingsManager(projectRoot).reload();
+        return;
+    }
+    // A queued Pi write can update other fields. Settle it before transforming the
+    // persisted settings, and let the owning caller retain its own queued errors.
+    await Promise.all(Array.from(projectSettingsManagers.values(), (manager) => manager.flush()));
+    applyLaptopGlobalSettingsUpdate(update);
+    await Promise.all(Array.from(projectSettingsManagers.values(), (manager) => manager.reload()));
 }
 
 type CompactionSettingKey = Extract<SettingsUpdate, { kind: "compaction" }>["key"];

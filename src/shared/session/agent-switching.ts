@@ -7,10 +7,10 @@ import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { createAgentHandler } from "./agent-handler.ts";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     appendDebugLog,
     ensureRootAgentSession,
-    getConfiguredAgentModel,
     getRootSessionSwitchState,
     markRootAgentSwitch,
     runRootTurn,
@@ -180,7 +180,9 @@ export async function switchActiveAgent(
     const cwdProvided = Object.hasOwn(options, "cwd") && typeof options.cwd === "string" && options.cwd.length > 0;
     const requestedCwd = cwdProvided ? String(options.cwd) : "";
     const configuredModel =
-        modelOverride === undefined ? getConfiguredAgentModel(agentName, requestedCwd || hostedSession.cwd) : undefined;
+        modelOverride === undefined
+            ? modelPreferences.forAgent(requestedCwd || hostedSession.cwd, agentName).model
+            : undefined;
     const requestedModel = modelOverride ?? configuredModel;
     const modelChanged = requestedModel !== undefined && requestedModel !== effectiveModel;
     const effectiveCwd = rootSwitchState?.cwd ?? previousSwitch?.cwd ?? hostedSession.cwd;

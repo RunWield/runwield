@@ -9,6 +9,7 @@ import {
     currentTranscriptStorageCheckout,
     requireTranscriptProjectRoot,
 } from "../persistence/session-checkout.ts";
+export { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import type { RuntimeServices } from "./base.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
@@ -86,6 +87,23 @@ async function checkedLiveCommandDirectory(
     if (!projects.checkout.matchesProject(cwd, projectRoot, manifest.projectId))
         throw new Error("The Session checkout no longer belongs to this Project.");
     return cwd;
+}
+
+/** Resolve the selected checkout before opening the Session or reading its settings. */
+export async function catalogedResumeDirectory(
+    store: LocalFileSessionStore,
+    manifest: FileSessionManifest,
+    launcherCwd: string,
+): Promise<string | null> {
+    const segment = currentResumeSegment(manifest);
+    if (!segment) return null;
+    const selected = await catalogedTranscriptCheckout(
+        launcherCwd,
+        store.sessionStorageDirectory ?? store.path,
+        manifest,
+        segment,
+    );
+    return selected?.cwd ?? null;
 }
 
 /** Resolve commands from the writer or from the current committed transcript while dormant. */

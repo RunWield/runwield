@@ -3,7 +3,8 @@ import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getConfiguredAgentTemperature, resolveExecutionThinkingLevel, resolveModel } from "../session/session.ts";
+import { resolveExecutionThinkingLevel, resolveModel } from "../session/session.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
@@ -58,7 +59,7 @@ export async function getReviewerConfiguration(options: ReviewerConfigurationOpt
         cwd: configurationRoot,
         agentDef: definition,
     });
-    const temperature = getConfiguredAgentTemperature(primaryAgentIds.REVIEWER, configurationRoot);
+    const temperature = modelPreferences.forAgent(configurationRoot, primaryAgentIds.REVIEWER).temperature;
     return { model: selected.id, provider: selected.provider, thinkingLevel, temperature };
 }
 
@@ -68,19 +69,11 @@ export async function runStandaloneReviewerRound(
 ): Promise<StandaloneReviewerResult> {
     const selected = await getReviewerConfiguration(options);
     setExactProjectCustomSetting("workflowMetrics", true, options.cwd);
-    // Disable any inherited preset so it cannot replace the captured selection or explicit override.
-    setExactProjectCustomSetting("activeModelPreset", "", options.cwd);
-    setExactProjectCustomSetting(
-        "agents",
-        {
-            reviewer: {
-                model: `${selected.provider}/${selected.model}`,
-                ...(selected.thinkingLevel ? { thinkingLevel: selected.thinkingLevel } : {}),
-                ...(selected.temperature !== undefined ? { temperature: selected.temperature } : {}),
-            },
-        },
-        options.cwd,
-    );
+    modelPreferences.setCheckoutAgent(options.cwd, primaryAgentIds.REVIEWER, {
+        model: `${selected.provider}/${selected.model}`,
+        thinkingLevel: selected.thinkingLevel || undefined,
+        temperature: selected.temperature,
+    });
     const hosted = new HostedSession({ id: `reviewer-benchmark:${crypto.randomUUID()}`, cwd: options.cwd });
     let nudgeAttempts = 0;
     hosted.subscribeRuntimeEvents((event) => {

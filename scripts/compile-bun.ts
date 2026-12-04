@@ -60,7 +60,6 @@ export const PASSIVE_PATHS = [
     "src/ui/design-system/panel-icon.ts",
     "brand/logo.svg",
     "packages/agents/definitions",
-    "src/model-presets",
     "src/prompt-templates",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
     "src/cmd/sleep/prompt.md",

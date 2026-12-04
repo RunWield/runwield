@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
 import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { configureRemotePersonalResources, PersonalResourcePathError } from "./personal-resources.ts";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 
@@ -144,6 +145,67 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             assertEquals(manager.getTheme(), "project-theme");
             await fsWriteFile(mountedPath, JSON.stringify({ theme: "new-laptop-theme" }));
             assertEquals(manager.getTheme(), "project-theme");
+            dropAcknowledgements = false;
+            await setCustomSetting(
+                "modelPresets",
+                {
+                    remote: {
+                        agents: { engineer: { model: "laptop/engineer", temperature: 0.2 } },
+                        visionFallback: { model: "laptop/vision" },
+                    },
+                },
+                "global",
+                project,
+            );
+            await modelPreferences.selectPersonalPreset(project, "remote");
+            assertEquals(modelPreferences.listPresets(project).activeName, "remote");
+            assertEquals(modelPreferences.forAgent(project, "engineer").model, "laptop/engineer");
+            assertEquals(modelPreferences.visionFallback(project), "laptop/vision");
+            await setCustomSetting(
+                "modelPresets",
+                {
+                    remote: { agents: { engineer: { model: "project/engineer", temperature: 0 } } },
+                },
+                "project",
+                project,
+            );
+            await setCustomSetting("visionFallback", { model: "project/vision" }, "project", project);
+            assertEquals(modelPreferences.forAgent(project, "engineer"), {
+                model: "project/engineer",
+                thinkingLevel: undefined,
+                temperature: 0,
+            });
+            assertEquals(modelPreferences.visionFallback(project), "project/vision");
+
+            await modelPreferences.setDefaultModel(project, "laptop-default", "laptop-provider");
+            await modelPreferences.setDefaultThinkingLevel("high", project);
+            assertEquals(modelPreferences.defaults(project), {
+                model: "laptop-default",
+                provider: "project-provider",
+                thinkingLevel: "high",
+            });
+            await modelPreferences.setDefaultModel(project, "laptop-model-only");
+            assertEquals(getCustomSetting("defaultProvider", "global", project), "laptop-provider");
+            await copyFile(laptopPath, mountedPath);
+            assertEquals(manager.getDefaultModel(), "laptop-model-only");
+            assertEquals(modelPreferences.forAgent(project, "engineer").model, "project/engineer");
+            const validLaptopSettings = await readFile(laptopPath, "utf8");
+            // The worker still has a valid mounted snapshot, but the laptop must reject changes to its corrupted file.
+            for (const malformed of ['{"modelPresets":', "[]"]) {
+                await fsWriteFile(laptopPath, malformed);
+                await assertRejects(
+                    () => modelPreferences.selectPersonalPreset(project, "codex"),
+                    Error,
+                    "Laptop settings update failed",
+                );
+                await assertRejects(
+                    () => modelPreferences.selectPersonalPreset(project, null),
+                    Error,
+                    "Laptop settings update failed",
+                );
+                assertEquals(await readFile(laptopPath, "utf8"), malformed);
+            }
+            await fsWriteFile(laptopPath, validLaptopSettings);
             // A vanished mount cannot return the held manager's old personal values.
             const writeTheme = manager.setTheme;
             const laptopBeforeDetach = await readFile(laptopPath, "utf8");
@@ -153,6 +215,7 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             assertThrows(() => writeTheme("must-not-write-after-detach"), PersonalResourcePathError);
             assertEquals(await readFile(laptopPath, "utf8"), laptopBeforeDetach);
             assertThrows(() => getSettingsManager(project).getTheme(), PersonalResourcePathError);
+            assertThrows(() => modelPreferences.listPresets(project), PersonalResourcePathError);
             // SSHFS can detach and leave its sealed local directory behind.
             await fsMkdir(mounted);
             await fsChmod(mounted, 0o500);

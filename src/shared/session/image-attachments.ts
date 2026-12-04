@@ -13,7 +13,7 @@ import { discoverProviderModel } from "@runwield/pi-ai/models";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
-import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { Buffer } from "node:buffer";
 import {
@@ -230,7 +230,7 @@ export async function resolveVisionFallbackModel(
     projectRoot: string = getCwd(),
     network?: ModelDiscoveryNetworkPort,
 ): Promise<VisionFallbackModel | undefined> {
-    const configured = getResolvedVisionFallbackModelSetting(projectRoot);
+    const configured = modelPreferences.visionFallback(projectRoot);
     if (!configured) return undefined;
 
     const parsed = parseProviderModel(configured);

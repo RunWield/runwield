@@ -4,13 +4,13 @@ import { stat as fsStat } from "node:fs/promises";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import { assembleFinalSystemPrompt, getConfiguredAgentTemperature, resolveModel } from "../session/session.ts";
+import { assembleFinalSystemPrompt, resolveModel } from "../session/session.ts";
 import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
 import { agentRegistry } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";
-import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
@@ -135,7 +135,7 @@ export async function createBoundedRemoteModelSession(options: {
     const sessionManager = SessionManager.inMemory(options.cwd);
     if (
         !modelSupportsImageInput(model) &&
-        getResolvedVisionFallbackModelSetting(options.cwd) &&
+        modelPreferences.visionFallback(options.cwd) &&
         !customTools.some((tool) => tool.name === "see_image")
     ) {
         const fallback = await resolveVisionFallbackModel(registry, options.cwd);
@@ -222,7 +222,7 @@ export async function createBoundedRemoteModelSession(options: {
         ...(customTools.length ? {} : { noTools: "all" }),
     });
     codingAgent.configureProvider(session, {
-        temperature: getConfiguredAgentTemperature(agentName, options.cwd) ?? agentDef.temperature,
+        temperature: modelPreferences.forAgent(options.cwd, agentName).temperature ?? agentDef.temperature,
     });
     return { session, registry };
 }

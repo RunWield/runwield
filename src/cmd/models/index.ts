@@ -7,7 +7,7 @@ import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/mode
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { setDefaultModelSelection } from "../../shared/session/model-selection.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     applyUserModelSelection,
     listUserModelOptions,
@@ -46,7 +46,8 @@ async function activateModel(options: ModelsCommandOptions, model: string, provi
     if (!options.sessionRuntime || !options.sessionId) return null;
     const result = await applyUserModelSelection(options.sessionRuntime, options.sessionId, model, provider);
     const snapshot = options.sessionRuntime.getSessionSnapshot(options.sessionId);
-    if (result.ok && !snapshot?.activeAgent) await setDefaultModelSelection(snapshot?.cwd || getCwd(), model, provider);
+    if (result.ok && !snapshot?.activeAgent)
+        await modelPreferences.setDefaultModel(snapshot?.cwd || getCwd(), model, provider);
     return result;
 }
 
@@ -103,7 +104,7 @@ export async function runModelsCommand(
                     const parsed = parseUserModelSelection(selection);
                     const activation = await activateModel(options, parsed.model, parsed.provider);
                     if (!activation) {
-                        await setDefaultModelSelection(getCwd(), parsed.model, parsed.provider);
+                        await modelPreferences.setDefaultModel(getCwd(), parsed.model, parsed.provider);
                         uiAPI.appendSystemMessage(`Set default model to ${parsed.provider}/${parsed.model}`);
                         outcome = "succeeded";
                     } else if (!activation.ok) {
@@ -149,7 +150,7 @@ export async function runModelsCommand(
 
     const activation = await activateModel(options, targetModel.id, targetModel.provider);
     if (!activation) {
-        await setDefaultModelSelection(getCwd(), targetModel.id, targetModel.provider);
+        await modelPreferences.setDefaultModel(getCwd(), targetModel.id, targetModel.provider);
         if (uiAPI) uiAPI.appendSystemMessage(`Set default model to ${targetModel.provider}/${targetModel.id}`);
         else console.log(`Set default model to ${targetModel.provider}/${targetModel.id}`);
         return;

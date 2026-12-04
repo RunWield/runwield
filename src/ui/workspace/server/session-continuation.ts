@@ -64,7 +64,7 @@ import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
 import { clearMascotEnabledCache, getMergedCustomSetting, isMascotEnabled } from "../../../shared/settings.ts";
-import { getSettingsManager } from "@runwield/pi-ai/settings";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     applyUserAgentSelection,
     applyUserModelSelection,
@@ -951,13 +951,15 @@ export class WorkspaceSessionContinuationService {
             }
             return await this.runtime.listCatalogedSessionCommands(projectId, runwieldSessionId);
         };
-        const settings = getSettingsManager(projectRoot);
         const agentOptions = await listUserAgentOptions(projectRoot);
         const defaultAgent = await getDefaultUserAgentOption(projectRoot);
         const models = await listUserModelOptions();
-        const defaultProvider = settings.getDefaultProvider?.() || "";
-        const defaultModel = settings.getDefaultModel?.() || "";
-        const defaultThinkingLevel = settings.getDefaultThinkingLevel?.() || "default";
+        const {
+            provider: defaultProvider,
+            model: defaultModel,
+            thinkingLevel,
+        } = modelPreferences.defaults(projectRoot);
+        const defaultThinkingLevel = thinkingLevel || "default";
         const [{ templates, skills }, commandRegistry] = await Promise.all([
             commands(),
             import("../../../cmd/registry.ts"),
@@ -971,8 +973,8 @@ export class WorkspaceSessionContinuationService {
             mascot: isMascotEnabled(projectRoot),
             defaults: {
                 agentName: defaultAgent.name,
-                model: defaultAgent.defaults.model || defaultModel,
-                provider: defaultAgent.defaults.provider || defaultProvider,
+                model: defaultAgent.defaults.model || defaultModel || "",
+                provider: defaultAgent.defaults.provider || defaultProvider || "",
                 thinkingLevel: defaultAgent.defaults.thinkingLevel || defaultThinkingLevel,
             },
             agents: agentOptions,

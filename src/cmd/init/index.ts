@@ -17,13 +17,13 @@ import { getCwd } from "../../constants.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 import { EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY, isEmptyProjectDirectory } from "../../shared/project-state.ts";
 import { bundledSkills } from "@runwield/session-runtime/native-commands";
-import { extractBundledModelPresets } from "../../shared/model-presets.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { printCommandHelp } from "../help/index.ts";
 import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
@@ -54,22 +54,15 @@ type InitCommandOptions = AttachedInitCommandOptions | StandaloneInitCommandOpti
 
 export const __dirname = dirname(fromFileUrl(import.meta.url));
 
-/**
- * @param {{ getRegisteredProviderIds?: () => readonly string[], find?: (provider: string, modelId: string) => unknown }} registry
- * @param {{ getDefaultModel?: () => string | undefined, getDefaultProvider?: () => string | undefined }} settingsManager
- * @returns {boolean}
- */
-function shouldLaunchTuiForModelSetup(
-    registry: ReturnType<typeof getModelRegistry>,
-    settingsManager: ReturnType<typeof getSettingsManager>,
-): boolean {
+function shouldLaunchTuiForModelSetup(registry: ReturnType<typeof getModelRegistry>, projectRoot: string): boolean {
     const configuredProviderIds = registry.getRegisteredProviderIds();
     if (configuredProviderIds.length === 0) return true;
 
-    const defaultModel = settingsManager.getDefaultModel()?.trim();
+    const defaults = modelPreferences.defaults(projectRoot);
+    const defaultModel = defaults.model?.trim();
     if (!defaultModel) return true;
 
-    const defaultProvider = settingsManager.getDefaultProvider()?.trim() || "";
+    const defaultProvider = defaults.provider?.trim() || "";
     return !registry.find(defaultProvider, defaultModel);
 }
 
@@ -121,9 +114,9 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
     // stops because no model is configured.
     await agentRegistry.getBundledDefinitionsPath();
     await bundledSkills.getPath();
-    extractBundledModelPresets();
+    modelPreferences.initialize();
 
-    if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), getSettingsManager(projectRoot))) {
+    if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), projectRoot)) {
         await options.sessionPort.startInteractiveSession(`/${COMMAND_NAMES.INIT}`, {
             initialAgentName: agentRegistry.ids.primary.ROUTER,
         });

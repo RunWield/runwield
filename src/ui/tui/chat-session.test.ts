@@ -5,9 +5,14 @@ import { writeFile } from "node:fs/promises";
 
 import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
+import { ok as assert } from "node:assert/strict";
+import { parse as parseJsonc } from "@runwield/parsing/jsonc";
 import process from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
+import {
+    createInteractiveSessionRuntime as createSessionRuntime,
+    SESSION_CHECKOUT_UNAVAILABLE,
+} from "@runwield/session-runtime/services";
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
@@ -56,6 +61,39 @@ test("setActiveModel delegates reconfiguration to SessionRuntime without persist
             runtime.closeAllSessions();
         }
     });
+});
+
+test("setActiveModel without a provider preserves the persisted default provider before Agent activation", async () => {
+    await withRuntimeCommandFixture(
+        "chat-session-model-provider-",
+        async ({ projectRoot, settingsPath }) => {
+            const runtime = createSessionRuntime();
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                assert(!runtime.getSessionSnapshot(sessionId)?.activeAgent);
+                assertEquals(await setActiveModel(runtime, sessionId, "replacement-model"), { status: "active" });
+                const settings = parseJsonc(readFileSync(settingsPath, "utf8"));
+                assert(settings && typeof settings === "object" && !Array.isArray(settings));
+                assertEquals(
+                    { model: settings.defaultModel, provider: settings.defaultProvider },
+                    { model: "replacement-model", provider: "runtime-command-fixture" },
+                );
+                await setActiveModel(runtime, sessionId, "fixture-model", "");
+                const explicit = parseJsonc(readFileSync(settingsPath, "utf8"));
+                assert(explicit && typeof explicit === "object" && !Array.isArray(explicit));
+                assertEquals(
+                    { model: explicit.defaultModel, provider: explicit.defaultProvider },
+                    {
+                        model: "fixture-model",
+                        provider: "",
+                    },
+                );
+            } finally {
+                runtime.closeAllSessions();
+            }
+        },
+        { additionalModels: [{ id: "replacement-model", name: "Replacement Model" }] },
+    );
 });
 
 test("setActiveModel rejects a missing real Runtime session", async () => {
@@ -736,7 +774,7 @@ test("resuming a home Session from an ordinary cwd requires consent for the sele
 });
 
 for (const explicit of [true, false]) {
-    test(`multisegment ${explicit ? "explicit resume" : "implicit continue"} checks the current segment root`, async () => {
+    test(`multisegment ${explicit ? "explicit resume" : "implicit continue"} rejects a foreign execution segment`, async () => {
         await withRuntimeCommandFixture("segment-root-consent-", async ({ homeDir, projectRoot }) => {
             const { openFileSessionStore } = await import("../../shared/session/file-session-store.ts");
             const { getRunWieldSessionDir } = await import("@runwield/session-runtime/persistence/host");
@@ -793,10 +831,7 @@ for (const explicit of [true, false]) {
                     ready = true;
                 },
             });
-            const rejected = assertRejects(() => pending, Error, "Project startup canceled");
-            await waitForFolderConsent(terminal);
-            terminal.pressEnter();
-            await rejected;
+            await assertRejects(() => pending, Error, SESSION_CHECKOUT_UNAVAILABLE);
             assertEquals(ready, false);
             assertEquals(terminal.stopped, true);
         });

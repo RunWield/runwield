@@ -2,8 +2,7 @@
 import { agentRegistry } from "@runwield/agents";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { getConfiguredAgentModel, getConfiguredAgentThinkingLevel } from "./session.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setActiveSessionModel } from "./model-selection.ts";
 
 export function buildWorkflowOnlyAgentMessage(agentName: string, projectRoot?: string) {
@@ -32,17 +31,16 @@ export function buildWorkflowOnlyAgentMessage(agentName: string, projectRoot?: s
 
 /** @param {string | undefined} projectRoot @returns {Promise<UserAgentOption[]>} */
 export async function listUserAgentOptions(projectRoot) {
-    const settings = getSettingsManager(projectRoot);
-    const defaultProvider = settings.getDefaultProvider?.() || "";
-    const defaultModel = settings.getDefaultModel?.() || "";
-    const defaultThinkingLevel = settings.getDefaultThinkingLevel?.() || "default";
+    const { provider: defaultProvider, model: defaultModel, thinkingLevel } = modelPreferences.defaults(projectRoot);
+    const defaultThinkingLevel = thinkingLevel || "default";
     const root = projectRoot || "";
     const fallbackModel =
-        getConfiguredAgentModel(agentRegistry.ids.primary.ENGINEER, root) ||
-        (defaultModel ? `${defaultProvider}/${defaultModel}` : "");
+        modelPreferences.forAgent(root, agentRegistry.ids.primary.ENGINEER).model ||
+        (defaultModel ? `${defaultProvider || ""}/${defaultModel}` : "");
     const agents = await agentRegistry.list(projectRoot);
     return agents.map((agent) => {
-        const reference = getConfiguredAgentModel(agent.name, root) || fallbackModel || agent.model || "";
+        const configured = modelPreferences.forAgent(root, agent.name);
+        const reference = configured.model || fallbackModel || agent.model || "";
         const parsed = parseProviderModel(reference);
         return {
             name: agent.name,
@@ -51,11 +49,7 @@ export async function listUserAgentOptions(projectRoot) {
             defaults: {
                 model: parsed.ok ? parsed.id : "",
                 provider: parsed.ok ? parsed.provider : "",
-                thinkingLevel:
-                    getConfiguredAgentThinkingLevel(agent.name, root) ||
-                    defaultThinkingLevel ||
-                    agent.thinkingLevel ||
-                    "default",
+                thinkingLevel: configured.thinkingLevel || defaultThinkingLevel || agent.thinkingLevel || "default",
             },
         };
     });

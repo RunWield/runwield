@@ -2547,6 +2547,11 @@ access to their own attachments. **Target:** deleting a Session also removes its
   or more, it is 120,000.
 - Given a successful compaction, the resumed Session keeps its goal, decisions, constraints, Named Invocation expansion,
   and progress, and Pair checkpoints stay available.
+- Given linked checkouts with different settings, resuming a saved Session without a runnable historical model uses
+  that Session's admitted checkout for the fallback model window and compaction threshold. Canceling leaves the saved
+  Session untouched. If the saved checkout is unavailable, RunWield reports it before offering compaction or opening
+  the Session. An execution or repair Session whose checkout was released after verified publication continues in
+  the registered Project.
 - Given compacted context, an Agent's **Compaction reminder** from its current system prompt accompanies the summary
   on model requests, including after Session resume. Switching Agents replaces that reminder with the selected
   Agent's reminder, or removes it when none is defined. The stored summary stays unchanged and reminders do not
@@ -3099,6 +3104,9 @@ Session and workflow stay the same. The selected model and its requirements are 
 or with `activeModelPreset`. Project presets take precedence over personal presets, and personal over bundled, by
 name; each replaces the whole lower definition. Users can copy a bundled definition into settings to customize it.
 Updates keep personal and project settings, and bundled presets stay selectable when their cache cannot be written.
+
+**Preset selection acceptance scenario:** Given unreadable or malformed personal settings, selecting or clearing a
+personal preset reports the failed save and leaves the original settings file intact.
 
 **Requirement: Flexible model configuration.**
 
