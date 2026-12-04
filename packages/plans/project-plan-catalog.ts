@@ -312,3 +312,26 @@ export async function readProjectArchivedPlan(cwd: string, planId: PlanId): Prom
     if (!resource || resource.attrs.planId !== planId) throw new PlanNotFoundError(planId);
     return { ...projectPlanDocumentFields({ ...resource, relativePath: planArtifactReference(planId) }), planId };
 }
+
+export {
+    assertNoDuplicatePlanIds,
+    findPlanById,
+    groupExistingPlanIds,
+    listPlanResources,
+    listPlans,
+    listPlansWithTargetChildren,
+    readActiveProjectPlan,
+    readPlanResourceCatalog,
+    readProjectPlanDisplayCatalog,
+} from "./active-plan-catalog.ts";
+export {
+    findTargetBranchPlan,
+    findTargetBranchPlansByParent,
+    inspectTargetBranchPlansByParent,
+    isPrimaryTargetCheckout,
+    loadTargetPlan,
+    readTargetBranchPlanCatalogByParent,
+    readTargetBranchPlansByParent,
+    readTargetPlanMarkdown,
+    resolveExistingTargetSnapshot,
+} from "./target-plan-read.ts";

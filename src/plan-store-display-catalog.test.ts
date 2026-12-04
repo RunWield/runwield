@@ -16,7 +16,7 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     findTargetBranchPlansByParent,
     readTargetBranchPlanCatalogByParent,
-} from "./shared/workflow/planning-worktree.ts";
+} from "@runwield/plans/project-plan-catalog";
 import { loadBoard, loadPlanSummaries, loadPlanSummaryCatalog } from "./ui/workspace/server/plan-adapter.ts";
 
 const broken = "---\naffectedPaths: - src/a.ts\n  status: draft\n---\n# Broken\n";

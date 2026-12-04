@@ -18,6 +18,9 @@ const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
+const activePlanCatalog = "packages/plans/active-plan-catalog.ts";
+const checkoutPlanRead = "packages/plans/checkout-plan-read.ts";
+const targetPlanRead = "packages/plans/target-plan-read.ts";
 const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const planWorkflows = "src/plan-store/workflows.ts";
 const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
@@ -109,10 +112,49 @@ const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [projectPlanCatalog]: {
+        [projectPlansAdapter]: ["readActiveProjectPlan"],
+        "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
+        "src/plan-store/planning-source.ts": [
+            "isPrimaryTargetCheckout",
+            "loadTargetPlan",
+            "readTargetBranchPlansByParent",
+        ],
+        "src/plan-store/doctor.ts": ["inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
+        "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
+        "src/plan-store/location.ts": ["findTargetBranchPlan"],
+        "src/plan-store/preparation.ts": ["findTargetBranchPlan"],
+        "src/plan-store/resources.ts": ["loadTargetPlan"],
+        "src/shared/workflow/epic-branch.ts": ["resolveExistingTargetSnapshot"],
+        "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
+        "src/shared/workflow/execution-worktree-rescue.ts": ["loadTargetPlan"],
+        "src/shared/workflow/planning-target.ts": ["resolveExistingTargetSnapshot"],
+        "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
+        "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
+        "src/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
+        "src/plan-store-display-catalog.test.ts": [
+            "findTargetBranchPlansByParent",
+            "readTargetBranchPlanCatalogByParent",
+        ],
+        "src/plan-store-passive-reads.test.ts": ["findTargetBranchPlan", "loadTargetPlan"],
+        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["findTargetBranchPlansByParent"],
+        "src/shared/workflow/planning-worktree.test.ts": ["findTargetBranchPlansByParent"],
+        "src/shared/workflow/planning-worktree-inspection.test.ts": [
+            "findTargetBranchPlan",
+            "findTargetBranchPlansByParent",
+            "inspectTargetBranchPlansByParent",
+            "loadTargetPlan",
+        ],
         [projectPlanAuthoring]: ["readProjectArchivedPlan"],
         [planQueriesAdapter]: ["listLocalArchivedPlans", "readLocalArchivedPlan"],
         "src/plan-store.ts": [
             "ARCHIVED_DIR_NAME",
+            "assertNoDuplicatePlanIds",
+            "findPlanById",
+            "groupExistingPlanIds",
+            "listPlanResources",
+            "listPlans",
+            "listPlansWithTargetChildren",
+            "readPlanResourceCatalog",
             "getArchivedPlanLocation",
             "getArchivedPlansDir",
             "readLocalArchivedPlan",
@@ -121,7 +163,11 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
         "src/plan-store/archive-retention.ts": ["listLocalArchivedPlans"],
         "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
-        "src/plan-store/project-service.ts": ["listLocalArchivedPlans", "readLocalArchivedPlan"],
+        "src/plan-store/project-service.ts": [
+            "listLocalArchivedPlans",
+            "readLocalArchivedPlan",
+            "readPlanResourceCatalog",
+        ],
         "src/plan-store/recording.ts": ["readLocalArchivedPlan"],
     },
     [projectPlanArtifacts]: {
@@ -183,7 +229,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readManagedPlan",
             "readManagedRetentionPreviewText",
         ],
-        [projectPlansAdapter]: ["readManagedActivePlanDocument"],
+        [activePlanCatalog]: ["readManagedActivePlanDocument"],
+        [targetPlanRead]: ["readManagedPlan"],
         [projectPlanAuthoring]: ["readManagedActivePlanDocument"],
         [planQueriesAdapter]: ["readManagedPlan", "readManagedPlanResource"],
         "src/plan-store/agent-files.ts": ["readManagedPlan"],
@@ -205,6 +252,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
         [projectPlanAuthoring]: ["readManagedResourceCatalog"],
         [projectPlanCatalog]: ["readManagedArchive"],
+        [activePlanCatalog]: ["readManagedResourceCatalog"],
         [planQueriesAdapter]: [
             "listManagedPlans",
             "readManagedResourceCatalog",
@@ -288,7 +336,9 @@ const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "S
 const privateMembers = new Set([
     "packages/plans/retained-sequence-journal.ts",
     "packages/plans/checkout-rollback.ts",
-    "packages/plans/checkout-plan-read.ts",
+    activePlanCatalog,
+    checkoutPlanRead,
+    targetPlanRead,
     "packages/plans/checkout-locks.ts",
     "packages/plans/checkout-markdown.ts",
     "packages/plans/individual-review.ts",
@@ -446,6 +496,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
     [projectPlanCatalog]: ["readLocalHomeStore"],
+    [activePlanCatalog]: ["readLocalHomeStore"],
+    [checkoutPlanRead]: ["readLocalHomeStore"],
     "src/cmd/plans/archive.ts": ["readLocalHomeStore"],
     "src/cmd/plans/index.ts": ["readLocalHomeStore"],
     "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],

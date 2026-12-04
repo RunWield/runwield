@@ -14,7 +14,8 @@ import {
  * Strict ordered continuation for child FEATURE plans inside PROJECT Epics.
  */
 
-import { type LoadedPlan, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { AGENTS } from "../session/agent-registry.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { executePlan, runPlanningAgent } from "./workflow.ts";

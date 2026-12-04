@@ -10,7 +10,12 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { inspectTargetBranchPlansByParent } from "./planning-worktree.ts";
+import {
+    findTargetBranchPlan,
+    findTargetBranchPlansByParent,
+    inspectTargetBranchPlansByParent,
+    loadTargetPlan,
+} from "@runwield/plans/project-plan-catalog";
 
 const smallCount = 2;
 const largeCount = 32;
@@ -210,7 +215,6 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
             await git(remote, ["config", "uploadpack.allowFilter", "true"]);
             await git(source, ["clone", "--filter=blob:none", "--no-checkout", `file://${remote}`, partial]);
             const { captureForegroundProcess } = await import("@runwield/resources/process");
-            const { findTargetBranchPlan, loadTargetPlan } = await import("./planning-worktree.ts");
             const { readMissingExecutionPlan } = await import("./execution-worktree-rescue.ts");
             const { readdir } = await import("node:fs/promises");
             const commit = await git(partial, ["rev-parse", "HEAD"]);
@@ -298,7 +302,6 @@ for (const primary of [true, false]) {
                     await git(repo, ["update-ref", "refs/remotes/origin/small", "HEAD"]);
                     await git(repo, ["switch", "main"]);
                 }
-                const { findTargetBranchPlansByParent } = await import("./planning-worktree.ts");
                 const children = await findTargetBranchPlansByParent(repo, "small", "epic-0");
                 assertEquals(
                     children.map((child) => child.name),

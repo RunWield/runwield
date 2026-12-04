@@ -2,7 +2,8 @@ import { PlanNotFoundError } from "@runwield/plans/store";
 import { plans } from "@runwield/plans";
 import { hashPlanBody } from "@runwield/plans/format";
 import { managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
-import { openPlanStoreForCheckout, planDocumentsForCheckout, readProjectPlanDisplayCatalog } from "./project-plans.ts";
+import { readProjectPlanDisplayCatalog } from "@runwield/plans/project-plan-catalog";
+import { openPlanStoreForCheckout, planDocumentsForCheckout } from "./project-plans.ts";
 import { savePlanBodyById } from "./queries.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 

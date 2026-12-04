@@ -382,15 +382,31 @@ The managed runtime uses its configured owner connection. The store checks the b
 
 Import the `ProjectPlanStore` contract, `StalePlanWriteError`, and the retained data types `PackageAttemptContinuation`, `PackageWorkflowInput`, `PackagePublicationManifest`, and `PreparedPlanImport` directly from `@runwield/plans/store`. The application and its managed worker share these definitions across the existing owner connection. [Store contract](../../packages/plans/store.ts)
 
-| Operation              | Caller supplies                                                                            | Result                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `list`                 | No arguments                                                                               | Catalog entries and document diagnostics, including the existing passive display of legacy Plans. |
-| `create`               | A Plan name, Markdown prose, and optional typed definition and validation instructions     | A saved draft with an assigned Plan ID and revision.                                              |
-| `read`, `readArchived` | The Plan ID                                                                                | The saved Plan in the requested collection.                                                       |
-| `editBody`             | Plan ID, new body, observed revision                                                       | Updated prose and revision.                                                                       |
-| `revise`               | Plan ID, observed revision, authored prose, validation instructions, and definition fields | An authored revision of the same Plan. The store checks identity, revision, and review locks.     |
+| Property or operation | Purpose |
+| --------------------- | ------- |
+| `projectId` | The Project ID verified by the bound handle. |
+| **`list()`** | Active Plan display entries and per-document diagnostics. Older checkout documents can appear without IDs. |
+| **`read(planId)`** | Active Plan with the exact durable ID, its logical document reference, and revision. |
+| `readArchived(planId)` | Archived Plan by durable ID. |
+| `create(input)`, `revise(planId, input)`, `editBody(planId, input)` | Author a Plan or edit an observed revision. The store checks revision, identity, and review locks. |
+| [`history`](../../packages/plans/store.ts) | `list(planId)`, `read(planId, version)`, `restore(planId, version, expectedRevision)` for milestones and frozen documents. |
+| [`artifacts`](../../packages/plans/store.ts) | `read(planId, name)`, `save(planId, name, body, expectedRevision?)`, `findManualQaSection(epicPlanId, childPlanId)`, `appendManualQaSection(epicPlanId, childPlanId, section)` for Epic artifacts and child manual QA. |
+| [`workRecords`](../../packages/plans/store.ts) | `list()`, `read(recordId)`, `create(input)` for Project Work Records. |
+| [`publicationCopies`](../../packages/plans/publication-copies.ts) | `read(reference)` for frozen copies associated with a sealed publication reference. |
 
-The Plans package binds each handle to its canonical local or configured SSH owner and rechecks Project and owner identity on each use. The same binding serves Plan authoring, archived Plan reads, Work Records, and publication copies. Plans also owns local Plan and Work Record scopes and access to admitted retained checkouts. The application assembles store operations and routes imported or retained execution through its workflow adapters. The Plans filesystem driver owns canonical reads and writes, catalog and Plan locks, revision checks, immutable workflow inputs and controller evidence, and recovery of package writes and operation receipts. For explicit import, the application observes and revalidates the checkout or SSH source while the Plans driver holds the existing locks and commits the resulting import evidence. [Store binding](../../packages/plans/project-store-binding.ts)
+Opening a handle inspects the Project registration without creating or migrating the registry. Mutations still run
+their existing admission and preparation. The binding rechecks Project and personal owner on each use. [Store binding](../../packages/plans/project-store-binding.ts)
+
+Plans resolves both active reads inside that binding. Canonical reads use package files and managed reads use the
+bound laptop connection. Explicit retained executions can browse earlier checkout documents and use checked registry
+entries to follow the current execution document. Target-only children come from locally available Git snapshots.
+Display keeps healthy Plans beside document diagnostics. Direct lookup requires the exact durable ID, including for
+older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
+Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
+
+The Plans filesystem driver owns catalog and Plan locks, revision checks, immutable workflow inputs, controller
+evidence, and recovery of package writes and operation receipts. For explicit import, the host observes and
+revalidates the checkout or SSH source while Plans holds the locks and commits the resulting import evidence.
 
 Desktop, TUI, ACP and worker callers read a Plan by its stable ID with `store.read(planId)`. For a Plan imported
 during an active local run, the private Plans reader verifies the original attempt, repository, branch and checkout
@@ -403,8 +419,7 @@ During recovery the host supplies an observation of the requested attempt. Plans
 and binds it to that operation. For Recreate, the host journal links the old and new attempt IDs and Plans owns
 the switch between them. Desktop, TUI, ACP and worker callers continue to use `store.read(planId)`.
 
-The same driver lists active Plans and looks up archived Plans by ID. The public catalog returns logical Plan
-references and diagnostics. The CLI computes checkout-relative paths when it displays archived resources.
+The CLI computes checkout-relative paths when it displays archived resources.
 
 The managed client and the SSH service use `@runwield/plans/project-store-wire` for the existing command and reply
 formats. Plans checks the Project binding and validates each reply against the request that produced it. The host

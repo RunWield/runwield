@@ -7,7 +7,7 @@ import { parsePlanTextStrict, planDocumentMarkdown, PLANS_DIR_NAME, type PlanTex
 import { observePlanRevisions } from "./store-format.ts";
 import { StalePlanWriteError } from "./store-errors.ts";
 
-type CheckoutReadIssue =
+export type CheckoutReadIssue =
     | { kind: "not_found"; path: string }
     | { kind: "not_file"; path: string; message: string }
     | { kind: "unreadable"; path: string; error: Error };

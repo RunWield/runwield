@@ -1,7 +1,7 @@
-import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
+import { readdir as fsReaddir, readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { projects } from "@runwield/projects";
-import { readCheckoutMarkdown } from "./checkout-markdown.ts";
+import { readCheckoutMarkdown, type CheckoutReadIssue } from "./checkout-markdown.ts";
 import {
     ProjectRuntimeEntryRefusedError,
     ProjectRuntimeReadPendingError,
@@ -18,12 +18,17 @@ import {
     PlanFrontMatterParseError,
     parsePlanTextStrict,
     PLANS_DIR_NAME,
+    type PlanTextMalformed,
     splitPlanMarkdownBody,
 } from "./format.ts";
 import { isRetainedOriginalDocument } from "./retained-checkout.ts";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "./store.ts";
 import { inspectControllerView } from "./workflow-controller.ts";
-import type { PlanDocumentDiagnostic, PlanListEntry } from "./project-plan-catalog.ts";
+import type { LoadedPlan, PlanDocumentDiagnostic, PlanListEntry, PlanTextLoaded } from "./project-plan-catalog.ts";
+import { loadPackageWorkflowPlan } from "./lifecycle-metadata.ts";
+import { readLocalHomeStore } from "./local-plan-owner.ts";
+import { listPlanPackages } from "./package-storage.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
 
 /** @param {string} filePath */
@@ -91,8 +96,13 @@ export async function inspectPlanTextStrict(markdown: string, filePath: string, 
     return { ...parsed, body, ...(await withControllerMetadata(controllerPath, parsed.attrs)) };
 }
 
+function storedCheckoutPlanLocation(cwd: string, reference: string) {
+    const { name, segments } = canonicalizeStoredPlanName(reference);
+    return { name, path: join(cwd, PLANS_DIR_NAME, ...segments) + ".md" };
+}
+
 export function storedCheckoutPlanPath(cwd: string, planName: string): string {
-    return join(cwd, PLANS_DIR_NAME, ...canonicalizeStoredPlanName(planName).segments) + ".md";
+    return storedCheckoutPlanLocation(cwd, planName).path;
 }
 
 export async function readCheckoutPlanFile(path: string) {
@@ -100,9 +110,9 @@ export async function readCheckoutPlanFile(path: string) {
     return source.kind === "read" ? await inspectPlanTextStrict(source.markdown, path) : source;
 }
 
-export async function readCheckoutPlan(cwd: string, name: string) {
-    const path = storedCheckoutPlanPath(cwd, name);
-    if (isEpicArtifactPlanName(canonicalizeStoredPlanName(name).name)) return { kind: "not_found" as const, path };
+export async function readCheckoutPlan(cwd: string, reference: string) {
+    const { name, path } = storedCheckoutPlanLocation(cwd, reference);
+    if (isEpicArtifactPlanName(name)) return { kind: "not_found" as const, path };
     return await readCheckoutPlanFile(path);
 }
 
@@ -239,4 +249,97 @@ export async function collectPlans(
             });
         }
     }
+}
+
+export async function assertContainedProjectPath(root: string, path: string) {
+    const canonicalRoot = await fsRealpath(root);
+    const canonicalPath = await fsRealpath(path);
+    const contained = relative(canonicalRoot, canonicalPath).replaceAll("\\", "/");
+    if (isAbsolute(contained) || contained === ".." || contained.startsWith("../"))
+        throw new Error("Artifact identity leaves the Project.");
+    return canonicalPath;
+}
+type CheckoutPlanRead = PlanTextLoaded | PlanTextMalformed | CheckoutReadIssue;
+
+/** Read a stored Plan without controller imports or writes. */
+export async function loadPlanFileStrict(filePath: string, documentOnly = false): Promise<CheckoutPlanRead> {
+    const owner = currentPackageProject();
+    if (owner) {
+        const catalog = await listPlanPackages(owner, true);
+        const selected = catalog.packages.find((plan) => resolve(join(plan.path, "context.md")) === resolve(filePath));
+        if (selected) return await loadPackageWorkflowPlan({ planId: selected.metadata.planId });
+    }
+    try {
+        if (!documentOnly) return await readCheckoutPlanFile(filePath);
+        const read = await readCheckoutMarkdown(filePath);
+        return read.kind === "read" ? await parsePlanTextStrict(read.markdown, filePath) : read;
+    } catch (error) {
+        if (error instanceof ProjectRuntimeEntryRefusedError) throw error;
+        return { kind: "unreadable", path: filePath, error: error instanceof Error ? error : new Error(String(error)) };
+    }
+}
+
+/**
+ * Load a plan with typed fail-closed outcomes.
+ * @param {string} cwd
+ * @param {string} planName
+ * @returns {Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>>}
+ */
+export async function loadPlanStrict(
+    cwd: string,
+    planName: string,
+): Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>> {
+    return await readLocalHomeStore(
+        cwd,
+        () => loadPlanStrictInProject(cwd, planName),
+        () => ({ kind: "not_found", path: storedCheckoutPlanPath(cwd, planName) }),
+    );
+}
+
+/**
+ * @param {string} cwd
+ * @param {string} planName
+ * @returns {ReturnType<typeof loadPlanStrict>}
+ */
+async function loadPlanStrictInProject(
+    cwd: string,
+    planName: string,
+): Promise<Awaited<ReturnType<typeof loadPlanFileStrict>>> {
+    const project = currentPackageProject();
+    if (project) return await projectPlanFiles.forOwner(project).readActiveWorkflowByName(planName);
+    const { name, path: filePath } = storedCheckoutPlanLocation(cwd, planName);
+    if (isEpicArtifactPlanName(name)) return { kind: "not_found", path: filePath };
+    return await loadPlanFileStrict(filePath);
+}
+
+/**
+ * Load a plan by name from the plans directory.
+ *
+ * @param {string} cwd
+ * @param {string} planName - Filename without .md
+ * @returns {Promise<{ path: string, markdown: string, attrs: PlanFrontMatter, controllerRevision: number, readAvailability?: PlanReadAvailability, body: string, revision: string, frontMatterRevision?: string, hasFrontMatter?: boolean } | null>}
+ */
+export async function loadPlan(cwd: string, planName: string): Promise<LoadedPlan | null> {
+    if (isEpicArtifactPlanName(planName)) return null;
+    const result = await loadPlanStrict(cwd, planName);
+    if (result.kind === "not_found") return null;
+    if (result.kind === "loaded") {
+        return {
+            path: result.path,
+            markdown: result.markdown,
+            attrs: result.attrs,
+            controllerRevision: result.controllerRevision,
+            readAvailability: result.readAvailability,
+            body: result.body,
+            revision: result.revision,
+            frontMatterRevision: result.frontMatterRevision,
+            hasFrontMatter: result.hasFrontMatter,
+        };
+    }
+    if (result.kind === "malformed") throw result.error;
+    throw new PlanFileIssueError(
+        result.path,
+        result.kind,
+        result.kind === "unreadable" ? result.error.message || result.path : result.message,
+    );
 }

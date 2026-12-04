@@ -25,7 +25,7 @@ import {
 } from "@runwield/plans/workflow-controller";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
-import { findTargetBranchPlan } from "../shared/workflow/planning-worktree.ts";
+import { findTargetBranchPlan } from "@runwield/plans/project-plan-catalog";
 
 import { needsSessionPlanningWorktree, resolveWorkflowPlanLocation } from "./location.ts";
 

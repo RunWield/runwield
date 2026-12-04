@@ -1,7 +1,6 @@
-import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import { readActiveProjectPlan } from "@runwield/plans/project-plan-catalog";
 import { currentManagedRetainedExecution } from "@runwield/plans/managed-retained-execution";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
+import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments } from "./checkout-documents.ts";
 import { checkoutPlanArtifacts } from "./checkout-artifacts.ts";
 
@@ -9,7 +8,6 @@ import { currentRetainedCheckoutSource, hasRetainedCheckoutSource } from "@runwi
 import { plans, type PlanId } from "@runwield/plans";
 import type {
     EditProjectPlanBody,
-    ProjectPlanCatalog,
     ProjectPlanDocument,
     ProjectPlanStore,
     ProjectPlanStoreOptions,
@@ -17,18 +15,12 @@ import type {
 } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import {
-    projectPlanCatalogFields,
-    projectPlanDocumentFields,
-    projectPlanFiles,
-} from "@runwield/plans/project-plan-files";
 import { withLocalPlanWorkflow } from "./access.ts";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
-import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
 import { admitManagedPlanCheckout } from "./managed.ts";
-import { findPlanById, listPlanDocuments, readPlanResourceCatalog } from "./queries.ts";
+import { listPlanDocuments } from "./queries.ts";
 
 export function requirePlanId(planId: string): PlanId {
     if (!plans.identity.isValid(planId)) throw new Error("Plan access requires a durable Plan ID.");
@@ -41,24 +33,6 @@ export function requireRevision(revision: string): void {
 
 export function checkRevision(expected: string, actual: string): void {
     if (expected !== actual) throw new StalePlanWriteError(expected, actual);
-}
-
-export async function readProjectPlanDisplayCatalog(cwd: string): Promise<ProjectPlanCatalog> {
-    const identity = currentPackageProject();
-    if (identity && !managedPlanStoreActive()) return await projectPlanFiles.forOwner(identity).list();
-    return projectPlanCatalogFields(await readPlanResourceCatalog(cwd), cwd);
-}
-
-function document(resource: PlanResource, planId: PlanId): ProjectPlanDocument {
-    if (resource.planId !== planId) throw new PlanNotFoundError(planId);
-    return { ...projectPlanDocumentFields(resource), planId };
-}
-
-export async function readActiveProjectPlan(cwd: string, planId: PlanId): Promise<ProjectPlanDocument> {
-    if (managedPlanStoreActive()) return await readManagedActivePlanDocument(cwd, planId);
-    const identity = currentPackageProject();
-    if (identity) return await projectPlanFiles.forOwner(identity).read(planId);
-    return document(await findPlanById(cwd, planId), planId);
 }
 
 /** Internal review entry point for workflows that still use operational Plan evidence. */
@@ -86,6 +60,8 @@ function projectPlanStore({
     workRecords,
     history,
     publicationCopies,
+    list,
+    read,
     readArchived,
     create,
     revise,
@@ -97,8 +73,8 @@ function projectPlanStore({
         history,
         publicationCopies,
         workRecords,
-        list: () => run(readProjectPlanDisplayCatalog, "read"),
-        read: (planId) => run((cwd) => readActiveProjectPlan(cwd, requirePlanId(planId)), "read"),
+        list,
+        read,
         readArchived,
         create,
         revise,

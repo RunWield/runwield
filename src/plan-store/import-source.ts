@@ -32,7 +32,7 @@ import type {
     PlanPackageMetadata,
 } from "@runwield/plans/package-storage";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
-import { readTargetPlanMarkdown } from "./planning-source.ts";
+import { readTargetPlanMarkdown } from "@runwield/plans/project-plan-catalog";
 
 interface SelectedImportSource {
     source: ImportFileEvidence;
