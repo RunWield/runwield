@@ -12,7 +12,7 @@ import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runPostVerificationHandoffs } from "./validation-publication.ts";
 import { createEngineValidationArgs } from "./validation.ts";
 
@@ -97,7 +97,7 @@ async function runWorkRecordHandoff(
                 planContent: "# Verified Feature",
                 triageMeta: { classification: "PLANNED_CHANGE", status: "verified" },
                 git: createGitPort(),
-                localCI: systemLocalCIPort,
+                localCI: sessionMechanicalValidation,
                 workRecordMnemotecaPort: mnemotecaPort,
             });
             await runPostVerificationHandoffs(validation, projectRoot);

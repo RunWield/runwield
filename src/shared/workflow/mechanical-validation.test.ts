@@ -9,9 +9,9 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { attachRecorder, makeUi, type ValidationUiRecorder } from "./validation-test-helpers.ts";
-import { systemLocalCIPort, type LocalCIPort } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation, type LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { runLocalCI, runMechanicalValidation } from "./validation.ts";
+import { runMechanicalValidation } from "./validation.ts";
 
 interface MechanicalFixture {
     hostedSession: HostedSession;
@@ -71,7 +71,7 @@ test("runLocalCI emits one semantic validation tool lifecycle", async () => {
         const hostedSession = attachRecorder(new HostedSession({ id: "validation-local-ci", cwd: projectRoot }), ui);
         ui.promptText = () => Promise.resolve("printf validation-output");
 
-        const result = await runLocalCI({ hostedSession, cwd: projectRoot });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd: projectRoot });
 
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
@@ -104,7 +104,7 @@ test("runLocalCI streams large validation output without failing the process buf
                 `${JSON.stringify(process.execPath)} -e "process.stdout.write('x'.repeat(1200000) + '\\n', () => setTimeout(() => console.error('tail-marker'), 50))"`,
             );
 
-        const result = await runLocalCI({ hostedSession, cwd: projectRoot });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd: projectRoot });
 
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
@@ -220,7 +220,7 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
                     sessionManager: fixture.sessionManager,
                     cwd: projectRoot,
                 },
-                systemLocalCIPort,
+                sessionMechanicalValidation,
             );
 
             assertStringIncludes(prompt, "The output below is a tail; the full log path is at its end.");

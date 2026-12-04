@@ -4,7 +4,12 @@ import { constants } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { type PlanFrontMatter } from "@runwield/plans";
 import { platform } from "node:process";
-import { captureForegroundProcess, spawnForegroundShell } from "@runwield/resources/process";
+import {
+    captureForegroundProcess,
+    processOutput,
+    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
+    spawnForegroundShell,
+} from "@runwield/resources/process";
 import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
@@ -21,11 +26,6 @@ import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/proj
 import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
-import {
-    captureProcessStreamTail,
-    formatCapturedProcessOutput,
-    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
-} from "./process-output.ts";
 
 interface SetupLifecyclePlan {
     path: string;
@@ -306,10 +306,10 @@ export async function prepareExecutionSetup(
         const process = spawnForegroundShell({ command, cwd, signal: controller.signal });
         const [outcome, stdout, stderr] = await Promise.all([
             process.done,
-            captureProcessStreamTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
-            captureProcessStreamTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stdout, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
+            processOutput.captureTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
         ]);
-        const output = formatCapturedProcessOutput(stdout, stderr).trim();
+        const output = processOutput.formatTails(stdout, stderr).trim();
         if (output && session) emitSystemStatus(session, output);
         if (controller.signal.aborted || outcome.terminatedBy !== null || outcome.exitCode !== 0) {
             throw new Error(

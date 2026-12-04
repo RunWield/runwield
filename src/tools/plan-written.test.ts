@@ -154,7 +154,7 @@ test("direct Plan retains explicit verification through skipped Init, reload, an
     await withRuntimeCommandFixture("plan-command-", async ({ projectRoot }) => {
         const { setExactProjectCustomSetting } = await import("../shared/settings.ts");
         const { getExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
-        const { runLocalCI } = await import("../shared/workflow/validation-local-ci.ts");
+        const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
         const session = new HostedSession({ id: "plan-command", cwd: projectRoot });
         try {
             await seedPlan(projectRoot, "demo", "# Demo", { classification: "PLANNED_CHANGE", status: "draft" });
@@ -189,7 +189,7 @@ test("direct Plan retains explicit verification through skipped Init, reload, an
                 requestInteraction: () => Promise.reject(new Error("must not ask again")),
             });
             try {
-                const result = await runLocalCI({
+                const result = await sessionMechanicalValidation.run({
                     hostedSession: reloaded,
                     cwd: projectRoot,
                     settingsPolicy: "exact-project",
@@ -202,7 +202,7 @@ test("direct Plan retains explicit verification through skipped Init, reload, an
                 const escapedSpace = process.platform === "win32" ? "echo verify^ " : "printf '%s' verify\\ ";
                 await submit(escapedSpace, "user_selected");
                 assertEquals(getExactProjectCustomSetting("verification_command", projectRoot), escapedSpace);
-                const escapedResult = await runLocalCI({
+                const escapedResult = await sessionMechanicalValidation.run({
                     hostedSession: reloaded,
                     cwd: projectRoot,
                     settingsPolicy: "exact-project",

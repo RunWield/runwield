@@ -624,6 +624,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             : []),
         ...(projectRuntime ? [join(projectRuntime.directory, "recovery-checkout-evidence.ts")] : []),
     ]);
+    const mechanicalValidation = new Set([
+        session && join(session.directory, "mechanical-validation.ts"),
+        workflow && join(workflow.directory, "validation-command.ts"),
+    ]);
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -867,6 +871,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session command discovery and resource settings are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => mechanicalValidation.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message:
+                            "Mechanical Validation commands and their Session host are available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowPreferences)) {
                     nativeImports.push({
                         file,
@@ -927,6 +939,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !isNativeCommandFile(target) &&
                     !nativeSettingsFiles.has(target) &&
                     target !== workflowPreferences &&
+                    !mechanicalValidation.has(target) &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -1088,6 +1101,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "execution-preferences.ts",
                     "plan-actions.ts",
                     "segment-handoff.ts",
+                    "validation-command.ts",
                     "validation-host-evidence.ts",
                 ].map((entry) => join(boundary.directory, entry));
                 return [

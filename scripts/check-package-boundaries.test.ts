@@ -1121,3 +1121,35 @@ test("Workflow execution preferences are independent and stay in native hosts", 
     );
     assert(diagnostics.some(({ message }) => message.includes(`${preferences} -> src/settings.ts`)));
 });
+
+test("Mechanical Validation entries are native-only and the Workflow command remains independent", async (context) => {
+    const workflow = "@runwield/workflow/validation-command";
+    const runtime = "@runwield/session-runtime/mechanical-validation";
+    const browser = "src/ui/workspace/browser/validation.ts";
+    const command = "packages/workflow/validation-command.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-command": "./validation-command.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./mechanical-validation": "./mechanical-validation.ts" },
+        }),
+        [command]: 'import "../../src/validation.ts"; export interface Options {}',
+        "packages/session-runtime/mechanical-validation.ts": "export {};",
+        "src/validation.ts": "export {};",
+        "src/native.ts": `import "${workflow}"; import "${runtime}";`,
+        [browser]: `import type { Options } from "${workflow}";\nimport "${workflow}";\nimport "${runtime}";`,
+    });
+    const diagnostics = lintRepository();
+    const message = "Mechanical Validation commands and their Session host are available only to native hosts.";
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            { file: browser, line: 2, message },
+            { file: browser, line: 3, message },
+        ],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${command} -> src/validation.ts`)));
+});

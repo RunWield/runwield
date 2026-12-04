@@ -1,11 +1,4 @@
-/**
- * @module shared/workflow/process-output
- * Capture the tail of a child process's output without buffering all of it.
- *
- * Nothing here is validation-specific — it is the stream handling that local
- * validation commands need and that `Deno.Command.output()` cannot provide.
- */
-
+/** Bounded tails and optional complete streaming capture for a child process. */
 /** The retained tail of one process stream, plus what was dropped to keep it. */
 export interface CapturedProcessStream {
     text: string;
@@ -24,13 +17,12 @@ function concatBytes(left: Uint8Array<ArrayBufferLike>, right: Uint8Array<ArrayB
 }
 
 /**
- * Read a process stream without using `Deno.Command.output()`, whose internal
- * buffer can throw before a large-but-successful validation command finishes.
+ * Read a process stream while retaining only its bounded tail.
  *
  * The tail is kept rather than the head because build and test failures are
  * reported last.
  */
-export async function captureProcessStreamTail(
+async function captureProcessStreamTail(
     stream: ReadableStream<Uint8Array>,
     limitBytes: number,
 ): Promise<CapturedProcessStream> {
@@ -67,7 +59,7 @@ export async function captureProcessStreamTail(
  * Silent truncation is the failure mode worth avoiding: an agent that cannot see
  * the note will treat a truncated log as the whole story.
  */
-export function formatCapturedProcessOutput(
+function formatCapturedProcessOutput(
     stdout: CapturedProcessStream,
     stderr: CapturedProcessStream,
     limitBytes: number = PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
@@ -90,7 +82,7 @@ export interface ProcessOutputCaptureOptions {
 }
 
 /** Read both pipes concurrently, retaining and saving chunks in observed arrival order. */
-export async function captureProcessOutput(
+async function captureProcessOutput(
     stdout: ReadableStream<Uint8Array>,
     stderr: ReadableStream<Uint8Array>,
     { tailBytes, sink }: ProcessOutputCaptureOptions,
@@ -134,7 +126,7 @@ export async function captureProcessOutput(
 }
 
 /** Drop a partial first line after byte truncation, then keep at most maxLines lines. */
-export function trimProcessOutputLines(capture: CapturedProcessStream, maxLines: number): CapturedProcessStream {
+function trimProcessOutputLines(capture: CapturedProcessStream, maxLines: number): CapturedProcessStream {
     let text = capture.text;
     if (capture.truncated && text.includes("\n")) text = text.slice(text.indexOf("\n") + 1);
     const lines = text.split("\n");
@@ -142,3 +134,15 @@ export function trimProcessOutputLines(capture: CapturedProcessStream, maxLines:
     if (lineCount > maxLines) text = lines.slice(lineCount - maxLines).join("\n");
     return { ...capture, text, truncated: capture.truncated || text !== capture.text };
 }
+
+/** Capture and format bounded process output independently of the calling workflow. */
+export const processOutput = {
+    /** Drain one stream while keeping its byte-limited tail. */
+    captureTail: captureProcessStreamTail,
+    /** Combine individually captured stdout and stderr tails with truncation notices. */
+    formatTails: formatCapturedProcessOutput,
+    /** Drain both streams concurrently and optionally stream their chunks to a sink. */
+    capture: captureProcessOutput,
+    /** Apply a line limit to a captured tail. */
+    trimLines: trimProcessOutputLines,
+} as const;

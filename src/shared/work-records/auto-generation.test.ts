@@ -8,7 +8,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createEngineValidationArgs } from "../workflow/validation.ts";
 import { resolvePhaseContext } from "../workflow/validation-context.ts";
-import { systemLocalCIPort } from "../workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { buildVerifiedResult, runPublicationPhase } from "../workflow/validation-publication.ts";
 import { attachRecorder, makeUi } from "../workflow/validation-test-helpers.ts";
 import { hostFixture, hostRequest } from "../workflow/testing/validation-host-fixture.ts";
@@ -783,7 +783,7 @@ for (const scenario of ["original", "replacement Epic", "different record"]) {
                     planContent: plan.markdown,
                     triageMeta: plan.attrs,
                     git: createGitPort(),
-                    localCI: systemLocalCIPort,
+                    localCI: sessionMechanicalValidation,
                     workRecordMnemotecaPort: index,
                 });
                 const resolved = await resolvePhaseContext(args);

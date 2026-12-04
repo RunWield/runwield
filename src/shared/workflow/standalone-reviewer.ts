@@ -7,7 +7,7 @@ import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
@@ -60,7 +60,7 @@ export async function runStandaloneReviewerRound(
         triageMeta: {},
         session: createValidationSessionPort(hosted),
         git: createGitPort(),
-        localCI: { run: ({ cwd }) => systemLocalCIPort.run({ hostedSession: hosted, cwd }) },
+        localCI: { run: ({ cwd }) => sessionMechanicalValidation.run({ hostedSession: hosted, cwd }) },
         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     };
     const context: PhaseContext = {

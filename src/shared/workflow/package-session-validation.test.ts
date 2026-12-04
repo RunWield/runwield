@@ -17,7 +17,7 @@ import { continueWorkflowValidation } from "./validation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 test("session validation resumes the exact non-Git package attempt outside its original scope", async () => {
@@ -71,7 +71,7 @@ test("session validation resumes the exact non-Git package attempt outside its o
             triageMeta: implemented.attrs,
             executionContext: workflow,
             git: createGitPort(),
-            localCI: { run: runLocalCI },
+            localCI: sessionMechanicalValidation,
             workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
         };
         session.setActiveExecutionWorkflow({ ...workflow, packageAttemptId: "another-attempt" });

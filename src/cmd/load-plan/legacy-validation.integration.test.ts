@@ -24,7 +24,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { findById } from "@runwield/project-runtime/test-fixtures";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
-import { runLocalCI } from "../../shared/workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runWorkflowValidationToStableBoundary } from "../../shared/workflow/validation.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -222,7 +222,7 @@ for (const stage of stages.flatMap((stage) => [
                         run: (options) => {
                             assertEquals(options.cwd, tree);
                             ciRuns++;
-                            return runLocalCI(options);
+                            return sessionMechanicalValidation.run(options);
                         },
                     },
                     semanticReviewPort: {

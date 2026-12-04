@@ -24,14 +24,14 @@ export async function runEpicGateInSession(
 ): Promise<EpicIntegrationGateResult> {
     const { runEpicIntegrationGate } = await import("../../../src/shared/workflow/epic-integration.ts");
     const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../../../src/shared/workflow/validation.ts");
-    const { systemLocalCIPort } = await import("../../../src/shared/workflow/validation-local-ci.ts");
+    const { sessionMechanicalValidation } = await import("../mechanical-validation.ts");
     const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
     const gate = await runEpicIntegrationGate({
         hostedSession: session,
         projectRoot,
         epicPlanName,
         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-        localCIPort: systemLocalCIPort,
+        localCIPort: sessionMechanicalValidation,
         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     });
     if (gate.kind === "not_ready" || gate.kind === "paused") {

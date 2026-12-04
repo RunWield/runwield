@@ -20,7 +20,7 @@ import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@r
 import { runPlanLifecycleEventTransition } from "../plan-store/transitions.ts";
 import { makePublicationOutcomeFixture } from "../shared/workflow/testing/publication-outcome-fixture.ts";
 import { runValidationPhase } from "../shared/workflow/validation.ts";
-import { runLocalCI } from "../shared/workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, UNEXPECTED_VALIDATION_PORTS } from "../shared/workflow/validation-test-helpers.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../cmd/load-plan/plan-recovery-flow.ts";
 import { createPlanSessionSurface } from "../cmd/load-plan/plan-session-surface.ts";
@@ -60,7 +60,7 @@ export async function runJourneyPublication(
             planContent: plan.markdown,
             triageMeta: plan.attrs,
             git: createGitPort(),
-            localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+            localCI: { run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }) },
             workRecordMnemotecaPort: UNEXPECTED_VALIDATION_PORTS.workRecordMnemotecaPort,
         });
         assertEquals(result.kind, "paused");

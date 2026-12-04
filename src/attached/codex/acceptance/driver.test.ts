@@ -8,7 +8,7 @@ import { parseCodexAcceptanceArgs } from "../../../../scripts/connect-codex-acce
 import { runAcceptance } from "./driver.ts";
 import { runLiveAcceptance } from "./live.ts";
 import { AcceptanceWorld } from "./world.ts";
-import { resolveValidationCommand } from "../../../shared/workflow/validation-local-ci.ts";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import type { Snapshot } from "../../claude/acceptance/evidence.ts";
 import { defineGitFixture, git } from "../../../shared/git-test-fixture.ts";
 
@@ -44,8 +44,8 @@ test("fixture tracks its approved project command before the inactive source bas
         const expected = JSON.stringify({ verification_command: "sh ./check.sh" }, null, 2);
         equal(world.git(["show", "HEAD:.wld/settings.json"]), expected);
         equal(world.git(["status", "--porcelain=v1", "--untracked-files=all"]), "");
-        equal(await resolveValidationCommand(world.fixture, "exact-project"), "sh ./check.sh");
-        equal(await resolveValidationCommand(world.fixture, "ordinary-project"), "sh ./check.sh");
+        equal(await workflowValidationCommand.resolve(world.fixture, "exact-project"), "sh ./check.sh");
+        equal(await workflowValidationCommand.resolve(world.fixture, "ordinary-project"), "sh ./check.sh");
         equal(await readFile(join(world.fixture, ".wld/settings.json"), "utf8"), expected);
         equal(world.git(["status", "--porcelain=v1", "--untracked-files=all"]), "");
     } finally {

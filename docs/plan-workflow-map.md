@@ -310,7 +310,8 @@ returning a message with a tool name. Normal no-tool returns settle paused. Abru
 `awaiting_repair` has the separate recovery defect in V0.
 
 Sources: [mechanical phase](../src/shared/workflow/validation-mechanical.ts),
-[CI process adapter](../src/shared/workflow/validation-local-ci.ts),
+[Workflow CI command](../packages/workflow/validation-command.ts),
+[Session CI host](../packages/session-runtime/mechanical-validation.ts),
 [validation composition](../src/shared/workflow/validation.ts),
 [isolated event runner](../src/shared/session/agent-workflow-step.ts),
 [repair adapter](../src/shared/workflow/validation-session-adapter.ts).

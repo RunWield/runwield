@@ -34,7 +34,7 @@ import {
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
 import { requestHostRepair } from "./validation-host-repair.ts";
 
@@ -233,7 +233,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                     hostDecisionChoices: undefined,
                 });
             }
-            let commandResult = await runValidationCommand({
+            let commandResult = await workflowValidationCommand.run({
                 cwd: phase.context.executionCwd,
                 settingsPolicy: "exact-project",
                 signal: args.hostTurn.signal,
@@ -245,8 +245,12 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                     prompt: buildValidationUserMessage({ kind: "validation_command_prompt" }),
                     allowEmpty: false,
                 });
-                await saveValidationCommand(phase.context.executionCwd, String(response.value || ""), "exact-project");
-                commandResult = await runValidationCommand({
+                await workflowValidationCommand.save(
+                    phase.context.executionCwd,
+                    String(response.value || ""),
+                    "exact-project",
+                );
+                commandResult = await workflowValidationCommand.run({
                     cwd: phase.context.executionCwd,
                     settingsPolicy: "exact-project",
                     signal: args.hostTurn.signal,

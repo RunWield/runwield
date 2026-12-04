@@ -16,7 +16,7 @@ import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, runValidationPhase } from "./validation-test-helpers.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
@@ -79,7 +79,10 @@ for (const completeRepair of [true, false]) {
                         planName: "demo",
                         planContent: plan.markdown,
                         triageMeta: plan.attrs,
-                        localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+                        localCI: {
+                            run: (args) =>
+                                sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }),
+                        },
                     });
                     assertEquals(result.kind, "paused");
                     const rows = await readRows(runtime.projectRoot);
@@ -207,7 +210,9 @@ test("a missing validation command records incomplete checks rather than a faile
                     planName: "demo",
                     planContent: plan.markdown,
                     triageMeta: plan.attrs,
-                    localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+                    localCI: {
+                        run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }),
+                    },
                 });
                 const attempts = (await readRows(runtime.projectRoot)).filter(
                     (row) => row.event === "validation_attempt",

@@ -24,7 +24,7 @@ import {
 } from "./validation-test-helpers.ts";
 
 import type { SemanticReviewPort } from "./validation-session-adapter.ts";
-import type { LocalCIPort } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
 type RepairMessages = Awaited<ReturnType<SemanticReviewPort["runIsolatedAgentSession"]>>;
 type ImplementedPlanAttrs = PlanFrontMatterInput & Partial<Pick<ActiveExecutionWorkflow, "executionAgent">>;

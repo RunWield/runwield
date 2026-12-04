@@ -14,6 +14,7 @@
         "./live/host": "./live/host.ts",
         "./live/messages": "./live/messages.ts",
         "./live/projection": "./live/projection.ts",
+        "./mechanical-validation": "./mechanical-validation.ts",
         "./mcp/host": "./mcp/host.ts",
         "./native-commands": "./native-commands.ts",
         "./pair-checkpoints": "./pair-checkpoints.ts",
