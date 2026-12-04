@@ -1,4 +1,5 @@
 import { retainedPublicationCopiesForCheckout } from "@runwield/plans/publication-copies";
+import { ownPublicationMetadataCheckout } from "@runwield/project-runtime/publication-git";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -50,6 +51,7 @@ export async function finalizeLocalPublicationLifecycle(
     if (checkout) await recoverLocalPublicationLifecycle(checkout, targetBranch, sealedCommit);
     const before = await git(cwd, ["rev-parse", `refs/heads/${targetBranch}`]);
     const temporary = await mkdtemp(join(tmpdir(), "runwield-delivery-metadata-"));
+    const release = await ownPublicationMetadataCheckout(cwd, temporary);
     let attached = false;
     try {
         await git(cwd, ["worktree", "add", "--detach", temporary, before]);
@@ -76,7 +78,11 @@ export async function finalizeLocalPublicationLifecycle(
         if (targetCheckout) await recoverLocalPublicationLifecycle(targetCheckout, targetBranch, sealedCommit);
         return commit;
     } finally {
-        if (attached) await git(cwd, ["worktree", "remove", "--force", temporary]);
-        else await fsRm(temporary, { recursive: true });
+        try {
+            if (attached) await git(cwd, ["worktree", "remove", "--force", temporary]);
+            else await fsRm(temporary, { recursive: true });
+        } finally {
+            await release();
+        }
     }
 }
