@@ -3,6 +3,7 @@ import { equal, notEqual, rejects, throws } from "node:assert/strict";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { PlanAccessMismatchError, RetainedCheckoutSourceUnavailableError } from "@runwield/plans/store-errors";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import {
     currentRetainedCheckoutSource,
@@ -37,8 +38,18 @@ test("retained scope verifies Project, repository and personal owner across chec
             equal(currentRetainedCheckoutSource(), identity);
             equal(validatedRetainedCheckoutSource(nested), identity);
             equal(hasRetainedCheckoutSource(linkedRoot), true);
-            throws(() => hasRetainedCheckoutSource(foreignRoot), mismatch);
-            throws(() => validatedRetainedCheckoutSource(join(root, "missing")), mismatch);
+            throws(() => hasRetainedCheckoutSource(foreignRoot), PlanAccessMismatchError);
+            const missing = join(root, "missing");
+            throws(
+                () => validatedRetainedCheckoutSource(missing),
+                (error) =>
+                    error instanceof RetainedCheckoutSourceUnavailableError &&
+                    error.cause instanceof Error &&
+                    "code" in error.cause &&
+                    error.cause.code === "ENOENT",
+            );
+            await mkdir(missing);
+            equal(validatedRetainedCheckoutSource(missing), identity);
 
             await withRetainedCheckoutSource(foreign.identity, async () => {
                 await Promise.resolve();

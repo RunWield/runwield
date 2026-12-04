@@ -1,12 +1,28 @@
 import { test } from "node:test";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
-import { equal, ok, rejects } from "node:assert/strict";
-import { mkdir, writeFile, readFile, lstat, realpath, rm, utimes, symlink, readlink, mkdtemp } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
+import {
+    chmod,
+    mkdir,
+    writeFile,
+    readFile,
+    lstat,
+    realpath,
+    rename,
+    rm,
+    utimes,
+    symlink,
+    readlink,
+    mkdtemp,
+} from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+import { projects } from "@runwield/projects";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
+import { openNativeFileLock } from "./native-file-lock.ts";
 import { runtimeSourceArgs } from "../testing/runtime-source-args.ts";
 import { getHomeDir } from "../constants.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
@@ -18,9 +34,10 @@ import {
 
 const fixture = defineCommittedGitFixture();
 const driver = fileURLToPath(new URL("./testing/project-runtime-home-process-driver.ts", import.meta.url));
-async function run(root: string, boundary = "", command = "enter") {
+async function run(root: string, boundary = "", command = "enter", env?: Record<string, string>) {
     const child = spawn(process.execPath, runtimeSourceArgs(["run", driver, command, root, boundary]), {
         stdio: ["ignore", "pipe", "pipe"],
+        env: env ? { ...process.env, ...env } : undefined,
     });
     let output = "";
     child.stdout.on("data", (chunk) => {
@@ -451,3 +468,415 @@ test("unknown lock-suffixed payload is verified and retained before retirement",
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test("home admission leaves an already prunable absent sibling registration for recovery", async () => {
+    const root = await realpath(await fixture.checkout());
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-prunable-")));
+    const absent = join(scratch, "absent");
+    try {
+        await git(root, ["worktree", "add", "-b", "absent-inventory", absent]);
+        await rm(absent, { recursive: true });
+        const before = await git(root, ["worktree", "list", "--porcelain"]);
+        ok(before.includes(absent));
+        ok(before.includes("prunable"));
+
+        const admitted = await run(root);
+        equal(admitted.code, 0, admitted.output);
+        const layout = resolveProjectRuntimeLayout(root);
+        const marker: { roots: string[] } = JSON.parse(await readFile(layout.primary.layoutMarkerPath, "utf8"));
+        ok(marker.roots.includes(root));
+        ok(!marker.roots.includes(absent));
+        equal(await git(root, ["worktree", "list", "--porcelain"]), before);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("home admission sees an absent sibling after a passive read warmed the Git inventory", async () => {
+    const root = await realpath(await fixture.checkout());
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-warm-inventory-")));
+    const sibling = join(scratch, "sibling");
+    try {
+        await git(root, ["worktree", "add", "-b", "warm-inventory", sibling]);
+        const { primary } = await enterProjectRuntime(root);
+        const before = await readFile(primary.layoutMarkerPath, "utf8");
+        const marker: { roots: string[] } = JSON.parse(before);
+        ok(marker.roots.includes(sibling));
+
+        // Let the Git metadata age past the cache's timestamp-resolution window.
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        equal((await inspectProjectRuntimeReadAccess(root)).kind, "ready");
+        await rm(sibling, { recursive: true });
+        const registration = await git(root, ["worktree", "list", "--porcelain"]);
+        ok(registration.includes(sibling));
+        ok(registration.includes("prunable"));
+
+        await enterProjectRuntime(root);
+        equal(await readFile(primary.layoutMarkerPath, "utf8"), before);
+        equal(await git(root, ["worktree", "list", "--porcelain"]), registration);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("home admission rechecks a marker update after cleanup releases the registry lock", async () => {
+    const root = await realpath(await fixture.checkout());
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-marker-update-")));
+    const sibling = join(scratch, "departing");
+    const arriving = join(scratch, "arriving");
+    try {
+        const { primary } = await enterProjectRuntime(root);
+        await git(root, ["worktree", "add", "-b", "departing-marker-update", sibling]);
+        await git(root, ["worktree", "add", "-b", "arriving-marker-update", arriving]);
+
+        const result = await run(root, sibling, "detach-on-registry-lock-contention");
+        equal(result.code, 0, result.output);
+        ok(result.output.includes("no journal"), result.output);
+        await rejects(() => lstat(primary.layoutMigrationJournalPath), { code: "ENOENT" });
+        const marker: { roots: string[] } = JSON.parse(await readFile(primary.layoutMarkerPath, "utf8"));
+        ok(marker.roots.includes(arriving));
+        ok(!marker.roots.includes(sibling));
+        await enterProjectRuntime(root);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+for (const effect of [
+    "detached",
+    "absent_after_inventory",
+    "prunable_after_inventory",
+    "detached_during_index",
+    "registered_without_link",
+    "foreign",
+] as const) {
+    const refreshesInventory = effect !== "registered_without_link" && effect !== "foreign";
+    test(
+        `home admission rechecks a sibling changed after Git inventory: ${effect}`,
+        { skip: process.platform === "win32" },
+        async () => {
+            const root = await realpath(await fixture.checkout());
+            const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-inventory-")));
+            const gone = join(scratch, "sibling");
+            const remaining = join(scratch, "remaining");
+            const arriving = join(scratch, "arriving");
+            const foreign = effect === "foreign" ? await fixture.checkout() : undefined;
+            try {
+                const realGit = await captureForegroundProcess("/bin/sh", {
+                    cwd: root,
+                    args: ["-c", "command -v git"],
+                });
+                equal(realGit.code, 0);
+                const gitExecutable = new TextDecoder().decode(realGit.stdout).trim();
+                const admitted = await projects.checkout.admit(root);
+                if (admitted.kind !== "existing") throw new Error("Expected admitted Project.");
+                await git(root, ["worktree", "add", "-b", "sibling-inventory", gone]);
+                await git(root, ["worktree", "add", "-b", "remaining-inventory", remaining]);
+                const originalSibling = await projects.checkout.admit(gone);
+                if (originalSibling.kind !== "existing") throw new Error("Expected admitted sibling.");
+                const foreignOwner = foreign && (await projects.checkout.admit(foreign));
+                if (foreignOwner && foreignOwner.kind !== "existing")
+                    throw new Error("Expected admitted foreign repository.");
+                const foreignEvidence = foreignOwner && {
+                    recordPath: join(
+                        foreignOwner.identity.executionAccountHome,
+                        ".wld",
+                        "projects",
+                        foreignOwner.identity.projectId,
+                        "project.wld.json",
+                    ),
+                    history: projects.checkout.historicalRoots(foreignOwner.identity),
+                    config: await readFile(join(foreignOwner.identity.checkoutRoot, ".git", "config"), "utf8"),
+                    checkoutId: await readFile(
+                        join(foreignOwner.identity.checkoutRoot, ".git", "runwield-checkout-id"),
+                        "utf8",
+                    ),
+                };
+                const recordBefore = foreignEvidence && (await readFile(foreignEvidence.recordPath, "utf8"));
+
+                const remainingSource = join(getRunWieldRuntimeDir(remaining), "internal", "debug", "remain.txt");
+                await mkdir(dirname(remainingSource), { recursive: true });
+                await writeFile(remainingSource, "remaining checkout evidence\n");
+                const detachedSource = join(getRunWieldRuntimeDir(gone), "internal", "debug", "original.txt");
+                const arrivingSource = join(getRunWieldRuntimeDir(arriving), "internal", "debug", "arriving.txt");
+                const oldLink = join(scratch, "old-git-link");
+                const command = join(scratch, "git");
+                await writeFile(
+                    command,
+                    `#!/bin/sh
+add_arriving_checkout() {
+    "$RW_INVENTORY_GIT" -C "$RW_INVENTORY_PRIMARY" worktree add -b arriving-inventory "$RW_INVENTORY_ARRIVING" > /dev/null || exit $?
+    mkdir -p "$(dirname "$RW_INVENTORY_ARRIVING_SOURCE")" || exit $?
+    printf '%s\\n' "arriving checkout evidence" > "$RW_INVENTORY_ARRIVING_SOURCE" || exit $?
+    : > "$RW_INVENTORY_CHANGED"
+}
+detach_sibling() {
+    "$RW_INVENTORY_GIT" -C "$RW_INVENTORY_PRIMARY" worktree remove "$RW_INVENTORY_SIBLING" || exit $?
+    mkdir -p "$(dirname "$RW_INVENTORY_SOURCE")" || exit $?
+    printf '%s\n' "detached checkout evidence" > "$RW_INVENTORY_SOURCE" || exit $?
+    if [ "$RW_INVENTORY_EFFECT" != absent_after_inventory ]; then
+        mkdir -p "$RW_INVENTORY_SIBLING" || exit $?
+        printf '%s\n' "detached file" > "$RW_INVENTORY_SIBLING/late.txt" || exit $?
+    fi
+    add_arriving_checkout
+}
+if [ "$RW_INVENTORY_EFFECT" = detached_during_index ] && [ "$1" = ls-files ] && [ "$2" = -z ] && [ "$(pwd -P)" = "$RW_INVENTORY_SIBLING" ] && [ ! -f "$RW_INVENTORY_CHANGED" ]; then
+    "$RW_INVENTORY_GIT" "$@" > "$RW_INVENTORY_INDEX" || exit $?
+    detach_sibling
+    cat "$RW_INVENTORY_INDEX"
+    exit $?
+fi
+if [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ] && [ "$4" = -z ] && [ ! -f "$RW_INVENTORY_SNAPSHOT" ]; then
+    if [ ! -f "$RW_INVENTORY_MIGRATION_LOCK" ]; then
+        exec "$RW_INVENTORY_GIT" "$@"
+    fi
+    first_lock=$("$RW_INVENTORY_BUN" run --no-install "$RW_INVENTORY_DRIVER" check-migration-lock "$PWD" "$RW_INVENTORY_MIGRATION_LOCK") || exit $?
+    if [ "$first_lock" != "migration lock was held" ]; then
+        exec "$RW_INVENTORY_GIT" "$@"
+    fi
+    "$RW_INVENTORY_GIT" "$@" > "$RW_INVENTORY_SNAPSHOT" || exit $?
+    case "$RW_INVENTORY_EFFECT" in
+        detached|absent_after_inventory)
+            detach_sibling
+            ;;
+        prunable_after_inventory)
+            rm -r "$RW_INVENTORY_SIBLING" || exit $?
+            add_arriving_checkout
+            ;;
+        registered_without_link)
+            mv "$RW_INVENTORY_SIBLING/.git" "$RW_INVENTORY_OLD_LINK" || exit $?
+            ;;
+        foreign)
+            mv "$RW_INVENTORY_SIBLING/.git" "$RW_INVENTORY_OLD_LINK" || exit $?
+            mv "$RW_INVENTORY_FOREIGN/.git" "$RW_INVENTORY_SIBLING/.git" || exit $?
+            ;;
+    esac
+    cat "$RW_INVENTORY_SNAPSHOT"
+    exit $?
+fi
+if [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ] && [ "$4" = -z ] && [ -f "$RW_INVENTORY_CHANGED" ] && [ ! -f "$RW_INVENTORY_LOCK_CHECK" ]; then
+    "$RW_INVENTORY_BUN" run --no-install "$RW_INVENTORY_DRIVER" check-migration-lock "$PWD" "$RW_INVENTORY_MIGRATION_LOCK" > "$RW_INVENTORY_LOCK_CHECK" || exit $?
+fi
+exec "$RW_INVENTORY_GIT" "$@"
+`,
+                );
+                await chmod(command, 0o755);
+                const snapshot = join(scratch, "first-worktree-list");
+                const lockCheck = join(scratch, "confirming-read-lock-check");
+                const result = await run(root, "", "enter", {
+                    PATH: `${scratch}${delimiter}${process.env.PATH || ""}`,
+                    RW_INVENTORY_GIT: gitExecutable,
+                    RW_INVENTORY_PRIMARY: root,
+                    RW_INVENTORY_SNAPSHOT: snapshot,
+                    RW_INVENTORY_CHANGED: join(scratch, "sibling-detached"),
+                    RW_INVENTORY_INDEX: join(scratch, "sibling-original-index"),
+                    RW_INVENTORY_EFFECT: effect,
+                    RW_INVENTORY_SIBLING: gone,
+                    RW_INVENTORY_SOURCE: detachedSource,
+                    RW_INVENTORY_OLD_LINK: oldLink,
+                    RW_INVENTORY_FOREIGN: foreign || "",
+                    RW_INVENTORY_ARRIVING: arriving,
+                    RW_INVENTORY_ARRIVING_SOURCE: arrivingSource,
+                    RW_INVENTORY_BUN: process.execPath,
+                    RW_INVENTORY_DRIVER: driver,
+                    RW_INVENTORY_LOCK_CHECK: lockCheck,
+                    RW_INVENTORY_MIGRATION_LOCK: resolveProjectRuntimeLayout(root).primary.layoutMigrationLockPath,
+                });
+                ok((await readFile(snapshot, "utf8")).includes(gone));
+                if (refreshesInventory) {
+                    equal(result.code, 0, result.output);
+                    const registration = (await git(root, ["worktree", "list", "--porcelain", "-z"]))
+                        .split("\0\0")
+                        .find((record) => record.startsWith(`worktree ${gone}\0`));
+                    if (effect === "prunable_after_inventory") {
+                        ok(registration?.includes("\0prunable "), registration ?? "Expected a prunable registration.");
+                        await rejects(() => lstat(gone), { code: "ENOENT" });
+                    } else {
+                        equal(registration, undefined);
+                        equal(await readFile(detachedSource, "utf8"), "detached checkout evidence\n");
+                        if (effect === "absent_after_inventory") await rejects(() => lstat(gone), { code: "ENOENT" });
+                        else equal(await readFile(join(gone, "late.txt"), "utf8"), "detached file\n");
+                    }
+                    await rejects(() => lstat(join(gone, ".wld-project.json")), { code: "ENOENT" });
+                    equal(await readFile(lockCheck, "utf8"), "migration lock was available\n");
+                    const arrived = projects.checkout.inspect(arriving);
+                    ok(arrived.kind === "existing");
+                    equal(arrived.identity.projectId, admitted.identity.projectId);
+                    const migrated = resolveProjectRuntimeLayout(arriving).selected.internalRoot;
+                    equal(
+                        await readFile(join(migrated, "debug", "arriving.txt"), "utf8"),
+                        "arriving checkout evidence\n",
+                    );
+                    await rejects(() => lstat(arrivingSource), { code: "ENOENT" });
+                } else {
+                    ok(result.code !== 0, result.output);
+                    ok(result.output.includes("Linked checkout identity could not be admitted"), result.output);
+                    ok((await git(root, ["worktree", "list", "--porcelain"])).includes(gone));
+                    equal(await readFile(remainingSource, "utf8"), "remaining checkout evidence\n");
+                    if (foreign && foreignOwner && foreignEvidence) {
+                        const inspected = projects.checkout.inspect(gone);
+                        ok(inspected.kind === "existing");
+                        equal(inspected.identity.projectId, foreignOwner.identity.projectId);
+                        equal(inspected.identity.repositoryId, foreignOwner.identity.repositoryId);
+                        equal(inspected.identity.checkoutId, foreignOwner.identity.checkoutId);
+                        equal(await readFile(foreignEvidence.recordPath, "utf8"), recordBefore);
+                        equal(await readFile(join(gone, ".git", "config"), "utf8"), foreignEvidence.config);
+                        equal(
+                            await readFile(join(gone, ".git", "runwield-checkout-id"), "utf8"),
+                            foreignEvidence.checkoutId,
+                        );
+                        await rename(join(gone, ".git"), join(foreign, ".git"));
+                        const restored = projects.checkout.inspect(foreign);
+                        ok(restored.kind === "existing");
+                        equal(restored.identity.checkoutRoot, foreignOwner.identity.checkoutRoot);
+                        equal(
+                            JSON.stringify(projects.checkout.historicalRoots(restored.identity)),
+                            JSON.stringify(foreignEvidence.history),
+                        );
+                    }
+                    await rename(oldLink, join(gone, ".git"));
+                    const retried = await run(root);
+                    equal(retried.code, 0, retried.output);
+                }
+                const admittedRemaining = projects.checkout.inspect(remaining);
+                ok(admittedRemaining.kind === "existing");
+                equal(admittedRemaining.identity.projectId, admitted.identity.projectId);
+                equal(admittedRemaining.identity.repositoryId, admitted.identity.repositoryId);
+                const layout = resolveProjectRuntimeLayout(root);
+                const indexedRoots = JSON.parse(await readFile(layout.primary.layoutMarkerPath, "utf8"));
+                equal(indexedRoots.roots.includes(gone), !refreshesInventory);
+                equal(indexedRoots.roots.includes(remaining), true);
+                equal(indexedRoots.roots.includes(arriving), refreshesInventory);
+            } finally {
+                await rm(root, { recursive: true, force: true });
+                await rm(scratch, { recursive: true, force: true });
+                if (foreign) await rm(foreign, { recursive: true, force: true });
+            }
+        },
+    );
+}
+
+test("registered checkout admission rechecks its Project owner after waiting for the identity lock", async () => {
+    const root = await realpath(await fixture.checkout());
+    const foreign = await realpath(await fixture.checkout());
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), "checkout-identity-lock-")));
+    const sibling = join(scratch, "sibling");
+    try {
+        await git(root, ["worktree", "add", "-b", "identity-lock-sibling", sibling]);
+        const primary = await projects.checkout.admit(root);
+        const originalSibling = await projects.checkout.admit(sibling);
+        const foreignCheckout = await projects.checkout.admit(foreign);
+        ok(primary.kind === "existing");
+        ok(originalSibling.kind === "existing");
+        ok(foreignCheckout.kind === "existing");
+        const owner = primary.identity;
+        const foreignIdentity = foreignCheckout.identity;
+        equal(originalSibling.identity.projectId, owner.projectId);
+        const recordPath = join(
+            foreignIdentity.executionAccountHome,
+            ".wld",
+            "projects",
+            foreignIdentity.projectId,
+            "project.wld.json",
+        );
+        const record = await readFile(recordPath, "utf8");
+        const history = projects.checkout.historicalRoots(foreignIdentity);
+        const config = await readFile(join(foreign, ".git", "config"), "utf8");
+        const registration = await readFile(join(foreign, ".git", "runwield-checkout-id"), "utf8");
+
+        const lock = openNativeFileLock(join(root, ".git", ".runwield-project.lock"));
+        lock.lockSync(true);
+        let settled = false;
+        const admission = projects.checkout.admitRegisteredGitCheckout(sibling, owner).then((result) => {
+            settled = true;
+            return result;
+        });
+        try {
+            // Admission runs its first identity check synchronously before waiting on the held Git lock.
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            equal(settled, false, "Admission must wait for the original repository's identity lock");
+            await rename(join(sibling, ".git"), join(scratch, "original-git-link"));
+            await rename(join(foreign, ".git"), join(sibling, ".git"));
+        } finally {
+            lock.close();
+        }
+
+        const result = await admission;
+        ok(result.kind === "invalid", JSON.stringify(result));
+        equal(result.message, "Error: Linked checkout identity does not match its Project owner.");
+        const inspected = projects.checkout.inspect(sibling);
+        ok(inspected.kind === "existing");
+        equal(inspected.identity.projectId, foreignIdentity.projectId);
+        equal(inspected.identity.repositoryId, foreignIdentity.repositoryId);
+        equal(inspected.identity.checkoutId, foreignIdentity.checkoutId);
+        equal(await readFile(join(sibling, ".git", "config"), "utf8"), config);
+        equal(await readFile(join(sibling, ".git", "runwield-checkout-id"), "utf8"), registration);
+        equal(await readFile(recordPath, "utf8"), record);
+        await rename(join(sibling, ".git"), join(foreign, ".git"));
+        const restored = projects.checkout.inspect(foreign);
+        ok(restored.kind === "existing");
+        equal(restored.identity.checkoutRoot, foreignIdentity.checkoutRoot);
+        deepEqual(projects.checkout.historicalRoots(restored.identity), history);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+        await rm(foreign, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+for (const effect of ["remove-directory", "prune-registration", "keep-registration"] as const) {
+    test(`home admission rechecks a prunable sibling after resolving its directory: ${effect}`, async () => {
+        const root = await realpath(await fixture.checkout());
+        const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-prunable-path-")));
+        const sibling = join(scratch, "sibling");
+        const arriving = join(scratch, "arriving");
+        try {
+            equal((await projects.checkout.admit(root)).kind, "existing");
+            await git(root, ["worktree", "add", "-b", "prunable-path-sibling", sibling]);
+            await rm(join(sibling, ".git"));
+            const retained = join(sibling, "retained.txt");
+            await writeFile(retained, "sibling bytes\n");
+            const before = await git(root, ["worktree", "list", "--porcelain", "-z"]);
+            const registration = before.split("\0\0").find((record) => record.startsWith(`worktree ${sibling}\0`));
+            ok(registration?.includes("\0prunable "), before);
+
+            const result = await run(root, sibling, "change-prunable-sibling-after-realpath", {
+                RW_PRUNABLE_EFFECT: effect,
+                RW_PRUNABLE_ARRIVING: arriving,
+            });
+            ok(result.output.includes("checked prunable sibling path before the Git link lookup"), result.output);
+            const after = await git(root, ["worktree", "list", "--porcelain", "-z"]);
+            const afterRegistration = after.split("\0\0").find((record) => record.startsWith(`worktree ${sibling}\0`));
+            const { primary } = resolveProjectRuntimeLayout(root);
+            if (effect === "keep-registration") {
+                ok(result.code !== 0, result.output);
+                ok(result.output.includes("Git still lists worktrees"), result.output);
+                equal(after, before);
+                await rejects(() => lstat(primary.layoutMarkerPath), { code: "ENOENT" });
+            } else {
+                equal(result.code, 0, result.output);
+                const marker: { roots: string[] } = JSON.parse(await readFile(primary.layoutMarkerPath, "utf8"));
+                ok(marker.roots.includes(arriving));
+                ok(!marker.roots.includes(sibling));
+                const arrived = projects.checkout.inspect(arriving);
+                const owner = projects.checkout.inspect(root);
+                ok(arrived.kind === "existing");
+                ok(owner.kind === "existing");
+                equal(arrived.identity.projectId, owner.identity.projectId);
+            }
+            if (effect === "remove-directory") {
+                equal(afterRegistration, registration);
+                await rejects(() => lstat(sibling), { code: "ENOENT" });
+            } else {
+                equal(afterRegistration, effect === "prune-registration" ? undefined : registration);
+                equal(await readFile(retained, "utf8"), "sibling bytes\n");
+            }
+        } finally {
+            await rm(scratch, { recursive: true, force: true });
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+}
