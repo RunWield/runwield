@@ -6,13 +6,13 @@ attempts. Project Runtime owns checkout observation. The observation does not ad
 before requesting evidence, and the laptop validates the reply against the requested operation and reservation.
 The Workspace browser uses the existing Plan APIs.
 
-| Operation                      | Input                                                                                                                                                                                | Result                                                                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `inspect(cwd, request)`        | The host directory, owner, Project, repository, Plan, original attempt and requested state. Recreate also names the saved operation, expected Plan revision and replacement attempt. | The observed registry or retirement record, timestamp, and saved operation ID when applicable.                          |
-| `inspectNonGit(cwd, identity)` | The host directory and pinned owner, Project and repository.                                                                                                                         | The matched identity and `non_git_in_place` after Git confirms the directory is outside a repository.                   |
-| `recreation.original(request)` | The Plan and reserved attempt.                                                                                                                                                       | The registered original checkout for the confirmation prompt, or no managed Plan store.                                 |
-| `recreation.start(request)`    | The confirmed original Plan revision, attempt, checkout path, branch, and base ref. The authenticated connection supplies the execution host.                                        | The verified replacement checkout and the canonical Plan after the owner acknowledges the new reservation.              |
-| `recreation.resume(request)`   | The Plan and whether the user has confirmed removal if the checkout still exists.                                                                                                    | The same result as start, cleanup of an acknowledged recreation, a request for confirmation, or no matching recreation. |
+| Operation | Input | Result |
+| --- | --- | --- |
+| `inspect(cwd, request)` | The host directory, owner, Project, repository, Plan, original attempt and requested state. Recreate also names the saved operation, expected Plan revision and replacement attempt. | The observed registry or retirement record, timestamp, and saved operation ID when applicable. |
+| `inspectNonGit(cwd, identity)` | The host directory and pinned owner, Project and repository. | The matched identity and `non_git_in_place` after Git confirms the directory is outside a repository. |
+| `recreation.original(request)` | The Plan and reserved attempt. | The registered original checkout for the confirmation prompt, or no managed Plan store. |
+| `recreation.start(request)` | The confirmed original Plan revision, attempt, checkout path, branch, and base ref. The authenticated connection supplies the execution host. | The verified replacement checkout and the canonical Plan after the owner acknowledges the new reservation. |
+| `recreation.resume(request)` | The Plan and whether the user has confirmed removal if the checkout still exists. | The same result as start, cleanup of an acknowledged recreation, a request for confirmation, or no matching recreation. |
 
 Plans reads the execution host’s existing transition journal through the Project Runtime layout and managed path
 checks. A removal receipt can supply the original attempt fields when the registry entry is gone. For recreation,

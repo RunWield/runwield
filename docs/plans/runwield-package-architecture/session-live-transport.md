@@ -2,12 +2,12 @@
 
 ## Entry points and ownership
 
-| Entry                                                                                               | Consumers and contract                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@runwield/session-runtime/live/host`](../../../packages/session-runtime/live/host.ts)             | Native Runtime and Workspace servers open an operation's live connection, read its snapshot, forward commands, subscribe to attention, and wait for the writer to settle. Runtime uses the same group to list resumable Sessions for the CLI. |
-| [`@runwield/session-runtime/live/projection`](../../../packages/session-runtime/live/projection.ts) | Browser-safe snapshot fields and bounded event projection. Workspace islands import the snapshot type only. Runtime and Workspace accumulate events through the same helper.                                                                  |
-| [`@runwield/session-runtime/live/messages`](../../../packages/session-runtime/live/messages.ts)     | Shared TUI and CLI messages about active and restored conversations. Runtime uses these messages for input rejected while another surface owns the Session.                                                                                   |
-| [`@runwield/plans/retained-plan-review`](../../../packages/plans/retained-plan-review.ts)           | Plans review preparation, refresh, displayed revisions, and exact answer references. Private same-account transport uses the same retained source for serialization and restoration.                                                          |
+| Entry | Consumers and contract |
+| --- | --- |
+| [`@runwield/session-runtime/live/host`](../../../packages/session-runtime/live/host.ts) | Native Runtime and Workspace servers open an operation's live connection, read its snapshot, forward commands, subscribe to attention, and wait for the writer to settle. Runtime uses the same group to list resumable Sessions for the CLI. |
+| [`@runwield/session-runtime/live/projection`](../../../packages/session-runtime/live/projection.ts) | Browser-safe snapshot fields and bounded event projection. Workspace islands import the snapshot type only. Runtime and Workspace accumulate events through the same helper. |
+| [`@runwield/session-runtime/live/messages`](../../../packages/session-runtime/live/messages.ts) | Shared TUI and CLI messages about active and restored conversations. Runtime uses these messages for input rejected while another surface owns the Session. |
+| [`@runwield/plans/retained-plan-review`](../../../packages/plans/retained-plan-review.ts) | Plans review preparation, refresh, displayed revisions, and exact answer references. Private same-account transport uses the same retained source for serialization and restoration. |
 
 The adapter opening the connection already owns a managed Runtime operation. Native Session persistence owns the
 activation lock, generation, and saved history. The transport uses that operation's live capability to observe or

@@ -57,9 +57,7 @@ function terminalEntryId(entries: TranscriptEntry[]) {
 }
 
 /** Read the committed prefix and record the evidence needed to verify it later. */
-export async function captureTranscriptEvidence(
-    options: TranscriptCaptureOptions,
-): Promise<CommittedTranscriptEvidence> {
+export async function captureTranscriptEvidence(options: TranscriptCaptureOptions): Promise<CommittedTranscriptEvidence> {
     const path = resolve(options.transcriptPath);
     const stat = await fsStat(path);
     const byteLength = options.byteLength ?? stat.size;

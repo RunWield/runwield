@@ -62,17 +62,17 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 
 ## Supported operations
 
-| Intent                      | Interface examples                                                                                                        | Invariants owned here                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                                       | Complete authoring generations, protected fields, identity and stale-write refusal          |
-| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                                       | Admitted live source, passive reads, authorized resource resolution                         |
-| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                                        | Required input capture, complete Sequence membership, one guarded decision                  |
-| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`                  | Target binding and reservation under the same lock; exact recorded input and attempt        |
+| Intent                      | Interface examples                                                                                        | Invariants owned here                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                       | Complete authoring generations, protected fields, identity and stale-write refusal          |
+| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
+| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
+| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
 | Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
-| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
-| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
-| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                          | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
-| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
+| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
+| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
+| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
 Applications open or refresh the selected Plan or complete Sequence review through
 `@runwield/plans/retained-plan-review`. The Plans owner retains the source, checks the displayed revision,
@@ -151,7 +151,7 @@ require a real execution checkout. The existing cwd registration adapter keeps o
 | `read`                                           | `readPlanDocuments`                                                                     |
 | `save-document`, `save-prose`, `save-definition` | Corresponding named document/definition commands                                        |
 | `record-event`                                   | `recordPlanEvent`, restricted to review approval/feedback and reset from hold           |
-| `seal-publication`, `read-frozen`                | `checkoutPlanPublication.seal` and checked immutable publication/input reads            |
+| `seal-publication`, `read-frozen`                | `checkoutPlanPublication.seal` and checked immutable publication/input reads                  |
 | `read-collaboration`                             | Owner-side capability lookup and authenticated Shared Space metadata read               |
 | `create-project-work-record`                     | Create with an owner-assigned ID and replay the same result after a lost reply          |
 | `save-record`                                    | Retained delivery source, existing Work Record generation/persistence and Plan backlink |
