@@ -879,6 +879,12 @@ function inferGoldenPhase(agentName: string) {
 
 /** Classify lifecycle milestones without retaining the raw tool result or error text. */
 function completionMilestone(event: SessionRuntimeEvent) {
+    if (event.type === "tool_end" && event.toolName === "review_complete" && !Array.isArray(event.details)) {
+        if (event.details?.outcome === "rejected" && event.details.reason === "incomplete_inspection")
+            return "review-incomplete-inspection";
+        if (typeof event.details?.approved === "boolean") return "review-accepted";
+        return "review-other";
+    }
     if (event.type === "tool_end" && event.toolName === "task_completed") {
         const outcome = Array.isArray(event.details) ? undefined : event.details?.outcome;
         if (outcome === "task_completed") return "tool-accepted";
@@ -1807,7 +1813,7 @@ async function runComposedTuiScenarioInScope(
                     }
                     if (agent === "reviewer") events.push(`${scope}:fixture-route:reviewer-matched`);
                     events.push(`model:faux-provider:${agent}:${phase}`);
-                    return createFauxMessageForTurn(actor.consumed.at(-1) || /** @type {any} */ { response });
+                    return createFauxMessageForTurn(actor.consumed.at(-1) || { response }, context.messages);
                 },
             );
             fauxProvider?.setResponses(scriptedResponseFactories);

@@ -88,7 +88,7 @@ function completionTraces(value: JsonValue | undefined, secondaryLanes: string[]
                 kind,
             ) ||
             /^fixture-route:(?:unassigned|actor-rejected|reviewer-matched)$/.test(kind) ||
-            /^completion:(?:tool-accepted|tool-rejected|tool-other|engineer-unfinished|checkpoint-failed)$/.test(
+            /^completion:(?:tool-accepted|tool-rejected|tool-other|engineer-unfinished|checkpoint-failed|review-incomplete-inspection|review-accepted|review-other)$/.test(
                 kind,
             ) ||
             kind === "validation-ci:started"
