@@ -1,6 +1,6 @@
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getSettingsManager } from "@runwield/pi-ai/settings";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 
 export interface ModelAvailability {
     available: boolean;
@@ -62,9 +62,9 @@ export function getConfiguredProviderAvailability(): ModelAvailability {
  */
 export function getSelectedDefaultModelAvailability(projectRoot: string): ModelAvailability {
     try {
-        const settingsManager = getSettingsManager(projectRoot);
-        const defaultModel = settingsManager.getDefaultModel?.()?.trim();
-        const defaultProvider = settingsManager.getDefaultProvider?.()?.trim();
+        const defaults = modelPreferences.defaults(projectRoot);
+        const defaultModel = defaults.model?.trim();
+        const defaultProvider = defaults.provider?.trim();
         if (!defaultModel) {
             return { available: false, error: "No default model is selected." };
         }

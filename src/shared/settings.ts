@@ -1,8 +1,7 @@
 import type { GuidedReviewMode } from "@runwield/workflow/review";
-import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
+import type { JsonValue } from "@runwield/parsing/jsonc";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
 import { getCwd } from "../constants.ts";
-import { getBundledModelPresets, type ModelPresetsMap, type ModelPresetVisionFallback } from "./model-presets.ts";
 import {
     __resetSettingsForTests as resetSettingsStorage,
     getCustomSetting,
@@ -58,23 +57,13 @@ export function setExactProjectCustomSetting(key: string, value: JsonValue | und
  * Merged custom key lookup: reads a key from both global and project scopes
  * and returns the value with project scope taking precedence.
  *
- * For object-valued keys (e.g. `agents`, `modelPresets`), project values
- * override global values at the top level. Model presets also include bundled
- * defaults, with a same-name user preset replacing the bundled definition.
+ * For object-valued keys, project values override global values at the top level.
  * For scalar keys, project value wins if present.
  * Merged value from global + project scopes, or undefined if neither has it.
  */
 export function getMergedCustomSetting(key: string, projectRoot: string = getCwd()): JsonValue | undefined {
     const globalVal = getCustomSetting(key, "global", projectRoot);
     const projectVal = getCustomSetting(key, "project", projectRoot);
-
-    if (key === "modelPresets") {
-        return {
-            ...getBundledModelPresets(),
-            ...(globalVal as JsonRecord),
-            ...(projectVal as JsonRecord),
-        } as JsonRecord;
-    }
 
     if (globalVal === undefined && projectVal === undefined) return undefined;
     if (globalVal === undefined) return projectVal;
@@ -103,28 +92,6 @@ export function getDefaultPlanServerUrl(projectRoot: string = getCwd()): string 
 
 export async function setDefaultPlanServerUrl(value: string, scope: SettingsScope = "project") {
     await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, normalizePlanServerUrl(value), scope);
-}
-
-/**
- * Resolve the configured vision fallback model string.
- *
- * Resolution order:
- * 1. Active preset `modelPresets.<activeModelPreset>.visionFallback.model`
- * 2. Top-level `visionFallback.model`
- * 3. Disabled when unset or not a string
- */
-export function getResolvedVisionFallbackModelSetting(projectRoot: string): string | undefined {
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const presetModel = modelPresets?.[activeModelPreset]?.visionFallback?.model;
-        if (typeof presetModel === "string" && presetModel.trim()) return presetModel.trim();
-    }
-
-    const visionFallback = getMergedCustomSetting("visionFallback", projectRoot) as
-        ModelPresetVisionFallback | undefined;
-    const model = visionFallback?.model;
-    return typeof model === "string" && model.trim() ? model.trim() : undefined;
 }
 
 /**

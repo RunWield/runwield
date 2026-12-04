@@ -813,6 +813,24 @@ policy and report in its public contracts. The host runs the Guide and review to
 
 Applications use the model registry to list models, resolve a selection, and manage provider login. The registry locates the personal configuration and credential store. Its public model descriptors contain the fields used for display and selection. The coding-agent binding resolves the native model for execution. [Model registry interface](../../packages/pi-ai/model-catalog.ts) · [Native model binding](../../packages/pi-ai/models.ts)
 
+Use `modelPreferences` from `@runwield/pi-ai/model-presets`. Pass the Project checkout root when reading effective
+settings. Pi-AI locates the Project settings, personal settings, and packaged presets. With SSH, personal reads use
+the authenticated laptop snapshot and personal writes go through the laptop settings service.
+Native resume uses the selected Session's admitted checkout for model defaults and compaction. A saved execution
+uses the clone that owns its transcript and attempt, including when the picker was opened from a different clone.
+After verified publication and release, resume can return to that registered clone. One-time Pi settings migration publishes a complete copy only if RunWield settings are still absent.
+
+| Method | Behavior |
+| --- | --- |
+| `listPresets(projectRoot)`, `selectPersonalPreset(projectRoot, name)` | List the selected name and definitions, or update the personal selection. Project definitions replace personal definitions by name, and personal replaces bundled. A Project can clear an inherited selection. Selecting or clearing a personal preset rejects unreadable or malformed settings and leaves the file intact. |
+| `forAgent(projectRoot, agentName)` | Resolve model, thinking level, and temperature field by field. Use the active preset first, then the effective base Agent declaration. A Project base entry replaces its personal counterpart by Agent name. The result identifies a retired preset with no same-name user definition so Sessions can handle explicit overrides. |
+| `visionFallback(projectRoot)`, `activeImageGeneration(projectRoot)` | Read the preset vision model before the top-level scoped model. Supply the active image declaration for validation by the image settings owner. |
+| `defaults(projectRoot)`, `setDefaultModel(projectRoot, model, provider?)`, `setDefaultThinkingLevel(level, projectRoot)` | Read persisted model, provider, and thinking defaults or update personal defaults. Model and provider commit together when both are supplied. With an omitted provider, the stored provider stays in place. A successful write refreshes loaded Project settings and retains their overrides. Denied writes and malformed settings surface as errors. The host decides whether to rebuild its Session. |
+| `setCheckoutAgent(projectRoot, agentName, settings)` | Apply captured Agent settings and clear the inherited preset on a dedicated review checkout. |
+| `initialize()` | Prepare readable copies of bundled presets during onboarding. Presets remain available when the home cannot store copies. |
+
+[Model preferences interface](../../packages/pi-ai/model-presets.ts) · [Bundled definitions](../../packages/bundled-assets/model-presets.ts)
+
 The Session chooses the Agent, prompt, allowed tools, and collaboration policy. The coding-agent binding submits prompts and steering messages, applies provider settings, and converts direct completions into text, usage, and an outcome. An abort signal follows the request to the provider. Session identity, transcripts, and workflow transitions stay with their current owners. [Coding-agent binding](../../packages/pi-ai/coding-agent.ts) · [Turn inputs and results](../../packages/pi-ai/turn.ts)
 
 The host admits MCP servers and chooses which connections travel through the laptop. Pi-AI starts discovery, binds tools to a root session, handles MCP commands, and closes connections. The remote model binding carries the catalog and provider stream across the existing connection. [MCP interface](../../packages/pi-ai/mcp.ts) · [Remote model binding](../../packages/pi-ai/remote-models.ts)

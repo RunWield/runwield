@@ -7,22 +7,31 @@ import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     realpath as fsRealpath,
+    rename as fsRename,
     rm as fsRm,
     stat as fsStat,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, rejects } from "node:assert/strict";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
-import { defineGitFixture, git } from "../git-test-fixture.ts";
+import { configureFixtureIdentity, defineGitFixture, git } from "../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
+import { projects } from "@runwield/projects";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import {
+    createInteractiveSessionRuntime,
+    resolveSessionContinuation,
+    SESSION_CHECKOUT_UNAVAILABLE,
+} from "@runwield/session-runtime/services";
+import { runResumeCommand } from "../../cmd/resume/index.ts";
 
 const planId = "11111111-1111-4111-8111-111111111111";
 const repository = defineGitFixture((root) =>
@@ -39,22 +48,58 @@ const repository = defineGitFixture((root) =>
 );
 
 for (const { kind, legacy } of [
+    { kind: "execution", legacy: true },
     { kind: "semantic_repair", legacy: true },
     { kind: "planning", legacy: true },
     { kind: "planning", legacy: false },
 ] as const) {
     test(`published Session restart uses the primary after removing its checkout (${kind}, ${legacy ? "legacy" : "current"} marker)`, async () => {
         await withRuntimeCommandFixture("published-session-restart-", async ({ homeDir, setModelResponseFactory }) => {
-            const root = await repository.checkout();
-            const temporary = await fsMkdtemp(join(tmpdir(), "published-session-worktree-"));
+            const source = await repository.checkout();
+            const temporary = await fsRealpath(await fsMkdtemp(join(tmpdir(), "published-session-worktree-")));
+            const remote = join(temporary, "remote.git");
+            const launcherRoot = join(temporary, "launcher-clone");
+            const root = join(temporary, "execution-clone");
+            await git(source, ["init", "--bare", "--initial-branch=main", remote]);
+            await git(source, ["remote", "add", "origin", remote]);
+            await git(source, ["push", "-u", "origin", "main"]);
+            await git(source, ["clone", remote, launcherRoot]);
+            await git(source, ["clone", remote, root]);
+            await configureFixtureIdentity(root);
+            const launcher = await projects.checkout.admit(launcherRoot);
+            assert(launcher.kind === "existing");
+            const localStore = openLocalFileSessionStore();
+            try {
+                localStore.ensureRuntimeProject({ root: launcherRoot, now: () => "1970-01-01T00:00:00.000Z" });
+            } finally {
+                localStore.close();
+            }
+            const pending = await projects.checkout.admit(root);
+            assert(pending.kind === "pending");
+            const target = await projects.checkout.admit(root, {
+                choice: { kind: "link", projectId: launcher.identity.projectId, candidates: pending.candidates },
+            });
+            assert(target.kind === "existing");
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot: root });
             let handle = fixture.openRuntime("test", "before-publication");
             try {
                 await withRetainedPlanFixture(root, async () => {
-                    const remote = join(temporary, "remote.git");
-                    await git(root, ["init", "--bare", "--initial-branch=main", remote]);
-                    await git(root, ["remote", "add", "origin", remote]);
-                    await git(root, ["push", "-u", "origin", "main"]);
+                    const launchSession = await handle.runtime.createSession({
+                        cwd: launcherRoot,
+                        deferPersistenceUntilFirstMessage: true,
+                    });
+                    const saved = (await handle.runtime.listResumableSessions(launcherRoot)).find(
+                        (item) => item.path === fixture.session.transcriptPath,
+                    );
+                    assert(saved);
+                    const inspectSaved = () =>
+                        handle.runtime.inspectResumableSession({
+                            cwd: launcherRoot,
+                            sessionId: saved.id,
+                            sessionPath: saved.path,
+                        });
+                    assertEquals((await inspectSaved()).cwd, root);
+                    assertEquals(handle.store.requireSessionProjectRoot(fixture.session.projectId), launcherRoot);
                     const primaryHead = await git(root, ["rev-parse", "HEAD"]);
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: root,
@@ -63,7 +108,7 @@ for (const { kind, legacy } of [
                         planId,
                     });
                     const origin = await fsRealpath(entry.path);
-                    if (kind === "semantic_repair") {
+                    if (kind !== "planning") {
                         await handle.runtime.rollManagedSessionSegment(handle.adoptedSessionId, {
                             kind,
                             transcriptCwd: origin,
@@ -86,54 +131,110 @@ for (const { kind, legacy } of [
                         planName: "delivery",
                         purpose: "execution",
                     });
-                    if (kind === "semantic_repair")
-                        await handle.runtime.clearActiveExecutionWorkflow(handle.adoptedSessionId);
+                    if (kind !== "planning") await handle.runtime.clearActiveExecutionWorkflow(handle.adoptedSessionId);
+                    await handle.runtime.renameSession(handle.adoptedSessionId, "Delivery checkout");
+                    await handle.runtime.closeSession(launchSession.sessionId);
                     handle = await fixture.restartRuntime(handle, "pending-publication");
                     await handle.runtime.synchronizeManagedSession(handle.adoptedSessionId);
-                    const transcriptCwd = kind === "semantic_repair" ? origin : await fsRealpath(root);
+                    const transcriptCwd = kind !== "planning" ? origin : await fsRealpath(root);
                     assertEquals(
                         await fsRealpath(handle.runtime.getSessionSnapshot(handle.adoptedSessionId)!.cwd),
                         transcriptCwd,
                     );
 
-                    const promptsInWorktree = join(origin, ".wld", "prompts");
-                    await fsMkdir(promptsInWorktree, { recursive: true });
-                    await fsWriteFile(join(promptsInWorktree, "original.md"), "Read from the original worktree");
-                    const commands = await handle.runtime.listCatalogedSessionCommands(
-                        fixture.project.projectId,
-                        fixture.session.runwieldSessionId,
-                    );
-                    assertEquals(
-                        commands.templates.find(({ name }) => name === "original")?.description,
-                        "Read from the original worktree",
-                    );
+                    assertEquals((await inspectSaved()).cwd, origin);
+                    const healthy = await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId);
+                    assert(healthy?.kind === "available");
+                    assertEquals(healthy.resumeCwd, origin);
+                    const latest = await resolveSessionContinuation(launcherRoot);
+                    assert(latest?.kind === "available");
+                    assertEquals(latest.resumeCwd, origin);
 
+                    // A second Git registration can occupy the saved path on the same branch in the same clone.
                     const moved = join(temporary, "original-checkout");
                     await git(root, ["worktree", "move", origin, moved]);
                     await git(moved, ["checkout", "--detach"]);
                     await git(root, ["worktree", "add", origin, entry.branch]);
                     try {
-                        await assertRejects(
+                        assertEquals((await inspectSaved()).cwd, null);
+                        assertEquals(
+                            await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId),
+                            { kind: "checkout_unavailable" },
+                        );
+                        await rejects(
                             () =>
                                 handle.runtime.listCatalogedSessionCommands(
                                     fixture.project.projectId,
                                     fixture.session.runwieldSessionId,
                                 ),
-                            Error,
-                            "The Session checkout no longer belongs to this Project.",
-                        );
-                        await assertRejects(
-                            () =>
-                                handle.runtime.promptUserTurn(handle.adoptedSessionId, {
-                                    initialRequest: "/replacement-prompt This checkout must not receive a turn.",
-                                }),
-                            Error,
-                            "The Session checkout no longer belongs to this Project.",
+                            { message: "The Session checkout no longer belongs to this Project." },
                         );
                     } finally {
                         await git(root, ["worktree", "remove", origin]);
                         await git(moved, ["checkout", entry.branch]);
                         await git(root, ["worktree", "move", moved, origin]);
+                    }
+
+                    const launcherForPicker = await handle.runtime.createSession({
+                        cwd: launcherRoot,
+                        deferPersistenceUntilFirstMessage: true,
+                    });
+                    const parked = join(temporary, "parked-worktree");
+                    await fsRename(origin, parked);
+                    let modelCalls = 0;
+                    setModelResponseFactory(() => {
+                        modelCalls += 1;
+                        return fauxAssistantMessage(fauxText("Unexpected resume"));
+                    });
+                    try {
+                        for (const foreign of [false, true]) {
+                            if (foreign) await git(root, ["clone", remote, origin]);
+                            assertEquals((await inspectSaved()).cwd, null);
+                            assertEquals(
+                                await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId),
+                                {
+                                    kind: "checkout_unavailable",
+                                },
+                            );
+                            await rejects(
+                                () =>
+                                    handle.runtime.resumeSession({
+                                        cwd: launcherRoot,
+                                        sessionId: fixture.session.runwieldSessionId,
+                                    }),
+                                { message: SESSION_CHECKOUT_UNAVAILABLE },
+                            );
+                            const prompts: string[] = [];
+                            const messages: string[] = [];
+                            await runResumeCommand([], {
+                                sessionId: launcherForPicker.sessionId,
+                                sessionRuntime: handle.runtime,
+                                editor: { disableSubmit: true, setText() {} },
+                                uiAPI: {
+                                    appendSystemMessage(message) {
+                                        messages.push(message);
+                                    },
+                                    promptSelect(title, options) {
+                                        prompts.push(title);
+                                        return Promise.resolve(options[0]?.value ?? null);
+                                    },
+                                },
+                                replaceRuntimeSession() {
+                                    throw new Error("Resume used an unavailable worktree");
+                                },
+                            });
+                            assertEquals(prompts.length, 1);
+                            assertEquals(messages, [SESSION_CHECKOUT_UNAVAILABLE]);
+                            if (foreign) await fsRm(origin, { recursive: true });
+                        }
+                        await rejects(() => runResumeCommand([fixture.session.runwieldSessionId]), {
+                            message: SESSION_CHECKOUT_UNAVAILABLE,
+                        });
+                        assertEquals(modelCalls, 0);
+                    } finally {
+                        await fsRm(origin, { recursive: true, force: true });
+                        await fsRename(parked, origin);
+                        await handle.runtime.closeSession(launcherForPicker.sessionId);
                     }
 
                     await fsWriteFile(join(entry.path, "feature.txt"), "Delivered implementation\n");
@@ -186,6 +287,19 @@ for (const { kind, legacy } of [
                         "---\nagent: engineer\n---\nSummarize the published change",
                     );
                     handle = await fixture.restartRuntime(handle, "after-publication");
+                    const startup = await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId);
+                    assert(startup?.kind === "available");
+                    assertEquals(startup.resumeCwd, root);
+                    const freshRuntime = createInteractiveSessionRuntime({ sessionStore: handle.store });
+                    try {
+                        const resumed = await freshRuntime.resumeSession({
+                            cwd: launcherRoot,
+                            sessionId: fixture.session.runwieldSessionId,
+                        });
+                        assertEquals(resumed.cwd, root);
+                    } finally {
+                        await freshRuntime.closeAllSessionsWhenIdle();
+                    }
                     const listed = await handle.runtime.listCatalogedSessionCommands(
                         fixture.project.projectId,
                         fixture.session.runwieldSessionId,
@@ -226,6 +340,9 @@ for (const { kind, legacy } of [
                     assertEquals(header.cwd, segment.transcriptCwd);
                     const published = await git(remote, ["rev-parse", "refs/heads/main"]);
                     await git(remote, ["update-ref", "refs/heads/main", primaryHead, published]);
+                    assertEquals(await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId), {
+                        kind: "checkout_unavailable",
+                    });
                     await assertRejects(
                         () =>
                             handle.runtime.listCatalogedSessionCommands(
@@ -272,12 +389,18 @@ for (const { kind, legacy } of [
                             Error,
                             "The Session checkout no longer belongs to this Project.",
                         );
+                        assertEquals(
+                            await resolveSessionContinuation(launcherRoot, fixture.session.runwieldSessionId),
+                            {
+                                kind: "checkout_unavailable",
+                            },
+                        );
                     }
                 });
             } finally {
                 await handle.close();
                 await fixture.cleanup();
-                await fsRm(root, { recursive: true });
+                await fsRm(source, { recursive: true });
                 await fsRm(temporary, { recursive: true });
             }
         });

@@ -16,13 +16,13 @@ import { getCwd, getHomeDir } from "../constants.ts";
 
 import { assertEquals, assertRejects, assertThrows } from "../testing/assertions.ts";
 import { join } from "node:path";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     __resetSettingsForTests,
     getCodeReviewMode,
     getDefaultPlanServerUrl,
     getGuidedReviewMode,
     getPlanArchiveRetentionPolicy,
-    getResolvedVisionFallbackModelSetting,
     setCustomSetting,
     setDefaultPlanServerUrl,
     setExactProjectCustomSetting,
@@ -177,7 +177,7 @@ settingsTest("getResolvedVisionFallbackModelSetting prefers active preset over t
         );
         __resetSettingsForTests();
 
-        assertEquals(getResolvedVisionFallbackModelSetting(tempProject), "preset/model");
+        assertEquals(modelPreferences.visionFallback(tempProject), "preset/model");
     } finally {
         __resetSettingsForTests();
         process.chdir(originalCwd);
@@ -213,7 +213,7 @@ settingsTest("getResolvedVisionFallbackModelSetting reads the requested Project 
         process.chdir(projectA);
         __resetSettingsForTests();
 
-        assertEquals(getResolvedVisionFallbackModelSetting(projectB), "right/model");
+        assertEquals(modelPreferences.visionFallback(projectB), "right/model");
     } finally {
         __resetSettingsForTests();
         process.chdir(originalCwd);

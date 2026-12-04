@@ -1,7 +1,8 @@
 import { liveSession } from "../live/host.ts";
 import type { LiveSessionCommandCatalog } from "../live/connection.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
-import { catalogedCommandDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
+import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
+import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
 import {
     findPlanAssociatedSessions,
     verifyPlanAssociatedSession,
@@ -61,6 +62,24 @@ import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeQueues } from "./queues.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
+
+interface UnavailableResumeCheckout {
+    cwd: null;
+    estimatedTokens: 0;
+    messageCount: 0;
+    model: null;
+    ok: false;
+    error: "session_checkout_unavailable";
+}
+
+const unavailableResumeCheckout: UnavailableResumeCheckout = Object.freeze({
+    cwd: null,
+    estimatedTokens: 0,
+    messageCount: 0,
+    model: null,
+    ok: false,
+    error: "session_checkout_unavailable",
+});
 
 type ManagedProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 type ManagedProjectionSuccess = Extract<ManagedProjection, { ok: true }>;
@@ -668,22 +687,32 @@ export class RuntimeReads {
                 (!options.sessionPath || candidate.sessionPath === options.sessionPath),
         );
         if (!locator) throw new Error("The Session transcript is unavailable");
+        const cwd = admittedTranscriptCheckout(options.cwd, locator.sessionPath, locator.headerCwd);
+        if (cwd === null) return unavailableResumeCheckout;
         const evidence = await captureTranscriptEvidence({
             transcriptPath: locator.sessionPath,
             transcriptCwd: locator.headerCwd,
         });
-        return inspectProjectedTranscript(evidence.entries);
+        return {
+            ...inspectProjectedTranscript(evidence.entries),
+            cwd: cwd ?? options.cwd,
+        };
     }
 
     async inspectResumableSession(options: { cwd: string; sessionId: string; sessionPath?: string }) {
         if (this.services.remotePersistence) {
-            return inspectProjectedTranscript((await this.services.remotePersistence.read(options.sessionId)).entries);
+            // The connection admits a remote checkout. The laptop transcript may name another host's directory.
+            return {
+                ...inspectProjectedTranscript((await this.services.remotePersistence.read(options.sessionId)).entries),
+                cwd: options.cwd,
+            };
         }
         if (!this.services.sessionStore) {
             return {
                 estimatedTokens: 0,
                 messageCount: 0,
                 model: null,
+                cwd: options.cwd,
                 ok: false,
                 error: "session_store_unavailable",
             };
@@ -693,42 +722,68 @@ export class RuntimeReads {
             sessionId: options.sessionId,
             sessionPath: options.sessionPath,
             ownerCoordinationStore: this.services.sessionStore,
+            allowCatalog: false,
         });
         if (classified.kind === "managed" && classified.session) {
             const inspected = this.services.sessionStore?.inspectSessionActivation(
                 classified.session.runwieldSessionId,
             );
-            if (!inspected?.generation) {
-                return await this.inspectUnmanagedResumableSession(options);
-            }
             try {
+                const manifest = this.services.sessionStore.readSessionManifest(
+                    classified.session.runwieldSessionId,
+                    classified.session.projectId,
+                );
+                const cwd = manifest
+                    ? await catalogedResumeDirectory(this.services.sessionStore, manifest, options.cwd)
+                    : options.cwd;
+                if (cwd === null) return unavailableResumeCheckout;
+                if (!inspected?.generation) {
+                    const preview = await this.inspectUnmanagedResumableSession(options);
+                    return preview.cwd === null ? preview : { ...preview, cwd };
+                }
                 const evidence = await captureTranscriptEvidence({
                     transcriptPath: classified.session.transcriptPath,
                     transcriptCwd: classified.session.transcriptCwd,
                     byteLength: inspected.generation.byteLength,
                 });
                 if (evidence.digestHex !== inspected.generation.digestHex) {
-                    return { estimatedTokens: 0, messageCount: 0, model: null, ok: false, error: "evidence_mismatch" };
+                    return {
+                        estimatedTokens: 0,
+                        messageCount: 0,
+                        model: null,
+                        cwd: options.cwd,
+                        ok: false,
+                        error: "evidence_mismatch",
+                    };
                 }
                 if (evidence.terminalEntryId !== inspected.generation.terminalEntryId) {
-                    return { estimatedTokens: 0, messageCount: 0, model: null, ok: false, error: "terminal_mismatch" };
+                    return {
+                        estimatedTokens: 0,
+                        messageCount: 0,
+                        model: null,
+                        cwd: options.cwd,
+                        ok: false,
+                        error: "terminal_mismatch",
+                    };
                 }
-                return inspectProjectedTranscript(evidence.entries);
+                return { ...inspectProjectedTranscript(evidence.entries), cwd };
             } catch (error) {
                 return {
                     estimatedTokens: 0,
                     messageCount: 0,
                     model: null,
+                    cwd: options.cwd,
                     ok: false,
                     error: toProjectionFailure(error instanceof Error ? error : String(error)).code,
                 };
             }
         }
-        if (classified.kind === "blocked") {
+        if (classified.kind === "blocked" && classified.reason !== "session_not_cataloged") {
             return {
                 estimatedTokens: 0,
                 messageCount: 0,
                 model: null,
+                cwd: options.cwd,
                 ok: false,
                 error: classified.reason || "managed_read_blocked",
             };

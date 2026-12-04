@@ -14,7 +14,6 @@ import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/mode
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { ModelPresetsMap, ModelPresetAgentOverride } from "../model-presets.ts";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
@@ -115,7 +114,7 @@ import {
 } from "@runwield/session-runtime/request-attempts";
 import { formatProviderModelReference, parseProviderModel } from "@runwield/pi-ai";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
-import { getMergedCustomSetting, getResolvedVisionFallbackModelSetting } from "../settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { modelSupportsImageInput, prepareImagesForModel, resolveVisionFallbackModel } from "./image-attachments.ts";
 import { PersonalResourcePathError, remotePersonalResourcesActive } from "../remote/personal-resources.ts";
@@ -521,20 +520,20 @@ export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingL
     }
     if (!resolvedThinkingLevel) {
         resolvedThinkingLevel = options.agentName
-            ? getConfiguredAgentThinkingLevel(options.agentName, options.cwd)
+            ? modelPreferences.forAgent(options.cwd, options.agentName).thinkingLevel
             : undefined;
         if (resolvedThinkingLevel) {
             thinkingLevelSource = "settings agent thinking level";
         }
     }
     if (!resolvedThinkingLevel && options.agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) {
-        resolvedThinkingLevel = getConfiguredAgentThinkingLevel(primaryAgentIds.ENGINEER, options.cwd);
+        resolvedThinkingLevel = modelPreferences.forAgent(options.cwd, primaryAgentIds.ENGINEER).thinkingLevel;
         if (resolvedThinkingLevel) {
             thinkingLevelSource = "Engineer fallback thinking level";
         }
     }
     if (!resolvedThinkingLevel) {
-        resolvedThinkingLevel = getSettingsManager(options.cwd).getDefaultThinkingLevel();
+        resolvedThinkingLevel = modelPreferences.defaults(options.cwd).thinkingLevel;
         if (resolvedThinkingLevel) thinkingLevelSource = "settings default thinking level";
     }
     if (!resolvedThinkingLevel) {
@@ -542,94 +541,6 @@ export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingL
         if (resolvedThinkingLevel) thinkingLevelSource = "agent definition thinking level";
     }
     return { resolvedThinkingLevel, thinkingLevelSource };
-}
-
-/**
- * Get the configured model override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.model` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.model` from base config.
- */
-export function getConfiguredAgentModel(agentName: string, projectRoot: string): string | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentModel: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    // Check active preset first
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetModel = preset?.agents?.[agentName]?.model;
-        if (presetModel) return presetModel;
-    }
-
-    // Fall back to base agents config
-    return agents?.[agentName]?.model;
-}
-
-function hasRemovedBundledAgyPreset(projectRoot: string): boolean {
-    if (getMergedCustomSetting("activeModelPreset", projectRoot) !== "agy") return false;
-    const presets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-    return !presets || !Object.hasOwn(presets, "agy");
-}
-
-/**
- * Get the configured thinking level override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.thinkingLevel` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.thinkingLevel` from base config.
- */
-export function getConfiguredAgentThinkingLevel(agentName: string, projectRoot: string): string | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentThinkingLevel: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    // Check active preset first
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetLevel = preset?.agents?.[agentName]?.thinkingLevel;
-        if (presetLevel) return presetLevel;
-    }
-
-    // Fall back to base agents config
-    return agents?.[agentName]?.thinkingLevel;
-}
-
-export function normalizeAgentTemperature(value: JsonValue | undefined): number | undefined {
-    if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-    if (value < 0 || value > 2) return undefined;
-    return value;
-}
-
-/**
- * Get the configured temperature override for an agent from merged (global + project) settings.
- *
- * Resolution order:
- * 1. If `activeModelPreset` is set and names a preset in `modelPresets`,
- *    and that preset has an `agents.<agentName>.temperature` entry, use that.
- * 2. Otherwise, fall back to `agents.<agentName>.temperature` from base config.
- */
-export function getConfiguredAgentTemperature(agentName: string, projectRoot: string): number | undefined {
-    if (!projectRoot) throw new Error("getConfiguredAgentTemperature: projectRoot is required");
-    const agents = getMergedCustomSetting("agents", projectRoot) as
-        Record<string, ModelPresetAgentOverride> | undefined;
-
-    const activeModelPreset = getMergedCustomSetting("activeModelPreset", projectRoot) as string | undefined;
-    if (activeModelPreset) {
-        const modelPresets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined;
-        const preset = modelPresets?.[activeModelPreset];
-        const presetTemperature = normalizeAgentTemperature(preset?.agents?.[agentName]?.temperature);
-        if (presetTemperature !== undefined) return presetTemperature;
-    }
-
-    return normalizeAgentTemperature(agents?.[agentName]?.temperature);
 }
 
 function withModelCompatibility(model: RunWieldModel): ResolvedSessionModel {
@@ -719,14 +630,15 @@ export async function resolveModel(
     }
 
     // Config-driven per-agent model override (agents.<name>.model or active preset)
-    if (candidateModels.length === 0 && hasRemovedBundledAgyPreset(projectRoot)) {
+    const configured = modelPreferences.forAgent(projectRoot, agentName);
+    if (candidateModels.length === 0 && configured.retiredPreset) {
         throw removedAgyModelError(
-            "Built-in preset agy",
+            `Built-in preset ${configured.retiredPreset}`,
             "Change or remove activeModelPreset, or choose a supported model with /model.",
         );
     }
     if (agentName) {
-        const configuredModel = getConfiguredAgentModel(agentName, projectRoot);
+        const configuredModel = configured.model;
         if (configuredModel) {
             candidateModels.push({
                 model: configuredModel,
@@ -734,7 +646,7 @@ export async function resolveModel(
                 strict: true,
             });
         } else if (candidateModels.length === 0 && agentName.toLowerCase() !== "engineer") {
-            const engineerModel = getConfiguredAgentModel("engineer", projectRoot);
+            const engineerModel = modelPreferences.forAgent(projectRoot, "engineer").model;
             if (engineerModel) {
                 emitAgentModelFallback(
                     hostedSession || undefined,
@@ -752,9 +664,7 @@ export async function resolveModel(
     }
 
     // Settings default is still a settings value, so it wins over layered agent definitions.
-    const settingsManager = getSettingsManager(projectRoot);
-    const defaultModelId = settingsManager.getDefaultModel();
-    const defaultProvider = settingsManager.getDefaultProvider();
+    const { model: defaultModelId, provider: defaultProvider } = modelPreferences.defaults(projectRoot);
     if (defaultModelId) {
         candidateModels.push({
             model: defaultProvider ? `${defaultProvider}/${defaultModelId}` : defaultModelId,
@@ -1428,9 +1338,7 @@ export async function buildAgentSession({
     );
     assertModelExecutionBackendSupported(resolvedModel);
     const activeModelSupportsImages = modelSupportsImageInput(resolvedModel);
-    const visionFallbackModelRef = activeModelSupportsImages
-        ? undefined
-        : getResolvedVisionFallbackModelSetting(sessionCwd);
+    const visionFallbackModelRef = activeModelSupportsImages ? undefined : modelPreferences.visionFallback(sessionCwd);
     const effectiveSessionManager = sessionManager || SessionManager.inMemory(sessionCwd);
     repairNamedInvocationContextEdits(effectiveSessionManager);
 
@@ -1803,7 +1711,7 @@ export async function buildAgentSession({
     installTaskCompletedAutoCompactionExclusion(session);
     installPairCheckpointAutoCompactionPreservation(session, targetHostedSession);
 
-    const configuredTemperature = agentName ? getConfiguredAgentTemperature(agentName, sessionCwd) : undefined;
+    const configuredTemperature = agentName ? modelPreferences.forAgent(sessionCwd, agentName).temperature : undefined;
     const temperatureSource =
         temperatureOverride !== undefined
             ? "explicit temperature override"

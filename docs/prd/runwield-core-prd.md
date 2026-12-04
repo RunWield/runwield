@@ -1310,6 +1310,9 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
 - Given publication or transfer cleanup retiring a directory during passive enumeration, inspection continues over
   the remaining authority without recreating the directory or repairing runtime state. Unreadable directories,
   unexpected file types and authority symlinks remain errors.
+- Given successive sibling worktree retirements interrupt one passive Git inspection, RunWield keeps the selected
+  and primary checkout authority fixed while confirming each original sibling's retirement. A replacement path,
+  a still-registered locked checkout, or a repeated interruption for the same sibling leaves the error visible.
 - Given one Plan publishing while another removes its completed worktrees, a temporarily pending authority read
   releases the publishing Plan's lock before a bounded retry. Publication re-enters runtime admission and resumes
   its durable attempt without repeating completed checks or requesting a manual reload. Malformed authority remains
@@ -2553,6 +2556,11 @@ access to their own attachments. **Target:** deleting a Session also removes its
   or more, it is 120,000.
 - Given a successful compaction, the resumed Session keeps its goal, decisions, constraints, Named Invocation expansion,
   and progress, and Pair checkpoints stay available.
+- Given linked checkouts with different settings, resuming a saved Session without a runnable historical model uses
+  that Session's admitted checkout for the fallback model window and compaction threshold. Canceling leaves the saved
+  Session untouched. If the saved checkout is unavailable, RunWield reports it before offering compaction or opening
+  the Session. An execution or repair Session whose checkout was released after verified publication continues in
+  the registered Project.
 - Given compacted context, an Agent's **Compaction reminder** from its current system prompt accompanies the summary
   on model requests, including after Session resume. Switching Agents replaces that reminder with the selected
   Agent's reminder, or removes it when none is defined. The stored summary stays unchanged and reminders do not
@@ -3106,6 +3114,9 @@ or with `activeModelPreset`. Project presets take precedence over personal prese
 name; each replaces the whole lower definition. Users can copy a bundled definition into settings to customize it.
 Updates keep personal and project settings, and bundled presets stay selectable when their cache cannot be written.
 
+**Preset selection acceptance scenario:** Given unreadable or malformed personal settings, selecting or clearing a
+personal preset reports the failed save and leaves the original settings file intact.
+
 **Requirement: Flexible model configuration.**
 
 - RunWield stores model and auth configuration in its own settings paths and migrates older Pi configuration once.
@@ -3618,6 +3629,8 @@ clone link, fresh processes discover the same local Sessions through their origi
 Project and Session IDs, segments, committed generations, Plan Associations, settings, and archive state remain intact.
 Continuation uses a verified current checkout for tools and historical cwd for transcript validation. An active execution
 or repair segment retains its existing execution binding until normal workflow recovery authorizes a change.
+Plan publication keeps the verified Project owner throughout delivery, including after cleanup removes a linked
+execution checkout. An independently admitted submodule keeps its own Project and Plans inside a superproject.
 Without a selected checkout, a planning segment keeps its recorded worktree cwd; its storage Project's root does not
 replace that cwd. A planning segment recorded at the Project root follows that root's verified move binding.
 
@@ -3637,6 +3650,8 @@ retargeted aliases do not grant access. Moves without prior identity/root eviden
   preserving its intermediate historical cwd, original storage path, and transcript bytes.
 - Given a planning segment recorded in a worktree but stored under the primary Project, adoption and repair rollover
   retain the worktree cwd. Adopting a Project-root planning segment after a verified move uses the moved root.
+- Given a Session resumed during worktree execution, resuming Plan validation through publication and cleanup presents
+  verified delivery in that Session and leaves it ready for the next message in the primary checkout.
 - Given an active writer during move admission, the binding waits without blocking the writer's own Project entry.
   After settlement, retry resolves the original bundle; aliases contend on its same native writer lock.
 - Given Workspace relinking, registration retains its ID and enabled/disabled/removed policy. Removing Workspace SQLite

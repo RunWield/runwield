@@ -4,10 +4,10 @@
  */
 
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { ModelPreset, ModelPresetsMap } from "../../shared/model-presets.ts";
+import { modelPreferences, type ModelPreset } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "../../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { getMergedCustomSetting, isMascotEnabled, setCustomSetting } from "../../shared/settings.ts";
+import { isMascotEnabled, setCustomSetting } from "../../shared/settings.ts";
 import {
     getCustomSetting,
     getSettingsManager,
@@ -174,18 +174,10 @@ async function editTokenSetting(
     uiAPI.appendSystemMessage(`${label} set to ${parsed.toLocaleString()}.`);
 }
 
-function getModelPresets(projectRoot: string): ModelPresetsMap {
-    return (getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap | undefined) ?? {};
-}
-
-function getActiveModelPreset(projectRoot: string): string | null | undefined {
-    return getMergedCustomSetting("activeModelPreset", projectRoot) as string | null | undefined;
-}
-
 function formatModelPresetsMenuDescription(projectRoot: string): string {
-    const names = Object.keys(getModelPresets(projectRoot));
+    const { activeName: active, presets } = modelPreferences.listPresets(projectRoot);
+    const names = Object.keys(presets);
     if (names.length === 0) return "No presets defined";
-    const active = getActiveModelPreset(projectRoot);
     if (!active) return `None active (${names.length} defined)`;
     return names.includes(active) ? `Active: ${active}` : `${active} (missing); ${names.length} defined`;
 }
@@ -233,7 +225,10 @@ function formatModelPresetDescription(preset: ModelPreset): string {
         );
     }
     if (typeof preset.visionFallback?.model === "string") parts.push("vision fallback");
-    if (typeof preset.imageGeneration?.model === "string") parts.push("image generation");
+    const image = preset.imageGeneration;
+    if (image && typeof image === "object" && !Array.isArray(image) && typeof image.model === "string") {
+        parts.push("image generation");
+    }
     return parts.length > 0 ? parts.join("; ") : "No overrides";
 }
 
@@ -312,7 +307,7 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
         }
         if (selection === "model-presets") {
             while (true) {
-                const presets = getModelPresets(projectRoot);
+                const { activeName: active, presets } = modelPreferences.listPresets(projectRoot);
                 const presetNames = Object.keys(presets).sort((a, b) => a.localeCompare(b));
                 if (presetNames.length === 0) {
                     uiAPI.appendSystemMessage(
@@ -320,7 +315,6 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                             "(see https://docs.runwield.dev/settings/#modelpresets).",
                     );
                 }
-                const active = getActiveModelPreset(projectRoot);
                 const presetOptions: SettingsSelectItem[] = presetNames.map((name) => {
                     const preset = presets[name];
                     return {
@@ -342,13 +336,13 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                 if (!presetChoice || presetChoice === "back") break;
 
                 if (presetChoice === "none") {
-                    await setCustomSetting("activeModelPreset", null, "global", projectRoot);
+                    await modelPreferences.selectPersonalPreset(projectRoot, null);
                     uiAPI.appendSystemMessage("Active model preset cleared; base agents config is used.");
                     await reloadActiveSessionForPresetChange(sessionRuntime, sessionId, uiAPI);
                     uiAPI.requestRender?.();
                 } else if (presetChoice.startsWith(MODEL_PRESET_PREFIX)) {
                     const name = presetChoice.slice(MODEL_PRESET_PREFIX.length);
-                    await setCustomSetting("activeModelPreset", name, "global", projectRoot);
+                    await modelPreferences.selectPersonalPreset(projectRoot, name);
                     uiAPI.appendSystemMessage(`Active model preset set to ${name}.`);
                     await reloadActiveSessionForPresetChange(sessionRuntime, sessionId, uiAPI);
                     uiAPI.requestRender?.();

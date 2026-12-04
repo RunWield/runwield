@@ -3,7 +3,7 @@ import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/sess
 import { createInitialSessionManifest } from "./file-session-catalog-manifest.ts";
 import { requireLocalSessionWriter } from "./local-writer.ts";
 import { openNativeFileLock } from "@runwield/resources/fs";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -29,6 +29,7 @@ import {
     recoveryDescriptorPath,
     rootEvidence,
     relatedSessionProjects,
+    requireStoredSessionProjectRoot,
     sessionProjectMatches,
     sessionProjectView,
     sessionDirForManifestPath,
@@ -303,13 +304,7 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
             return project ? rootEvidence(project) : [];
         },
         requireSessionProjectRoot(projectId) {
-            const project = store.getSessionProjectById(projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            const root = rootEvidence(project).find((item) => item.rootState === "current")?.enteredRoot;
-            if (!root) throw new Error("Session project root is unavailable");
-            const stat = statSync(root);
-            if (!stat.isDirectory()) throw new Error("Session project root is unavailable");
-            return root;
+            return requireStoredSessionProjectRoot(baseDir, projectId);
         },
         findSessionByLocator(locator) {
             if (locator.transcriptPath) {

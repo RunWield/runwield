@@ -6,7 +6,7 @@ import { theme } from "../theme/theme.ts";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { getSettingsManager } from "@runwield/pi-ai/settings";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
 import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
 import type { Component } from "@earendil-works/pi-tui";
@@ -304,9 +304,9 @@ export function createChatFooterController(options: CreateChatFooterControllerOp
             provider = model.slice(0, slashIndex);
             model = model.slice(slashIndex + 1);
         } else if (!model || !provider) {
-            const settingsManager = getSettingsManager(snapshot.cwd);
-            if (!model) model = settingsManager.getDefaultModel() ?? "";
-            if (!provider) provider = settingsManager.getDefaultProvider() ?? "";
+            const defaults = modelPreferences.defaults(snapshot.cwd);
+            if (!model) model = defaults.model ?? "";
+            if (!provider) provider = defaults.provider ?? "";
         }
         return { model, provider, thinkingLevel: snapshot.thinkingLevel };
     }

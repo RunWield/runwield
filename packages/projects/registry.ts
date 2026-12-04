@@ -1,4 +1,4 @@
-import { resolvePrimaryCheckoutRoot } from "./checkout.ts";
+import { normalizeGitWorktreeList, resolvePrimaryCheckoutRoot } from "./checkout.ts";
 import { encodeCwdForSessionDir } from "./directory-key.ts";
 import {
     DIRECTORY_WARNING,
@@ -51,6 +51,7 @@ export const projects = {
         admitRegisteredGitCheckout,
         admitForStorage: admitProjectForStorage,
         primaryRoot: resolvePrimaryCheckoutRoot,
+        normalizeWorktreeList: normalizeGitWorktreeList,
         gitRegistrationId: checkoutIdAt,
         hasOtherRegistration: hasOtherCheckoutRegistration,
         historicalRoots: inspectProjectCheckoutRoots,

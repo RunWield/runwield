@@ -2,7 +2,7 @@ import { RunWieldTui } from "./tui.ts";
 import { getCwd } from "../../constants.ts";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
 import { isMascotEnabled } from "../../shared/settings.ts";
-import { getSettingsManager } from "@runwield/pi-ai/settings";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {
     CombinedAutocompleteProvider,
@@ -644,8 +644,8 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
         setActiveModel: options.setActiveModel,
         getActiveModelState: () => {
             if (options.sessionRuntime === null) {
-                const settings = getSettingsManager(options.projectRoot);
-                return { model: settings.getDefaultModel() || "", provider: settings.getDefaultProvider() || "" };
+                const defaults = modelPreferences.defaults(options.projectRoot);
+                return { model: defaults.model || "", provider: defaults.provider || "" };
             }
             const snapshot = options.sessionRuntime?.getSessionSnapshot(options.getSessionId());
             if (!snapshot) throw new Error("Active runtime session is missing.");

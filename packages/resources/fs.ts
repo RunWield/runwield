@@ -3,6 +3,7 @@ export { openNativeFileLock, type NativeFileLock, type NativeLockSnapshot } from
 export { recoverWindowsRename, tryReplaceWindowsFileSync } from "./native-file-replace-windows.ts";
 export {
     ensurePrivateDir,
+    replaceTextAtomically,
     syncParentDirectory,
     writeJsonAtomically,
     writeTextAtomically,

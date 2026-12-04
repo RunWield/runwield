@@ -2,7 +2,7 @@ import { SessionTurnInProgressError } from "@runwield/session-runtime";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
-import { resolveSessionContinuation } from "@runwield/session-runtime/services";
+import { resolveSessionContinuation, SESSION_CHECKOUT_UNAVAILABLE } from "@runwield/session-runtime/services";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
@@ -39,9 +39,9 @@ import {
 } from "../../shared/project-state.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { setCustomSetting } from "../../shared/settings.ts";
+import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
 import {
     getCustomSetting,
-    getSettingsManager,
     initSettings,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
@@ -114,14 +114,9 @@ export function shouldReplaySessionHistory(sessionStartMode: "new" | "continue" 
     return sessionStartMode === "continue";
 }
 
-export async function persistThinkingLevel(
-    level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
-    projectRoot?: string,
-): Promise<void> {
+export async function persistThinkingLevel(level: ModelThinkingLevel, projectRoot?: string): Promise<void> {
     try {
-        if (remotePersonalResourcesActive()) {
-            await setCustomSetting("defaultThinkingLevel", level, "global", projectRoot);
-        } else await getSettingsManager(projectRoot).setDefaultThinkingLevel(level);
+        await modelPreferences.setDefaultThinkingLevel(level, projectRoot);
     } catch (e) {
         console.error(`Failed to persist thinking level: ${e}`);
     }
@@ -179,6 +174,7 @@ export async function startInteractiveSession(
         !options.remoteSessionControl && sessionStartMode === "continue"
             ? await resolveSessionContinuation(getCwd(), options.resumeSessionId)
             : null;
+    if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
     if (continuation) {
         for (const root of [continuation.cwd, projects.checkout.primaryRoot(continuation.cwd)]) {
             const confirmed = continuation.managed
@@ -190,7 +186,11 @@ export async function startInteractiveSession(
             ).classified;
         }
     }
-    if ((initialUserRequest || sessionStartMode === "continue") && !(await admitProjectWithIdentityChoice(getCwd()))) {
+    const sessionCwd = continuation?.resumeCwd ?? getCwd();
+    if (
+        (initialUserRequest || sessionStartMode === "continue") &&
+        !(await admitProjectWithIdentityChoice(sessionCwd))
+    ) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const sessionStore =
@@ -244,7 +244,6 @@ export async function startInteractiveSession(
     };
     options.onLifecycleReady?.(lifecycleHandle);
     try {
-        const sessionCwd = getCwd();
         const explicitOnboardingStartup = options.startupIntent === "onboard";
         const resumedSession =
             sessionStartMode === "continue"
@@ -792,8 +791,7 @@ export async function startInteractiveSession(
         managedSyncController.start();
         disposables.push(() => unsubscribeCommandCatalog?.());
         inputControllerForPause = inputController;
-        const settingsManager = getSettingsManager(runtimeSnapshot().cwd);
-        const savedThinkingLevel = settingsManager.getDefaultThinkingLevel();
+        const savedThinkingLevel = modelPreferences.defaults(runtimeSnapshot().cwd).thinkingLevel;
         if (sessionStartMode === "new" && savedThinkingLevel) {
             await sessionRuntime.setSessionThinkingLevel(sessionId, savedThinkingLevel);
         }
