@@ -971,3 +971,20 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
     deepEqual(Object.keys(checkoutPlanDocuments), ["open"]);
 });
+
+test("Workspace consumers import moved checkout document types from the Plans owner", () => {
+    const consumer = "src/ui/workspace/islands/PlanBodyEditor.tsx";
+    const oldEntry = "../../../plan-store/index.ts";
+    for (const source of [
+        `import type { PlanBodyResource as Body } from "${oldEntry}";`,
+        `import { type PlanBodyResource, readPlanDocuments } from "${oldEntry}";`,
+        `type Body = import("${oldEntry}").PlanBodyResource;`,
+        `export type { PlanBodyResource as Body } from "${oldEntry}";`,
+        `import { readPlanMenuDocument } from "${oldEntry}";`,
+    ]) {
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    }
+    const ownerType = 'import type { PlanBodyResource } from "@runwield/plans/checkout-plan-documents";';
+    equal(inspectPlanStoreImports(consumer, ownerType).length, 0);
+    equal(inspectPlanStoreImports(consumer, `import { readPlanDocuments } from "${oldEntry}";`).length, 0);
+});

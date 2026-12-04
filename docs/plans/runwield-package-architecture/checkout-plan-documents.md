@@ -4,6 +4,8 @@ Use `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-docume
 
 Use this interface for Markdown, paths, revisions and controller evidence in Workflow, Session Runtime, ACP, Connect, the TUI, Workspace and the managed owner server. Registered applications continue to use `openProjectPlanStore` and `openProjectPlanLifecycle` for their public Project contracts. Their operational views can open checkout documents inside the registered read scope.
 
+Workspace's body editor imports `PlanBodyResource` from the same Plans entry point. The Plan boundary checks named imports of moved checkout document members, including type imports in TSX and Astro frontmatter. Run `workspace:check` to type-check the Workspace consumers.
+
 ## Reads
 
 | Method                                      | Result and selection                                                                                                                                                                                                                                                                                                                 |
