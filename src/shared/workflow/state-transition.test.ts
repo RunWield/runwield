@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -19,27 +20,20 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { updatePlanFrontMatter } from "../../plan-store.ts";
 import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { savePlan } from "../../plan-store.ts";
-import { getTransitionJournalPath } from "@runwield/plans/transition-journal";
+import { getTransitionJournalPath, type TransitionJournalEffect } from "@runwield/plans/transition-journal";
 import {
-    closeTransitionRecordByAttestation,
     runArchiveTransition,
     runPlanFrontMatterTransition,
     runRecoveryTransition,
     runValidationOutcomeTransition,
 } from "../../plan-store/transitions.ts";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
-import {
-    listTransitionRecoveryRecords,
-    reconcileTransitionRecoveryRecords,
-    runExecutionPreparationTransition,
-    runImplementationCheckpointTransition,
-} from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "../../plan-store/index.ts";
 
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 
-import type { JournaledEffect } from "../../plan-store/transitions.ts";
 import type { TransitionResult } from "../../plan-store/index.ts";
 
 type PlanRevision = Partial<Pick<NonNullable<Awaited<ReturnType<typeof loadPlan>>>, "revision">>;
@@ -51,7 +45,7 @@ interface JournalBeforeFacts {
 interface ReconciliationFixtureRecord {
     state: string;
     operation: string;
-    completedEffects?: JournaledEffect[];
+    completedEffects?: TransitionJournalEffect[];
     beforeFacts?: JournalBeforeFacts;
 }
 
@@ -147,7 +141,7 @@ test("failed transitions leave populated journals in the linked checkout that ow
             });
 
             assertEquals(failure.status, "needs_recovery");
-            const [record] = await listTransitionRecoveryRecords(selected);
+            const [record] = await transitionRecovery.list(selected);
             assert(record);
             assertEquals(record.planName, "demo");
             assertEquals(record.uncertainty, "plan_bytes_changed");
@@ -187,7 +181,7 @@ test("Plan front matter transition commits and removes settled journal", async (
             });
             assertEquals(result.status, "committed");
             assertEquals((await loadPlan(cwd, "demo"))?.attrs.status, "approved");
-            assertEquals(await listTransitionRecoveryRecords(cwd), []);
+            assertEquals(await transitionRecovery.list(cwd), []);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -240,7 +234,7 @@ test("stale transition preconditions block without leaving unresolved recovery j
                 settle: () => Promise.resolve({ ok: true }),
             });
             assertEquals(result.status, "blocked");
-            assertEquals(await listTransitionRecoveryRecords(cwd), []);
+            assertEquals(await transitionRecovery.list(cwd), []);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -266,7 +260,7 @@ test("execution preparation transition locks resources and journals blocked effe
             });
 
             assertEquals(result.status, "needs_recovery");
-            const records = await listTransitionRecoveryRecords(cwd);
+            const records = await transitionRecovery.list(cwd);
             assertEquals(records.length, 1);
             assertEquals(records[0].operation, "execution_preparation");
             assertEquals(records[0].state, "needs_recovery");
@@ -296,7 +290,7 @@ test("Plan front matter transition preserves malformed bytes and stays retryable
             // would leave a record carrying no before-revision — nothing could ever prove
             // it settled — so the Plan would stay blocked even after the file was fixed.
             assertEquals(
-                await listTransitionRecoveryRecords(cwd),
+                await transitionRecovery.list(cwd),
                 [],
                 "a rejected precondition must not strand the Plan behind an unclosable journal",
             );
@@ -331,7 +325,7 @@ test("implementation checkpoint failure before any effect leaves no recovery jou
                 checkpoint: () => Promise.reject(new Error("checkpoint failed before commit")),
             });
             assertEquals(result.status, "rolled_back");
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0);
+            assertEquals((await transitionRecovery.list(cwd)).length, 0);
             assertEquals((await loadPlan(cwd, "demo"))?.attrs.status, "in_progress");
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
@@ -418,7 +412,7 @@ test("semantic transition matrix records operation-specific resources, effects, 
                 assert(testCase.expectedEffect.length > 0, `${testCase.name} names expected effect`);
                 const result = await testCase.run(cwd);
                 assertEquals(result.status, "committed", testCase.name);
-                assertEquals(await listTransitionRecoveryRecords(cwd), []);
+                assertEquals(await transitionRecovery.list(cwd), []);
             } finally {
                 await fsRm(cwd, { recursive: true }).catch(() => {});
             }
@@ -443,7 +437,7 @@ test("semantic transition matrix records operation-specific resources, effects, 
                         },
                     });
                     assertEquals(failure.status, "needs_recovery");
-                    const [record] = await listTransitionRecoveryRecords(failedCwd);
+                    const [record] = await transitionRecovery.list(failedCwd);
                     assertEquals(record.operation, "validation_failed");
                     assertEquals(record.state, "needs_recovery");
                     assert(Array.isArray(record.recoveryActions));
@@ -468,7 +462,7 @@ test("semantic transition matrix records operation-specific resources, effects, 
                         settle: () => Promise.reject(new Error(`${testCase.name} clean fault`)),
                     });
                     assertEquals(cleanFailure.status, "rolled_back");
-                    assertEquals((await listTransitionRecoveryRecords(cleanCwd)).length, 0);
+                    assertEquals((await transitionRecovery.list(cleanCwd)).length, 0);
                 } finally {
                     await fsRm(cleanCwd, { recursive: true }).catch(() => {});
                 }
@@ -515,7 +509,7 @@ test("semantic transitions allow nested same-Plan lifecycle events they own", as
             });
             assertEquals(transition.status, "committed");
             assertEquals((await loadPlan(cwd, "nested"))?.attrs.status, "in_progress");
-            assertEquals(await listTransitionRecoveryRecords(cwd), []);
+            assertEquals(await transitionRecovery.list(cwd), []);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -576,7 +570,7 @@ test("a rejected precondition leaves no journal and the Plan stays usable", asyn
                 () => {},
             );
             assertEquals(
-                (await listTransitionRecoveryRecords(cwd)).length,
+                (await transitionRecovery.list(cwd)).length,
                 0,
                 "a rejection that changed no bytes must not journal",
             );
@@ -647,19 +641,15 @@ for (const interruptCleanup of [false, true]) {
                 if (interruptCleanup) {
                     await fsRm(journalPath, { recursive: true });
                     await fsWriteFile(journalPath, originalJournal);
-                    assertEquals((await listTransitionRecoveryRecords(cwd)).length, 2);
-                    const results = await reconcileTransitionRecoveryRecords(cwd, { apply: true, planName: "demo" });
+                    assertEquals((await transitionRecovery.list(cwd)).length, 2);
+                    const { closed: results } = await transitionRecovery.reconcile(cwd, { planName: "demo" });
                     assertEquals(results.length, 2);
                     assertEquals(
                         results.every((result) => result.resolved),
                         true,
                     );
                 }
-                assertEquals(
-                    (await listTransitionRecoveryRecords(cwd)).length,
-                    0,
-                    "recovery retires what it superseded",
-                );
+                assertEquals((await transitionRecovery.list(cwd)).length, 0, "recovery retires what it superseded");
             } finally {
                 await fsRm(cwd, { recursive: true }).catch(() => {});
             }
@@ -700,13 +690,13 @@ test("reconciliation closes settled journals but keeps ones with durable effects
                 beforeFacts: { plan: { revision: plan?.revision } },
             });
 
-            const reconciliations = await reconcileTransitionRecoveryRecords(cwd, { apply: true });
-            const byId = new Map(reconciliations.map((entry) => [entry.transitionId, entry]));
+            const { closed, remaining: unresolved } = await transitionRecovery.reconcile(cwd);
+            const byId = new Map([...closed, ...unresolved].map((entry) => [entry.transitionId, entry]));
             assertEquals(byId.get("committed-cleanup-lost")?.resolved, true);
             assertEquals(byId.get("nothing-happened")?.resolved, true);
             assertEquals(byId.get("durable-effect")?.resolvable, false, "a moved target ref needs human proof");
 
-            const remaining = await listTransitionRecoveryRecords(cwd);
+            const remaining = await transitionRecovery.list(cwd);
             assertEquals(remaining.length, 1);
             assertEquals(remaining[0].transitionId, "durable-effect");
         } finally {
@@ -746,7 +736,7 @@ test("a transition undoes the Plan write it can prove it made", async () => {
             const after = await loadPlan(cwd, "demo");
             assertEquals(after?.revision, before.revision, "the Plan is byte-identical to its pre-transaction state");
             assertEquals(after?.attrs.failureReason ?? null, null);
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0);
+            assertEquals((await transitionRecovery.list(cwd)).length, 0);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -795,7 +785,7 @@ test("a transition refuses to undo Front Matter written outside RunWield", async
                 externalMarkdown,
                 "the outside edit survives untouched",
             );
-            const [record] = await listTransitionRecoveryRecords(cwd);
+            const [record] = await transitionRecovery.list(cwd);
             assertEquals(record.uncertainty, "plan_bytes_changed");
             assertEquals(
                 await fsReadFile(selectedJournalPath(cwd, record.transitionId), "utf8"),
@@ -856,7 +846,7 @@ test("a failed transition reverts its own Front Matter without touching an edite
             assertEquals(after?.attrs.failureReason ?? null, null, "the half-applied metadata is undone");
             assertEquals(after?.body, userBody, "the body the user wrote is left exactly as they wrote it");
             assertEquals(
-                await listTransitionRecoveryRecords(cwd),
+                await transitionRecovery.list(cwd),
                 [],
                 "a body edit must not leave the Plan blocked behind a recovery record",
             );
@@ -975,21 +965,14 @@ test("reconciliation closes a record whose effects a prover accounts for", async
             });
             assertEquals(failure.status, "needs_recovery");
 
-            // Without evidence about Git and the registry, this module must keep the record.
-            const unproven = await reconcileTransitionRecoveryRecords(cwd);
-            assertEquals(unproven[0].resolvable, false);
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 1);
+            const inspected = await transitionRecovery.reconcile(cwd, { apply: false });
+            assertEquals(inspected.remaining[0].resolvable, true);
+            assertEquals((await transitionRecovery.list(cwd)).length, 1);
 
-            const resolved = await reconcileTransitionRecoveryRecords(cwd, {
-                apply: true,
-                proveEffect: (effect) => ({
-                    settled: effect.effect === "worktree_registry_updated",
-                    reason: "registry rows are written atomically",
-                }),
-            });
-            assertEquals(resolved[0].resolved, true);
-            assertEquals(resolved[0].effects?.[0].verdict?.settled, true);
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0, "RunWield closes its own bookkeeping");
+            const { closed } = await transitionRecovery.reconcile(cwd);
+            assertEquals(closed[0].resolved, true);
+            assertEquals(closed[0].effects?.[0].verdict.settled, true);
+            assertEquals((await transitionRecovery.list(cwd)).length, 0, "RunWield closes its own bookkeeping");
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
         }
@@ -1035,10 +1018,10 @@ test("an execution start cancelled mid-apply does not strand the Plan", async ()
             });
             assertEquals(blocked.status, "blocked", "an unresolved record still protects the Plan");
 
-            const reconciliations = await reconcileTransitionRecoveryRecords(cwd, { apply: true });
-            const record = reconciliations.find((entry) => entry.transitionId === "stranded");
+            const { closed } = await transitionRecovery.reconcile(cwd);
+            const record = closed.find((entry) => entry.transitionId === "stranded");
             assertEquals(record?.resolved, true, "a record naming no durable effect must be closable");
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0);
+            assertEquals((await transitionRecovery.list(cwd)).length, 0);
 
             const after = await runPlanFrontMatterTransition({
                 projectRoot: cwd,
@@ -1070,7 +1053,7 @@ test("a journal keeps its before-facts across state changes", async () => {
                 },
             });
             assertEquals(failure.status, "needs_recovery");
-            const [record] = await listTransitionRecoveryRecords(cwd);
+            const [record] = await transitionRecovery.list(cwd);
             // The journal reader deliberately exposes unvalidated disk fields. Preserve
             // this test's existing property-level assertion at that JSON boundary.
             const beforeFacts = record.beforeFacts as JournalBeforeFacts;
@@ -1104,13 +1087,13 @@ test("an unprovable record can be closed on user attestation without destroying 
                     effects: [{ effect: "merge_execution_worktree" }],
                 }),
             );
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 1);
+            assertEquals((await transitionRecovery.list(cwd)).length, 1);
 
-            const closed = await closeTransitionRecordByAttestation(cwd, "stuck-1", { note: "checked by hand" });
+            const closed = await transitionRecovery.attest(cwd, "stuck-1", { note: "checked by hand" });
             assertEquals(closed.closed, true);
 
             // Unblocked...
-            assertEquals(await listTransitionRecoveryRecords(cwd), [], "the record no longer blocks the Plan");
+            assertEquals(await transitionRecovery.list(cwd), [], "the record no longer blocks the Plan");
             // ...but not destroyed. An attestation can be wrong, so the evidence survives.
             const archivePath = join(
                 resolveProjectRuntimeLayout(cwd).selected.transitionJournalsDir,
@@ -1129,7 +1112,7 @@ test("an unprovable record can be closed on user attestation without destroying 
             assertEquals(archived.attestationNote, "checked by hand");
             assertEquals(typeof archived.closedByUserAttestationAt, "string");
 
-            const missing = await closeTransitionRecordByAttestation(cwd, "not-there");
+            const missing = await transitionRecovery.attest(cwd, "not-there");
             assertEquals(missing.closed, false);
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});

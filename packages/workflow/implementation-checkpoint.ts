@@ -15,7 +15,8 @@ import { isInValidation } from "@runwield/plans/lifecycle";
 import { applyWorkflowPlanEvent } from "../../src/plan-store/project-lifecycle.ts";
 import { restoreExecutionPlanFromBaseline } from "../../src/plan-store/index.ts";
 import { recordWorkflowOutcome, type OutcomeSession } from "../../src/shared/workflow/outcome-observations.ts";
-import { listTransitionRecoveryRecords, runImplementationCheckpointTransition } from "../../src/plan-store/index.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import { runImplementationCheckpointTransition } from "../../src/plan-store/index.ts";
 
 /** Identify the managed session and acknowledge its reports when implementation settles. */
 export interface ImplementationCompletionHost extends WorkflowTaskCompletionHost {
@@ -184,7 +185,7 @@ async function finalizeLockedImplementation({
     // The registry/document already settled the report. Only continue a journal whose final write was interrupted.
     const journalPending =
         completed &&
-        (await listTransitionRecoveryRecords(planCwd)).some(
+        (await transitionRecovery.list(planCwd)).some(
             (record) => record.operation === "implementation_checkpoint" && record.planName === planName,
         );
     if (

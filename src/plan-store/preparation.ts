@@ -4,7 +4,7 @@ import { currentPackageSelection, type PackageWorkflowSelection } from "@runwiel
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { selectLocalPlanWorkflow, withLocalPlanWorkflow } from "./access.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { packageWorkflowLocks, loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { LegacyPackageContinuation, releaseSettledPackageAttempt, withPackageWorkflow } from "./workflows.ts";
 /** Action-owned runtime preparation. Passive lookups must not call this module. */
@@ -97,7 +97,7 @@ async function preparePlanWorkflowInScope(projectRoot: string, planName: string)
     if (currentPackageSelection()) {
         await enterProjectRuntime(projectRoot);
         const recovery = await packageWorkflowLocks([planName], () =>
-            healSettledTransitionRecords(projectRoot, { planName }),
+            transitionRecovery.reconcile(projectRoot, { planName }),
         );
         const pending = recovery.remaining[0];
         if (pending) throw new Error(`Package transition needs current evidence: ${pending.reason}`);

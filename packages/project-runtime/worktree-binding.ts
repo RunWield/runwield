@@ -40,20 +40,24 @@ export interface WorktreeSnapshot {
     retiredBranch?: "removed" | "retained";
 }
 
-interface AttachedWorktree {
+interface AttachedWorktreeHead {
     kind: "attached";
     path: string;
     branch: string;
     headCommit: string;
+    checkoutId: string | null;
+}
+
+interface AttachedWorktree extends AttachedWorktreeHead {
     headTree: string;
     baseCommit: string;
     baseTree: string;
     dirty: boolean;
-    checkoutId: string | null;
 }
 
-export type WorktreeGitInspection =
-    AttachedWorktree | { kind: "missing" } | { kind: "unattached"; path: string; reason: string };
+type WorktreeUnavailable = { kind: "missing" } | { kind: "unattached"; path: string; reason: string };
+type WorktreeHeadInspection = AttachedWorktreeHead | WorktreeUnavailable;
+export type WorktreeGitInspection = AttachedWorktree | WorktreeUnavailable;
 
 export interface WorktreeBinding {
     readonly checkout: ProjectIdentity;
@@ -203,13 +207,14 @@ export function parseGitWorktreeLocations(output: string): GitWorktreeLocation[]
     return locations;
 }
 
-export async function inspectEntryGit(
+/** Verify the registration and read HEAD even when a pending branch update has changed its base. */
+export async function inspectAttachedWorktreeHead(
     projectRoot: string,
     entry: WorktreeRegistryEntry | null,
     reservedLockReason?: string,
-): Promise<WorktreeGitInspection> {
+): Promise<WorktreeHeadInspection> {
     if (!entry) return { kind: "missing" };
-    const unattached = (reason: string): WorktreeGitInspection => ({ kind: "unattached", path: entry.path, reason });
+    const unattached = (reason: string): WorktreeUnavailable => ({ kind: "unattached", path: entry.path, reason });
     try {
         const info = await lstat(entry.path);
         if (!info.isDirectory() || info.isSymbolicLink())
@@ -219,28 +224,13 @@ export async function inspectEntryGit(
         const matches = locations.filter(({ branch }) => branch === entry.branch);
         if (matches.length !== 1 || (await realpath(matches[0].path)) !== path)
             return unattached("Git does not attach the recorded branch at the recorded path.");
-        const [
-            top,
-            commonDir,
-            checkoutCommonDir,
-            gitDirectory,
-            branch,
-            headCommit,
-            headTree,
-            baseCommit,
-            baseTree,
-            status,
-        ] = await Promise.all([
+        const [top, commonDir, checkoutCommonDir, gitDirectory, branch, headCommit] = await Promise.all([
             git(path, ["rev-parse", "--show-toplevel"]),
             git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
             git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
             git(path, ["rev-parse", "--absolute-git-dir"]),
             git(path, ["symbolic-ref", "HEAD"]),
             git(path, ["rev-parse", "--verify", "HEAD"]),
-            git(path, ["rev-parse", "--verify", "HEAD^{tree}"]),
-            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{commit}`]),
-            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{tree}`]),
-            git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
         ]);
         if (
             (await realpath(top.trimEnd())) !== path ||
@@ -264,25 +254,54 @@ export async function inspectEntryGit(
         }
         if (entry.checkoutId && checkoutId !== entry.checkoutId)
             return unattached("The recorded worktree was replaced by a different Git checkout.");
-        if (
-            baseCommit.trimEnd() !== entry.baseCommit ||
-            (entry.baseTree && baseTree.trimEnd() !== entry.baseTree) ||
-            (await gitResult(path, ["merge-base", "--is-ancestor", baseCommit.trimEnd(), headCommit.trimEnd()])).code
-        )
-            return unattached("The checkout no longer contains the recorded base commit and tree.");
         return {
             kind: "attached",
             path,
             branch: entry.branch,
             headCommit: headCommit.trimEnd(),
-            headTree: headTree.trimEnd(),
-            baseCommit: baseCommit.trimEnd(),
-            baseTree: baseTree.trimEnd(),
-            dirty: status.length > 0,
             checkoutId,
         };
     } catch (error) {
         return unattached(error instanceof Error ? error.message : String(error));
+    }
+}
+
+export async function inspectEntryGit(
+    projectRoot: string,
+    entry: WorktreeRegistryEntry | null,
+    reservedLockReason?: string,
+): Promise<WorktreeGitInspection> {
+    if (!entry) return { kind: "missing" };
+    const head = await inspectAttachedWorktreeHead(projectRoot, entry, reservedLockReason);
+    if (head.kind !== "attached") return head;
+    const { path, headCommit } = head;
+    try {
+        const [headTree, baseCommit, baseTree, status] = await Promise.all([
+            git(path, ["rev-parse", "--verify", `${headCommit}^{tree}`]),
+            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{commit}`]),
+            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{tree}`]),
+            git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
+        ]);
+        if (
+            baseCommit.trimEnd() !== entry.baseCommit ||
+            (entry.baseTree && baseTree.trimEnd() !== entry.baseTree) ||
+            (await gitResult(path, ["merge-base", "--is-ancestor", baseCommit.trimEnd(), headCommit])).code
+        ) {
+            return {
+                kind: "unattached",
+                path: entry.path,
+                reason: "The checkout no longer contains the recorded base commit and tree.",
+            };
+        }
+        return {
+            ...head,
+            headTree: headTree.trimEnd(),
+            baseCommit: baseCommit.trimEnd(),
+            baseTree: baseTree.trimEnd(),
+            dirty: status.length > 0,
+        };
+    } catch (error) {
+        return { kind: "unattached", path: entry.path, reason: error instanceof Error ? error.message : String(error) };
     }
 }
 

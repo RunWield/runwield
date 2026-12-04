@@ -1,7 +1,7 @@
 import type { PlanningWorktreeResult } from "./planning-worktree.ts";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
-import { healSettledTransitionRecords } from "./transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 
 /** Import published code before resuming an unstarted child's planning checkout. */
 export async function refreshPlanningWorktree(
@@ -10,7 +10,7 @@ export async function refreshPlanningWorktree(
     targetCommit: string,
     targetRef: string,
 ) {
-    await healSettledTransitionRecords(entry.path, { planName: entry.planName });
+    await transitionRecovery.reconcile(entry.path, { planName: entry.planName });
     if (entry.baseCommit === targetCommit) return entry;
     const worktrees = await openHostCheckoutWorktrees(projectRoot);
     const attempt = worktrees.forAttempt(entry.id);

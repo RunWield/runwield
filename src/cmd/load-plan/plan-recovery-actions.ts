@@ -1,8 +1,8 @@
 import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
 import { AGENTS } from "../../shared/session/agent-registry.ts";
 
-import { closeTransitionRecordByAttestation, runPlanRecoveryEffects } from "../../plan-store/index.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
+import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { buildPlanRecoveryUserMessage, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import {
@@ -149,7 +149,7 @@ export async function settleRecoveryRecords(context: RecoveryActionContext): Pro
     ];
     const rechecks = await Promise.all(
         authorityRoots.map(async (authorityRoot) => {
-            const result = await healSettledTransitionRecords(authorityRoot, {
+            const result = await transitionRecovery.reconcile(authorityRoot, {
                 planName: plan.planName,
                 apply: true,
                 evidenceProjectRoot: projectRoot,
@@ -196,7 +196,7 @@ export async function settleRecoveryRecords(context: RecoveryActionContext): Pro
     }
     for (const record of context.unresolvedRecords) {
         if (record.transitionId) {
-            await closeTransitionRecordByAttestation(record.authorityRoot || projectRoot, record.transitionId, {
+            await transitionRecovery.attest(record.authorityRoot || projectRoot, record.transitionId, {
                 note: `Closed from Plan Recovery for ${plan.planName}.`,
             });
         }

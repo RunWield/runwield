@@ -2,7 +2,7 @@ import type { ProjectIdentity } from "@runwield/projects";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { withoutRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { LoadedPlanPackage } from "@runwield/plans/package-storage";
-import { healSettledTransitionRecords } from "../shared/workflow/transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { resolveWorkflowPlanLocation } from "./location.ts";
 
 /** Resume the original execution through the host, then re-enter canonical Plan access after settlement. */
@@ -17,7 +17,7 @@ export async function continueImportedPackage<T>(
     const { planName } = recovery;
     return await recovery.withOriginalCheckout(async () => {
         await recovery.checkOriginalWorktree();
-        const recovered = await healSettledTransitionRecords(identity.checkoutRoot, { planName });
+        const recovered = await transitionRecovery.reconcile(identity.checkoutRoot, { planName });
         if (recovered.remaining.length) throw new Error(recovered.remaining[0].reason);
         const settle = async () => {
             const location = await resolveWorkflowPlanLocation(identity.checkoutRoot, planName, {

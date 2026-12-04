@@ -3,8 +3,6 @@ import * as queries from "./queries.ts";
 /** Operational documents include Markdown, file locations and evidence used by the Core host. */
 export function projectPlanDocuments(read: <Result>(query: (cwd: string) => Promise<Result>) => Promise<Result>) {
     return {
-        inspect: (name: string) => read((cwd) => queries.inspectPlanStrict(cwd, name)),
-        loadStrict: (name: string) => read((cwd) => queries.loadPlanStrict(cwd, name)),
         load: (name: string) => read((source) => queries.loadPlan(source, name)),
         list: () => read(queries.listPlans),
         listSaved: () => read(queries.listPlanDocuments),

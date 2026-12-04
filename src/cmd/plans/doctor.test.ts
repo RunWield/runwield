@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { projects } from "@runwield/projects";
 import process from "node:process";
 import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
@@ -23,7 +24,7 @@ import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwi
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { injectFrontMatter } from "@runwield/plans/format";
-import { listTransitionRecoveryRecords, runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { listPlans, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
@@ -1109,7 +1110,7 @@ test("plans doctor closes a journal whose durable effects the repository proves"
                 false,
                 "RunWield must be able to close its own bookkeeping",
             );
-            assertEquals((await listTransitionRecoveryRecords(cwd)).length, 0);
+            assertEquals((await transitionRecovery.list(cwd)).length, 0);
             assertEquals((await findById(cwd, "wt-1"))?.status, "validation_failed", "the attempt is left untouched");
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});

@@ -53,8 +53,8 @@ import {
 } from "@runwield/resources/locks";
 import { inspectPlanIdentityDocuments } from "./index.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";
-import { reconcileTransitionRecoveryRecords, type TransitionReconciliation } from "./index.ts";
-import { buildEffectProver, listGitWorktreePaths, runGitLines } from "../shared/workflow/transition-recovery.ts";
+import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
+import { listGitWorktreeLocations } from "@runwield/project-runtime/retained-worktree-git";
 import { prepareWorktreeRegistry } from "./worktree-identities.ts";
 import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
 import { prepareTargetBranchPlansByParent } from "./index.ts";
@@ -383,15 +383,14 @@ async function collectWorktreeJournalIssues(
                 .catch(() => false))
         )
             continue;
-        const reconciliations = await reconcileTransitionRecoveryRecords(entry.path, {
-            apply: repair,
-            diagnostic: !repair,
-        }).catch(() => []);
-        for (const reconciliation of reconciliations) {
-            if (reconciliation.resolved) {
-                results.push({ repaired: true });
-                continue;
-            }
+        const { closed, remaining } = await transitionRecovery
+            .reconcile(entry.path, {
+                apply: repair,
+                evidenceProjectRoot: projectRoot,
+            })
+            .catch(() => ({ closed: [], remaining: [] }));
+        results.push(...closed.map(() => ({ repaired: true })));
+        for (const reconciliation of remaining) {
             const issue = describeUnresolvedTransition(reconciliation);
             results.push({
                 issue: {
@@ -501,7 +500,7 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     // must not blind the report: the per-entry facts below are what the user needs
     // in order to act, and they are exactly what a throwing read would discard.
     const inspection = await inspectWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
-    const gitWorktreePaths = await listGitWorktreePaths(projectRoot);
+    const gitWorktreePaths = (await listGitWorktreeLocations(projectRoot).catch(() => [])).map(({ path }) => path);
     if (inspection.readError) {
         issues.push({
             kind: "registry_integrity_error",
@@ -527,27 +526,9 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
     }
     const entries = inspection.entries;
 
-    // Retire the journals whose records repository facts prove are finished. Until
-    // one is cleared it blocks every later transition on its Plan, so leaving a
-    // provably-settled record in place would strand the Plan over RunWield's own
-    // bookkeeping.
-    const proveEffect = buildEffectProver(
-        projectRoot,
-        { registryEntries: entries, gitWorktreePaths },
-        { diagnostic: !repair },
-    );
-    const reconciliations = await reconcileTransitionRecoveryRecords(projectRoot, {
-        apply: repair,
-        proveEffect,
-        diagnostic: !repair,
-    });
-    for (const reconciliation of reconciliations) {
-        if (reconciliation.resolved) {
-            repaired += 1;
-            continue;
-        }
-        issues.push(describeUnresolvedTransition(reconciliation));
-    }
+    const { closed, remaining } = await transitionRecovery.reconcile(projectRoot, { apply: repair });
+    repaired += closed.length;
+    issues.push(...remaining.map(describeUnresolvedTransition));
     for (const worktreeJournal of await collectWorktreeJournalIssues(projectRoot, entries, repair)) {
         if (worktreeJournal.repaired) repaired += 1;
         else if (worktreeJournal.issue) issues.push(worktreeJournal.issue);
@@ -579,11 +560,13 @@ async function runPlansDoctorPass(projectRoot: string, repair: boolean, layout: 
         }
     }
     const registryBranches = new Set(entries.map((entry) => entry.branch).filter(Boolean));
-    for (const branch of await runGitLines(projectRoot, [
-        "for-each-ref",
-        "--format=%(refname:short)",
-        `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
-    ])) {
+    const refs = await captureForegroundProcess("git", {
+        cwd: projectRoot,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        args: ["for-each-ref", "--format=%(refname:short)", `refs/heads/${WORKTREE_BRANCH_PREFIX}`],
+    });
+    const branches = refs.success ? new TextDecoder().decode(refs.stdout).trim().split("\n").filter(Boolean) : [];
+    for (const branch of branches) {
         if (!registryBranches.has(branch)) {
             issues.push({
                 kind: "orphan_worktree_branch",

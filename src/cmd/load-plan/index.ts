@@ -74,7 +74,7 @@ import {
 import { completeUserVerification } from "./user-verification-completion.ts";
 import { confirmChildFeatureDependencies, formatTopLevelPlanOption } from "./plan-epic-children.ts";
 import { reopenPlanForReview, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
+import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
 import { isExecutablePlanStatus, isInValidation } from "@runwield/plans/lifecycle";
 import { getPlanContentStatus } from "../../shared/workflow/validation-engine.ts";
 import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
@@ -101,7 +101,7 @@ import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 
 export { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 
-type TransitionRecoveryRecord = Awaited<ReturnType<typeof healSettledTransitionRecords>>["remaining"][number];
+type TransitionRecoveryRecord = TransitionReconciliation;
 
 async function finishSavedPublicationCleanup(projectRoot: string, uiAPI: UiAPI, planArg: string): Promise<boolean> {
     const notices = await resumePlanPublicationCleanup(projectRoot, planArg);
@@ -456,7 +456,7 @@ export async function runLoadPlanCommand(
         // finished gets closed here and the load simply continues. Only what genuinely
         // needs a decision is surfaced, and then with the command that resolves it.
         try {
-            const healed = await healSettledTransitionRecords(projectRoot, { planName: plan.planName });
+            const healed = await transitionRecovery.reconcile(projectRoot, { planName: plan.planName });
             unresolvedLifecycleRecords = healed.remaining;
             if (healed.closed.length > 0) {
                 uiAPI.appendSystemMessage(

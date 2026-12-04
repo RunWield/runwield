@@ -1,3 +1,4 @@
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -12,7 +13,6 @@ import { join } from "node:path";
 import { archivePlan, loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
-import { listTransitionRecoveryRecords } from "../../plan-store/index.ts";
 import { findById, listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     EVIDENCE,
@@ -108,7 +108,7 @@ test("fresh start heals an unsettled preparation journal and adopts the same aut
                 updatedAt: new Date().toISOString(),
             }),
         );
-        assertEquals((await listTransitionRecoveryRecords(root)).length, 1);
+        assertEquals((await transitionRecovery.list(root)).length, 1);
         await fsWriteFile(join(locateAttachedWorkflows(root).workflowsDir, `${ready.workflowId}.json`), oldRecord);
         const projected = await runOperation("status", root, { workflowId: ready.workflowId });
         assert(projected.ok);
@@ -120,7 +120,7 @@ test("fresh start heals an unsettled preparation journal and adopts the same aut
         assert(current.ok);
         assertEquals(current.workflow.execution?.worktreeId, execution.worktreeId);
         assertEquals(current.workflow.execution?.baselineTree, execution.baselineTree);
-        assertEquals((await listTransitionRecoveryRecords(root)).length, 0);
+        assertEquals((await transitionRecovery.list(root)).length, 0);
         assertEquals((await listEntries(root)).length, 1);
     });
 });
@@ -281,7 +281,7 @@ test("partial Core completion retains the handoff and retry finishes checkpoint 
         assert(finished.result.ok, JSON.stringify(finished.result));
         assertEquals(finished.result.workflow.state, "implemented");
         assertEquals((await findById(root, execution.worktreeId))?.status, "completed");
-        assertEquals((await listTransitionRecoveryRecords(root)).length, 0);
+        assertEquals((await transitionRecovery.list(root)).length, 0);
         const diff = await captureForegroundProcess("git", {
             args: ["status", "--porcelain"],
             cwd: execution.executionCwd,
@@ -346,7 +346,7 @@ test("first preparation retry heals its source journal before selecting an unmat
         assert(current.ok);
         assertEquals(current.workflow.execution?.worktreeId, entry.id);
         assertEquals((await loadPlan(entry.path, "dark-mode-toggle"))?.attrs.status, "in_progress");
-        assertEquals((await listTransitionRecoveryRecords(root)).length, 0);
+        assertEquals((await transitionRecovery.list(root)).length, 0);
         assertEquals((await listEntries(root)).length, 1);
     });
 });
@@ -431,7 +431,7 @@ for (const checkpoint of ["retained", "missing"] as const) {
             await fsWriteFile(join(locateAttachedWorkflows(root).workflowsDir, `${ready.workflowId}.json`), oldRecord);
             const retry = await spawnAttachedCli("start_execution", root, executionInput(ready, "retry-start"));
             assertEquals(retry.result.ok, checkpoint === "retained", JSON.stringify(retry.result));
-            assertEquals((await listTransitionRecoveryRecords(root)).length, checkpoint === "retained" ? 0 : 1);
+            assertEquals((await transitionRecovery.list(root)).length, checkpoint === "retained" ? 0 : 1);
             assertEquals((await listEntries(root)).length, 1);
             if (retry.result.ok) {
                 const current = await runOperation("status", root, { workflowId: ready.workflowId });

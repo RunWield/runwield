@@ -1,8 +1,8 @@
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { mkdir as fsMkdir, readdir as fsReaddir, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir as fsMkdir, readdir as fsReaddir, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
 import {
     enterProjectRuntime,
@@ -106,6 +106,11 @@ export interface TransitionJournalRecord {
     beforeFacts?: BeforeFacts;
     packageSource?: PackageTransitionSource;
     packageWrites?: PackageMetadataWrite[];
+}
+
+/** Managed recreation stays open until its verified owner acknowledges the replacement. */
+export function managedRecreatePending(record: Pick<TransitionJournalRecord, "operation" | "intendedPostconditions">) {
+    return record.operation === "recovery_recreate" && Boolean(record.intendedPostconditions?.managedRecreation);
 }
 
 export function compactError<T>(value: T): string {
@@ -238,10 +243,39 @@ export async function writeJournal<T extends Pick<TransitionJournalRecord, "plan
     await atomicWriteTextFile(path, `${JSON.stringify(record, null, 2)}\n`);
 }
 
+export function isTransitionJournalId(id: string): boolean {
+    return /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
+class UnverifiedTransitionJournalError extends Error {}
+
+/** Read a journal only when its saved ID identifies its own file. */
+export async function readTransitionJournalFile(path: string) {
+    try {
+        if (!(await lstat(path)).isFile()) throw new Error("The journal path is not a regular file.");
+        const id = basename(path, ".json");
+        const record: TransitionJournalRecord & JsonRecord = JSON.parse(await fsReadFile(path, "utf8"));
+        if (!record || typeof record !== "object" || Array.isArray(record))
+            throw new Error("The journal does not contain a JSON record.");
+        if (!isTransitionJournalId(id) || record.transitionId !== id)
+            throw new Error("The journal's transition ID does not match its filename.");
+        if (typeof record.state !== "string" || !record.state) throw new Error("The journal has no valid state.");
+        return record;
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") throw error;
+        throw new UnverifiedTransitionJournalError(compactError(error));
+    }
+}
+
 export async function removeJournal(projectRoot: string, transitionId: string) {
-    await fsRm(await enteredTransitionJournalPath(projectRoot, transitionId)).catch((error) => {
+    if (!isTransitionJournalId(transitionId)) throw new UnverifiedTransitionJournalError("Invalid journal ID.");
+    const path = await enteredTransitionJournalPath(projectRoot, transitionId);
+    try {
+        await readTransitionJournalFile(path);
+        await fsRm(path);
+    } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    });
+    }
 }
 
 export interface JournalReconciliation {
@@ -266,24 +300,30 @@ export async function applyJournalReconciliations(
         if (
             !Array.isArray(superseded) ||
             superseded.some(
-                (id) => typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id) || id === reconciliation.transitionId,
+                (id) => typeof id !== "string" || !isTransitionJournalId(id) || id === reconciliation.transitionId,
             )
         ) {
             reconciliation.resolvable = false;
             reconciliation.reason = "The recovery record does not identify its earlier journals.";
             continue;
         }
-        for (const id of superseded) {
-            await removeJournal(projectRoot, id);
-            const prior = reconciliations.find((item) => item.transitionId === id);
-            if (prior) {
-                prior.resolvable = true;
-                prior.resolved = true;
-                prior.reason = "Superseded by the committed recovery";
+        try {
+            for (const id of superseded) {
+                await removeJournal(projectRoot, id);
+                const prior = reconciliations.find((item) => item.transitionId === id);
+                if (prior) {
+                    prior.resolvable = true;
+                    prior.resolved = true;
+                    prior.reason = "Superseded by the committed recovery";
+                }
             }
+            await removeJournal(projectRoot, reconciliation.transitionId);
+            reconciliation.resolved = true;
+        } catch (error) {
+            if (!(error instanceof UnverifiedTransitionJournalError)) throw error;
+            reconciliation.resolvable = false;
+            reconciliation.reason = error.message;
         }
-        await removeJournal(projectRoot, reconciliation.transitionId);
-        reconciliation.resolved = true;
     }
 }
 
@@ -326,7 +366,7 @@ async function readTransitionJournalDirectory(dir: string) {
         for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
             if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
             try {
-                records.push(JSON.parse(await fsReadFile(join(dir, entry.name), "utf8")));
+                records.push(await readTransitionJournalFile(join(dir, entry.name)));
             } catch (error) {
                 records.push({ state: "needs_recovery", path: join(dir, entry.name), error: compactError(error) });
             }

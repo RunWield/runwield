@@ -20,7 +20,7 @@ import {
 } from "@runwield/workflow/decisions";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { isUserVerifiableStatus } from "./plan-hold.ts";
 import {
@@ -226,7 +226,7 @@ export async function handlePlanRecovery(
     // (`refreshRecoveryWorktree`), keeping the first menu cheap.
     context.worktreeContext = recordedAttempt;
     if (!missingCheckout && context.worktreeContext?.path && context.worktreeContext.path !== projectRoot) {
-        const executionRecovery = await healSettledTransitionRecords(context.worktreeContext.path, {
+        const executionRecovery = await transitionRecovery.reconcile(context.worktreeContext.path, {
             planName: plan.planName,
             evidenceProjectRoot: projectRoot,
         });

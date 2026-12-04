@@ -61,6 +61,8 @@
         "./managed-plan-review": "./managed-plan-review.ts",
         "./lifecycle-metadata": "./lifecycle-metadata.ts",
         "./transition-journal": "./transition-journal.ts",
+        "./transition-recovery": "./transition-recovery.ts",
+        "./project-plan-read-access": "./project-plan-read-access.ts",
         "./checkout-execution": "./checkout-execution.ts",
         "./checkout-locks": "./checkout-locks.ts",
         "./checkout-rollback": "./checkout-rollback.ts",

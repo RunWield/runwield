@@ -184,9 +184,9 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
         });
         return { version, entries: [], integrityIssues };
     }
-    const entries: WorktreeRegistryEntry[] = parsed.entries;
+    const entries: WorktreeRegistryEntry[] = [];
     const byId = new Map<string, string[]>();
-    for (const entry of entries) {
+    for (const entry of parsed.entries) {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
             integrityIssues.push({
                 kind: "malformed_registry_entry",
@@ -195,8 +195,11 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
             });
             continue;
         }
+        entries.push(entry);
+        const id = typeof entry.id === "string" && entry.id ? entry.id : undefined;
+        const entryIds = id ? [id] : [];
         const missing = [];
-        if (typeof entry.id !== "string" || !entry.id) missing.push("id");
+        if (!id) missing.push("id");
         if (typeof entry.planName !== "string" || !entry.planName) missing.push("planName");
         if (typeof entry.baseBranch !== "string" || !entry.baseBranch) missing.push("baseBranch");
         if (typeof entry.baseRef !== "string" || !entry.baseRef) missing.push("baseRef");
@@ -208,7 +211,7 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
             integrityIssues.push({
                 kind: "malformed_registry_entry",
                 message: `Registry entry ${String(entry.id || "<missing>")} is missing ${missing.join(", ")}.`,
-                ids: typeof entry.id === "string" ? [entry.id] : [],
+                ids: entryIds,
             });
         }
         if ("publication" in entry) {
@@ -218,7 +221,7 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
                 integrityIssues.push({
                     kind: "malformed_registry_entry",
                     message: error instanceof Error ? error.message : String(error),
-                    ids: typeof entry.id === "string" ? [entry.id] : [],
+                    ids: entryIds,
                 });
             }
         }
@@ -231,13 +234,13 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
             integrityIssues.push({
                 kind: "malformed_registry_entry",
                 message: "A saved Git worktree operation has invalid evidence.",
-                ids: typeof entry.id === "string" ? [entry.id] : [],
+                ids: entryIds,
             });
         }
-        if (typeof entry.id === "string") {
-            const ids = byId.get(entry.id) || [];
-            ids.push(entry.id);
-            byId.set(entry.id, ids);
+        if (id) {
+            const ids = byId.get(id) || [];
+            ids.push(id);
+            byId.set(id, ids);
         }
     }
     for (const [id, ids] of byId) {
@@ -252,7 +255,7 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
     const liveByPlan = new Map<string, WorktreeRegistryEntry[]>();
     const legacyLiveByPlanName = new Map<string, WorktreeRegistryEntry[]>();
     for (const entry of entries) {
-        if (!isNonterminalWorktreeStatus(entry.status)) continue;
+        if (!byId.has(entry.id) || !isNonterminalWorktreeStatus(entry.status)) continue;
         if (entry.planId) {
             const live = liveByPlan.get(entry.planId) || [];
             live.push(entry);

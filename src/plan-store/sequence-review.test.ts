@@ -399,7 +399,7 @@ test("An interrupted Sequence write blocks child actions until the complete grou
             const documents = await prepareSequenceReview(cwd, "sequence");
             const { planFixtureJournalPath } = await import("../shared/testing/plan-state-fixture.ts");
             const { getPlanRevisionForText } = await import("@runwield/plans/format");
-            const { healSettledTransitionRecords } = await import("../shared/workflow/transition-recovery.ts");
+            const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
             const { executePlanAction } = await import("../shared/workflow/plan-actions.ts");
             const plans = await Promise.all(
                 documents.map(async (doc) => {
@@ -428,7 +428,7 @@ test("An interrupted Sequence write blocks child actions until the complete grou
                 }),
             );
             await fsWriteFile(documents[1].planPath, plans[1].after);
-            assertEquals((await healSettledTransitionRecords(cwd)).remaining.length, 1);
+            assertEquals((await transitionRecovery.reconcile(cwd)).remaining.length, 1);
             const child = await loadPlan(cwd, "sequence/index");
             assertExists(child);
             const action = await executePlanAction(cwd, {
@@ -441,10 +441,10 @@ test("An interrupted Sequence write blocks child actions until the complete grou
             assertEquals(action.kind, "invalid_action");
             assertEquals((await loadPlan(cwd, "sequence/index"))?.attrs.status, "ready_for_work");
             await fsWriteFile(documents[1].planPath, `${plans[1].after}\nNew external edit.\n`);
-            assertEquals((await healSettledTransitionRecords(cwd)).remaining.length, 1);
+            assertEquals((await transitionRecovery.reconcile(cwd)).remaining.length, 1);
             assertStringIncludes(await fsReadFile(documents[1].planPath, "utf8"), "New external edit.");
             await fsWriteFile(documents[1].planPath, plans[1].before);
-            assertEquals((await healSettledTransitionRecords(cwd)).closed.length, 1);
+            assertEquals((await transitionRecovery.reconcile(cwd)).closed.length, 1);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -692,11 +692,11 @@ for (const boundary of ["first-write", "accepted"] as const) {
                 );
                 assertEquals(diagnostic?.repairable, true, diagnostic?.message);
                 assertEquals(await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8"))), partial);
-                const { healSettledTransitionRecords } = await import("../shared/workflow/transition-recovery.ts");
-                const unrelated = await healSettledTransitionRecords(cwd, { planName: "unrelated" });
+                const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
+                const unrelated = await transitionRecovery.reconcile(cwd, { planName: "unrelated" });
                 assertEquals(unrelated, { closed: [], remaining: [] });
                 assertEquals(await Promise.all(documents.map(({ planPath }) => fsReadFile(planPath, "utf8"))), partial);
-                const recovered = await healSettledTransitionRecords(cwd, { planName: documents[1].planName });
+                const recovered = await transitionRecovery.reconcile(cwd, { planName: documents[1].planName });
                 assertEquals(recovered.closed.length, 1, JSON.stringify(recovered));
                 assertEquals(recovered.remaining, []);
                 for (const [index, doc] of documents.entries()) {
@@ -806,8 +806,8 @@ test("Retained Sequence preserves a concurrent edit and leaves the entire group 
                         member.planName,
                     );
                 }
-                const { healSettledTransitionRecords } = await import("../shared/workflow/transition-recovery.ts");
-                const recovered = await healSettledTransitionRecords(cwd, { planName: documents[1].planName });
+                const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
+                const recovered = await transitionRecovery.reconcile(cwd, { planName: documents[1].planName });
                 assertEquals(recovered.closed, []);
                 assertEquals(recovered.remaining.length, 1);
                 assertEquals(await Promise.all(paths.map((path) => fsReadFile(path, "utf8"))), raced);
