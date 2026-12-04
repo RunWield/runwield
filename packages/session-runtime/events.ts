@@ -414,12 +414,17 @@ export type RuntimeAttentionRequestedEvent = RuntimeEventBase & {
     sessionName?: string;
 };
 
-/** Publish the title and shortcuts for a keyboard help display. */
-export type RuntimeKeyboardHelpEvent = RuntimeEventBase & {
-    type: "keyboard_help";
+/** Title and shortcuts for a keyboard help display. */
+export interface RuntimeKeyboardHelpPayload {
     title: string;
     items: RuntimeKeyboardHelpItem[];
-};
+}
+
+/** Publish the shortcuts requested by an interactive client. */
+export type RuntimeKeyboardHelpEvent = RuntimeEventBase &
+    RuntimeKeyboardHelpPayload & {
+        type: "keyboard_help";
+    };
 
 /** State of the local Session view relative to the managed transcript and its current owner. */
 export type RuntimeManagedSyncStatus = "current" | "syncing" | "active_elsewhere" | "blocked" | "degraded";

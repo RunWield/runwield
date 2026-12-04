@@ -906,6 +906,8 @@ Session Runtime owns [request attempts and Pair checkpoints](runwield-package-ar
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
 Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).
 
+Session Runtime owns the keyboard help shown by interactive clients. Each successful `requestSessionHelp` call emits a `keyboard_help` event with a fresh list of shortcuts for the requested Session. The TUI renders the title and items from the event payload. [Events](../../packages/session-runtime/events.ts)
+
 Session Runtime owns [native Plan Review conversations](runwield-package-architecture/session-plan-review-conversations.md).
 A Session keeps one live conversation per reviewed Plan. The terminal review launcher owns the browser server and
 binds its close operation to that conversation. Plans retains document revision and review decision authority.

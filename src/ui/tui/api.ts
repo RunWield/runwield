@@ -13,9 +13,12 @@ import {
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { WORKFLOW_TOOL_NAMES } from "../workflow-tool-presentation.ts";
 import { imageTheme } from "../theme/theme.ts";
-import type { RuntimeManagedSyncStateEvent, RuntimeValidationProgress } from "@runwield/session-runtime/events";
+import type {
+    RuntimeKeyboardHelpPayload,
+    RuntimeManagedSyncStateEvent,
+    RuntimeValidationProgress,
+} from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "../review/document-link-host.ts";
-import type { SessionHelpPayload } from "../../shared/session/session-help.ts";
 import {
     AgentMessageBlock,
     type EngineerReport,
@@ -131,7 +134,7 @@ export interface UiAPI {
     setManagedSyncStatus?: (status: ManagedSyncStatus) => void;
     getActiveToolBlock?: (id: string) => ToolExecutionBlockApi | undefined;
     toggleToolOutputsExpanded?: () => void;
-    showKeyboardHelp?: (help: SessionHelpPayload) => void;
+    showKeyboardHelp?: (help: RuntimeKeyboardHelpPayload) => void;
     hideKeyboardHelp?: () => void;
     addToolInvoked?: (event: AgentSessionEvent) => void;
     addToolResult?: (event: AgentSessionEvent) => void;
