@@ -30,6 +30,21 @@ export interface RecordedWorktreeReplacement {
     pathRemoved?: true;
 }
 
+/** Identity and baseline shared by a planned replacement and its saved registry record. */
+export type WorktreeReplacementIdentity = Pick<RecordedWorktreeReplacement, "attemptId" | "baseCommit" | "baseBranch">;
+
+export function assertRecordedReplacementIdentity(
+    recorded: RecordedWorktreeReplacement,
+    expected: WorktreeReplacementIdentity,
+): void {
+    if (
+        recorded.attemptId !== expected.attemptId ||
+        recorded.baseCommit !== expected.baseCommit ||
+        recorded.baseBranch !== expected.baseBranch
+    )
+        throw new Error("Another replacement already belongs to this execution attempt.");
+}
+
 async function assertRetired(
     projectRoot: string,
     original: WorktreeRegistryEntry,
@@ -102,12 +117,11 @@ export async function recreate(bound: WorktreeBinding, request: WorktreeReplacem
         let operation = original.replacement;
         let replacement = await findById(projectRoot, request.replacementAttemptId);
         if (operation) {
-            if (
-                operation.attemptId !== request.replacementAttemptId ||
-                operation.baseCommit !== baseCommit ||
-                operation.baseBranch !== baseBranch
-            )
-                throw new Error("Another replacement already belongs to this execution attempt.");
+            assertRecordedReplacementIdentity(operation, {
+                attemptId: request.replacementAttemptId,
+                baseCommit,
+                baseBranch,
+            });
         } else {
             if (replacement && original.status !== "abandoned")
                 throw new Error("The replacement reservation already belongs to another execution.");

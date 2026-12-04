@@ -12,6 +12,7 @@ const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.s
 const projectStoreSurface = "packages/plans/store.ts";
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
+const executionRecoveryEvidence = "packages/plans/execution-recovery-evidence.ts";
 const checkoutExecutionDocuments = "packages/plans/checkout-execution-documents.ts";
 const checkoutImplementation = "packages/plans/checkout-implementation.ts";
 const publicationRecovery = "packages/plans/publication-recovery.ts";
@@ -435,6 +436,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/transitions.ts": ["recordManagedHumanReview"],
     },
     [managedPlanClient]: {
+        [executionRecoveryEvidence]: [
+            "managedPlanClient",
+            "mutateManagedPlan",
+            "readManagedExecution",
+            "readManagedPlan",
+        ],
         [managedCheckoutPlanUpdates]: [
             "mutateManagedExecutionCheckpoint",
             "mutateManagedPlan",
@@ -734,6 +741,8 @@ const privateMembers = new Set([
     projectPlanAuthoring,
     projectPlanDocuments,
     "packages/plans/execution-recovery.ts",
+    "packages/plans/execution-recovery-journal.ts",
+    executionRecoveryEvidence,
     "packages/plans/retained-checkout.ts",
     "packages/plans/retained-execution.ts",
     "packages/plans/checkout-controller.ts",
@@ -1595,6 +1604,18 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import the checkout registry or Work Record operations through its Plans entry point.",
+                });
+            return;
+        }
+        if (target === executionRecoveryEvidence) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/execution-recovery-evidence" || ts.isExportDeclaration(node.parent))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import managed execution recovery evidence directly from the native Plans entry point.",
                 });
             return;
         }

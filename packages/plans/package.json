@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./execution-recovery-evidence": "./execution-recovery-evidence.ts",
         "./testing/work-record-index": "./testing/work-record-index.ts",
         "./testing/retained-executions": "./testing/retained-executions.ts",
         ".": "./index.ts",

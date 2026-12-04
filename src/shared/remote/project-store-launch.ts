@@ -4,6 +4,8 @@ import {
     validateExecutionRecoveryEvidence,
     type ExecutionRecoveryEvidence,
     type ExecutionRecoveryRequest,
+    type ManagedExecutionIdentity,
+    type NonGitExecutionEvidence,
 } from "@runwield/plans/execution";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
@@ -367,7 +369,7 @@ export async function readManagedImportSource(
 
 export async function proveManagedNonGitExecution(
     launch: ManagedProjectStoreLaunch,
-    identity: import("../workflow/execution-recovery-proof.ts").ManagedExecutionIdentity,
+    identity: ManagedExecutionIdentity,
     signal?: AbortSignal,
 ): Promise<void> {
     const result = await captureForegroundProcess("ssh", {
@@ -381,9 +383,7 @@ export async function proveManagedNonGitExecution(
             }) + "\n",
     });
     if (!result.success || result.stdout.byteLength > 65536) throw new Error("Non-Git execution proof is unavailable.");
-    const proof: { identity: typeof identity; executionMode: string } = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(result.stdout),
-    );
+    const proof: NonGitExecutionEvidence = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result.stdout));
     if (proof.executionMode !== "non_git_in_place" || JSON.stringify(proof.identity) !== JSON.stringify(identity))
         throw new Error("Non-Git execution proof changed ownership.");
 }

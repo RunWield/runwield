@@ -115,6 +115,11 @@ second core boundary used by Session workflows and Workspace. Workflow binds a P
 Project Runtime supplies the Git subprocess port for branch reachability, tree snapshots and
 diffs. Workflow uses that evidence in validation and publication. [Git port](../packages/project-runtime/git-port.ts)
 
+Plans owns managed execution recovery evidence and checks the host's transition journals against the pinned Project
+and Plan. Project Runtime inspects the worktree registry and Git attachment. The SSH host authenticates requests
+and dispatches observations through the same native Plans entry used by local recreation.
+[Managed execution recovery evidence](plans/runwield-package-architecture/managed-execution-recovery-evidence.md)
+
 ## Core boundary
 
 | Area                        | Responsibilities                                                                                                     | Primary implementation                                                                                                                                   |

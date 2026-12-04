@@ -130,7 +130,7 @@ export async function resumeManagedRecreationFromLoadPlan(opts: ResumeManagedRec
         );
         return true;
     }
-    if (!recreated) return false;
+    if (!recreated || "kind" in recreated) return false;
     await executeRecreatedRecovery({
         ...opts,
         recordRecoveryResult: async (action, result) => {

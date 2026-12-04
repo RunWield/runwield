@@ -82,17 +82,21 @@ interface BeforeFacts extends BeforePlanFacts {
     worktreeRegistry?: Array<{ id: string; entry: Partial<WorktreeRegistryEntry> | null }>;
 }
 
+/** Attempt and Git baseline chosen before a managed recreation starts. */
+export interface ManagedRecreateIntent {
+    originalAttemptId: string;
+    replacementAttemptId: string;
+    baseCommit: string;
+    baseBranch: string;
+}
+
 /** Persisted evidence shared by checkout and canonical Plan recovery. */
 export interface TransitionJournalRecord {
+    version?: number;
     uncertainty?: string;
     recoveryActions?: TransitionRecoveryAction[];
     intendedPostconditions?: {
-        managedRecreation?: {
-            originalAttemptId: string;
-            replacementAttemptId: string;
-            baseCommit: string;
-            baseBranch: string;
-        };
+        managedRecreation?: ManagedRecreateIntent;
     };
     transitionId?: string;
     planName?: string;
@@ -247,7 +251,15 @@ export function isTransitionJournalId(id: string): boolean {
     return /^[a-zA-Z0-9_-]+$/.test(id);
 }
 
-class UnverifiedTransitionJournalError extends Error {}
+/** A rejected journal can still identify the Plan or resources it claims. */
+export class UnverifiedTransitionJournalError extends Error {
+    constructor(
+        message: string,
+        readonly record?: TransitionJournalRecord,
+    ) {
+        super(message);
+    }
+}
 
 /** Read a journal only when its saved ID identifies its own file. */
 export async function readTransitionJournalFile(path: string) {
@@ -258,11 +270,16 @@ export async function readTransitionJournalFile(path: string) {
         if (!record || typeof record !== "object" || Array.isArray(record))
             throw new Error("The journal does not contain a JSON record.");
         if (!isTransitionJournalId(id) || record.transitionId !== id)
-            throw new Error("The journal's transition ID does not match its filename.");
-        if (typeof record.state !== "string" || !record.state) throw new Error("The journal has no valid state.");
+            throw new UnverifiedTransitionJournalError(
+                "The journal's transition ID does not match its filename.",
+                record,
+            );
+        if (typeof record.state !== "string" || !record.state)
+            throw new UnverifiedTransitionJournalError("The journal has no valid state.", record);
         return record;
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") throw error;
+        if (error instanceof UnverifiedTransitionJournalError) throw error;
         throw new UnverifiedTransitionJournalError(compactError(error));
     }
 }

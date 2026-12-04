@@ -483,7 +483,9 @@ that the observation supports the requested action. A mismatch stops the operati
 The observation applies only to that recovery operation. When Recreate replaces a worktree, the same saved
 recovery operation must identify both the old attempt and its distinct replacement. Plans verifies the old
 reservation and the replacement before switching the Plan to the new attempt. If the reply is lost after the
-switch, retrying the operation returns the same outcome. Incomplete or conflicting evidence preserves the reservation.
+switch, retrying the operation returns the same outcome. A journal that records the old registry entry and its removal
+can prove abandonment after that entry is gone. Git must also confirm that the old checkout and branch registration
+are gone. A changed replacement branch, checkout, or Git baseline preserves the original reservation.
 
 **Acceptance: Original attempts survive adoption.** Given an unfinished pre-cutover managed attempt, admission verifies
 staged personal bytes and original owner, repository, checkout, attempt, branch and base before source retirement.
@@ -1115,6 +1117,12 @@ and no failure reason, with the same Markdown bytes and document revision.
 the physical checkout location, RunWield can rebuild the checkout from verified Git evidence if the saved path still
 identifies that location. This includes paths through an alias. If a parent now redirects the saved path elsewhere,
 RunWield preserves the attempt and leaves the unrelated directory untouched.
+
+**Acceptance: Resume managed recreation with verified predecessors.** If an applying recreation names a missing
+predecessor journal, RunWield preserves the original reservation and any original checkout still present. If the
+Plan owner committed the exact recreation and its reply was lost, the next Load Plan uses the owner's saved receipt
+to retire the verified journals and proceeds with the current Plan, including any prose saved since recreation.
+After RunWield records the local commit, a retry uses the same receipt to finish retiring the remaining journals.
 
 **Acceptance:** A terminal registry label without target publication proof remains recoverable. After proven settlement, deleting legacy documents does not prevent canonical loading or later work.
 

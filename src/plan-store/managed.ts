@@ -52,8 +52,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { operationDigest, operationHash, type SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
-import type { ManagedExecutionRecreationContext } from "./recovery.ts";
-import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
+import { plans, type PlanId } from "@runwield/plans";
 import type { UnsharePlanConfirmation, UnsharePlanOptions, UnsharePlanResult } from "@runwield/plans/sharing";
 import { normalizePlanServerUrl, planArtifactReference } from "@runwield/plans/format";
 
@@ -998,28 +997,6 @@ export async function recoverManagedExecution(
         });
         const current = await readManagedPlan(cwd, selected.planId);
         if (!current) throw new Error("Recovered Plan is unavailable.");
-        return current.attrs;
-    });
-}
-
-export async function recreateManagedExecution(
-    cwd: string,
-    replacementAttemptId: string,
-    { planId, originalAttemptId, expectedRevision, operationId }: ManagedExecutionRecreationContext,
-): Promise<PlanFrontMatter> {
-    return await withManagedProjectConnection(async () => {
-        await mutateManagedPlan(cwd, {
-            kind: "recover-execution",
-            operationId,
-            planId,
-            expectedRevision,
-            attemptId: originalAttemptId,
-            replacementAttemptId,
-            action: "recreate",
-            controllerRevision: null,
-        });
-        const current = await readManagedPlan(cwd, planId);
-        if (current?.attrs.planId !== planId) throw new Error("Recovered Plan is unavailable.");
         return current.attrs;
     });
 }

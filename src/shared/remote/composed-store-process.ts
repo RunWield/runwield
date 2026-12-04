@@ -1345,6 +1345,42 @@ try {
         console.log(
             JSON.stringify(await recreateManagedFixturePlan(input.cwd, "recovery", confirmation, input.connection)),
         );
+    } else if (command === "managed-recovery-owner-resume") {
+        const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+        ok(input.planId);
+        const request = { planName: "recovery", planId: input.planId, complete: true };
+        console.log(JSON.stringify(await executionRecoveryEvidence.recreation.resume(request)));
+    } else if (command === "managed-recovery-interrupt-abandonment") {
+        const { cleanupConfirmedCheckoutWorktree } = await import("../../cmd/load-plan/plan-recovery-discard.ts");
+        const { runPlanRecoveryEffects } = await import("../../plan-store/index.ts");
+        const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
+        const { pruneEntry } = await import("@runwield/project-runtime/test-fixtures");
+        ok(input.attemptId);
+        const original = await readCheckoutWorktree(input.cwd, input.attemptId);
+        ok(original?.planId);
+        const { publication: _publication, ...retired } = original;
+        const { id, planId, planName } = original;
+        const transition = await runPlanRecoveryEffects({
+            projectRoot: input.cwd,
+            planName,
+            planId,
+            worktreeId: id,
+            action: "abandon",
+            recover: async ({ markEffect }) => {
+                const cleanup = await cleanupConfirmedCheckoutWorktree(input.cwd, retired, {
+                    kind: "abandonment",
+                    planId,
+                    planName,
+                });
+                equal(cleanup.worktree, "removed", cleanup.details.join("\n"));
+                equal(cleanup.branch, "removed", cleanup.details.join("\n"));
+                // Older registries removed the row after cleanup. Preserve that on-disk case.
+                await pruneEntry(input.cwd, id);
+                await markEffect("recovery_discard_registry_settled", { worktreeId: id, retained: false });
+                process.exit(75);
+            },
+        });
+        throw new Error(transition.message ?? "The abandonment fixture did not reach the saved discard.");
     } else if (command === "managed-recovery-abandon") {
         const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
         ok(input.attemptId);

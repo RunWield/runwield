@@ -234,11 +234,3 @@ export { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOpt
 export { executePlanAction } from "./plan-actions.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";
-
-export {
-    readManagedRecreationOriginal,
-    readManagedRecreatedPlan,
-    recreateManagedWorktree,
-    replayManagedWorktreeRecreation,
-    type ManagedRecreateResult,
-} from "./managed-execution-recreate.ts";

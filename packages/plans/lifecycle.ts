@@ -533,6 +533,11 @@ function assertKnownHoldResumeStatus(event: PlanStatus) {
     }
 }
 
+/** Check a saved lifecycle event name against the Plan transition table. */
+export function isPlanEvent(value: string): value is PlanEvent {
+    return Object.hasOwn(ALLOWED_FROM, value);
+}
+
 /**
  * @param {PlanEvent} event
  * @param {PlanStatus} currentStatus
