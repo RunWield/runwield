@@ -778,6 +778,8 @@ The root factory opens the personal session store by default. Interactive hosts 
 
 Session Runtime owns [live turn control and queue delivery](runwield-package-architecture/session-turn-control.md). Interactive clients use the Runtime contract and queue events. In-process host code uses the Agent turn controls when it needs to settle an outgoing root or stop the Agents it owns.
 
+Workspace's legacy SQLite adapter consumes Session Runtime's activation and catalog contracts through the persistence entry. It retains its existing storage formats and receipt handling. [Activation and catalog ownership](runwield-package-architecture/session-persistence.md#activation-and-catalog-ownership)
+
 A Factory worker can use pi-durable to execute or resume a turn while reusing the RunWield model registry, effective Agent prompts, tool definitions, and Workflow rules. For the Router recipe, the worker accepts the admitted input through ACP and returns the accepted `triage_report`. That operation needs neither an interactive session host nor a UI subscription. The pi-durable execution adapter and pod-recovery qualification are future Factory work.
 
 ## ACP connections

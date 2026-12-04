@@ -1,3 +1,4 @@
+import type { FileActivationProof } from "@runwield/session-runtime/persistence";
 import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import {
     syncTranscriptFileAndParent,
@@ -101,10 +102,7 @@ export class RuntimeManagedOperations {
         this.workflows = workflows;
     }
     private activeManagedOperation = new AsyncLocalStorage<import("./support.ts").ManagedOperationContext>();
-    private pendingManagedCreations = new Map<
-        string,
-        import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof
-    >();
+    private pendingManagedCreations = new Map<string, FileActivationProof>();
     private currentManagedOperations = new Map<string, import("../managed-operation.ts").ManagedOperationCapability>();
     private currentManagedOperationSettlements = new Map<string, Promise<void>>();
 
@@ -163,10 +161,7 @@ export class RuntimeManagedOperations {
         return this.pendingManagedCreations.get(sessionId) || null;
     }
 
-    setPendingCreationProof(
-        sessionId: string,
-        proof: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof,
-    ) {
+    setPendingCreationProof(sessionId: string, proof: FileActivationProof) {
         this.pendingManagedCreations.set(sessionId, proof);
     }
 
@@ -182,8 +177,7 @@ export class RuntimeManagedOperations {
         name?: string,
     ) {
         const sessionStore = this.services.sessionStoreOwner.ensure();
-        let proof: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof | null =
-            null;
+        let proof: FileActivationProof | null = null;
         try {
             const acquired = await sessionStore.ensureSessionCatalogRecordAndAcquire({
                 locator: {
@@ -244,7 +238,7 @@ export class RuntimeManagedOperations {
 
     async runPendingCreation<T>(
         hostedSession: import("../host.ts").HostedSession,
-        pendingCreation: import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof,
+        pendingCreation: FileActivationProof,
         body: (capability: import("../managed-operation.ts").ManagedOperationCapability) => Promise<T>,
     ): Promise<T> {
         if (!this.services.sessionStore) throw new Error("Session coordination is unavailable");

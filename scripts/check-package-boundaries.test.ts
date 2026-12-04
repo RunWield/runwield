@@ -280,6 +280,52 @@ test("checks Session Runtime tests and their repository helpers while the native
     ]);
 });
 
+test("Session Runtime production code uses its persistence contracts without importing owner coordination", async (context) => {
+    const runtime = "packages/session-runtime";
+    const operations = `${runtime}/runtime/managed-operations.ts`;
+    const lifecycle = `${runtime}/runtime/lifecycle.ts`;
+    const current = `${runtime}/runtime/persistence-contracts.ts`;
+    const activationAdapter = "src/shared/owner-coordination/session-activations.ts";
+    const catalogAdapter = "src/shared/owner-coordination/sessions.ts";
+    const diagnostic = "Session Runtime must use its persistence contracts without importing owner coordination.";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { ".": "./index.ts", "./persistence": "./persistence.ts" },
+        }),
+        [`${runtime}/index.ts`]: [
+            'export type { Proof } from "./runtime/managed-operations.ts";',
+            'export type { Session } from "./runtime/lifecycle.ts";',
+            'export type { OwnedContract } from "./runtime/persistence-contracts.ts";',
+        ].join("\n"),
+        [`${runtime}/persistence.ts`]: [
+            "export type FileActivationProof = string;",
+            "export type CatalogedSession = { id: string };",
+        ].join("\n"),
+        [operations]:
+            'export type Proof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;',
+        [lifecycle]:
+            'export type Session = import("../../../src/shared/owner-coordination/sessions.ts").CatalogedSession;',
+        [current]: [
+            'import type { CatalogedSession, FileActivationProof } from "@runwield/session-runtime/persistence";',
+            "export type OwnedContract = { session: CatalogedSession; proof: FileActivationProof };",
+        ].join("\n"),
+        [activationAdapter]: [
+            'import type { FileActivationProof } from "@runwield/session-runtime/persistence";',
+            "export type ActivationProof = FileActivationProof;",
+        ].join("\n"),
+        [catalogAdapter]: [
+            'import type { CatalogedSession as PersistenceSession } from "@runwield/session-runtime/persistence";',
+            "export type CatalogedSession = PersistenceSession;",
+        ].join("\n"),
+    });
+
+    assert.deepEqual(lintRepository(), [
+        { file: operations, line: 1, message: diagnostic },
+        { file: lifecycle, line: 1, message: diagnostic },
+    ]);
+});
+
 test("independence checks start from files owned by the exact package", async (context) => {
     const parent = "packages/project-runtime";
     const nested = `${parent}/internal`;

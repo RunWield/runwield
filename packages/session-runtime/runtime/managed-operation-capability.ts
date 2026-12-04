@@ -1,13 +1,12 @@
+import type { FileActivationProof, LocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import type { PlanAssociation } from "../plan-association.ts";
 
-type ActivationProof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;
-type FileSessionStore = import("@runwield/session-runtime/persistence").LocalFileSessionStore;
 interface ManagedOperationCapabilityOptions {
     runtimeSessionId: string;
     runwieldSessionId: string;
     operationId: string;
-    proof: ActivationProof;
-    sessionStore: FileSessionStore;
+    proof: FileActivationProof;
+    sessionStore: LocalFileSessionStore;
 }
 
 export class ManagedOperationCapability {
@@ -23,8 +22,8 @@ export class ManagedOperationCapability {
         this.#sessionStore = options.sessionStore;
     }
 
-    #proof: ActivationProof;
-    readonly #sessionStore: FileSessionStore;
+    #proof: FileActivationProof;
+    readonly #sessionStore: LocalFileSessionStore;
     #settled = false;
     readonly #abortController = new AbortController();
 
@@ -90,7 +89,7 @@ export class ManagedOperationCapability {
         return this.#sessionStore.getCurrentSessionSegment(this.runwieldSessionId)?.kind || "session";
     }
 
-    updateProof(proof: ActivationProof) {
+    updateProof(proof: FileActivationProof) {
         this.assertLive();
         if (proof.runwieldSessionId !== this.runwieldSessionId || proof.operationId !== this.operationId) {
             throw new Error("Managed operation proof does not match capability");

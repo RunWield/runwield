@@ -89,6 +89,22 @@ writes approval images in their original segment and returns their references. T
 recording the review. Workspace supplies the original validated segment and images with name, MIME type, and base64.
 [Attachment operations](../../../packages/session-runtime/persistence/session-attachments.ts)
 
+### Activation and catalog ownership
+
+Runtime and the legacy Workspace SQLite adapter import these types from
+`@runwield/session-runtime/persistence`.
+
+| Contract | Use |
+| --- | --- |
+| `FileActivationProof` and `SessionPhase` | Managed creation, managed operations, and the legacy activation adapter share the proof fields and phase values above. A proof is validated against the writer or activation that issued it. File-backed operations validate the native lock and manifest. Legacy SQLite operations validate the activation row and its deadline. |
+| `CatalogedSession` | The native catalog returns the full record. `InteractiveSessionRuntime.adoptManagedSession` accepts the existing record shape without requiring the native archive and Plan association fields. Workspace continuation, local loading, and runtime fixtures pass catalog records through that existing adoption method. |
+
+The legacy SQLite catalog derives its result from `CatalogedSession` without `archivedAt` and
+`planAssociations`. SQLite rows, heartbeat deadlines, generation evidence with a nullable current segment,
+and receipt serialization stay in the adapter. Workspace's owner coordination service continues to delegate live
+Session operations to the native store and uses SQLite for registration, device state, and durable receipts.
+The package boundary check rejects Session Runtime imports from the owner coordination adapter, including type imports.
+[Public persistence entry](../../../packages/session-runtime/persistence.ts) · [Runtime adoption](../../../packages/session-runtime/services.ts) · [Workspace composition](../../../src/shared/owner-coordination/index.ts)
 
 ## Native host integration
 
