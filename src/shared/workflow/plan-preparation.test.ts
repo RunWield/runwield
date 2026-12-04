@@ -1,10 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { strictEqual, ok } from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 
@@ -15,19 +14,19 @@ test("Canonical Plan actions retain allocated identity through document saves", 
     try {
         await seedPlan(root, "demo", "# Demo\n", { status: "reviewed", humanReviewMode: "always" });
         await seedPlanState(root, "demo", { humanReviewMode: "always" });
-        const pending = await loadPlan(root, "demo");
+        const pending = await checkoutPlanDocuments.open(root).load("demo");
         strictEqual(pending?.readAvailability?.kind, undefined);
         ok(pending?.attrs.planId);
 
         await preparePlanWorkflow(root, "demo");
-        const prepared = await loadPlan(root, "demo");
+        const prepared = await checkoutPlanDocuments.open(root).load("demo");
         ok(prepared?.attrs.planId);
         strictEqual(prepared.attrs.planId, pending.attrs.planId);
         strictEqual(prepared.readAvailability?.kind, undefined);
         strictEqual(prepared.attrs.humanReviewMode, "always");
 
         await seedPlan(root, "demo", "# Revised definition\n", {}, { expectedRevision: prepared.revision });
-        const saved = await loadPlan(root, "demo");
+        const saved = await checkoutPlanDocuments.open(root).load("demo");
         strictEqual(saved?.attrs.planId, prepared.attrs.planId);
         strictEqual(saved?.attrs.humanReviewMode, "always");
         strictEqual(saved?.readAvailability?.kind, undefined);

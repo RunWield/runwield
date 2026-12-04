@@ -1,6 +1,6 @@
 import { toolRegistry } from "@runwield/tools";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
-import { workflowEpicArtifacts } from "../plan-store/index.ts";
+import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { HostedSession } from "@runwield/session-runtime/host";
 

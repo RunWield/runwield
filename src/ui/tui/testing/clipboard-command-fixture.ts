@@ -14,6 +14,7 @@ export async function installFakeClipboardCommands(projectRoot: string) {
     const logPath = join(binDir, "calls");
     const imageStatePath = join(binDir, "has-image");
     const imageReadMarkerPath = join(binDir, "image-read");
+    const releaseImageReadPath = join(binDir, "release-image-read");
     await mkdir(binDir, { recursive: true });
     await writeFile(logPath, "");
     await writeFile(imageStatePath, "image");
@@ -37,8 +38,9 @@ export async function installFakeClipboardCommands(projectRoot: string) {
             `printf 'base64\\tencode\\t%s\\n' "$2" >> ${quote(logPath)}`,
             "echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
             `touch ${quote(imageReadMarkerPath)}`,
-            // The marker precedes process completion so tests can submit during the read.
-            "sleep 0.2",
+            // Hold the read until the test has exercised input while the command is pending.
+            `for attempt in $(seq 1 500); do [ ! -f ${quote(releaseImageReadPath)} ] || exit 0; sleep 0.02; done`,
+            "exit 1",
         ],
     };
     for (const [name, lines] of Object.entries(scripts)) {
@@ -49,6 +51,7 @@ export async function installFakeClipboardCommands(projectRoot: string) {
     process.env["PATH"] = `${binDir}${delimiter}${previousPath || ""}`;
     return {
         imageReadMarkerPath,
+        releaseImageRead: () => writeFile(releaseImageReadPath, ""),
         async invocations(): Promise<ClipboardInvocation[]> {
             const log = await readFile(logPath, "utf8");
             return log

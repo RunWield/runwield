@@ -1,18 +1,17 @@
-import { openWorkflow } from "@runwield/workflow";
-import { seedPlanState } from "../testing/plan-state-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { writeFile as fsWriteFile, readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { join } from "node:path";
 
-import { getExactProjectCustomSetting } from "../settings.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
-import { candidateIdentity } from "./validation-scope.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "./validation-types.ts";
-import { applyRoundFindings, createLedger } from "./review-ledger.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { candidateIdentity } from "@runwield/workflow/decisions";
+import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
+import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
 import { complete, coverage, type HostFixture, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { sessionScript } from "../../testing/validation-session-script.ts";
 
@@ -86,11 +85,12 @@ test("round-limit continue is durable and accepts the next reviewer without anot
             "reviewer",
         );
         assertEquals(reviewer.reviewMode, "verify");
-        const progress = await openWorkflow({
+        const workflow = await openCheckoutWorkflow({
             cwd: fixture.root,
             planName: "p",
             planId: (await fixture.plan()).attrs.planId,
-        }).readProgress();
+        });
+        const progress = await workflow.readProgress();
         assertEquals(progress?.pendingAction, {
             kind: "reviewer",
             identity: { attemptId: reviewer.identity.attemptId, generation: reviewer.identity.generation },
@@ -204,13 +204,20 @@ test("missing validation command asks the same question and saves the answer bef
             "failed",
         );
         assertEquals(JSON.stringify((await fixture.plan()).attrs.validationCheckpoint), checkpoint);
-        hostRequest(
-            await fixture.processTurn({
-                kind: "decision",
-                identity: decision.identity,
-                answer: { outcome: "text", value: "sh verify.sh" },
-            }),
-            "reviewer",
+        const answer = {
+            kind: "decision" as const,
+            identity: decision.identity,
+            answer: { outcome: "text", value: "sh verify.sh" },
+        };
+        const reviewer = hostRequest(await fixture.processTurn(answer), "reviewer");
+        const replayed = await fixture.processTurn({
+            ...answer,
+            answer: { value: answer.answer.value, outcome: "text" },
+        });
+        assertEquals(hostRequest(replayed, "reviewer").identity, reviewer.identity);
+        assertEquals(
+            (await fixture.processTurn({ ...answer, answer: { outcome: "text", value: "exit 1" } })).kind,
+            "failed",
         );
         assertEquals(getExactProjectCustomSetting("verification_command", fixture.cwd), "sh verify.sh");
         assertEquals(await fixture.ciCount(), 1);
@@ -232,11 +239,12 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
                 ["engineer_follow_up", "retry", "stop"],
             );
             const before = (await host.evidence()).filter((entry) => entry.kind === "ci").length;
-            let result = await host.processTurn({
-                kind: "decision",
+            const response = {
+                kind: "decision" as const,
                 identity: decision.identity,
                 answer: { outcome: "selected", value: answer },
-            });
+            };
+            let result = await host.processTurn(response);
             let selection = 0;
             const sessionPrompts: string[] = [];
             const session = await sessionScript(core, {
@@ -304,8 +312,18 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
             const expectedHostCi = answer === "engineer_follow_up" ? 2 : answer === "retry" ? 2 : 1;
             assertEquals((await host.evidence()).filter((entry) => entry.kind === "ci").length, expectedHostCi);
             if (answer === "stop") {
-                hostRequest(await host.processTurn(), "decision");
+                const pausedCheckpoint = await host.checkpointBytes();
+                const pausedEvidence = await host.evidence();
+                assertEquals(await host.processTurn(response), result);
+                assertEquals(await host.checkpointBytes(), pausedCheckpoint);
+                assertEquals(await host.evidence(), pausedEvidence);
+                assertEquals(await host.ciCount(), before);
+
+                const refreshed = hostRequest(await host.processTurn(), "decision");
+                assertNotEquals(refreshed.identity, decision.identity);
                 assertEquals((await host.evidence()).filter((entry) => entry.kind === "ci").length, before + 1);
+                assertEquals(await host.processTurn(response), result);
+                assertEquals(await host.ciCount(), before + 1);
             }
         } finally {
             await host.close();
@@ -313,6 +331,32 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
         }
     });
 }
+
+test("replaying Close preserves the Code Review pause until a fresh advance", async () => {
+    const host = await hostFixture({ attrs: { status: "reviewed", humanReviewMode: "ask" } });
+    try {
+        const prompt = hostRequest(await host.processTurn(), "decision");
+        assertEquals(
+            prompt.interaction.options?.some((option) => option.value === "close"),
+            true,
+        );
+        const response = {
+            kind: "decision" as const,
+            identity: prompt.identity,
+            answer: { outcome: "selected", value: "close" },
+        };
+        const paused = await host.processTurn(response);
+        assertEquals(paused.kind, "paused");
+        const checkpoint = await host.checkpointBytes();
+        assertEquals(await host.processTurn(response), paused);
+        assertEquals(await host.checkpointBytes(), checkpoint);
+        const refreshed = hostRequest(await host.processTurn(), "decision");
+        assertNotEquals(refreshed.identity, prompt.identity);
+        assertEquals(await host.ciCount(), 0);
+    } finally {
+        await host.close();
+    }
+});
 
 test("round-limit human takeover stops at reviewed without a human or publication turn", async () => {
     const fixture = await hostFixture();
@@ -324,7 +368,8 @@ test("round-limit human takeover stops at reviewed without a human or publicatio
             identity: decision.identity,
             answer: { outcome: "selected", value: "code_review" },
         });
-        assertEquals(result.kind, "host_request");
+        const review = hostRequest(result, "decision");
+        assertEquals(review.interaction.type, "code_review");
         const plan = await fixture.plan();
         assertEquals(plan.attrs.status, "reviewed");
         assertEquals(plan.attrs.humanReviewMode, "always");
@@ -339,6 +384,23 @@ test("round-limit human takeover stops at reviewed without a human or publicatio
             ],
         );
         assertEquals(await fixture.ciCount(), 0);
+        // Reviewing unchanged code against a changed Plan requires a fresh displayed request.
+        await seedPlan(
+            fixture.cwd,
+            "p",
+            `${plan.markdown}\nA requirement changed.\n`,
+            {},
+            {
+                expectedRevision: plan.revision,
+            },
+        );
+        const stale = await fixture.processTurn({
+            kind: "decision",
+            identity: review.identity,
+            answer: { outcome: "approved" },
+        });
+        assertEquals(stale.kind, "failed");
+        assertEquals((await fixture.plan()).attrs.humanReviewDecision, null);
     } finally {
         await fixture.close();
     }
@@ -433,6 +495,12 @@ test("Retry followed by the same CI failure rejects the old decision without eff
         const evidence = await fixture.evidence();
         const metrics = await fixture.metrics();
         assertEquals((await fixture.processTurn(retry)).kind, "failed");
+        const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
+        const attempt = await workflow.resumeAttempt();
+        assertEquals(await attempt.answerInteraction(retry, { recover: true }), {
+            kind: "host_request",
+            request: next,
+        });
         assertEquals(await fixture.checkpointBytes(), checkpoint);
         assertEquals(await fixture.evidence(), evidence);
         assertEquals(await fixture.metrics(), metrics);

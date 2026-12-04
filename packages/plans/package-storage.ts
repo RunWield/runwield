@@ -1,16 +1,17 @@
 import type { FrontMatterRecord } from "@runwield/parsing/front-matter";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import {
-    assertDeliveryCopies,
     assertPackagePublicationReference,
-    type DeliveryCopy,
     type ExecutionPublicationPolicy,
     type PackagePublicationReference,
-} from "./publication-copies.ts";
+} from "@runwield/plan-storage-format";
+import type { DeliveryCopy } from "./publication-copies.ts";
+import { assertDeliveryCopies } from "./publication-files.ts";
 import { workRecords } from "./work-records.ts";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
 import {
     commitOperationEffect,
+    operationDigest,
     recoverOperationEffect,
     captureBatchOperation,
     settleBatchOperation,
@@ -32,6 +33,7 @@ import {
     type NativeFileLock,
 } from "@runwield/resources/fs";
 import { syncDirectory } from "@runwield/resources/runtime-recovery-files";
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import { plans, type PlanId, type PlanFrontMatter } from "./index.ts";
 import {
     ensurePackageDirectory,
@@ -47,6 +49,7 @@ import {
     readRetainedPlanInput,
     rethrowPackagePathError,
     stageRetainedPlanInput,
+    type ManagedReviewInputEvidence,
     type PackageDocument,
     type PackageInput,
     type PackageInputReference,
@@ -62,6 +65,7 @@ import {
     isEpicArtifactName,
 } from "./format.ts";
 import { StalePlanWriteError } from "./store-errors.ts";
+import { reviewControllerEvidence, sameReviewControllerEvidence } from "./live-review.ts";
 import {
     CONTROLLER_STATE_FIELDS,
     isValidationCheckpoint,
@@ -157,6 +161,8 @@ export interface PackageArchive {
 export interface PackageWorkflowInput {
     inputs: PackageInputReference[];
     definitionHash: string;
+    reviewDocumentsRevision?: string;
+    reviewWorkflowRevision?: string;
 }
 export interface PackageAttemptContinuation {
     attemptId: string;
@@ -883,11 +889,40 @@ type PackageInspector<Entry extends PlanPackageHeader> = (
     name: string,
 ) => Promise<Entry | PackageIssue>;
 
+function pendingImportDocuments(paths: PackageLayout, batch: ImportBatch | null): Map<string, PackageDocuments> {
+    if (
+        batch?.phase !== "pending" ||
+        batch.record?.recordId !== batch.recordId ||
+        batch.record.projectId !== paths.identity.projectId
+    )
+        return new Map();
+    try {
+        const { prepared } = validateImportRecord(batch.record);
+        if (
+            prepared.members.length !== batch.members.length ||
+            !prepared.members.every(
+                ({ metadata }, index) =>
+                    metadata.planId === batch.members[index].planId && metadata.name === batch.members[index].name,
+            )
+        )
+            return new Map();
+        const documents = new Map(
+            prepared.members.map(({ metadata, documents }) => [join(paths.plans, metadata.name), documents]),
+        );
+        return documents.size === batch.members.length ? documents : new Map();
+    } catch {
+        // Invalid retained evidence cannot explain missing package metadata.
+        return new Map();
+    }
+}
+
 async function scanOnce<Entry extends PlanPackageHeader>(
     paths: PackageLayout,
     inspect: PackageInspector<Entry>,
+    batch: ImportBatch | null,
 ): Promise<PackageCatalog<Entry>> {
     const catalog: PackageCatalog<Entry> = { packages: [], issues: [] };
+    const importing = pendingImportDocuments(paths, batch);
     let intent: PackageIntent | null;
     try {
         intent = await readIntent(paths);
@@ -912,7 +947,37 @@ async function scanOnce<Entry extends PlanPackageHeader>(
                 if (!intent || (name !== intent.to && !(intent.operation === "rename" && name === intent.from))) {
                     const inspected = await inspect(paths, name);
                     if (inspected.kind === "loaded") catalog.packages.push(inspected);
+                    else if (inspected.kind === "missing")
+                        catalog.issues.push({
+                            kind: "unavailable",
+                            path: inspected.path,
+                            message: "Plan package changed during inspection; retry the read.",
+                        });
                     else catalog.issues.push(inspected);
+                }
+            } else {
+                const saved = resources.filter((resource) => entries.some((entry) => entry.name === resource));
+                if (saved.length) {
+                    const expected = importing.get(path);
+                    let matchesImport = Boolean(expected);
+                    for (const resource of saved) {
+                        const text = expected?.[resource];
+                        if (text === undefined || !entries.some((entry) => entry.name === resource && entry.isFile())) {
+                            matchesImport = false;
+                            break;
+                        }
+                        const bytes = await file(paths.home, join(path, resource));
+                        if (!bytes || !Buffer.from(bytes).equals(Buffer.from(text))) {
+                            matchesImport = false;
+                            break;
+                        }
+                    }
+                    if (!matchesImport)
+                        catalog.issues.push({
+                            kind: "unavailable",
+                            path,
+                            message: "Saved Plan documents have no package metadata.",
+                        });
                 }
             }
             for (const entry of entries) {
@@ -987,7 +1052,7 @@ async function scanCatalog<Entry extends PlanPackageHeader>(
     for (let retry = 0; retry < 3; retry++) {
         const before = await readBatch(paths);
         const pruneBefore = await readPruneJournal(paths);
-        const catalog = await scanOnce(paths, inspect);
+        const catalog = await scanOnce(paths, inspect, before);
         const after = await readBatch(paths);
         const pruneAfter = await readPruneJournal(paths);
         if (
@@ -1342,6 +1407,234 @@ export async function readPackageControllerEvidence(
     return record.state;
 }
 
+export async function readPlanPackageControllerState(
+    identity: ProjectIdentity,
+    metadata: PlanPackageMetadata,
+): Promise<WorkflowControllerState> {
+    const reference = metadata.workflow?.controller;
+    const evidence = reference ? await readPackageControllerEvidence(identity, reference) : {};
+    return { ...evidence, ...metadata.controller };
+}
+
+function serializedReviewDefinition(packages: readonly PlanPackageMetadata[], ignoreCompletion: boolean): string {
+    return JSON.stringify(
+        packages.map((metadata) => {
+            const { status: _status, ...definition } = metadata.definition;
+            if (ignoreCompletion) {
+                delete definition.epicCompletionMode;
+                delete definition.epicDoneEnoughAt;
+                delete definition.epicDoneEnoughSummary;
+            }
+            return {
+                planId: metadata.planId,
+                definition,
+                parentPlanId: metadata.parentPlanId,
+                dependencyPlanIds: metadata.dependencyPlanIds,
+            };
+        }),
+    );
+}
+
+/** Keep the admitted serialization usable by older review digests when only key order changes. */
+export function preservePlanDefinitionOrder(
+    previous: PackageDefinition,
+    candidate: PackageDefinition,
+): PackageDefinition {
+    const before = JSON.stringify(previous);
+    const after = JSON.stringify(candidate);
+    return before === after || canonicalJson(before) === canonicalJson(after) ? previous : candidate;
+}
+
+/** JSON key order is bookkeeping. Package and relationship order remain meaningful. */
+export function reviewedDefinitionHash(packages: readonly PlanPackageMetadata[]): string {
+    return createHash("sha256")
+        .update(canonicalJson(serializedReviewDefinition(packages, true)))
+        .digest("hex");
+}
+
+/** An older digest proves equivalence only when the original serialization can be reproduced. */
+export function canonicalReviewedDefinitionHash(
+    packages: readonly PlanPackageMetadata[],
+    retainedHash: string,
+): string | undefined {
+    const canonical = reviewedDefinitionHash(packages);
+    if (retainedHash === canonical) return canonical;
+    for (const ignoreCompletion of [true, false]) {
+        const legacy = createHash("sha256")
+            .update(serializedReviewDefinition(packages, ignoreCompletion))
+            .digest("hex");
+        if (retainedHash === legacy) return canonical;
+    }
+    return undefined;
+}
+
+export async function reviewInputDocumentsRevision(
+    identity: ProjectIdentity,
+    input: PackageWorkflowInput,
+): Promise<string> {
+    const retained = await Promise.all(input.inputs.map((reference) => readPlanPackageInput(identity, reference)));
+    return operationDigest(JSON.stringify(retained.map(({ manifest }) => [manifest.planId, manifest.documents])));
+}
+
+async function reviewWorkflowInputEvidence(
+    identity: ProjectIdentity,
+    family: readonly PlanPackageMetadata[] | undefined,
+    input: PackageWorkflowInput | undefined,
+) {
+    if (!input) return undefined;
+    const equivalentDefinition =
+        family?.length === input.inputs.length &&
+        family.every(({ planId }, index) => planId === input.inputs[index].planId)
+            ? canonicalReviewedDefinitionHash(family, input.definitionHash)
+            : undefined;
+    // Capturing identical inputs again creates new storage references without changing the proof.
+    return [equivalentDefinition ?? input.definitionHash, await reviewInputDocumentsRevision(identity, input)];
+}
+
+function reviewMetadataFields(metadata: PlanPackageMetadata) {
+    const { planId, name, definition, parentPlanId, dependencyPlanIds, references, archive, workflow } = metadata;
+    const { controller: _controllerReference, review, readiness, integration, ...workflowEvidence } = workflow ?? {};
+    const { fromPath: _archivedPath, restoredFromPath: _restoredPath, ...archiveEvidence } = archive ?? {};
+    return {
+        fields: {
+            planId,
+            name,
+            definition,
+            parentPlanId,
+            dependencyPlanIds,
+            legacyImportRecordId: references.legacyImport?.recordId,
+            archive: archiveEvidence,
+            workflow: workflowEvidence,
+        },
+        inputs: [review, readiness, integration] as const,
+    };
+}
+
+export async function reviewPackageMetadataDigest(
+    identity: ProjectIdentity,
+    metadata: PlanPackageMetadata,
+): Promise<string> {
+    const { fields, inputs } = reviewMetadataFields(metadata);
+    const { parentPlanId } = fields;
+    const parent =
+        parentPlanId && inputs.some(Boolean) ? await readPlanPackage(identity, { planId: parentPlanId }) : undefined;
+    const family = parentPlanId ? (parent?.kind === "loaded" ? [metadata, parent.metadata] : undefined) : [metadata];
+    const [reviewInput, readinessInput, integrationInput] = await Promise.all(
+        inputs.map((input) => reviewWorkflowInputEvidence(identity, family, input)),
+    );
+    return operationDigest(
+        JSON.stringify({
+            ...fields,
+            controller: reviewControllerEvidence(await readPlanPackageControllerState(identity, metadata)),
+            workflow: {
+                ...fields.workflow,
+                review: reviewInput,
+                readiness: readinessInput,
+                integration: integrationInput,
+            },
+        }),
+    );
+}
+
+async function samePackageReviewMetadata(
+    identity: ProjectIdentity,
+    before: PlanPackageMetadata,
+    after: PlanPackageMetadata,
+): Promise<boolean> {
+    const previous = reviewMetadataFields(before);
+    const next = reviewMetadataFields(after);
+    if (operationDigest(JSON.stringify(previous.fields)) !== operationDigest(JSON.stringify(next.fields))) return false;
+    const [beforeController, afterController] = await Promise.all(
+        [before, after].map((metadata) => readPlanPackageControllerState(identity, metadata)),
+    );
+    if (!sameReviewControllerEvidence(beforeController, afterController)) return false;
+    // An unchanged immutable input reference does not require rereading its documents.
+    if (operationDigest(JSON.stringify(previous.inputs)) === operationDigest(JSON.stringify(next.inputs))) return true;
+    const [beforeDigest, afterDigest] = await Promise.all(
+        [before, after].map((metadata) => reviewPackageMetadataDigest(identity, metadata)),
+    );
+    return beforeDigest === afterDigest;
+}
+
+interface ReviewContinuity {
+    fromRevision: number;
+    throughRevision: number;
+    metadataHash: string;
+}
+
+function reviewContinuityPath(paths: PackageLayout, planId: string): string {
+    return join(paths.internal, "review-continuity", `${requireId(planId)}.json`);
+}
+
+async function readReviewContinuity(paths: PackageLayout, planId: string): Promise<ReviewContinuity[]> {
+    const bytes = await file(paths.home, reviewContinuityPath(paths, planId));
+    if (!bytes || bytes.length > 4096) return [];
+    const entries: ReviewContinuity[] = JSON.parse(new TextDecoder().decode(bytes));
+    return Array.isArray(entries) && entries.length <= 2
+        ? entries.filter(
+              (entry) =>
+                  entry &&
+                  Number.isSafeInteger(entry.fromRevision) &&
+                  entry.fromRevision > 0 &&
+                  Number.isSafeInteger(entry.throughRevision) &&
+                  entry.throughRevision > entry.fromRevision &&
+                  typeof entry.metadataHash === "string" &&
+                  /^[a-f0-9]{64}$/.test(entry.metadataHash),
+          )
+        : [];
+}
+
+function continuityAt(entries: ReviewContinuity[], revision: number, hash: string): ReviewContinuity | undefined {
+    return entries.find((entry) => entry.throughRevision === revision && entry.metadataHash === hash);
+}
+
+/** The Plan lock holds from staging the proof through committing its exact terminal metadata bytes. */
+async function stageReviewContinuity(
+    paths: PackageLayout,
+    before: PlanPackageMetadata,
+    after: PlanPackageMetadata,
+    previousText: string,
+    nextText: string,
+): Promise<void> {
+    try {
+        if (operationDigest(previousText) !== operationDigest(JSON.stringify(before))) return;
+        if (!(await samePackageReviewMetadata(paths.identity, before, after))) return;
+        const entries = await readReviewContinuity(paths, before.planId).catch(() => []);
+        const previous = continuityAt(entries, before.revision, digest(new TextEncoder().encode(previousText)));
+        const next = {
+            fromRevision: previous?.fromRevision ?? before.revision,
+            throughRevision: after.revision,
+            metadataHash: digest(new TextEncoder().encode(nextText)),
+        };
+        const path = reviewContinuityPath(paths, before.planId);
+        await safe(paths.home, path);
+        // Retain the live entry until the metadata commit succeeds. A staged entry
+        // is unusable until its target bytes are actually present.
+        writeJsonAtomically(path, previous ? [previous, next] : [next]);
+    } catch {
+        // Optional proof cannot interrupt a valid owner write.
+    }
+}
+
+/** Historical review captures already prove their original documents and generation. */
+export async function provesPlanReviewContinuity(
+    identity: ProjectIdentity,
+    current: LoadedPlanPackage,
+    capturedRevision: number,
+): Promise<boolean> {
+    if (capturedRevision === current.metadata.revision) return true;
+    try {
+        const paths = layout(identity);
+        const entries = await readReviewContinuity(paths, current.metadata.planId);
+        if (!entries.length) return false;
+        const bytes = await file(paths.home, join(current.path, "plan.wld.json"));
+        const proven = bytes && continuityAt(entries, current.metadata.revision, digest(bytes));
+        return Boolean(proven && capturedRevision >= proven.fromRevision && capturedRevision < proven.throughRevision);
+    } catch {
+        return false;
+    }
+}
+
 /** Personal lifecycle journals share the package owner's layout, never the invoking checkout. */
 export function planPackageJournalDirectory(identity: ProjectIdentity): string {
     return join(layout(identity).internal, "transitions");
@@ -1543,12 +1836,17 @@ export async function updatePlanPackageMetadata(
         const next = metadataFrom(
             JSON.parse(JSON.stringify({ ...current.metadata, ...update, revision: revision + 1 })),
         );
+        if (update.definition)
+            next.definition = preservePlanDefinitionOrder(current.metadata.definition, next.definition);
         const path = join(current.path, "plan.wld.json");
+        const previousText = await fs.readFile(path, "utf8");
+        const nextText = `${JSON.stringify(next, null, 2)}\n`;
+        await stageReviewContinuity(paths, current.metadata, next, previousText, nextText);
         if (
             !commitOperationEffect(
                 path,
-                await fs.readFile(path, "utf8"),
-                `${JSON.stringify(next, null, 2)}\n`,
+                previousText,
+                nextText,
                 packageWorkflowRevision({ ...current, metadata: next }),
                 JSON.stringify(next.workflow?.publication) !== JSON.stringify(current.metadata.workflow?.publication)
                     ? next.workflow?.publication
@@ -1559,7 +1857,7 @@ export async function updatePlanPackageMetadata(
                 next.workflow?.workRecord?.recordId,
             )
         )
-            writeJsonAtomically(path, next);
+            writeTextAtomically(path, nextText);
         if (!projects.home.isOwner(identity))
             await requestWorkspaceSearchRefresh(projects.checkout.primaryRoot(identity.checkoutRoot));
         return next;
@@ -1625,27 +1923,52 @@ export async function renamePlanPackage(
         return metadata;
     });
 }
+function archivedPlanPackageMetadata(
+    current: LoadedPlanPackage,
+    reason: string,
+    archivedAt: string,
+): PlanPackageMetadata {
+    return {
+        ...current.metadata,
+        revision: current.metadata.revision + 1,
+        archive: {
+            archivedAt,
+            reason,
+            fromStatus: current.metadata.definition.status,
+            fromPath: join(current.path, "context.md"),
+        },
+    };
+}
+
+function restoredPlanPackageMetadata(current: PlanPackageMetadata, restoredAt: string): PlanPackageMetadata {
+    if (!current.archive || current.archive.restoredAt) return current;
+    return {
+        ...current,
+        revision: current.revision + 1,
+        archive: {
+            ...current.archive,
+            restoredAt,
+            ...(current.archive.fromPath ? { restoredFromPath: current.archive.fromPath } : {}),
+        },
+    };
+}
+
 export async function archivePlanPackage(
     identity: ProjectIdentity,
     planId: string,
     revision: number,
     reason: string,
     archivedAt: string = new Date().toISOString(),
+    expectedWorkflowRevision?: string,
 ): Promise<PlanPackageMetadata> {
     return await mutate(identity, planId, async (paths) => {
         const current = await loaded(paths, planId);
         expectedRevision(current.metadata, revision);
+        const sourceRevision = packageWorkflowRevision(current);
+        if (expectedWorkflowRevision !== undefined && sourceRevision !== expectedWorkflowRevision)
+            throw new StalePlanWriteError(expectedWorkflowRevision, sourceRevision);
         if (current.metadata.archive && !current.metadata.archive.restoredAt) return current.metadata;
-        const metadata = {
-            ...current.metadata,
-            revision: revision + 1,
-            archive: {
-                archivedAt,
-                reason,
-                fromStatus: current.metadata.definition.status,
-                fromPath: join(current.path, "context.md"),
-            },
-        };
+        const metadata = archivedPlanPackageMetadata(current, reason, archivedAt);
         metadata.history = await planHistoryFiles
             .forOwner(identity)
             .capture({ metadata, documents: current.documents }, { milestone: "archived", at: archivedAt, reason });
@@ -1667,20 +1990,17 @@ export async function restorePlanPackage(
     identity: ProjectIdentity,
     planId: string,
     revision: number,
+    restoredAt: string = new Date().toISOString(),
+    expectedWorkflowRevision?: string,
 ): Promise<PlanPackageMetadata> {
     return await mutate(identity, planId, async (paths) => {
         const current = await loaded(paths, planId);
         expectedRevision(current.metadata, revision);
-        if (!current.metadata.archive || current.metadata.archive.restoredAt) return current.metadata;
-        const metadata = {
-            ...current.metadata,
-            revision: revision + 1,
-            archive: {
-                ...current.metadata.archive,
-                restoredAt: new Date().toISOString(),
-                ...(current.metadata.archive.fromPath ? { restoredFromPath: current.metadata.archive.fromPath } : {}),
-            },
-        };
+        const sourceRevision = packageWorkflowRevision(current);
+        if (expectedWorkflowRevision !== undefined && sourceRevision !== expectedWorkflowRevision)
+            throw new StalePlanWriteError(expectedWorkflowRevision, sourceRevision);
+        const metadata = restoredPlanPackageMetadata(current.metadata, restoredAt);
+        if (metadata === current.metadata) return metadata;
         metadataFrom(metadata);
         const path = join(current.path, "plan.wld.json");
         if (
@@ -1699,12 +2019,13 @@ export async function capturePlanPackageInput(
     identity: ProjectIdentity,
     planId: string,
     reviewedContext?: string,
+    managedReview?: ManagedReviewInputEvidence,
 ): Promise<PackageInputReference> {
     return await mutate(identity, planId, async (paths) => {
         const source = await loaded(paths, planId);
         const staged = await stageRetainedPlanInput(
             identity,
-            { planId, metadataRevision: source.metadata.revision, documents: source.documents },
+            { planId, metadataRevision: source.metadata.revision, documents: source.documents, managedReview },
             reviewedContext,
         );
         const current = await loaded(paths, planId);
@@ -1911,6 +2232,20 @@ export interface PlanPackageBatchWrite {
     documents: PackageDocuments;
     before: { metadata: PlanPackageMetadata; documents: PackageDocuments } | null;
 }
+
+/** Project the exact bytes and metadata a package batch will publish. */
+export function authoredPlanPackage(identity: ProjectIdentity, write: PlanPackageBatchWrite): LoadedPlanPackage {
+    const encoder = new TextEncoder();
+    const metadata = parseMetadata(encoder.encode(JSON.stringify(write.metadata)));
+    const documents = resources.flatMap((name) => {
+        const body = write.documents[name];
+        if (body === undefined) return [];
+        const bytes = encoder.encode(body);
+        return [{ name, role: packageResourceRoles[name], bytes, hash: digest(bytes) }];
+    });
+    return { kind: "loaded", path: join(localPackageLayout(identity).plans, metadata.name), metadata, documents };
+}
+
 /** Retain every reviewed document so a crash or an outside editor cannot authorize stale input. */
 export interface PackageReviewCommit {
     inputs: Array<{ name: string; reference: PackageInputReference }>;
@@ -2025,7 +2360,34 @@ async function recoverAuthoringBatch(paths: PackageLayout, batch: ImportBatch, r
             JSON.stringify(writes.map((write) => ({ planId: write.metadata.planId, name: write.metadata.name })))
     )
         fail("pending_recovery", "Authoring batch membership changed.");
+    const operation = batch.operation;
+    let authored: LoadedPlanPackage | undefined;
+    let alreadyPublished = false;
+    if (operation?.authoringDocumentDigest !== undefined) {
+        const write = writes[0]!;
+        if (batch.review || writes.length !== 1 || operation.planId !== write.metadata.planId)
+            fail("pending_recovery", "Authoring document belongs to a different package generation.");
+        authored = authoredPlanPackage(paths.identity, write);
+        // Metadata is the final resource replaced. An edit to Markdown after publication
+        // belongs to a later generation, even if the receipt still needs to settle.
+        const metadata = await file(paths.home, join(authored.path, "plan.wld.json"));
+        alreadyPublished =
+            metadata !== null &&
+            decodePackageMarkdown(metadata) === batchBytes(write.metadata, write.documents)["plan.wld.json"];
+    }
     if (batch.review) return await recoverReviewedBatch(paths, batch, writes[0]!, reportStale);
+    if (!alreadyPublished) await publishAuthoringBatchWrites(paths, writes);
+    if (operation) {
+        const member = writes.find((write) => write.metadata.planId === operation.planId);
+        if (!member) fail("pending_recovery", "Authoring receipt belongs to another Plan.");
+        const committed = authored ?? (await inspectAt(paths, member.metadata.name));
+        if (committed.kind !== "loaded") fail(committed.kind, committed.message);
+        settleBatchOperation(paths.internal, operation, packageWorkflowRevision(committed));
+    }
+    writeJsonAtomically(paths.batch, { ...batch, phase: "committed" } satisfies ImportBatch);
+}
+
+async function publishAuthoringBatchWrites(paths: PackageLayout, writes: PlanPackageBatchWrite[]): Promise<void> {
     // Verify the whole generation before replacing any remaining resource. Outside edits are never rollback fodder.
     for (const write of writes) {
         metadataFrom(write.metadata);
@@ -2061,21 +2423,26 @@ async function recoverAuthoringBatch(paths: PackageLayout, batch: ImportBatch, r
             } else writeTextAtomically(path, after[name]);
         }
     }
-    if (batch.operation) {
-        if (!writes.some((write) => write.metadata.planId === batch.operation!.planId))
-            fail("pending_recovery", "Authoring receipt belongs to another Plan.");
-        const member = writes.find((write) => write.metadata.planId === batch.operation!.planId)!;
-        const committed = await inspectAt(paths, member.metadata.name);
-        if (committed.kind !== "loaded") fail(committed.kind, committed.message);
-        settleBatchOperation(paths.internal, batch.operation, packageWorkflowRevision(committed));
-    }
-    writeJsonAtomically(paths.batch, { ...batch, phase: "committed" } satisfies ImportBatch);
 }
 
 /** Commit an authored family as one visible generation, with crash recovery and exact preconditions. */
 export async function commitPlanPackageBatch(
     identity: ProjectIdentity,
     writes: PlanPackageBatchWrite[],
+    review?: PackageReviewCommit,
+): Promise<void> {
+    await commitPackageBatch(identity, writes, captureBatchOperation(), review);
+}
+
+/** Pull records its result in a separate collaboration receipt after the Plan write. */
+export async function commitPulledPlanPackage(identity: ProjectIdentity, write: PlanPackageBatchWrite): Promise<void> {
+    await commitPackageBatch(identity, [write], undefined);
+}
+
+async function commitPackageBatch(
+    identity: ProjectIdentity,
+    writes: PlanPackageBatchWrite[],
+    operation: ReturnType<typeof captureBatchOperation>,
     review?: PackageReviewCommit,
 ): Promise<void> {
     if (!writes.length) return;
@@ -2136,7 +2503,7 @@ export async function commitPlanPackageBatch(
                 members: writes.map((write) => ({ planId: write.metadata.planId, name: write.metadata.name })),
                 authoring: writes,
                 review,
-                operation: captureBatchOperation(),
+                operation,
             };
             writeJsonAtomically(paths.batch, batch);
             await recoverAuthoringBatch(paths, batch, true);
@@ -2487,7 +2854,14 @@ export async function readPlanPackagePublication(
     if (
         manifest.planId !== reference.planId ||
         manifest.attemptId !== reference.attemptId ||
-        manifest.inputId !== reference.inputId
+        manifest.inputId !== reference.inputId ||
+        manifest.inputId !==
+            publicationInputId(
+                identity,
+                manifest.planId,
+                manifest.attemptId,
+                manifest.validatedCommit + (manifest.stage ? ":recording" : ""),
+            )
     )
         fail("malformed_metadata", "Retained publication identity changed.");
     await validatePublicationManifest(identity, manifest);
@@ -2532,17 +2906,13 @@ export async function findPlanPackagePublication(
         digest: createHash("sha256").update(bytes).digest("hex"),
     };
     const manifest = await readPlanPackagePublication(identity, reference);
-    if (manifest.validatedCommit !== commit)
+    if (manifest.validatedCommit !== commit || manifest.stage !== stage)
         fail("malformed_metadata", "Retained candidate does not match publication.");
     return reference;
 }
 
-/** Recover recording input published before its Plan reference, without consulting newer documents. */
-export async function findPlanPackageRecordingPreparation(
-    identity: ProjectIdentity,
-    planId: string,
-    attemptId: string,
-): Promise<PackagePublicationReference | null> {
+/** Inspect immutable input for this exact attempt, including a write whose Plan reference was interrupted. */
+export async function* inspectPlanPackagePublications(identity: ProjectIdentity, planId: string, attemptId: string) {
     const paths = layout(identity);
     const root = join(paths.internal, "publications");
     await safe(paths.home, root);
@@ -2550,19 +2920,13 @@ export async function findPlanPackageRecordingPreparation(
         if (error.code === "ENOENT") return [];
         throw error;
     });
-    let found: PackagePublicationReference | null = null;
-    for (const entry of entries) {
+    for (const entry of entries.sort()) {
         if (!entry.endsWith(".json")) continue;
         const bytes = await file(paths.home, join(root, entry));
-        if (!bytes) throw new Error("Retained recording input disappeared during recovery.");
+        if (!bytes) throw new Error("Retained publication input disappeared during recovery.");
         const manifest: PackagePublicationManifest = JSON.parse(decodePackageMarkdown(bytes));
-        if (
-            manifest.stage !== "recording" ||
-            manifest.planId !== planId ||
-            manifest.attemptId !== attemptId ||
-            manifest.repositoryId !== identity.repositoryId
-        )
-            continue;
+        if (manifest.planId !== planId || manifest.attemptId !== attemptId) continue;
+        if (entry !== `${manifest.inputId}.json`) throw new Error("Retained publication file changed identity.");
         const reference: PackagePublicationReference = {
             kind: "package",
             projectId: manifest.projectId,
@@ -2573,21 +2937,25 @@ export async function findPlanPackageRecordingPreparation(
             inputId: manifest.inputId,
             digest: createHash("sha256").update(bytes).digest("hex"),
         };
-        await readPlanPackagePublication(identity, reference);
-        if (found && found.inputId !== reference.inputId)
-            throw new Error("Multiple recording inputs claim this attempt.");
-        found = reference;
+        yield { reference, manifest: await readPlanPackagePublication(identity, reference) };
     }
-    return found;
 }
 
 /** Revision identity shared by local and connection-bound commands. */
 export function packageWorkflowRevision(plan: LoadedPlanPackage): string {
+    return packageDocumentRevision(plan.metadata.revision, plan.documents);
+}
+
+/** Also used to authenticate the byte revision of an owner-retained review source. */
+export function packageDocumentRevision(
+    revision: number,
+    documents: readonly Pick<PackageDocument, "name" | "hash">[],
+): string {
     return createHash("sha256")
         .update(
             JSON.stringify({
-                revision: plan.metadata.revision,
-                documents: plan.documents.map(({ name, hash }) => ({ name, hash })),
+                revision,
+                documents: documents.map(({ name, hash }) => ({ name, hash })),
             }),
         )
         .digest("hex");

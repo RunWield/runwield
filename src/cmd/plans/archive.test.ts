@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { planFixtureJournalDirectory, planFixtureJournalPath } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -5,15 +7,12 @@ import { relative } from "node:path";
 import { mkdir as fsMkdir, readdir as fsReaddir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { archivePlan } from "../../plan-store/index.ts";
+
 import {
+    archivePlan,
     listFixturePlanHistory,
     readFixtureMilestone,
     restoreFixtureMilestone,
-    listArchivedPlans,
-    listPlans,
-    loadArchivedPlan,
-    loadPlan,
 } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansArchiveCommand } from "./archive.ts";
@@ -68,8 +67,8 @@ archiveTest("archive command resolves a planId and runs the real archive transac
 
     const logs = await captureLogs(() => runPlansArchiveCommand(["plan-id-1", "--reason", "stale", "--force"]));
 
-    assertEquals(await loadPlan(projectRoot, "canonical-plan"), null);
-    const archived = await loadArchivedPlan(projectRoot, "canonical-plan");
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).load("canonical-plan"), null);
+    const archived = await checkoutPlanDocuments.open(projectRoot).archived("canonical-plan");
     assertEquals(archived?.body, "# Draft\n\nKeep this body.");
     assertEquals(archived?.attrs.archiveReason, "stale");
     assertEquals(archived?.attrs.archivedFromStatus, "draft");
@@ -106,8 +105,8 @@ archiveTest("archive command cannot bypass a stranded lifecycle transaction", as
         Error,
         "Package transition needs current evidence",
     );
-    assertEquals((await loadPlan(projectRoot, "blocked"))?.body, "# Blocked");
-    assertEquals(await loadArchivedPlan(projectRoot, "blocked"), null);
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("blocked"))?.body, "# Blocked");
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("blocked"), null);
 });
 
 archiveTest("archive command restores archived Plans through the real transaction", async ({ projectRoot }) => {
@@ -116,13 +115,24 @@ archiveTest("archive command restores archived Plans through the real transactio
         planId: "done-id",
     });
     await archivePlan(projectRoot, "done", { reason: "done" });
-    const archived = await loadArchivedPlan(projectRoot, "done");
+    const archived = await checkoutPlanDocuments.open(projectRoot).archived("done");
 
-    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id", "--to", "done-restored"]));
+    for (const rename of [["--to", "done-restored"], ["--to=done-restored"], ["--to"]]) {
+        await assertRejects(
+            () => runPlansArchiveCommand(["restore", "done-id", ...rename]),
+            Error,
+            "Archive restore keeps the saved Plan name and ID",
+        );
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("done"), archived);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
+    }
 
-    assertEquals(await loadArchivedPlan(projectRoot, "done"), null);
-    const restored = await loadPlan(projectRoot, "done-restored");
+    const logs = await captureLogs(() => runPlansArchiveCommand(["restore", "done-id"]));
+
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("done"), null);
+    const restored = await checkoutPlanDocuments.open(projectRoot).load("done");
     assertEquals(restored?.body, "# Done\n\nPreserved.");
+    assertEquals(restored?.attrs.planId, "done-id");
     assertEquals(restored?.attrs.restoredFromPath, archived?.path);
     assertEquals(
         logs.some((line) => line.includes(`Restored done-id to ${relative(projectRoot, restored!.path)}`)),
@@ -153,14 +163,17 @@ archiveTest("bulk archive moves matching parents, their children, and standalone
     );
 
     assertEquals(
-        (await listArchivedPlans(projectRoot)).map((plan) => plan.name),
+        (await checkoutPlanDocuments.open(projectRoot).archives()).map((plan) => plan.name),
         ["epic", "epic/01-child", "standalone"],
     );
     assertEquals(
-        (await listPlans(projectRoot)).map((plan) => plan.name),
+        (await checkoutPlanDocuments.open(projectRoot).list()).map((plan) => plan.name),
         ["keep"],
     );
-    assertEquals((await loadArchivedPlan(projectRoot, "epic/01-child"))?.attrs.archiveReason, "batch done");
+    assertEquals(
+        (await checkoutPlanDocuments.open(projectRoot).archived("epic/01-child"))?.attrs.archiveReason,
+        "batch done",
+    );
     assertEquals(
         logs.some((line) => line.includes("Archived 3/3 matching Plan(s); 0 failed")),
         true,
@@ -174,10 +187,10 @@ archiveTest("archive command reports an empty bulk match without writing Plans",
 
     assertEquals(logs, ["[RunWield] No active Plans with status verified found."]);
     assertEquals(
-        (await listPlans(projectRoot)).map((plan) => plan.name),
+        (await checkoutPlanDocuments.open(projectRoot).list()).map((plan) => plan.name),
         ["keep"],
     );
-    assertEquals(await listArchivedPlans(projectRoot), []);
+    assertEquals(await checkoutPlanDocuments.open(projectRoot).archives(), []);
 });
 
 archiveTest("archive command validates its argument combinations before filesystem work", async () => {
@@ -193,6 +206,7 @@ archiveTest("archive command validates its argument combinations before filesyst
 
     const logs = await captureLogs(() => runPlansArchiveCommand(["--help"]));
     assertStringIncludes(logs.join("\n"), "plans archive restore");
+    assertEquals(logs.join("\n").includes("--to"), false);
 });
 
 archiveTest(
@@ -212,8 +226,9 @@ archiveTest(
 archiveTest(
     "renamed Epics retain readable archived versions and keep their new name after content restore",
     async ({ projectRoot }) => {
-        const { authorLocalPlan, recordPlanEvent, renamePlan } = await import("../../plan-store/index.ts");
-        await authorLocalPlan(projectRoot, {
+        const { renamePlan } = await import("../../plan-store/index.ts");
+        const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
+        await authorCheckoutPlan(projectRoot, {
             planName: "original",
             contextMarkdown: "# Epic\n",
             definition: { classification: "PROJECT", type: "epic" },
@@ -243,6 +258,6 @@ archiveTest(
         await captureLogs(() => runPlansArchiveCommand(["restore", approved.planId]));
         const live = await listFixturePlanHistory(projectRoot, approved.planId);
         await restoreFixtureMilestone(projectRoot, approved.planId, version, live.revision);
-        assertEquals((await loadPlan(projectRoot, "renamed"))?.attrs.planId, approved.planId);
+        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("renamed"))?.attrs.planId, approved.planId);
     },
 );

@@ -19,7 +19,7 @@ import {
     PROJECT_CONTEXT_PATHS,
     readProjectContextFile,
     readProjectContextRevision,
-} from "./worktree-project-context.ts";
+} from "@runwield/project-runtime/worktree-project-context";
 
 function publicationPaths(): string[] {
     return [...PROJECT_CONTEXT_PATHS, ".gitignore"];

@@ -1,27 +1,26 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { UiAPI } from "../ui/tui/api.ts";
 import { seedPlanState, seedPlan } from "../shared/testing/plan-state-fixture.ts";
-import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
 import { assertEquals } from "./assertions.ts";
 
-import { loadPlan } from "../shared/testing/plan-query-fixture.ts";
-
-import { createGitPort } from "../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git } from "../shared/git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "../shared/settings.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../shared/session/session.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { findById } from "../shared/worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
 import { runPlanLifecycleEventTransition } from "../plan-store/transitions.ts";
 import { makePublicationOutcomeFixture } from "../shared/workflow/testing/publication-outcome-fixture.ts";
 import { runValidationPhase } from "../shared/workflow/validation.ts";
-import { runLocalCI } from "../shared/workflow/validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, UNEXPECTED_VALIDATION_PORTS } from "../shared/workflow/validation-test-helpers.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../cmd/load-plan/plan-recovery-flow.ts";
 import { createPlanSessionSurface } from "../cmd/load-plan/plan-session-surface.ts";
@@ -36,7 +35,7 @@ export async function runJourneyPublication(
     try {
         await ensureRootAgentSession({ hostedSession: session, agentName: "engineer", cwd: publication.executionCwd });
         setExactProjectCustomSetting("verification_command", "test -f repair-done", publication.executionCwd);
-        const plan = await loadPlan(publication.executionCwd, "demo");
+        const plan = await checkoutPlanDocuments.open(publication.executionCwd).load("demo");
         assert(plan);
         session.setActiveExecutionWorkflow({
             planName: "demo",
@@ -61,7 +60,7 @@ export async function runJourneyPublication(
             planContent: plan.markdown,
             triageMeta: plan.attrs,
             git: createGitPort(),
-            localCI: { run: (args) => runLocalCI({ ...args, settingsPolicy: "exact-project" }) },
+            localCI: { run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }) },
             workRecordMnemotecaPort: UNEXPECTED_VALIDATION_PORTS.workRecordMnemotecaPort,
         });
         assertEquals(result.kind, "paused");
@@ -69,7 +68,7 @@ export async function runJourneyPublication(
         const cleanup = await openPublication(root)
             .resume(await publication.confirm())
             .cleanup();
-        assert(cleanup.complete);
+        assert(cleanup.complete, cleanup.details.join("\n"));
         assert((await openPublication(root).resume(cleanup.attempt).cleanup()).complete);
     } finally {
         session.dispose();
@@ -122,7 +121,7 @@ export async function runJourneyRecovery(
             interruptNext(() => {
                 interrupted = runtime.cancelSession(created.sessionId).aborted;
             });
-            const plan = await loadPlan(root, name);
+            const plan = await checkoutPlanDocuments.open(root).load(name);
             assert(plan);
             const evidence = await loadPlanActionEvidence(root, `plan-${name}`);
             assert(evidence.kind === "success");
@@ -138,7 +137,7 @@ export async function runJourneyRecovery(
             assert(interrupted, "Execution must reach the model and be canceled");
             const workflow = runtime.getRuntimeActiveExecutionWorkflow(created.sessionId);
             assert(workflow?.executionCwd);
-            const ongoing = await loadPlan(workflow.executionCwd, name);
+            const ongoing = await checkoutPlanDocuments.open(workflow.executionCwd).load(name);
             assertEquals(ongoing?.attrs.status, "in_progress");
             await runtime.closeSessionWhenIdle(created.sessionId);
             continue;
@@ -171,7 +170,7 @@ export async function runJourneyRecovery(
         ui.promptSelect = () => Promise.resolve(answers.shift() || "cancel");
         // This journey only uses these recorder methods from the legacy TUI interface.
         const recoveryUi: Pick<UiAPI, "appendSystemMessage" | "promptSelect" | "promptText"> = ui;
-        const plan = await loadPlan(entry.path, name);
+        const plan = await checkoutPlanDocuments.open(entry.path).load(name);
         assert(plan);
         await handlePlanRecovery({
             projectRoot: root,

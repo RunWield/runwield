@@ -7,7 +7,7 @@
  */
 
 import { buildTriageReport } from "../../shared/workflow/workflow-prompts.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import type { PlanFrontMatter } from "@runwield/plans";
 
 /** One commit in the "these paths changed since the Plan was written" warning. */
@@ -50,7 +50,7 @@ export function buildReReviewRevisionRequest(planName: string, feedback: string 
  */
 export function buildPlanningReReviewRequest(planName: string, agentName: string): string {
     const reviewPurpose =
-        agentName === AGENTS.ARCHITECT
+        agentName === agentRegistry.ids.primary.ARCHITECT
             ? "Architect re-review before decomposition"
             : "Planner re-review before execution";
     return [

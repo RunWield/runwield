@@ -1,11 +1,12 @@
-type ActivationProof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;
-type FileSessionStore = import("../../../src/shared/session/file-session-store-types.ts").FileSessionStore;
+import type { FileActivationProof, LocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import type { PlanAssociation } from "../plan-association.ts";
+
 interface ManagedOperationCapabilityOptions {
     runtimeSessionId: string;
     runwieldSessionId: string;
     operationId: string;
-    proof: ActivationProof;
-    sessionStore: FileSessionStore;
+    proof: FileActivationProof;
+    sessionStore: LocalFileSessionStore;
 }
 
 export class ManagedOperationCapability {
@@ -21,8 +22,8 @@ export class ManagedOperationCapability {
         this.#sessionStore = options.sessionStore;
     }
 
-    #proof: ActivationProof;
-    readonly #sessionStore: FileSessionStore;
+    #proof: FileActivationProof;
+    readonly #sessionStore: LocalFileSessionStore;
     #settled = false;
     readonly #abortController = new AbortController();
 
@@ -43,24 +44,42 @@ export class ManagedOperationCapability {
         this.#abortController.abort();
     }
 
-    registerArtifact(
-        options: import("../../../src/shared/session/file-session-store-types.ts").RegisterSessionArtifactOptions,
-    ) {
+    registerArtifact(options: import("@runwield/session-runtime/persistence").RegisterSessionArtifactOptions) {
         this.assertLive();
         return this.#sessionStore.registerSessionArtifact(this.#proof, options);
     }
 
     recordLastPlanReview(
         review: Pick<
-            import("../../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference,
-            "planId" | "planName" | "planningAgentName"
+            import("@runwield/session-runtime/persistence").LastPlanReviewReference,
+            | "planId"
+            | "planName"
+            | "planningAgentName"
+            | "submission"
+            | "handledOperationId"
+            | "workspaceSubmission"
+            | "approvalImages"
         >,
     ) {
         this.assertLive();
         return this.#sessionStore.recordLastPlanReview(this.#proof, review);
     }
 
-    stagePlanAssociation(entry: import("../../../src/shared/session/file-session-store-types.ts").PlanAssociation) {
+    getLastPlanReview() {
+        this.assertLive();
+        return this.#sessionStore.getLastPlanReview(this.runwieldSessionId, this.#proof.projectId);
+    }
+
+    async readPlanReviewImages(source: import("@runwield/session-runtime/persistence").PlanReviewImages) {
+        this.assertLive();
+        const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
+        return readPlanReviewImages(source, {
+            runwieldSessionId: this.runwieldSessionId,
+            store: this.#sessionStore,
+        });
+    }
+
+    stagePlanAssociation(entry: PlanAssociation) {
         this.assertLive();
         return this.#sessionStore.stagePlanAssociation(this.#proof, entry);
     }
@@ -70,7 +89,7 @@ export class ManagedOperationCapability {
         return this.#sessionStore.getCurrentSessionSegment(this.runwieldSessionId)?.kind || "session";
     }
 
-    updateProof(proof: ActivationProof) {
+    updateProof(proof: FileActivationProof) {
         this.assertLive();
         if (proof.runwieldSessionId !== this.runwieldSessionId || proof.operationId !== this.operationId) {
             throw new Error("Managed operation proof does not match capability");

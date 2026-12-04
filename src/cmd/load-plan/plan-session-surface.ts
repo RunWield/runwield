@@ -1,3 +1,5 @@
+import { executionRoles } from "@runwield/workflow/decisions";
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-surface
  * The command-local view of a runtime session, and the agent handoffs around it.
@@ -7,19 +9,18 @@
  * file lets it do.
  */
 
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanApprovalAction } from "../../shared/workflow/plan-approval.ts";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
+import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
+import { readCommittedPlanReviewReference } from "../../shared/workflow/accepted-plan-review.ts";
 
 /**
  * The review payload as it arrives from the runtime: unvalidated, so every
@@ -31,6 +32,7 @@ interface RawReviewPayload {
     feedback?: unknown;
     cancellationReason?: unknown;
     approvalAction?: PlanApprovalAction;
+    planId?: string;
     planAttrs?: unknown;
     images?: unknown;
     remoteReview?: unknown;
@@ -38,6 +40,7 @@ interface RawReviewPayload {
     spaceId?: unknown;
     serverUrl?: unknown;
     revision?: unknown;
+    documentRevision?: string;
     reused?: unknown;
     sequenceDecision?: SequenceReviewDecision;
 }
@@ -87,6 +90,7 @@ export function createPlanSessionSurface(
     return {
         id: sessionId,
         cwd: snapshot.cwd,
+        managedRunwieldSessionId: snapshot.managed?.runwieldSessionId,
         getActiveAgentName: () => runtime.getRuntimeActiveAgentName(sessionId),
         getEffectiveAgentName: () => runtime.getEffectiveAgentName(sessionId),
         switchAgent: (agentName, options = {}) => runtime.switchAgent(sessionId, { agentName, ...options }),
@@ -140,9 +144,10 @@ export function createPlanSessionSurface(
                           ? review.sequenceDecision.feedback
                           : undefined,
                 approvalAction: review.approvalAction,
+                planId: plans.identity.parse(review.planId) ?? undefined,
                 planAttrs:
                     review.planAttrs && typeof review.planAttrs === "object"
-                        ? (review.planAttrs as PlanFrontMatter)
+                        ? (review.planAttrs as Partial<PlanFrontMatter>)
                         : undefined,
                 images: Array.isArray(review.images) ? review.images : undefined,
                 remoteReview: review.remoteReview === true,
@@ -150,8 +155,10 @@ export function createPlanSessionSurface(
                 spaceId: typeof review.spaceId === "string" ? review.spaceId : undefined,
                 serverUrl: typeof review.serverUrl === "string" ? review.serverUrl : undefined,
                 revision: typeof review.revision === "string" ? review.revision : undefined,
+                documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
                 reused: typeof review.reused === "boolean" ? review.reused : undefined,
                 sequenceDecision: review.sequenceDecision,
+                committedPlanReview: readCommittedPlanReviewReference(responseAny._meta),
                 message: typeof response.message === "string" ? response.message : undefined,
             };
         },
@@ -179,7 +186,7 @@ export async function restorePreviousAgentFlow(
     const workflow = session.getActiveExecutionWorkflow?.() || null;
     // The workflow records the canonical Plan owner; the user talks to the
     // resolved runtime Agent, so restore that one.
-    const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow);
+    const executionAgent = executionRoles.activeRuntimeAgent(workflow);
     if (executionAgent) {
         await session.switchAgent(executionAgent, workflow?.executionCwd ? { cwd: workflow.executionCwd } : {});
         return;
@@ -200,5 +207,8 @@ export async function restorePreviousAgentFlow(
  * Otherwise restore the specialist the user was already using.
  */
 export function selectPlanFlowRestoreAgent(initialAgentName: string, planAgentName: string): string {
-    return initialAgentName === AGENTS.ROUTER || initialAgentName === AGENTS.SLICER ? planAgentName : initialAgentName;
+    return initialAgentName === agentRegistry.ids.primary.ROUTER ||
+        initialAgentName === agentRegistry.ids.primary.SLICER
+        ? planAgentName
+        : initialAgentName;
 }

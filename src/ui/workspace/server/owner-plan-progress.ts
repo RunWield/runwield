@@ -1,16 +1,16 @@
-import type { ProjectRegistry } from "@runwield/projects";
-import { openWorkflow, type WorkflowProgress } from "@runwield/workflow";
-import type { PlanReadAvailability } from "../../../plan-store/index.ts";
+import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
+import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
+import { plans } from "@runwield/plans";
+import type { WorkflowProgress } from "@runwield/workflow";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import { getRunWieldSessionDir } from "../../../shared/session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
-import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
+import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { validationStageLabel } from "../../../shared/workflow/validation-progress-presentation.ts";
-import {
-    buildWorkflowPresentation,
-    type WorkflowProgressFact,
-} from "../../../shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation } from "../../../shared/workflow/workflow-presentation.ts";
 
 export type ProgressOverallState =
     "waiting" | "running" | "repairing" | "paused" | "needs_attention" | "delivering" | "completed" | "degraded";
@@ -335,11 +335,12 @@ export async function loadOwnerPlanProgress(
     const authoritative = primary;
     let workflow: WorkflowProgress;
     try {
-        const current = await openWorkflow({
-            cwd: requireOwnerProjectRoot(store, options.projectId),
-            planName: primary.planName,
-            planId: primary.planId,
-        }).readProgress();
+        const projectId = parseProjectId(options.projectId);
+        const planId = plans.identity.parse(primary.planId);
+        if (!projectId || !planId) throw new Error("The Workflow Plan is unavailable.");
+        const current = await openHostProjectWorkflows(projectId, { registry: store.projects })
+            .forPlan(planId)
+            .readProgress();
         if (!current) throw new Error("The Workflow Plan is unavailable.");
         workflow = current;
     } catch (error) {

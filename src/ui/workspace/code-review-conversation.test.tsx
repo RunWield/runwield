@@ -146,6 +146,7 @@ async function withCodeReview(verify, overrides = {}) {
                                           type: "code_review",
                                           codeReview: {
                                               rawPatch: (revision && overrides.revisedRawPatch) || patch,
+                                              documentRevision: `displayed-code-${revision}`,
                                               conversationEvents: [],
                                           },
                                       },
@@ -168,6 +169,7 @@ async function withCodeReview(verify, overrides = {}) {
                             mode: "workspace",
                             token: "fixture",
                             rawPatch: patch,
+                            documentRevision: "displayed-code-0",
                             gitRef: "old-head",
                             operationStatusUrl: "/operation",
                             interactionId: "review-0",
@@ -373,16 +375,19 @@ test("Code Review keeps a collapsed chat closed when a delayed unchanged round r
 
 test("a changed reopened patch makes the retained guide stale and clears viewed files", async () => {
     await withCodeReview(
-        async ({ container, button, send }) => {
+        async ({ container, button, send, submitted }) => {
             await act(() => container.querySelector('[role="checkbox"][aria-label="Mark as viewed"]').click());
             await act(() => button("Guided Review ready").click());
             await send("Change the value");
+            assertEquals(submitted[0].documentRevision, "displayed-code-0");
             assertStringIncludes(container.textContent, "Generated on a different version of this branch");
             await act(() => button("Files").click());
             assertEquals(
                 container.querySelector('[role="checkbox"][aria-label="Mark as viewed"]').getAttribute("aria-checked"),
                 "false",
             );
+            await send("Explain the updated value");
+            assertEquals(submitted[1].documentRevision, "displayed-code-1");
         },
         { revisedRawPatch: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+revised\n" },
     );

@@ -1,5 +1,6 @@
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-import { clearAgentSessionQueueForTransition, runRootTurn } from "./session.ts";
+import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
+import { runRootTurn } from "./session.ts";
 import {
     workflowEvents,
     type PlanWrittenEventPayload,
@@ -72,7 +73,7 @@ export async function runRootTurnUntilRootWorkflowEvent(args: {
         const stopForTerminalEvent = async (event: WorkflowToolEvent): Promise<RootTurnWorkflowEventResult> => {
             if (!args.hostedSession.isAgentTransitioning()) args.hostedSession.beginAgentTransition();
             try {
-                clearAgentSessionQueueForTransition(args.rootAgentSession);
+                agentTurnControl.clearOutgoingQueue(args.rootAgentSession);
             } catch (error) {
                 turnController.abort(new WorkflowStepCompleted());
                 await turnPromise.catch(() => undefined);

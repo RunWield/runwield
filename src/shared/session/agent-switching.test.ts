@@ -43,7 +43,7 @@ import {
     failRequestDispatch,
     prepareRequestDispatch,
     readRequestAttemptEntries,
-} from "./request-dispatch.ts";
+} from "@runwield/session-runtime/request-attempts";
 
 function makeSession(projectRoot: string) {
     const sessionManager = SessionManager.inMemory(projectRoot);

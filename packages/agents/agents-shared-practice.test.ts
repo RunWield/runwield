@@ -11,9 +11,7 @@ import { match as assertMatch } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgentRegistry } from "@runwield/agents";
-
-const agentRegistry = createAgentRegistry();
+import { agentRegistry } from "@runwield/agents";
 
 const BUNDLED_AGENT_DEFS = fileURLToPath(new URL("./definitions", import.meta.url));
 const SHARED_PRACTICE_DIR = join(BUNDLED_AGENT_DEFS, "shared-practice");

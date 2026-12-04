@@ -24,3 +24,9 @@ export {
     terminateOwnedLinuxGroup,
     type OwnedLinuxGroupLeader,
 } from "./linux-process-group.ts";
+export {
+    processOutput,
+    PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
+    type CapturedProcessStream,
+    type ProcessOutputCaptureOptions,
+} from "./process-output.ts";

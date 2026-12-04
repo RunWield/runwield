@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
@@ -10,11 +11,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { extractYaml, type FrontMatterRecord } from "../shared/front-matter.ts";
 import { EPIC_ARTIFACT_FILE_NAMES, canonicalPlanStatus } from "@runwield/plans/format";
 import { plans } from "@runwield/plans";
-import { getPlanDocumentRoot } from "../plan-store.ts";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { resolveWorkflowPlanLocation, WorkflowPlanDocumentUnavailable } from "./location.ts";
-import { controllerRecordPath, inspectControllerView, readControllerRecord } from "./controllers.ts";
-import { inspectWorktreeRegistry, getWorktreeRegistryPath } from "../shared/worktree-registry.ts";
+import { WorkflowPlanDocumentUnavailable } from "@runwield/plans/retained-plan-location";
+import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import {
     checkedProjectRuntimeLayout,
     ProjectRuntimeEntryRefusedError,
@@ -27,18 +29,17 @@ import type {
     LegacyImportEvidence,
     PackageDefinition,
     ImportMember,
+    PlanImportOptions,
     PlanPackageMetadata,
 } from "@runwield/plans/package-storage";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
-import { readTargetPlanMarkdown } from "./planning-source.ts";
+import { readTargetPlanMarkdown } from "@runwield/plans/project-plan-catalog";
 
 interface SelectedImportSource {
     source: ImportFileEvidence;
     authority: ImportFileEvidence;
     authorityKind: LegacyImportEvidence["authorityKind"];
 }
-import type { PlanImportOptions } from "@runwield/plans/package-storage";
-export type { PlanImportOptions, PlanImportIssue } from "@runwield/plans/package-storage";
 
 class PlanImportSourceIssue extends Error {
     constructor(
@@ -320,10 +321,7 @@ export async function preparePlanPackageImport(
         )
             throw error;
         const name = planName(relative(plansRoot, selection));
-        const located = await resolveWorkflowPlanLocation(identity.checkoutRoot, name, {
-            readOnly: true,
-            loadFromTarget: true,
-        });
+        const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, { loadFromTarget: true });
         if (!located.plan || !located.publishedSnapshot)
             pending(`Selected Plan has no locally available target snapshot: ${name}`);
         const bytes = Buffer.from(located.plan.markdown);
@@ -413,7 +411,7 @@ export async function preparePlanPackageImport(
         let pendingControllerRepairs: string[] = [];
         if (selected.legacy && within(sourcePlansRoot, path)) {
             await checkedProjectRuntimeLayout(identity.checkoutRoot);
-            const registry = await inspectWorktreeRegistry(identity.checkoutRoot);
+            const registry = await inspectCheckoutWorktreeRegistry(identity.checkoutRoot);
             if (registry.readError || registry.integrityIssues.length)
                 pending("Workflow registry evidence is unavailable or ambiguous.");
             registryFile = await inspectImportFile(
@@ -427,8 +425,7 @@ export async function preparePlanPackageImport(
                     (entry) => entry.status !== "abandoned" && !isPublicationCleanupPending(entry.publication),
                 )
             ) {
-                const located = await resolveWorkflowPlanLocation(identity.checkoutRoot, name, {
-                    readOnly: true,
+                const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, {
                     loadFromTarget: true,
                 });
                 const archivedPath =

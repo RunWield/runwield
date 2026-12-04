@@ -1,9 +1,15 @@
+import { parse as parseJsonc } from "@runwield/parsing/jsonc";
 import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { readdirSync } from "node:fs";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import {
+    chmod as fsChmod,
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
+    readdir as fsReaddir,
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -12,10 +18,15 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { getBundledModelPresets, type ModelPresetsMap } from "./model-presets.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import { getCustomSetting, getMergedCustomSetting, setCustomSetting } from "./settings.ts";
-import { getConfiguredAgentModel, getConfiguredAgentThinkingLevel, resolveModel } from "./session/session.ts";
+import {
+    __resetSettingsForTests,
+    getCustomSetting,
+    getSettingsManager,
+    setCustomSetting,
+} from "@runwield/pi-ai/settings";
+import { selectInvocationModel } from "./session/invocation-model-selection.ts";
 
 test("bundled presets refresh disposable files and preserve personal settings", async () => {
     await withRuntimeCommandFixture("bundled-presets-", async ({ homeDir, projectRoot, settingsPath }) => {
@@ -25,9 +36,12 @@ test("bundled presets refresh disposable files and preserve personal settings", 
         await fsWriteFile(join(directory, "codex.json"), "stale");
         await fsWriteFile(join(directory, "retired.json"), "{}");
 
-        const presets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap;
+        const { presets } = modelPreferences.listPresets(projectRoot);
         assertEquals(Object.keys(presets).sort(), ["claude-mixed", "claude-opus", "codex", "codex-claude", "opencode"]);
-        assertEquals(JSON.parse(await fsReadFile(join(directory, "codex.json"), "utf8")), presets.codex);
+        assertEquals(
+            JSON.parse(await fsReadFile(join(directory, "codex.json"), "utf8")),
+            JSON.parse(JSON.stringify(presets.codex)),
+        );
         assertEquals(
             Array.from(readdirSync(directory, { withFileTypes: true }))
                 .map((entry) => entry.name)
@@ -42,22 +56,46 @@ test("bundled presets refresh disposable files and preserve personal settings", 
         // Callers and cache edits cannot mutate the bundled source of truth.
         presets.codex.agents = {};
         await fsWriteFile(join(directory, "codex.json"), "{}");
-        assertEquals(getBundledModelPresets().codex.agents?.engineer.model, "openai-codex/gpt-6.1-sol");
+        assertEquals(
+            modelPreferences.listPresets(projectRoot).presets.codex.agents?.engineer.model,
+            "openai-codex/gpt-6.1-sol",
+        );
+    });
+});
+
+test("every bundled definition file is available in the effective preset catalog", async () => {
+    const definitions = new URL("../../packages/bundled-assets/model-presets/", import.meta.url);
+    await withRuntimeCommandFixture("bundled-presets-inventory-", async ({ projectRoot }) => {
+        const { presets } = modelPreferences.listPresets(projectRoot);
+        const files = (await fsReaddir(definitions)).filter((file) => file.endsWith(".json")).sort();
+        assertEquals(
+            Object.keys(presets)
+                .map((name) => `${name}.json`)
+                .sort(),
+            files,
+        );
+        for (const file of files) {
+            const expected = JSON.parse(await fsReadFile(new URL(file, definitions), "utf8"));
+            assertEquals(JSON.parse(JSON.stringify(presets[file.slice(0, -5)])), expected);
+        }
     });
 });
 
 test("bundled presets remain usable when the extraction cache cannot be created", async () => {
-    await withRuntimeCommandFixture("bundled-presets-no-cache-", async ({ homeDir }) => {
+    await withRuntimeCommandFixture("bundled-presets-no-cache-", async ({ homeDir, projectRoot }) => {
         await fsWriteFile(join(homeDir, ".wld", "bundled-model-presets"), "occupied");
-        assertEquals(getBundledModelPresets()["claude-opus"].agents?.router.model, "claude-cli/opus");
+        assertEquals(
+            modelPreferences.listPresets(projectRoot).presets["claude-opus"].agents?.router.model,
+            "claude-cli/opus",
+        );
     });
 });
 
 test("preset names layer project over personal over bundled without inheriting replaced presets", async () => {
     await withRuntimeCommandFixture("bundled-presets-layers-", async ({ projectRoot }) => {
-        await setCustomSetting("activeModelPreset", "codex", "global", projectRoot);
-        assertEquals(getConfiguredAgentModel("engineer", projectRoot), "openai-codex/gpt-6.1-sol");
-        assertEquals(getConfiguredAgentThinkingLevel("planner", projectRoot), "high");
+        await modelPreferences.selectPersonalPreset(projectRoot, "codex");
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "openai-codex/gpt-6.1-sol");
+        assertEquals(modelPreferences.forAgent(projectRoot, "planner").thinkingLevel, "high");
 
         await setCustomSetting("agents", { router: { model: "base/router" } }, "global", projectRoot);
         await setCustomSetting(
@@ -69,8 +107,8 @@ test("preset names layer project over personal over bundled without inheriting r
             "global",
             projectRoot,
         );
-        assertEquals(getConfiguredAgentModel("engineer", projectRoot), "personal/engineer");
-        assertEquals(getConfiguredAgentModel("router", projectRoot), "base/router");
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "personal/engineer");
+        assertEquals(modelPreferences.forAgent(projectRoot, "router").model, "base/router");
 
         await setCustomSetting(
             "modelPresets",
@@ -80,25 +118,280 @@ test("preset names layer project over personal over bundled without inheriting r
             "project",
             projectRoot,
         );
-        assertEquals(getConfiguredAgentModel("engineer", projectRoot), "project/engineer");
-        const presets = getMergedCustomSetting("modelPresets", projectRoot) as ModelPresetsMap;
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, "project/engineer");
+        const { presets } = modelPreferences.listPresets(projectRoot);
         assertEquals(presets.custom.agents?.engineer.model, "personal/custom");
         assertEquals(presets["claude-mixed"].agents?.router.model, "claude-cli/sonnet");
 
-        await setCustomSetting("activeModelPreset", null, "global", projectRoot);
-        assertEquals(getConfiguredAgentModel("router", projectRoot), "base/router");
-        await setCustomSetting("activeModelPreset", "missing", "global", projectRoot);
-        assertEquals(getConfiguredAgentModel("router", projectRoot), "base/router");
+        await modelPreferences.selectPersonalPreset(projectRoot, null);
+        assertEquals(modelPreferences.forAgent(projectRoot, "router").model, "base/router");
+        await modelPreferences.selectPersonalPreset(projectRoot, "missing");
+        assertEquals(modelPreferences.forAgent(projectRoot, "router").model, "base/router");
+    });
+});
+
+test("Agent model fields fall back independently to the effective base declarations", async () => {
+    await withRuntimeCommandFixture("agent-model-fields-", async ({ projectRoot }) => {
+        await setCustomSetting(
+            "agents",
+            {
+                engineer: { model: "personal/model", thinkingLevel: "high", temperature: 0.6 },
+                router: { model: "personal/router", thinkingLevel: "low", temperature: 0.2 },
+            },
+            "global",
+            projectRoot,
+        );
+        await setCustomSetting(
+            "agents",
+            {
+                engineer: { model: "project/model", thinkingLevel: "medium" },
+            },
+            "project",
+            projectRoot,
+        );
+        await setCustomSetting(
+            "modelPresets",
+            {
+                opted: {
+                    agents: {
+                        engineer: { model: "", thinkingLevel: "max", temperature: 0 },
+                        router: { model: "personal/preset-router", temperature: 2.1 },
+                    },
+                },
+            },
+            "global",
+            projectRoot,
+        );
+        await modelPreferences.selectPersonalPreset(projectRoot, "opted");
+
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer"), {
+            model: "project/model",
+            thinkingLevel: "max",
+            temperature: 0,
+        });
+        assertEquals(modelPreferences.forAgent(projectRoot, "router"), {
+            model: "personal/preset-router",
+            thinkingLevel: "low",
+            temperature: 0.2,
+        });
+
+        await setCustomSetting("activeModelPreset", null, "project", projectRoot);
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer"), {
+            model: "project/model",
+            thinkingLevel: "medium",
+            temperature: undefined,
+        });
+    });
+});
+
+test("malformed preset fields leave valid fields and scoped fallbacks usable", async () => {
+    await withRuntimeCommandFixture("partially-invalid-preset-", async ({ projectRoot }) => {
+        await setCustomSetting(
+            "agents",
+            {
+                engineer: { model: "personal/model", temperature: 0.3 },
+                router: null,
+            },
+            "global",
+            projectRoot,
+        );
+        await setCustomSetting(
+            "modelPresets",
+            {
+                partial: {
+                    description: 123,
+                    agents: { router: null, engineer: { model: false, thinkingLevel: "high", temperature: "0.4" } },
+                    visionFallback: { model: false },
+                },
+            },
+            "global",
+            projectRoot,
+        );
+        await setCustomSetting("visionFallback", { model: " base/vision " }, "project", projectRoot);
+        await modelPreferences.selectPersonalPreset(projectRoot, "partial");
+        assertEquals(modelPreferences.listPresets(projectRoot).presets.partial.description, undefined);
+        assertEquals(modelPreferences.listPresets(projectRoot).presets.partial.agents?.router, undefined);
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer"), {
+            model: "personal/model",
+            thinkingLevel: "high",
+            temperature: 0.3,
+        });
+        assertEquals(modelPreferences.visionFallback(projectRoot), "base/vision");
+    });
+});
+
+test("persisted defaults refresh two loaded Projects and keep their own overrides", async () => {
+    await withRuntimeCommandFixture("model-defaults-", async ({ projectRoot, alternateRoot, settingsPath }) => {
+        await setCustomSetting("defaultProvider", "project-provider", "project", alternateRoot);
+        await setCustomSetting("defaultThinkingLevel", "low", "project", alternateRoot);
+        const writer = getSettingsManager(projectRoot);
+        const other = getSettingsManager(alternateRoot);
+        await modelPreferences.setDefaultModel(projectRoot, "personal-model", "personal-provider");
+        await modelPreferences.setDefaultThinkingLevel("high", projectRoot);
+        assertEquals(modelPreferences.defaults(projectRoot), {
+            model: "personal-model",
+            provider: "personal-provider",
+            thinkingLevel: "high",
+        });
+        assertEquals(
+            {
+                model: other.getDefaultModel(),
+                provider: other.getDefaultProvider(),
+                level: other.getDefaultThinkingLevel(),
+            },
+            {
+                model: "personal-model",
+                provider: "project-provider",
+                level: "low",
+            },
+        );
+        assertEquals(other.getGlobalSettings().defaultThinkingLevel, "high");
+        assertEquals(writer.getDefaultProvider(), "personal-provider");
+        const paired = parseJsonc(await fsReadFile(settingsPath, "utf8"));
+        assert(paired && typeof paired === "object" && !Array.isArray(paired));
+        assertEquals(
+            [paired.defaultModel, paired.defaultProvider, paired.defaultThinkingLevel],
+            ["personal-model", "personal-provider", "high"],
+        );
+
+        await modelPreferences.setDefaultModel(alternateRoot, "model-only");
+        const modelOnly = parseJsonc(await fsReadFile(settingsPath, "utf8"));
+        assert(modelOnly && typeof modelOnly === "object" && !Array.isArray(modelOnly));
+        assertEquals([modelOnly.defaultModel, modelOnly.defaultProvider], ["model-only", "personal-provider"]);
+        assertEquals(writer.getDefaultModel(), "model-only");
+        assertEquals(other.getDefaultModel(), "model-only");
+        assertEquals(other.getDefaultProvider(), "project-provider");
+
+        __resetSettingsForTests();
+        assertEquals(modelPreferences.defaults(projectRoot), {
+            model: "model-only",
+            provider: "personal-provider",
+            thinkingLevel: "high",
+        });
+        assertEquals(modelPreferences.defaults(alternateRoot), {
+            model: "model-only",
+            provider: "project-provider",
+            thinkingLevel: "low",
+        });
+        await modelPreferences.setDefaultModel(projectRoot, "explicit-empty-provider", "");
+        assertEquals(modelPreferences.defaults(projectRoot).provider, "");
+        assertEquals(modelPreferences.defaults(alternateRoot).provider, "project-provider");
+    });
+});
+
+test("a delayed first-use settings reader preserves a competing writer's committed defaults", async () => {
+    await withRuntimeCommandFixture("pi-settings-migration-race-", async ({ homeDir, projectRoot, settingsPath }) => {
+        const legacyDirectory = join(homeDir, ".pi", "agent");
+        const legacy = join(legacyDirectory, "settings.json");
+        await fsMkdir(legacyDirectory, { recursive: true });
+        await fsWriteFile(legacy, '{"defaultModel":"legacy","defaultProvider":"legacy","theme":"light"}');
+        await fsRm(settingsPath);
+        const runner = fileURLToPath(new URL("./testing/settings-migration-race.ts", import.meta.url));
+        const result = await captureForegroundProcess(process.execPath, {
+            cwd: projectRoot,
+            args: ["run", runner, "read", projectRoot, settingsPath, legacy],
+        });
+        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
+        assertEquals(parseJsonc(new TextDecoder().decode(result.stdout)), "committed-model");
+        assertEquals(parseJsonc(await fsReadFile(settingsPath, "utf8")), {
+            defaultModel: "committed-model",
+            defaultProvider: "committed-provider",
+            theme: "light",
+        });
+        assertEquals(
+            (await fsReaddir(join(homeDir, ".wld"))).filter((entry) => entry.startsWith("settings.json.migration-")),
+            [],
+        );
+    });
+});
+
+test("model and provider become durable in the same native settings publication", async () => {
+    await withRuntimeCommandFixture("paired-model-defaults-", async ({ projectRoot, settingsPath }) => {
+        await fsWriteFile(settingsPath, '{"defaultModel":"old","defaultProvider":"previous","other":true}');
+        const writer = fileURLToPath(new URL("./testing/model-settings-transaction.ts", import.meta.url));
+        const processResult = await captureForegroundProcess(process.execPath, {
+            cwd: projectRoot,
+            args: ["run", writer, projectRoot, settingsPath],
+        });
+        assertEquals(processResult.code, 0, new TextDecoder().decode(processResult.stderr));
+        const expected = { defaultModel: "paired-model", defaultProvider: "paired-provider", other: true };
+        assertEquals(parseJsonc(new TextDecoder().decode(processResult.stdout)), [expected]);
+        assertEquals(parseJsonc(await fsReadFile(settingsPath, "utf8")), expected);
+    });
+});
+
+test("personal preset selection and clearing reject malformed settings without replacing them", async () => {
+    await withRuntimeCommandFixture("model-presets-invalid-", async ({ projectRoot, settingsPath }) => {
+        for (const malformed of ['{"modelPresets":', "[]", ""]) {
+            await fsWriteFile(settingsPath, malformed);
+            await assertRejects(() => modelPreferences.selectPersonalPreset(projectRoot, "codex"), SyntaxError);
+            await assertRejects(() => modelPreferences.selectPersonalPreset(projectRoot, null), SyntaxError);
+            assertEquals(await fsReadFile(settingsPath, "utf8"), malformed);
+        }
+    });
+});
+
+test("model default updates report malformed settings and preserve the original file and cached values", async () => {
+    await withRuntimeCommandFixture("model-defaults-invalid-", async ({ projectRoot, settingsPath }) => {
+        const previous = modelPreferences.defaults(projectRoot);
+        for (const malformed of ['{"defaultModel":', "[]", ""]) {
+            await fsWriteFile(settingsPath, malformed);
+            await assertRejects(() => modelPreferences.setDefaultModel(projectRoot, "new", "provider"), SyntaxError);
+            await assertRejects(() => modelPreferences.setDefaultThinkingLevel("high", projectRoot), SyntaxError);
+            assertEquals(await fsReadFile(settingsPath, "utf8"), malformed);
+            assertEquals(modelPreferences.defaults(projectRoot), previous);
+        }
+    });
+});
+
+test(
+    "model default updates report denied writes and preserve the original file",
+    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    async () => {
+        await withRuntimeCommandFixture("model-defaults-denied-", async ({ projectRoot, settingsPath }) => {
+            const old = await fsReadFile(settingsPath, "utf8");
+            const previous = modelPreferences.defaults(projectRoot);
+            await fsChmod(settingsPath, 0o400);
+            try {
+                await assertRejects(
+                    () => modelPreferences.setDefaultModel(projectRoot, "new", "provider"),
+                    Error,
+                    "EACCES",
+                );
+                await assertRejects(
+                    () => modelPreferences.setDefaultThinkingLevel("high", projectRoot),
+                    Error,
+                    "EACCES",
+                );
+                assertEquals(await fsReadFile(settingsPath, "utf8"), old);
+                assertEquals(modelPreferences.defaults(projectRoot), previous);
+            } finally {
+                await fsChmod(settingsPath, 0o600);
+            }
+        });
+    },
+);
+
+test("a successful default update leaves unrelated queued Pi errors with their original manager", async () => {
+    await withRuntimeCommandFixture("model-defaults-queued-errors-", async ({ projectRoot, alternateRoot }) => {
+        const settingsDirectory = join(alternateRoot, ".wld");
+        await fsMkdir(settingsDirectory, { recursive: true });
+        await fsWriteFile(join(settingsDirectory, "settings.json"), "{");
+        const other = getSettingsManager(alternateRoot);
+        await fsWriteFile(join(settingsDirectory, "settings.json"), "{}");
+        await modelPreferences.setDefaultModel(projectRoot, "new", "provider");
+        assertEquals(modelPreferences.defaults(projectRoot).model, "new");
+        assert(other.drainErrors().some((error) => error.scope === "project"));
     });
 });
 
 test("retired bundled selection never falls back, but personal and project presets named agy still work", async () => {
     await withRuntimeCommandFixture("retired-agy-preset-", async ({ projectRoot }) => {
         const modelRef = "runtime-command-fixture/fixture-model";
-        await setCustomSetting("activeModelPreset", "agy", "global", projectRoot);
-        const agentDef = { name: "engineer" } as Parameters<typeof resolveModel>[1];
-        const resolve = (override?: string) =>
-            resolveModel(override, agentDef, "engineer", undefined, undefined, projectRoot);
+        await modelPreferences.selectPersonalPreset(projectRoot, "agy");
+        const agent = { name: "engineer" };
+        const resolve = async (modelOverride?: string) =>
+            (await selectInvocationModel({ projectRoot, agent, agentName: "engineer", modelOverride })).model;
         await assertRejects(() => resolve(), Error, "Change or remove activeModelPreset");
         assertEquals((await resolve(modelRef)).id, "fixture-model");
 
@@ -108,7 +401,7 @@ test("retired bundled selection never falls back, but personal and project prese
             "global",
             projectRoot,
         );
-        assertEquals(getConfiguredAgentModel("engineer", projectRoot), modelRef);
+        assertEquals(modelPreferences.forAgent(projectRoot, "engineer").model, modelRef);
         assertEquals((await resolve()).id, "fixture-model");
 
         await setCustomSetting(
@@ -154,7 +447,10 @@ test("bundled presets cover shipped roles using registered models from their adv
         configDir: directory,
     });
     try {
-        for (const [name, preset] of Object.entries(getBundledModelPresets())) {
+        const { presets } = await withRuntimeCommandFixture("bundled-preset-models-", ({ projectRoot }) =>
+            Promise.resolve(modelPreferences.listPresets(projectRoot)),
+        );
+        for (const [name, preset] of Object.entries(presets)) {
             assert(preset.description);
             assertEquals(Object.keys(preset.agents ?? {}).sort(), roles);
             for (const [role, config] of Object.entries(preset.agents ?? {})) {

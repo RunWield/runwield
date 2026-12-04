@@ -1,11 +1,6 @@
-import type { JsonRecord } from "@runwield/parsing/jsonc";
-import {
-    getCodeReviewMode,
-    getCustomSetting,
-    getGuidedReviewMode,
-    setCustomSetting,
-    shouldAutoMergePlansIntoTargetBranch,
-} from "../../shared/settings.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { getCodeReviewMode, getGuidedReviewMode, setCustomSetting } from "../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 
 interface PolicyOption {
     value: string;
@@ -58,7 +53,7 @@ export function getPolicySettings(projectRoot: string): PolicySetting[] {
         {
             key: "plans.autoMergeIntoTargetBranch",
             title: "Auto-merge into target branch",
-            current: String(shouldAutoMergePlansIntoTargetBranch(projectRoot)),
+            current: String(workflowExecutionPreferences.read(projectRoot).autoMergePlansIntoTargetBranch),
             description: "Standalone Plans deliver to a Plan Branch when off; Epic children are unchanged",
             choices: [
                 { value: "false", label: "Off (default)", description: "Deliver to plan/<plan-name>" },
@@ -98,16 +93,10 @@ export async function editPolicySetting(policy: PolicySetting, projectRoot: stri
     if (!policy.choices.some((choice) => choice.value === selection)) return;
     const isPlanMergePolicy = policy.key === "plans.autoMergeIntoTargetBranch";
     if (isPlanMergePolicy) {
-        const plans = getCustomSetting("plans", scope, projectRoot);
-        await setCustomSetting(
-            "plans",
-            {
-                ...(plans && typeof plans === "object" && !Array.isArray(plans) ? plans : {}),
-                autoMergeIntoTargetBranch: selection === "true",
-            },
-            scope,
-            projectRoot,
-        );
+        await workflowExecutionPreferences.update(projectRoot, scope, {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: selection === "true",
+        });
     } else {
         await setCustomSetting(policy.key, selection, scope, projectRoot);
     }
@@ -116,8 +105,7 @@ export async function editPolicySetting(policy: PolicySetting, projectRoot: stri
         scope === "global" &&
         !policy.globalOnly &&
         (isPlanMergePolicy
-            ? (getCustomSetting("plans", "project", projectRoot) as JsonRecord | null | undefined)
-                  ?.autoMergeIntoTargetBranch !== undefined
+            ? workflowExecutionPreferences.hasProjectAutoMergeOverride(projectRoot)
             : getCustomSetting(policy.key, "project", projectRoot) !== undefined);
     ui.appendSystemMessage(
         `${policy.title}: ${label} (${scope}).${

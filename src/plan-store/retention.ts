@@ -1,29 +1,30 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
+import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import type { PruneCopy, PruneResult, RetentionKind } from "@runwield/plans/maintenance";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import {
-    SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    type WorkRecordMnemotecaPort,
-} from "../shared/work-records/mnemoteca-port.ts";
-import { pruneWorkRecordIndex } from "../shared/work-records/index-adapter.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { pruneEffect } from "./prune-effects.ts";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { ensurePrivateDir } from "../shared/private-json-file.ts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { removeContainedCopy } from "../shared/contained-text-file.ts";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { currentPackageProject } from "./workflows.ts";
-import { readLocalHomeStore } from "./access.ts";
+
 import { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 import { selectArchivedPlansForPrune, type ArchiveRetentionPolicy } from "./retention-selection.ts";
 import { getPlanArchiveRetentionPolicy, getWorkRecordRetentionPolicy } from "../shared/settings.ts";
-import { deleteWorkRecord, listLocalWorkRecords } from "../shared/work-records/store.ts";
-import { unfinishedRecordingPins } from "../shared/work-records/package-recording.ts";
-import { withWorkRecordMutation } from "../shared/work-records/owner.ts";
-import { forgetWorkRecordLocations, readWorkRecordLocations } from "../shared/work-records/import.ts";
-import { withPlanCatalogLock, deleteArchivedPlanUnit } from "../plan-store.ts";
+import { deleteWorkRecord, listLocalWorkRecords } from "@runwield/plans/work-record-store";
+import { unfinishedRecordingPins } from "@runwield/plans/prepared-work-record";
+import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
+import { forgetWorkRecordLocations, readWorkRecordLocations } from "@runwield/plans/work-record-store";
+import { deleteArchivedPlanUnit } from "../plan-store.ts";
+import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import {
     listPlanPackages,
     packageWorkflowRevision,
@@ -41,18 +42,6 @@ import {
 } from "@runwield/plans/managed-project-connection";
 import { requestManagedRetention } from "./managed.ts";
 
-export type RetentionKind = "plans" | "records";
-export interface PruneCopy {
-    repositoryId: string;
-    path: string;
-    digest: string;
-    sourcePath?: string;
-}
-export interface PruneResult {
-    deleted: boolean;
-    indexWarning?: string;
-    copies: PruneCopy[];
-}
 export interface RecordCandidate {
     recordId: string;
     title: string;
@@ -68,7 +57,9 @@ export function retentionPolicies(cwd: string): RetentionPolicies {
 }
 export async function readExecutionRetention(cwd: string) {
     const policy = retentionPolicies(cwd);
-    const registry = await (await import("../shared/worktree-registry.ts")).inspectWorktreeRegistry(cwd);
+    const registry = await (
+        await import("@runwield/project-runtime/retained-worktrees")
+    ).inspectCheckoutWorktreeRegistry(cwd);
     if (registry.readError || registry.integrityIssues.length)
         throw new Error("Cannot verify retention while the execution registry needs repair.");
     const { isPublicationAttemptCleanupComplete } = await import("@runwield/workflow/publication");
@@ -125,9 +116,7 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
     for (const { metadata } of catalog) {
         const workflow = metadata.workflow;
         if (owner && projects.home.isOwner(owner) && metadata.references.legacyImport) {
-            const original = await (
-                await import("./retained-managed-execution.ts")
-            ).readRetainedManagedExecution(owner, metadata.planId);
+            const original = await readRetainedManagedExecution(owner, metadata.planId);
             if (original && !original.cleanupComplete && !original.abandonmentComplete) pins.plans.add(metadata.planId);
         }
         if (workflow?.attempt) {
@@ -284,7 +273,7 @@ export async function localConfirmRetention(
                 const current = await state(cwd, await context());
                 async function finishRecord(recordId: string, copies: PruneCopy[]) {
                     await forgetWorkRecordLocations(recordId);
-                    const indexWarning = await pruneWorkRecordIndex(cwd, recordId, { mnemotecaPort });
+                    const indexWarning = await workRecordIndex.prune(cwd, recordId, { mnemotecaPort });
                     await effect!.write(recordId, copies, true);
                     return { deleted: true, copies, indexWarning };
                 }

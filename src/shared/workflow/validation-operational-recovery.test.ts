@@ -7,7 +7,7 @@ import {
     DEFAULT_VALIDATION_RETRY_POLICY,
     waitForValidationRetry,
 } from "./validation-recovery.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
+import { classifyValidationOperationalError } from "@runwield/workflow/decisions";
 
 test("calculates capped exponential full jitter and honors bounded Retry-After", () => {
     assertEquals(

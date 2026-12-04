@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { create, documents, packageFixture } from "../testing/plan-package-fixture.ts";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { readSessionArtifact } from "./read-session-artifact.ts";
-import type { SessionArtifactReference } from "./file-session-store-types.ts";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 
 const artifact: SessionArtifactReference = {
     artifactId: "artifact-1",

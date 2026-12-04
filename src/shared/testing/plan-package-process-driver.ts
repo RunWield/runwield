@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 /** Subprocess fault injection at actual filesystem boundaries; package machinery remains real. */
 import fs from "node:fs";
@@ -5,7 +7,7 @@ import promises from "node:fs/promises";
 import { mock } from "bun:test";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import type { DriverRequest } from "./plan-package-fixture.ts";
 
 interface ReservedImportMember {
@@ -14,6 +16,14 @@ interface ReservedImportMember {
 const request: DriverRequest = JSON.parse(process.argv[2]);
 const project = join(request.identity.executionAccountHome, ".wld", "projects", request.identity.projectId);
 const internal = join(project, "internal", "plan-packages");
+const plansDirectory = join(project, "plans");
+const batchPath = join(internal, "batch.json");
+const readsWorkflowLocation = ["workflow-location", "activated-workflow-location"].includes(request.command);
+let observeImportReader =
+    ["observe-import-reader", "observe-import-reader-relations"].includes(request.boundary ?? "") &&
+    request.command !== "activated-workflow-location";
+let catalogReadAttempts = 0;
+let firstCatalogReadHeld = false;
 const originalRename = fs.renameSync;
 const originalMove = promises.rename;
 const exit = (boundary: string) => {
@@ -36,8 +46,35 @@ const observedRename = (from: fs.PathLike, to: fs.PathLike) => {
         JSON.parse(fs.readFileSync(from, "utf8")).phase === "committed"
     )
         exit("import-all-moved");
+    const operationId = request.sequenceDecision?.operationId ?? request.operationId;
+    if (
+        request.boundary === "sequence-receipt-failure" &&
+        String(to) === join(internal, "operations", `${operationId}.json`) &&
+        JSON.parse(fs.readFileSync(from, "utf8")).outcome.status === "completed"
+    )
+        throw Object.assign(new Error("Sequence receipt replace failed"), { code: "EIO" });
+    if (
+        request.boundary === "dispatched-before-review-settlement" &&
+        String(to).endsWith(".json") &&
+        JSON.parse(fs.readFileSync(from, "utf8")).lastPlanReview?.handledOperationId ===
+            request.acceptedIndividualReview?.submission.operationId
+    )
+        exit("dispatched-before-review-settlement");
     originalRename(from, to);
     const path = String(to);
+    if (request.acceptedIndividualReview?.retained) {
+        const planPath = join(request.identity.checkoutRoot, "docs/plans/one.md");
+        const planStarted = () => /^status: "in_progress"$/m.test(fs.readFileSync(planPath, "utf8"));
+        if (path === planPath && planStarted()) exit("retained-execution-document-written");
+        if (
+            request.boundary === "execution-prepared-before-handoff" &&
+            path.includes("/operations/") &&
+            path.endsWith(".json") &&
+            JSON.parse(fs.readFileSync(path, "utf8")).outcome?.status === "completed" &&
+            planStarted()
+        )
+            exit("execution-prepared-before-handoff");
+    }
     if (path.includes("/plans/") && path.endsWith("/context.md")) exit("reviewed-context");
     if (
         (request.command === "review-race" || request.command === "sequence-race") &&
@@ -83,12 +120,23 @@ Object.defineProperty(promises, "rename", {
             ? JSON.parse(fs.readFileSync(args[0], "utf8"))
             : undefined;
         const sequenceAccepted =
-            journal?.operation === "sequence_review_approved" &&
+            (journal?.operation === "sequence_review_approved" || journal?.operation === "sequence_review_feedback") &&
             journal.completedEffects?.some(
                 (effect: { effect: string }) => effect.effect === "sequence_review_accepted",
             );
         if (sequenceAccepted) exit("sequence-before-acceptance");
         await originalMove(...args);
+        const destination = String(args[1]);
+        if (
+            request.boundary === "pause-import-publication" &&
+            !pausedImport &&
+            destination.startsWith(plansDirectory + sep) &&
+            basename(destination) === "context.md"
+        ) {
+            pausedImport = true;
+            console.log("publication-pending");
+            await waitForBarrier();
+        }
         if (journal?.operation === "sequence_review_approved" && journal.state === "prepared")
             exit("sequence-prepared");
         if (
@@ -111,7 +159,11 @@ Object.defineProperty(promises, "rename", {
         }
         if (journal) {
             if (journal.packageWrites?.length) exit("lifecycle-intent");
-            if (sequenceAccepted) exit("sequence-accepted");
+            if (sequenceAccepted) {
+                if (journal.state === "committed") exit("sequence-committed");
+                if (journal.state === "verifying") exit("sequence-verifying");
+                exit("sequence-accepted");
+            }
             if (
                 journal.operation === "implementation_checkpoint" &&
                 journal.completedEffects?.some(
@@ -122,11 +174,44 @@ Object.defineProperty(promises, "rename", {
         }
     },
 });
+const originalRemove = promises.rm;
+Object.defineProperty(promises, "rm", {
+    value: async (...args: Parameters<typeof promises.rm>) => {
+        const path = String(args[0]);
+        if (
+            request.boundary === "sequence-cleanup-failure" &&
+            path.startsWith(join(internal, "transitions") + sep) &&
+            path.endsWith(".json") &&
+            JSON.parse(fs.readFileSync(path, "utf8")).state === "committed"
+        )
+            throw Object.assign(new Error("Sequence journal removal failed"), { code: "EIO" });
+        return await originalRemove(...args);
+    },
+});
+let pausedImport = false;
+async function waitForBarrier() {
+    if (request.barrier) while (!fs.existsSync(request.barrier)) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 const originalReadFile = promises.readFile;
 let changedEvidence = false;
 Object.defineProperty(promises, "readFile", {
     value: async (...args: Parameters<typeof promises.readFile>) => {
         const result = await originalReadFile(...args);
+        const source = String(args[0]);
+        if (source.startsWith(plansDirectory + sep) && basename(source) === "context.md") {
+            if (observeImportReader && readsWorkflowLocation && catalogReadAttempts && !firstCatalogReadHeld)
+                throw new Error("Workflow location read Plan bytes outside its catalog snapshot.");
+            if (
+                request.command === "publish-plan-batch" &&
+                !pausedImport &&
+                fs.existsSync(batchPath) &&
+                JSON.parse(fs.readFileSync(batchPath, "utf8")).phase === "pending"
+            ) {
+                pausedImport = true;
+                console.log("publication-pending");
+                await waitForBarrier();
+            }
+        }
         if (!changedEvidence && request.mutateEvidencePath === String(args[0])) {
             changedEvidence = true;
             fs.writeFileSync(
@@ -138,6 +223,9 @@ Object.defineProperty(promises, "readFile", {
     },
 });
 const observeHistoryRecovery = request.boundary === "history-after-recovery";
+const observesCatalogReader = request.boundary?.startsWith("observe-import-reader");
+const racingExecution = request.command === "race-execution";
+let observedExecutionReservation = false;
 const catalogPath = join(internal, "locks", "catalog.lock");
 const intentPath = join(internal, "intent.json");
 let recoveredIntent = false;
@@ -157,8 +245,36 @@ if (observeHistoryRecovery) {
 
 const originalReadDirectory = promises.readdir;
 let interruptedScan = false;
+let workflowCatalogScans = 0;
 Object.defineProperty(promises, "readdir", {
     value: async (...args: Parameters<typeof promises.readdir>) => {
+        if (String(args[0]) === plansDirectory) workflowCatalogScans++;
+        if (
+            request.boundary === "observe-import-reader-relations" &&
+            workflowCatalogScans === 3 &&
+            String(args[0]) === plansDirectory
+        ) {
+            console.log("reading-relations");
+            await waitForBarrier();
+        }
+        if (
+            request.boundary === "change-workflow-generation" &&
+            workflowCatalogScans === 2 &&
+            String(args[0]) === plansDirectory
+        ) {
+            for (const mutation of [
+                { command: "rename", name: "renamed" },
+                { command: "create", name: request.name, planId: "replacement" },
+            ]) {
+                const result = spawnSync(
+                    process.execPath,
+                    [process.argv[1], JSON.stringify({ ...request, ...mutation, boundary: undefined })],
+                    { encoding: "utf8", timeout: 10_000 },
+                );
+                if (result.status !== 0)
+                    throw new Error(`Rebinding the Plan name failed: ${result.stdout} ${result.stderr}`);
+            }
+        }
         if (observeHistoryRecovery && recoveredIntent && String(args[0]) === join(project, "plans")) {
             recoveredHistoryScans++;
             readKeptRecoveryCatalog &&= !releasedRecoveryCatalog;
@@ -216,15 +332,43 @@ Object.defineProperty(Bun, "spawn", {
 if (request.command !== "import") mock.module("node:fs/promises", () => ({ ...promises, default: promises }));
 const resourceFiles = await import("@runwield/resources/fs");
 const { openNativeFileLock } = resourceFiles;
-if (observeHistoryRecovery) {
+if (
+    observeHistoryRecovery ||
+    observesCatalogReader ||
+    racingExecution ||
+    request.command === "inspect-pending-import"
+) {
     mock.module("@runwield/resources/fs", () => ({
         ...resourceFiles,
         openNativeFileLock(path: string, create?: boolean | "exclusive") {
+            if (path === catalogPath && request.command === "inspect-pending-import")
+                throw new Error("A raw package read opened the catalog lock.");
             const lock = openNativeFileLock(path, create);
             if (path !== catalogPath) return lock;
+            let firstCatalogRead = false;
             return {
                 ...lock,
+                async lock(exclusive = false) {
+                    if (racingExecution && exclusive && !observedExecutionReservation) {
+                        // Both starts must finish admission before either can reserve the Plan.
+                        observedExecutionReservation = true;
+                        console.log("reserving-execution");
+                        await waitForBarrier();
+                    }
+                    if (observeImportReader || request.boundary === "observe-import-reader-recheck") {
+                        if (exclusive) throw new Error("A passive reader requested the writer lock.");
+                        firstCatalogRead = ++catalogReadAttempts === 1;
+                        if (request.boundary === "observe-import-reader-recheck" && catalogReadAttempts === 2) {
+                            console.log("admission-recheck");
+                            await waitForBarrier();
+                        }
+                        if (!lock.tryLockSync()) console.log("import-reader-blocked");
+                    }
+                    await lock.lock(exclusive);
+                    if (firstCatalogRead) firstCatalogReadHeld = true;
+                },
                 close() {
+                    if (firstCatalogRead) firstCatalogReadHeld = false;
                     if (recoveredIntent) releasedRecoveryCatalog = true;
                     lock.close();
                 },
@@ -248,17 +392,97 @@ try {
         setInterval(() => {}, 1000);
         await new Promise(() => {});
     } else {
-        const current = ["create", "list", "import", "history"].includes(request.command)
-            ? null
-            : await store.readPlanPackage(
-                  request.identity,
-                  request.command === "read" && request.name ? { name: request.name } : { planId },
-              );
+        const current =
+            request.acceptedIndividualReview?.retained ||
+            [
+                "create",
+                "race-execution",
+                "list",
+                "workflow-location",
+                "activated-workflow-location",
+                "workflow-admission",
+                "saved-workflow-admission",
+                "inspect-pending-import",
+                "import",
+                "history",
+            ].includes(request.command)
+                ? null
+                : await store.readPlanPackage(
+                      request.identity,
+                      request.command === "read" && request.name ? { name: request.name } : { planId },
+                  );
         console.log("ready");
-        if (request.barrier)
-            while (!fs.existsSync(request.barrier)) await new Promise((resolve) => setTimeout(resolve, 5));
+        if (
+            !racingExecution &&
+            request.boundary !== "pause-import-publication" &&
+            request.boundary !== "observe-import-reader-recheck" &&
+            request.boundary !== "observe-import-reader-relations" &&
+            !["publish-plan-batch", "activated-workflow-location"].includes(request.command)
+        )
+            await waitForBarrier();
         let result;
         switch (request.command) {
+            case "accept-individual-review":
+            case "finish-individual-readiness":
+            case "recover-accepted-review-execution": {
+                const input = request.acceptedIndividualReview;
+                if (!input) throw new Error("Missing the accepted individual review.");
+                const { acceptPlanReview, recoverAcceptedPlanReview } =
+                    await import("../../plan-store/lifecycle-review.ts");
+                const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
+                const cwd = request.identity.checkoutRoot;
+                const name = current?.kind === "loaded" ? current.metadata.name : "one";
+                const run = async () => {
+                    if (request.command === "accept-individual-review") {
+                        const displayed = restorePlanReviewVersion(input.version, input.sessionId);
+                        if (!displayed) throw new Error("Missing the displayed individual review.");
+                        const accepted = await acceptPlanReview(cwd, displayed, input.decision, input.submission);
+                        if (!accepted.approved) throw new Error(accepted.feedback);
+                        exit("accepted-before-ack");
+                        return accepted;
+                    }
+                    if (request.command === "recover-accepted-review-execution") {
+                        const { createInteractiveSessionRuntime } = await import("@runwield/session-runtime/services");
+                        const { registerFauxProvider } = await import("@earendil-works/pi-ai/compat");
+                        const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
+                        const provider = registerFauxProvider({
+                            api: "runtime-command-faux",
+                            provider: "runtime-command-fixture",
+                            models: [
+                                {
+                                    id: "fixture-model",
+                                    name: "Runtime Command Fixture Model",
+                                    input: ["text", "image"],
+                                },
+                            ],
+                        });
+                        provider.setResponses([
+                            () => fauxAssistantMessage(fauxText("Child dispatched implementation.")),
+                        ]);
+                        const runtime = createInteractiveSessionRuntime();
+                        try {
+                            const resumed = await runtime.resumeSession({ cwd, sessionId: input.sessionId });
+                            if (!resumed) throw new Error("Missing Session for the accepted review.");
+                            return await runtime.recoverAcceptedPlanReview(resumed.sessionId);
+                        } finally {
+                            await runtime.closeAllSessionsWhenIdle();
+                            provider.unregister();
+                        }
+                    }
+                    const accepted = await recoverAcceptedPlanReview(cwd, input.submission, name);
+                    if (!accepted) throw new Error("Missing the accepted individual approval.");
+                    const { finishAcceptedIndividualPlanReadiness } = await import("../../plan-store/index.ts");
+                    return await finishAcceptedIndividualPlanReadiness(
+                        cwd,
+                        name,
+                        accepted,
+                        input.submission.operationId,
+                    );
+                };
+                const { withRetainedPlanFixture } = await import("./retained-plan-fixture.ts");
+                result = input.retained ? await withRetainedPlanFixture(cwd, run) : await run();
+                break;
+            }
             case "review":
             case "sequence-race":
             case "review-race":
@@ -269,30 +493,53 @@ try {
             case "recover-lifecycle":
             case "execution": {
                 if (!current || current.kind !== "loaded") throw new Error("Missing package");
-                if (request.command === "sequence" && request.operationId) {
+                if (request.command === "sequence" && request.localSequenceReview) {
+                    const { version, decision, sessionId } = request.localSequenceReview;
+                    const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
+                    const { applySequencePlanReviewForWorkflow } =
+                        await import("../../plan-store/project-lifecycle.ts");
+                    const displayed = restorePlanReviewVersion(version, sessionId);
+                    if (!displayed) throw new Error("Missing retained local Sequence review.");
+                    result = await applySequencePlanReviewForWorkflow(
+                        request.identity.checkoutRoot,
+                        displayed,
+                        decision,
+                    );
+                    break;
+                }
+                if (request.command === "sequence" && (request.operationId || request.sequenceDecision)) {
                     const { PreparedProjectStore } = await import("../../plan-store/index.ts");
                     const service = new PreparedProjectStore(request.identity.checkoutRoot);
+                    if (request.sequenceDecision) {
+                        result = await service.execute(request.sequenceDecision, {
+                            retainReviewAnswer: request.retainSequenceReviewAnswer,
+                        });
+                        break;
+                    }
                     const { result: snapshot } = await service.execute({ kind: "sequence-snapshot", planId });
                     if (!("sequenceDocuments" in snapshot)) throw new Error("Missing Sequence snapshot.");
                     const documents = snapshot.sequenceDocuments;
                     result = await service.execute({
                         kind: "sequence-decision",
                         planId,
-                        operationId: request.operationId,
+                        operationId: request.operationId!,
                         expectedRevision: documents[0].revision,
                         documents,
                         decision: {
                             approved: true,
-                            approvalAction: "later",
+                            approvalAction: request.boundary === "sequence-committed" ? "run" : "later",
                             documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
                         },
                     });
                     break;
                 }
-                const { openWorkflow } = await import("@runwield/workflow");
-                const { withPackageWorkflow, loadPackageWorkflowPlan } = await import("../../plan-store/workflows.ts");
-                const { recordPlanEvent } = await import("../../plan-store/index.ts");
+                const { plans } = await import("@runwield/plans");
+                const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
+                const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
+                const { recordPlanEvent } = await import("./plan-state-fixture.ts");
                 const { preparePlanWorkflow } = await import("../../plan-store/index.ts");
+                const savedPlanId = plans.identity.parse(current.metadata.planId);
+                if (!savedPlanId) throw new Error("Missing package Plan identity.");
                 result = await withPackageWorkflow(
                     request.identity.checkoutRoot,
                     { identity: request.identity, planId, expectedRevision: current.metadata.revision },
@@ -303,15 +550,16 @@ try {
                                 fs.readFileSync(request.executionContextPath!, "utf8"),
                             );
                             return await (
-                                await openWorkflow({
-                                    cwd: request.identity.checkoutRoot,
-                                    planName: current.metadata.name,
-                                }).resumeAttempt({ attemptId: workflow?.packageAttemptId || workflow?.worktreeId })
+                                await openHostProjectWorkflows(request.identity.projectId, {
+                                    admitted: request.identity,
+                                })
+                                    .forPlan(savedPlanId)
+                                    .resumeAttempt({ attemptId: workflow?.packageAttemptId || workflow?.worktreeId })
                             ).acceptCompletion({});
                         }
                         if (request.command === "review-race" || request.command === "review") {
                             const { capturePackageWorkflowInput } = await import("../../plan-store/workflows.ts");
-                            const { applySharedPlanReviewDecision } = await import("../../plan-store/index.ts");
+                            const { applySharedPlanReviewDecision } = await import("./plan-query-fixture.ts");
                             const plan = await loadPackageWorkflowPlan(current.metadata.name);
                             const input = await capturePackageWorkflowInput(current.metadata.name);
                             return await applySharedPlanReviewDecision({
@@ -334,8 +582,8 @@ try {
                             });
                         }
                         if (request.command === "sequence" || request.command === "sequence-race") {
-                            const { prepareSequenceReview, applySequenceReviewDecision } =
-                                await import("../../plan-store/index.ts");
+                            const { prepareSequenceReview } = await import("@runwield/plans/testing/retained-review");
+                            const { applySequenceReviewDecision } = await import("./plan-query-fixture.ts");
                             const documents = await prepareSequenceReview(
                                 request.identity.checkoutRoot,
                                 current.metadata.name,
@@ -359,11 +607,11 @@ try {
                         if (request.command === "recover-lifecycle")
                             return await loadPackageWorkflowPlan(current.metadata.name);
                         if (request.command === "execution" || request.command === "finalize") {
-                            const attempt = await openWorkflow({
-                                cwd: request.identity.checkoutRoot,
-                                planName: current.metadata.name,
-                                planId,
-                            }).startOrResume();
+                            const attempt = await openHostProjectWorkflows(request.identity.projectId, {
+                                admitted: request.identity,
+                            })
+                                .forPlan(savedPlanId)
+                                .startOrResume({ executionCheckout: request.identity.checkoutRoot });
                             const workflow = attempt.state;
                             if (request.command === "finalize") {
                                 fs.writeFileSync(request.executionContextPath!, JSON.stringify(workflow));
@@ -385,6 +633,19 @@ try {
                 );
                 break;
             }
+            case "race-execution": {
+                const { plans } = await import("@runwield/plans");
+                const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
+                const savedPlanId = plans.identity.parse(planId);
+                if (!savedPlanId) throw new Error("Missing package Plan identity.");
+                const attempt = await openHostProjectWorkflows(request.identity.projectId, {
+                    admitted: request.identity,
+                })
+                    .forPlan(savedPlanId)
+                    .startOrResume({ executionCheckout: request.identity.checkoutRoot });
+                result = attempt.state;
+                break;
+            }
             case "evidence":
                 if (!current || current.kind !== "loaded" || !current.metadata.references.legacyImport)
                     throw new Error("Missing imported package");
@@ -398,6 +659,78 @@ try {
             case "list":
                 result = await store.listPlanPackages(request.identity, true);
                 break;
+            case "workflow-location": {
+                const location = await checkoutPlanLocations.inspect(request.identity.checkoutRoot, request.name!);
+                result = location.plan;
+                if (request.boundary !== "change-workflow-generation") break;
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+                if (!location.access) throw new Error("No access to the located Plan.");
+                const admittedMarkdown = await checkoutPlanAccess.readAdmittedDocument(
+                    request.identity.checkoutRoot,
+                    location.access,
+                    request.name!,
+                );
+                result = { ...location.plan, admittedMarkdown };
+                break;
+            }
+            case "activated-workflow-location": {
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+                const name = request.name!;
+                result = await checkoutPlanAccess.withWorkflow(request.identity.checkoutRoot, name, async () => {
+                    console.log("scope-admitted");
+                    await waitForBarrier();
+                    observeImportReader = true;
+                    const location = await checkoutPlanLocations.inspect(request.identity.checkoutRoot, name);
+                    return location.plan;
+                });
+                break;
+            }
+            case "workflow-admission": {
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+                const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
+                const name = request.name!;
+                result = await checkoutPlanAccess.withWorkflow(request.identity.checkoutRoot, name, () =>
+                    loadPackageWorkflowPlan(name),
+                );
+                break;
+            }
+            case "saved-workflow-admission": {
+                result = await withPackageWorkflow(
+                    request.identity.checkoutRoot,
+                    {
+                        identity: request.identity,
+                        planId,
+                        expectedRevision: request.expectedRevision!,
+                    },
+                    () => Promise.resolve("accepted"),
+                    request.name,
+                );
+                break;
+            }
+            case "publish-plan-batch": {
+                if (current?.kind !== "loaded") throw new Error("Missing package to publish.");
+                const documents = {
+                    "context.md": store.packageDocumentContent(current, "context.md")!.body,
+                    "validation.md": store.packageDocumentContent(current, "validation.md")!.body,
+                };
+                await store.commitPlanPackageBatch(request.identity, [
+                    {
+                        metadata: { ...current.metadata, revision: current.metadata.revision + 1 },
+                        documents: { ...documents, "context.md": "# Revised\n" },
+                        before: { metadata: current.metadata, documents },
+                    },
+                ]);
+                break;
+            }
+            case "inspect-pending-import": {
+                const [catalog, headers, selected] = await Promise.all([
+                    store.listPlanPackages(request.identity),
+                    store.listPlanPackageHeaders(request.identity),
+                    store.readPlanPackage(request.identity, { name: request.name! }),
+                ]);
+                result = { catalog, headers, selected };
+                break;
+            }
             case "create":
                 result = await store.createPlanPackage(request.identity, {
                     planId,
@@ -412,7 +745,7 @@ try {
                 result = current;
                 break;
             case "history": {
-                const { openProjectPlanStore } = await import("../../plan-store/index.ts");
+                const { openProjectPlanStore } = await import("@runwield/plans/store");
                 const { plans } = await import("@runwield/plans");
                 const { history } = openProjectPlanStore(request.identity.projectId, { admitted: request.identity });
                 const selectedId = plans.identity.parse(planId);
@@ -465,6 +798,12 @@ try {
         console.log(JSON.stringify({ kind: "success", result }));
     }
 } catch (error) {
-    console.log(JSON.stringify({ kind: error instanceof Error ? error.name : "error", message: String(error) }));
+    const outcome = { kind: error instanceof Error ? error.name : "error", message: String(error) };
+    const { PackageExecutionContinuation } = await import("../../plan-store/workflows.ts");
+    console.log(
+        JSON.stringify(
+            error instanceof PackageExecutionContinuation ? { ...outcome, binding: error.binding } : outcome,
+        ),
+    );
     process.exitCode = 2;
 }

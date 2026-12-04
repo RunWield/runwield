@@ -1,4 +1,5 @@
-import type { WorkRecordMnemotecaPort } from "../../../../shared/work-records/mnemoteca-port.ts";
+import { StalePlanBodyError } from "@runwield/plans/store";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
     applyWorkspaceLifecycleAction,
     loadBoard,
@@ -6,7 +7,6 @@ import {
     loadWorkspaceDetail,
     saveWorkspacePlanBody,
     serializePlanError,
-    StalePlanBodyError,
     workspaceMetadata,
 } from "../../server/plan-adapter.ts";
 

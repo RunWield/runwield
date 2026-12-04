@@ -1,9 +1,10 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 /** Agent Custom Tool for canonical Work Record reads by stable ID. */
 
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { formatWorkRecordReadResult, readWorkRecordById } from "../shared/work-records/index.ts";
+import { formatWorkRecordReadResult } from "../shared/work-records/index.ts";
 
 const definition = toolRegistry.get("work_record_read").definition;
 
@@ -12,7 +13,7 @@ interface WorkRecordReadToolOptions {
     accessMode?: "current" | "all";
 }
 
-type ReadRecord = Awaited<ReturnType<typeof readWorkRecordById>>;
+type ReadRecord = Awaited<ReturnType<typeof workRecordIndex.read>>;
 
 interface WorkRecordReadDetails {
     accessMode: "current" | "all";
@@ -28,7 +29,7 @@ export function createWorkRecordReadTool(opts: WorkRecordReadToolOptions) {
 
         async execute(_toolCallId, params): Promise<WorkRecordReadResult> {
             try {
-                const result = await readWorkRecordById(opts.cwd, params.recordId, { accessMode });
+                const result = await workRecordIndex.read(opts.cwd, params.recordId, { accessMode });
                 return {
                     content: [{ type: "text" as const, text: formatWorkRecordReadResult(result) }],
                     details: { accessMode, record: result },

@@ -1,12 +1,13 @@
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import type { RuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import { within } from "./remote-runtime-test-fixture.ts";
-import { lockPath } from "../session/file-session-storage.ts";
+import { lockPath } from "@runwield/session-files";
 
 interface InspectorLocation {
     scriptId: string;
@@ -15,12 +16,11 @@ interface InspectorLocation {
 }
 interface InspectorResult {
     breakpointId?: string;
-    locations?: InspectorLocation[];
+    actualLocation?: InspectorLocation;
     scriptSource?: string;
 }
 interface InspectorParams {
-    url?: string;
-    lineNumber?: number;
+    location?: InspectorLocation;
     expression?: string;
     scriptId?: string;
     active?: boolean;
@@ -66,9 +66,14 @@ export async function withPausedRollover(
     const writer = child.stdin.getWriter();
     const stdout = processLines(child.stdout);
     const stderr = processLines(child.stderr);
+    const controlSource = new URL(
+        "./file-session-control.ts",
+        import.meta.resolve("@runwield/session-runtime/persistence/host"),
+    );
+    const lockSource = new URL("./native-file-lock.ts", import.meta.resolve("@runwield/resources/fs"));
     let inspectorUrl = "";
     while (!inspectorUrl) {
-        const next = await within(stderr.read());
+        const next = await waitForDebugger("advertise its endpoint", stderr.read());
         if (next.done) throw new Error("Laptop debugger exited before admission");
         inspectorUrl = next.value.match(/ws:\/\/\S+/)?.[0] || "";
     }
@@ -78,7 +83,8 @@ export async function withPausedRollover(
         }
     })();
     const socket = new WebSocket(inspectorUrl);
-    await within(
+    await waitForDebugger(
+        "connect",
         new Promise<void>((resolve, reject) => {
             socket.onopen = () => resolve();
             socket.onerror = () => reject(new Error("Inspector connection failed"));
@@ -98,11 +104,12 @@ export async function withPausedRollover(
     const scriptEventAdmission = new Promise<void>((resolve) => (admitScriptEvents = resolve));
     socket.onmessage = async (event) => {
         const message: InspectorMessage = JSON.parse(String(event.data));
-        if (message.method === "Debugger.scriptParsed") await scriptEventAdmission;
-        if (message.method === "Debugger.scriptParsed" && message.params?.url?.endsWith("/file-session-control.ts"))
-            controlScriptParsed(message.params.scriptId || "");
-        if (message.method === "Debugger.scriptParsed" && message.params?.url?.endsWith("/native-file-lock.ts"))
-            lockScriptParsed(message.params.scriptId || "");
+        if (message.method === "Debugger.scriptParsed" && message.params?.scriptId) {
+            await scriptEventAdmission;
+            const { url, scriptId } = message.params;
+            if (matchesDebuggerSource(controlSource, url)) controlScriptParsed(scriptId);
+            if (matchesDebuggerSource(lockSource, url)) lockScriptParsed(scriptId);
+        }
         if (message.id) {
             pending.get(message.id)?.(message);
             pending.delete(message.id);
@@ -113,9 +120,19 @@ export async function withPausedRollover(
         const id = ++sequence;
         const response = new Promise<InspectorMessage>((resolve) => pending.set(id, resolve));
         socket.send(JSON.stringify({ id, method, params }));
-        const result = await within(response);
+        const result = await waitForDebugger(method, response);
         if (result.error) throw new Error(result.error.message);
         return result.result;
+    }
+    async function breakpoint(scriptId: string, lineNumber: number) {
+        const result = await command("Debugger.setBreakpoint", { location: { scriptId, lineNumber } });
+        if (!result?.breakpointId || result.actualLocation?.scriptId !== scriptId)
+            throw new Error(`Debugger could not attach to script ${scriptId} at line ${lineNumber + 1}`);
+        if (result.actualLocation.lineNumber !== lineNumber)
+            throw new Error(
+                `Debugger moved the breakpoint from line ${lineNumber + 1} to ${result.actualLocation.lineNumber + 1}`,
+            );
+        return { id: result.breakpointId, location: result.actualLocation };
     }
     const target = {
         baseDir: f.store.path,
@@ -145,33 +162,28 @@ export async function withPausedRollover(
         await command("Debugger.enable");
         await command("Debugger.setBreakpointsActive", { active: true });
         await send(JSON.stringify({ target, sessionId: id }));
-        const admitted = await within(stdout.read());
+        const admitted = await waitForDebugger("admit the laptop owner", stdout.read());
         if (admitted.done) throw new Error("Laptop owner exited before admission");
         admitScriptEvents();
-        const [controlScriptId, lockScriptId] = await within(Promise.all([controlScript, lockScript]));
-        if (!controlScriptId) throw new Error("Rollover source was not loaded by the laptop process");
-        if (!lockScriptId) throw new Error("Native lock source was not loaded by the laptop process");
+        const [controlScriptId, lockScriptId] = await Promise.all([
+            waitForDebugger("find the rollover source", controlScript),
+            waitForDebugger("find the native lock source", lockScript),
+        ]);
         const source = await command("Debugger.getScriptSource", { scriptId: controlScriptId });
         const lineNumber = source?.scriptSource
             ?.split("\n")
             .findIndex((line) => line.includes("locks.set(successorProof.operationId, held)"));
         if (lineNumber === undefined || lineNumber < 0)
             throw new Error("Rollover transfer barrier location is unavailable");
-        await command("Debugger.setBreakpointByUrl", {
-            url: new URL("../session/file-session-control.ts", import.meta.url).pathname,
-            lineNumber,
-        });
-        const lockSource = await command("Debugger.getScriptSource", { scriptId: lockScriptId });
+        const barrier = await breakpoint(controlScriptId, lineNumber);
+        const lockScriptSource = await command("Debugger.getScriptSource", { scriptId: lockScriptId });
         const releaseBreakpoints: string[] = [];
         for (const statement of ["flock(8)", "const closing = fd"]) {
-            const releaseLine = lockSource?.scriptSource?.split("\n").findIndex((line) => line.includes(statement));
+            const releaseLine = lockScriptSource?.scriptSource
+                ?.split("\n")
+                .findIndex((line) => line.includes(statement));
             if (releaseLine === undefined || releaseLine < 0) throw new Error("Native release monitor is unavailable");
-            const result = await command("Debugger.setBreakpointByUrl", {
-                url: new URL("../native-file-lock.ts", import.meta.url).pathname,
-                lineNumber: releaseLine,
-            });
-            if (!result?.breakpointId) throw new Error("Native release monitor did not attach");
-            releaseBreakpoints.push(result.breakpointId);
+            releaseBreakpoints.push((await breakpoint(lockScriptId, releaseLine)).id);
         }
         const segment = f.store.getCurrentSessionSegment(id)!;
         const path = lockPath(dirname(segment.transcriptPath), id);
@@ -179,7 +191,8 @@ export async function withPausedRollover(
         const identity = await readFile(path, "utf8");
         await send("rollover");
         const settlement = stdout.read();
-        const stopped = await within(
+        const stopped = await waitForDebugger(
+            "pause at the committed rollover barrier",
             Promise.race([
                 pause,
                 settlement.then((result) => {
@@ -187,8 +200,9 @@ export async function withPausedRollover(
                 }),
             ]),
         );
-        if (stopped.params?.callFrames?.[0]?.location.scriptId !== controlScriptId)
-            throw new Error("Native writer was released before the committed rollover barrier");
+        const stoppedAt = stopped.params?.callFrames?.[0]?.location;
+        if (stoppedAt?.scriptId !== barrier.location.scriptId || stoppedAt.lineNumber !== barrier.location.lineNumber)
+            throw new Error("The debugger stopped before reaching the committed rollover barrier");
         const releaseDuringAdmission = new Promise<InspectorMessage>((resolve) => (paused = resolve));
         await run({
             identity,
@@ -197,7 +211,7 @@ export async function withPausedRollover(
                 const output = await captureForegroundProcess(process.execPath, {
                     args: [
                         "-e",
-                        `import {openNativeFileLock} from ${JSON.stringify(new URL("../native-file-lock.ts", import.meta.url).pathname)}; const lock=openNativeFileLock(${JSON.stringify(path)}); console.log(JSON.stringify({entered:lock.tryLockSync(true), identity:lock.readSnapshotSync().text}));lock.close();`,
+                        `import {openNativeFileLock} from ${JSON.stringify(import.meta.resolve("@runwield/resources/fs"))}; const lock=openNativeFileLock(${JSON.stringify(path)}); console.log(JSON.stringify({entered:lock.tryLockSync(true), identity:lock.readSnapshotSync().text}));lock.close();`,
                     ],
                     cwd: f.projectRoot,
                 });
@@ -213,7 +227,8 @@ export async function withPausedRollover(
             },
             async resume() {
                 await command("Debugger.resume");
-                const result = await within(
+                const result = await waitForDebugger(
+                    "settle the rollover",
                     Promise.race([
                         settlement,
                         releaseDuringAdmission.then(() => {
@@ -234,7 +249,7 @@ export async function withPausedRollover(
         await writer.close().catch(() => {});
         writer.releaseLock();
         try {
-            await within(child.status, 5000);
+            await waitForDebugger("stop the laptop owner", child.status, 5000);
         } finally {
             try {
                 child.kill("SIGKILL");
@@ -249,6 +264,18 @@ export async function withPausedRollover(
         }
     }
 }
+function matchesDebuggerSource(source: URL, reportedUrl: string | undefined): boolean {
+    return reportedUrl === source.href || reportedUrl === fileURLToPath(source);
+}
+
+async function waitForDebugger<T>(stage: string, promise: Promise<T>, timeoutMs?: number): Promise<T> {
+    try {
+        return await within(promise, timeoutMs);
+    } catch (error) {
+        throw new Error(`Laptop rollover debugger could not ${stage}`, { cause: error });
+    }
+}
+
 interface ContenderResult {
     entered: boolean;
     identity: string;

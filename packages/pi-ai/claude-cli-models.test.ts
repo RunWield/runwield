@@ -1,8 +1,11 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { ok as assert, partialDeepStrictEqual as assertObjectMatch } from "node:assert/strict";
+import {
+    deepStrictEqual as assertEquals,
+    ok as assert,
+    partialDeepStrictEqual as assertObjectMatch,
+} from "node:assert/strict";
 import { join } from "node:path";
 import { RunWieldModelRegistry } from "./model-registry.ts";
 

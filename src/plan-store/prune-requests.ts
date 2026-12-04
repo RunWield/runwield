@@ -1,3 +1,4 @@
+import type { RetentionKind } from "@runwield/plans/maintenance";
 import {
     assertManagedProjectConnection,
     managedPersonalStoreActive,
@@ -7,12 +8,12 @@ import { projects } from "@runwield/projects";
 import { unlinkSync } from "node:fs";
 import { readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import { ensurePrivateDir, writeJsonAtomically } from "../shared/private-json-file.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { confirmRetention, type RetentionKind } from "./retention.ts";
+import { confirmRetention } from "./retention.ts";
 
 export interface ApprovedPrune {
     token: string;
@@ -64,7 +65,7 @@ export async function confirmPruneRequest(
     cwd: string,
     kind: RetentionKind,
     approved: ApprovedPrune[],
-    mnemotecaPort?: import("../shared/work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
 ) {
     const run = () => applyPruneRequest(cwd, kind, approved, mnemotecaPort);
     return await (managedPersonalStoreActive() ? withManagedProjectConnection(run) : run());
@@ -74,7 +75,7 @@ async function applyPruneRequest(
     cwd: string,
     kind: RetentionKind,
     approved: ApprovedPrune[],
-    mnemotecaPort?: import("../shared/work-records/mnemoteca-port.ts").WorkRecordMnemotecaPort,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
 ) {
     const managed = managedPersonalStoreActive();
     const location = await requestLocation(cwd, kind);

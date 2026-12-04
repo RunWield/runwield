@@ -1,10 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -59,7 +59,7 @@ test("load-plan offers code review again after closing, including in a fresh Ses
                 runtime.subscribeSessionEvents(sessionId, (event) => {
                     if ("message" in event && typeof event.message === "string") messages.push(event.message);
                 });
-                await runLoadPlanCommand([(await loadPlan(projectRoot, "review-later"))!.path], {
+                await runLoadPlanCommand([(await checkoutPlanDocuments.open(projectRoot).load("review-later"))!.path], {
                     sessionRuntime: runtime,
                     sessionId,
                     uiAPI: {
@@ -81,7 +81,7 @@ test("load-plan offers code review again after closing, including in a fresh Ses
                         handleInput: () => {},
                     },
                 });
-                const plan = await loadPlan(projectRoot, "review-later");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("review-later");
                 assertEquals(plan?.attrs.status, "reviewed", messages.join("\n"));
                 assertEquals(plan?.attrs.humanReviewDecision, null);
                 assertEquals(await fsReadFile(implementationPath, "utf8"), "ready for review\n");

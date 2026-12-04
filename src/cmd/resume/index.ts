@@ -6,10 +6,15 @@ import process from "node:process";
  */
 
 import type { SelectListLayoutOptions } from "@earendil-works/pi-tui";
-import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
+import {
+    SESSION_CHECKOUT_UNAVAILABLE,
+    type InteractiveSessionRuntime as SessionRuntime,
+} from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { buildConversationRestoredMessage } from "../../shared/session/session-user-messages.ts";
-import { getMergedCustomSetting, getSettingsManager } from "../../shared/settings.ts";
+import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
+import { getMergedCustomSetting } from "../../shared/settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import { getCwd } from "../../constants.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 
 const DEFAULT_COMPACT_ON_RESUME_PCT = 50;
@@ -58,11 +63,9 @@ interface ResumeCommandOptions {
     replaceRuntimeSession?(sessionId: string): void;
 }
 
-function getCurrentModelContextWindow(): number {
+function getCurrentModelContextWindow(projectRoot: string): number {
     try {
-        const settingsManager = getSettingsManager();
-        const provider = settingsManager.getDefaultProvider();
-        const modelId = settingsManager.getDefaultModel();
+        const { model: modelId, provider } = modelPreferences.defaults(projectRoot);
         if (provider && modelId) {
             const model = getModelRegistry().find(provider, modelId);
             if (model && typeof model.contextWindow === "number") return model.contextWindow;
@@ -73,7 +76,10 @@ function getCurrentModelContextWindow(): number {
     return DEFAULT_CONTEXT_WINDOW;
 }
 
-export function getResumeModelSelection(sessionModel: PersistedModelSelection | null): ResumeModelSelection {
+export function getResumeModelSelection(
+    sessionModel: PersistedModelSelection | null,
+    projectRoot: string = getCwd(),
+): ResumeModelSelection {
     if (sessionModel?.provider && sessionModel.modelId) {
         if (isRemovedAgyProvider(sessionModel.provider)) {
             return { modelOverride: undefined, contextWindow: DEFAULT_CONTEXT_WINDOW };
@@ -92,12 +98,12 @@ export function getResumeModelSelection(sessionModel: PersistedModelSelection | 
             // An unavailable historical model is intentionally replaced by the current configured model.
         }
     }
-    return { modelOverride: undefined, contextWindow: getCurrentModelContextWindow() };
+    return { modelOverride: undefined, contextWindow: getCurrentModelContextWindow(projectRoot) };
 }
 
-export function getCompactThresholdPercent(): number {
+export function getCompactThresholdPercent(projectRoot: string = getCwd()): number {
     try {
-        const value = getMergedCustomSetting("compactOnResumeThresholdPercent");
+        const value = getMergedCustomSetting("compactOnResumeThresholdPercent", projectRoot);
         if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100) return value;
     } catch {
         // Invalid settings use the documented default threshold.
@@ -178,9 +184,15 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
         sessionId: selected.id,
         sessionPath: selected.path,
     });
-    const { modelOverride, contextWindow } = getResumeModelSelection(inspection.model);
+    if (inspection.cwd === null) {
+        uiAPI.appendSystemMessage(SESSION_CHECKOUT_UNAVAILABLE);
+        editor.setText("");
+        editor.disableSubmit = false;
+        return;
+    }
+    const { modelOverride, contextWindow } = getResumeModelSelection(inspection.model, inspection.cwd);
     const removedModel = isRemovedAgyProvider(inspection.model?.provider);
-    const thresholdTokens = contextWindow * (getCompactThresholdPercent() / 100);
+    const thresholdTokens = contextWindow * (getCompactThresholdPercent(inspection.cwd) / 100);
     let compact = false;
 
     if (!removedModel && inspection.estimatedTokens > thresholdTokens) {
@@ -202,7 +214,7 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
     }
 
     const loaded = await sessionRuntime.resumeSession({
-        cwd: current.cwd,
+        cwd: inspection.cwd,
         sessionId: selected.id,
         sessionPath: selected.path,
         modelOverride,

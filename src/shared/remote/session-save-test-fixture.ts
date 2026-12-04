@@ -10,7 +10,8 @@ import {
 import { join } from "node:path";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
-import { type RemoteSessionRequest, sessionDigest } from "./session-protocol.ts";
+import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
+import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 
 export const timestamp = "2026-01-01T00:00:00.000Z";
 
@@ -108,8 +109,8 @@ export function customEntry(id = "effect-1", parentId: string | null = null): st
     )} \n`;
 }
 
-export async function makeControlFixture() {
-    const fixture = await makeSessionFixture();
+export async function makeControlFixture(options: SessionFixtureOptions = {}) {
+    const fixture = await makeSessionFixture(options);
     const identity = { buildId: "a".repeat(64), protocol: 1 };
     const control = startRemoteControlService(identity);
     control.registerSessionOperation(fixture.owner.operation);

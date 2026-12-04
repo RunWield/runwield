@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module cmd/load-plan/plan-hold
  * Putting a Plan on hold, and the checks that decide whether it can come back.
@@ -8,31 +10,26 @@
 
 import { projects } from "@runwield/projects";
 import { CLI_BIN } from "../../constants.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import { isProjectPlan } from "@runwield/plans/format";
-import { recordPlanEvent } from "../../plan-store/index.ts";
-import { listCommitsTouchingPathsSince } from "../../shared/workflow/git-snapshot.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import {
     autoGenerateWorkRecordForCompletedPlan,
     formatWorkRecordAutoGenerationResult,
 } from "../../shared/work-records/auto-generation.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
-import {
-    discardWorktreeGitArtifacts,
-    getWorktreeStatus,
-    inspectExecutionWorktreeMergeRisk,
-    validateWorktreeDiscard,
-} from "../../shared/worktree.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import { confirmWorktreeAction, hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
-import { settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import { cleanupConfirmedCheckoutWorktree, settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
+import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { detachPlanExecution } from "../../plan-store/index.ts";
 
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { completeUserVerification } from "./user-verification-completion.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -41,6 +38,7 @@ import type { PlanSessionSurface } from "./plan-session-types.ts";
 /** A Plan the hold flow reads Front Matter from. */
 export interface HoldablePlan {
     planName: string;
+    revision?: string;
     attrs: PlanFrontMatter;
 }
 
@@ -167,8 +165,9 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
         return false;
     }
 
+    const observed = await observeCheckoutPlan(projectRoot, plan);
     if (isProjectPlan(plan.attrs)) {
-        const children = await planDocumentsForCheckout(projectRoot).children(plan.planName);
+        const children = await checkoutPlanDocuments.open(projectRoot).children(plan.planName);
         const childSummary = children.length > 0 ? `\n\n${formatEpicProgressSummary(children)}` : "";
         const confirmed = await confirmHoldWarning(
             uiAPI,
@@ -188,19 +187,12 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
         holdReason = String((await uiAPI.promptText("Optional hold reason:")) || "").trim();
     }
 
-    const updatedAttrs = await recordPlanEvent({
-        cwd: projectRoot,
-        planName: plan.planName,
-        event: "plan_held",
-        currentStatus: plan.attrs.status,
-        details: {
-            triageMeta: plan.attrs,
-            holdReason: holdReason || undefined,
-            holdStalenessBaseline: getHoldStalenessBaseline(plan.attrs),
-        },
+    const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "plan_held", {
+        holdReason: holdReason || undefined,
+        holdStalenessBaseline: getHoldStalenessBaseline(plan.attrs),
     });
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     uiAPI.appendSystemMessage(
         `Plan put on hold. Resume later with: ${CLI_BIN} load-plan ${plan.planName}`,
@@ -232,6 +224,7 @@ export async function markPlanUserVerified({
         );
         return false;
     }
+    const observed = await observeCheckoutPlan(projectRoot, plan);
     uiAPI.appendSystemMessage(
         "User Verification records your attestation. RunWield Workflow Validation, verifiedAt, and Delivery Evidence will not be claimed.",
         false,
@@ -254,15 +247,11 @@ export async function markPlanUserVerified({
             uiAPI.appendSystemMessage("A User Verification note is required.", true, "RunWield");
         }
     }
-    const updatedAttrs = await recordPlanEvent({
-        cwd: projectRoot,
-        planName: plan.planName,
-        event: "manual_user_verified",
-        currentStatus: plan.attrs.status,
-        details: { triageMeta: plan.attrs, userVerificationNote: note },
+    const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "manual_user_verified", {
+        userVerificationNote: note,
     });
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const { plan: refreshed } = await resolveWorkflowPlanLocation(projectRoot, plan.planName, { readOnly: true });
+    const { plan: refreshed } = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     await completeUserVerification({ projectRoot, plan, uiAPI, session });
     projectRoot = primaryRoot;
@@ -358,11 +347,17 @@ export async function runResumeCheck({
             try {
                 /** @type {string[]} */
                 const allowedDirtyPaths = [`docs/plans/${plan.planName}.md`];
-                const risk = await inspectExecutionWorktreeMergeRisk({
-                    projectRoot: projectRoot,
-                    branch: worktreeContext.branch,
-                    allowedDirtyPaths,
-                });
+                const attempt = worktreeContext.id
+                    ? inspectCheckoutWorktrees(projectRoot)?.forAttempt(worktreeContext.id)
+                    : undefined;
+                const risk =
+                    attempt && (await attempt.read())
+                        ? await attempt.inspectIntegration({ allowedDirtyPaths })
+                        : await inspectExecutionWorktreeMergeRisk({
+                              projectRoot,
+                              branch: worktreeContext.branch,
+                              allowedDirtyPaths,
+                          });
                 warnings.push(...risk.warnings);
                 failures.push(...risk.failures);
             } catch (error) {
@@ -404,6 +399,7 @@ export async function runResumeCheck({
  * @returns {Promise<boolean>}
  */
 export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHeldPlanOptions): Promise<boolean> {
+    const observed = await observeCheckoutPlan(projectRoot, plan);
     const worktreeContext = await resolveRecoveryWorktree(projectRoot, plan);
     let action = "reset_keep";
     if (hasWorktreeContext(worktreeContext)) {
@@ -432,30 +428,28 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
     }
 
     let cleanupMessage = "";
-    if (action === "reset_delete") {
-        try {
-            await validateWorktreeDiscard({ projectRoot, ...worktreeContext });
-        } catch (error) {
-            uiAPI.appendSystemMessage(error instanceof Error ? error.message : String(error), true, "RunWield");
-            return false;
-        }
-    }
     const transition = await runPlanRecoveryEffects({
         projectRoot,
         planName: plan.planName,
         planId: plan.attrs.planId,
         worktreeId: worktreeContext?.id,
-        expectedRevision: (plan as { revision?: string }).revision,
+        expectedRevision: observed.revision,
         action: action === "reset_delete" ? "abandon" : "reset",
         recover: async ({ beforePlan, markEffect }) => {
             let retained = action === "reset_keep" && hasWorktreeContext(worktreeContext);
-            if (action === "reset_delete") {
-                for await (const cleanup of discardWorktreeGitArtifacts({ projectRoot, ...worktreeContext })) {
-                    if (cleanup.status === "blocked") throw new Error(cleanup.message);
-                    await markEffect(`recovery_discard_${cleanup.status}`, { ...worktreeContext, ...cleanup });
-                    retained = cleanup.status === "retained";
-                    cleanupMessage = cleanup.message;
-                }
+            if (action === "reset_delete" && worktreeContext) {
+                const cleanup = await cleanupConfirmedCheckoutWorktree(projectRoot, worktreeContext, {
+                    kind: "abandonment",
+                    planName: plan.planName,
+                    planId: plan.attrs.planId || "",
+                });
+                cleanupMessage = cleanup.details.join("\n");
+                if (cleanup.worktree !== "removed" || cleanup.branch === "blocked") throw new Error(cleanupMessage);
+                retained = cleanup.branch === "retained";
+                await markEffect(`recovery_discard_${retained ? "retained" : "complete"}`, {
+                    ...worktreeContext,
+                    ...cleanup,
+                });
             }
             await settleDiscardedRecoveryAttempt(
                 projectRoot,
@@ -466,13 +460,11 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
             );
             await markEffect("recovery_discard_registry_settled", { worktreeId: worktreeContext?.id, retained });
             await detachPlanExecution(projectRoot, plan.planName, plan.attrs.planId, beforePlan?.controllerRevision);
-            return await recordPlanEvent({
-                cwd: projectRoot,
-                planName: plan.planName,
-                event: "hold_reset_to_draft",
-                currentStatus: "on_hold",
-                details: { triageMeta: plan.attrs },
-            });
+            return await applyObservedPlanEventAndRead(
+                projectRoot,
+                await observeCheckoutPlan(projectRoot, { ...plan, revision: undefined }),
+                "hold_reset_to_draft",
+            );
         },
     });
     if (transition.status !== "committed") {
@@ -486,7 +478,7 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
     const transitionValue = (transition.value || {}) as { value?: PlanFrontMatter };
     const updatedAttrs = transitionValue.value as PlanFrontMatter;
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
-    const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+    const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
     uiAPI.appendSystemMessage(
         action === "reset_delete"
@@ -553,6 +545,7 @@ export async function handleOnHoldPlan({
                 continue;
             }
             const resumed = await runAction(async () => {
+                const observed = await observeCheckoutPlan(projectRoot, plan);
                 const check = await runResumeCheck({
                     projectRoot,
                     plan,
@@ -581,15 +574,11 @@ export async function handleOnHoldPlan({
                     );
                     if (proceed !== "proceed") return false;
                 }
-                const updatedAttrs = await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: plan.planName,
-                    event: "hold_resumed",
-                    currentStatus: "on_hold",
-                    details: { triageMeta: plan.attrs, heldFromStatus: restoredStatus },
+                const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "hold_resumed", {
+                    heldFromStatus: restoredStatus,
                 });
                 plan.attrs = { ...plan.attrs, ...updatedAttrs };
-                const refreshed = await planDocumentsForCheckout(projectRoot).load(plan.planName);
+                const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
                 if (refreshed) Object.assign(plan, refreshed);
                 uiAPI.appendSystemMessage(
                     `Resumed from hold. Restored status: ${plan.attrs.status}.`,
@@ -597,7 +586,7 @@ export async function handleOnHoldPlan({
                     "RunWield",
                 );
                 if (isProjectPlan(plan.attrs)) {
-                    const children = await planDocumentsForCheckout(projectRoot).children(plan.planName);
+                    const children = await checkoutPlanDocuments.open(projectRoot).children(plan.planName);
                     if (children.length > 0) {
                         uiAPI.appendSystemMessage(formatEpicProgressSummary(children), false, "RunWield");
                     }

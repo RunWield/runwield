@@ -20,7 +20,8 @@ import { dirname, join } from "node:path";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { listEntries, prepareWorktreeRegistry } from "./worktree-registry.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { packageFixture } from "./testing/plan-package-fixture.ts";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# runtime entry\n" });

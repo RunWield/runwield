@@ -13,8 +13,8 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { openFileSessionStore } from "./file-session-store.ts";
-import { manifestPath } from "./file-session-storage.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { manifestPath } from "@runwield/session-files";
 
 async function evidence(path: string) {
     const bytes = await fsReadFile(path);
@@ -44,7 +44,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
             cwd: projectRoot,
         })}\n`,
     );
-    const store = openFileSessionStore({ baseDir });
+    const store = openLocalFileSessionStore({ baseDir });
     try {
         const project = store.ensureRuntimeProject({ root: projectRoot });
         const session = await store.ensureSessionCatalogRecord({
@@ -104,7 +104,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
         assertEquals(rollover.successor.segmentId, "next-segment");
         assertEquals(store.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);
         store.close();
-        const resumed = openFileSessionStore({ baseDir });
+        const resumed = openLocalFileSessionStore({ baseDir });
         try {
             assertEquals(resumed.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId, "next-segment");
             assertEquals(resumed.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);
@@ -112,7 +112,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
             resumed.close();
         }
         await fsRm(manifestPath(sessionDir, session.runwieldSessionId));
-        const recovered = openFileSessionStore({ baseDir });
+        const recovered = openLocalFileSessionStore({ baseDir });
         try {
             assertEquals(recovered.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId, "next-segment");
             assertEquals(recovered.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);

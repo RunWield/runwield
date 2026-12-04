@@ -23,6 +23,7 @@ export type AttachedJsonObject = { [key: string]: AttachedJsonValue };
 /** Lifecycle operations keep their Core tool names; `activate`, `status`, and `start_execution` have no Core tool equivalent. */
 export type AttachedOperationName =
     | "activate"
+    | "open_sequence_review"
     | "get_role_instructions"
     | "triage_report"
     | "status"
@@ -201,6 +202,11 @@ export type TaskCompletedEnvelope = WorkflowOperationEnvelope<TaskCompletedPaylo
 
 export type ActivateEnvelope = AttachedOperationEnvelope<ActivatePayload>;
 
+export interface OpenSequenceReviewPayload {
+    planId: string;
+}
+export type OpenSequenceReviewEnvelope = AttachedOperationEnvelope<OpenSequenceReviewPayload>;
+
 /** An operation on an existing workflow, checked against its saved revision. */
 export interface WorkflowOperationEnvelope<Payload> extends AttachedOperationEnvelope<Payload> {
     workflowId: string;
@@ -350,8 +356,9 @@ export type AttachedNextAction = (
     | {
           kind: "validation_recovery";
           guidance: string;
+          retryWith?: "status";
           resultKind?: "paused" | "failed";
-          recovery?: import("../workflow/validation-recovery.ts").ValidationRecoveryResult;
+          recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
       }
     | {
           kind: "code_review";
@@ -371,13 +378,22 @@ export type AttachedNextAction = (
           completionMode?: import("@runwield/workflow/host-contract").HostDeliveryMode;
           workRecord?: import("@runwield/plans").PlanFrontMatter["workRecord"];
       }
-    | { kind: "return_to_host"; reason: "unsupported_in_preview" | "plan_advanced_in_core"; message?: string }
+    | {
+          kind: "return_to_host";
+          reason: "unsupported_in_preview" | "plan_advanced_in_core" | "sequence_review_finished";
+          message?: string;
+      }
 ) & { dispatch?: CodexRoleDispatch };
 
 /** The Plan a workflow submitted. The workflow references the Plan; it does not own it. */
 export interface AttachedPlanReference {
     planId: string;
     planName: string;
+}
+
+export interface AttachedSequenceView {
+    parent: AttachedPlanReference;
+    nextChild?: AttachedPlanReference;
 }
 
 /** Effective instructions for a pending action or stateless conversational entry. Never saved. */
@@ -391,6 +407,7 @@ export interface AttachedRoleInstructions {
 export type AttachedWorkflowClosure =
     | { reason: "role_handoff"; routingIntent: "IDEATION" | "INQUIRY"; role: AttachedConversationalRole }
     | { reason: "unsupported_in_preview"; routingIntent: string }
+    | { reason: "sequence_review_finished"; message: string }
     | { reason: "plan_advanced_in_core"; message: string }
     | {
           reason: "delivered";
@@ -415,6 +432,7 @@ export interface AttachedWorkflowView {
     nextAction: AttachedNextAction;
     triageOutcome: TriageOutcome | null;
     plan: AttachedPlanReference | null;
+    sequence?: AttachedSequenceView;
     review: AttachedReviewRound | null;
     execution: AttachedExecution | null;
     pendingConsent: AttachedPendingConsent | null;
@@ -431,7 +449,7 @@ export type AttachedOperationResult =
           operation: AttachedOperationName;
           workflow: AttachedWorkflowView;
           instructions?: AttachedRoleInstructions;
-          diff?: import("../workflow/review-diff.ts").ReviewDiffRead;
+          diff?: import("@runwield/workflow/review").ReviewDiffRead;
       }
     | {
           ok: false;
@@ -439,7 +457,7 @@ export type AttachedOperationResult =
           rejection: AttachedRejection;
           workflow?: AttachedWorkflowView;
           instructions?: AttachedRoleInstructions;
-          diff?: import("../workflow/review-diff.ts").ReviewDiffRead;
+          diff?: import("@runwield/workflow/review").ReviewDiffRead;
       };
 
 export type ParsedInput<Envelope> = { ok: true; envelope: Envelope } | { ok: false; rejection: AttachedRejection };
@@ -590,6 +608,19 @@ export function parseActivateInput(projectRoot: string, input: AttachedJsonValue
                 hostRequestId: readIdentifier(payload, "hostRequestId", "payload.hostRequestId"),
                 existingPlan: readExistingPlanningPlan(payload.existingPlan),
             },
+        };
+    });
+}
+
+export function parseOpenSequenceReviewInput(projectRoot: string, input: AttachedJsonValue | undefined) {
+    return parse(input, (): OpenSequenceReviewEnvelope => {
+        const object = readObject(input, "", ["operationId", "evidence", "payload"]);
+        const payload = readObject(object.payload, "payload", ["planId"]);
+        return {
+            projectRoot,
+            operationId: readIdentifier(object, "operationId", "operationId"),
+            evidence: readEvidence(object),
+            payload: { planId: readIdentifier(payload, "planId", "payload.planId") },
         };
     });
 }
@@ -989,6 +1020,26 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
                         hostRequestId: IDENTIFIER_SCHEMA,
                         existingPlan: EXISTING_PLANNING_PLAN_SCHEMA,
                     },
+                },
+            },
+        },
+    },
+    {
+        name: "open_sequence_review",
+        description:
+            "Open one grouped browser review for an explicitly selected saved Sequence. Use its parent Plan ID. Retry with the same operationId. This does not start execution.",
+        inputSchema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["operationId", "evidence", "payload"],
+            properties: {
+                operationId: IDENTIFIER_SCHEMA,
+                evidence: EVIDENCE_SCHEMA,
+                payload: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["planId"],
+                    properties: { planId: IDENTIFIER_SCHEMA },
                 },
             },
         },

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { inspectSemantic } from "./delivery-test-fixture.ts";
-import { SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { readAttachedAction } from "./coordinator.ts";
 import { ATTACHED_OPERATIONS } from "./operations.ts";
 
@@ -56,7 +56,7 @@ for (const scope of ["home", "project"])
                 const action = result.workflow.nextAction;
                 assert(action.request.kind === "reviewer");
                 equal(action.request.reviewMode, round === 3 ? "verify" : "discovery");
-                const policy = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER, {
+                const policy = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER, {
                     reviewerMode: action.request.reviewMode,
                     projectRoot: fixture.cwd,
                 });

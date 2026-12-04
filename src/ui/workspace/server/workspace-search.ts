@@ -1,4 +1,6 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { workRecords } from "@runwield/plans/work-records";
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import type { ProjectId, ProjectRegistry } from "@runwield/projects";
 import type { ProjectWorkRecord } from "@runwield/plans/store";
 /** @module ui/workspace/server/workspace-search */
@@ -9,12 +11,8 @@ import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timer
 import { DatabaseSync } from "../../../shared/sqlite.ts";
 import { dirname, join, relative } from "node:path";
 import { getHomeDir } from "../../../constants.ts";
-import {
-    capturePlanReadContext,
-    openRegisteredPlanDocuments,
-    registeredWorkRecords,
-} from "../../../plan-store/index.ts";
-import { isCurrentWorkRecord, workRecordNotices } from "../../../shared/work-records/list.ts";
+import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { assertContainedProjectPath, domainLanguagePaths, readSafeProjectMarkdown } from "./project-artifacts.ts";
@@ -174,9 +172,11 @@ async function scanProjectDocuments(root: string, projectId: ProjectId, registry
     documents.push(
         ...(await readSearchDocuments("Work Record reader", async () => {
             const found = [];
-            const catalog = workRecordSearchCatalog(await registeredWorkRecords(projectId, registry).list());
+            const catalog = workRecordSearchCatalog(
+                await workRecordCollections.forRegistration(projectId, registry).list(),
+            );
             for (const record of catalog.values()) {
-                if (!isCurrentWorkRecord(record)) continue;
+                if (!workRecords.views.isCurrent(record)) continue;
                 const facts = markdownFacts(record.markdown);
                 found.push({
                     projectId: "",
@@ -193,7 +193,7 @@ async function scanProjectDocuments(root: string, projectId: ProjectId, registry
                         summary: record.summary,
                         completionMode: record.attrs.completionMode,
                         sourceLinks: record.attrs.provenance?.sourcePlans || [],
-                        notices: workRecordNotices(record),
+                        notices: workRecords.views.notices(record),
                     }),
                 });
             }
@@ -415,11 +415,13 @@ async function hydrateCandidate(root, row, store, catalogs) {
     if (row.content_type === "work-record") {
         const records = await cachedCatalog(catalogs, `${row.project_id}:work-record`, () =>
             readSearchDocuments("Work Record reader", async () =>
-                workRecordSearchCatalog(await registeredWorkRecords(row.project_id, store.projects).list()),
+                workRecordSearchCatalog(
+                    await workRecordCollections.forRegistration(row.project_id, store.projects).list(),
+                ),
             ),
         );
         const record = records.get(row.source_id.toLowerCase());
-        if (!record || !isCurrentWorkRecord(record)) throw new Error("Work Record is not current.");
+        if (!record || !workRecords.views.isCurrent(record)) throw new Error("Work Record is not current.");
         const facts = markdownFacts(record.markdown);
         return {
             ...row,
@@ -433,7 +435,7 @@ async function hydrateCandidate(root, row, store, catalogs) {
                 summary: record.summary,
                 completionMode: record.attrs.completionMode,
                 sourceLinks: record.attrs.provenance?.sourcePlans || [],
-                notices: workRecordNotices(record),
+                notices: workRecords.views.notices(record),
             }),
         };
     }
@@ -454,7 +456,7 @@ async function hydrateCandidate(root, row, store, catalogs) {
 
 /** @param {{ store: import('../../../shared/owner-coordination/index.ts').OwnerCoordinationStore, dbPath?: string, scanIntervalMs?: number }} options */
 export function createWorkspaceSearchService(options) {
-    const packageAccess = capturePlanReadContext({ preserveSelection: false });
+    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const dbPath =
         options.dbPath ||
         (options.store.path === ":memory:"

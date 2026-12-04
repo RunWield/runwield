@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./recovery-checkout-evidence": "./recovery-checkout-evidence.ts",
         ".": "./index.ts",
         "./checkout": "./checkout.ts",
         "./controller-recovery": "./controller-recovery.ts",
@@ -10,9 +11,28 @@
         "./layout": "./layout.ts",
         "./legacy-paths": "./legacy-paths.ts",
         "./owned-paths": "./owned-paths.ts",
-        "./registry-inspection": "./registry-inspection.ts"
+        "./registry-inspection": "./registry-inspection.ts",
+        "./worktrees": "./worktrees.ts",
+        "./git-port": "./git-port.ts",
+        "./git-probe": "./git-probe.ts",
+        "./git-upstream": "./git-upstream.ts",
+        "./git-snapshot": "./git-snapshot.ts",
+        "./git-runtime-safety": "./git-runtime-safety.ts",
+        "./worktree-project-context": "./worktree-project-context.ts",
+        "./retained-worktree-git": "./retained-worktree-git.ts",
+        "./retained-registry": "./retained-registry.ts",
+        "./review-checkout": "./review-checkout.ts",
+        "./registry-maintenance": "./registry-maintenance.ts",
+        "./test-fixtures": "./test-fixtures.ts",
+        "./publication-registry": "./publication-registry.ts",
+        "./publication-git": "./publication-git.ts",
+        "./retained-recovery": "./retained-recovery.ts",
+        "./retained-worktrees": "./retained-worktrees.ts"
     },
     "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/plan-document-format": "workspace:*",
+        "@runwield/plan-storage-format": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*"

@@ -9,7 +9,7 @@ import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { attachedValidationFixture } from "../../shared/attached/validation-test-fixture.ts";
 import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "../../shared/attached/attached-test-fixture.ts";
-import { saveValidationCommand } from "../../shared/workflow/validation-local-ci.ts";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 
 for (const trigger of ["stdin EOF", "SIGTERM", "SIGINT"] as const) {
     const codex = trigger !== "stdin EOF";
@@ -100,8 +100,8 @@ for (const trigger of ["stdin EOF", "SIGTERM", "SIGINT"] as const) {
             assertEquals(canceled.state, "validating");
             assertEquals((await fixture.evidence()).filter((entry) => entry.kind === "ci").length, 0);
             assertEquals((await fixture.metrics()).includes('"validation_attempt"'), false);
-            await saveValidationCommand(fixture.cwd, "exit 0", "exact-project");
-            await saveValidationCommand(fixture.root, "exit 0", "exact-project");
+            await workflowValidationCommand.save(fixture.cwd, "exit 0", "exact-project");
+            await workflowValidationCommand.save(fixture.root, "exit 0", "exact-project");
             const current = await fixture.status();
             const resumed = await spawnAttachedCli("start_validation", fixture.root, {
                 workflowId: fixture.workflowId,

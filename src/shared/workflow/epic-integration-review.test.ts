@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -7,7 +8,6 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
 
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { readEpicDeliveryState, runEpicIntegrationGate } from "./epic-integration.ts";
@@ -55,7 +55,7 @@ test("existing integration repair children count toward the automatic review lim
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "paused");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.round, 3);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round, 3);
         assertEquals((await readEpicDeliveryState(repo, "epic"))?.children.length, 4);
     });
 });
@@ -86,7 +86,7 @@ async function readyGate() {
 }
 
 async function seedReviewRound(repo: string, round: number) {
-    const plan = await loadPlan(repo, "epic");
+    const plan = await checkoutPlanDocuments.open(repo).load("epic");
     assert(plan);
     await seedPlanState(
         repo,
@@ -104,7 +104,7 @@ async function seedReviewRound(repo: string, round: number) {
 }
 
 async function deliverRepair(repo: string, childName: string) {
-    const child = await loadPlan(repo, childName);
+    const child = await checkoutPlanDocuments.open(repo).load(childName);
     assert(child);
     await git(repo, ["add", "docs/plans"]);
     await git(repo, ["commit", "-m", "save primary fixture documents"]);
@@ -132,7 +132,7 @@ test("integration findings retain their IDs across delivery and verify only the 
         });
         assert(first.kind === "findings");
         assertEquals(calls[0].definition?.options?.reviewerMode, "discovery");
-        const state = (await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview;
+        const state = (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview;
         assertEquals(state?.round, 1);
         assertEquals(state?.checkedCommit, head);
         assertEquals(
@@ -140,7 +140,7 @@ test("integration findings retain their IDs across delivery and verify only the 
             ["R1-1", "R1-2"],
         );
         const report = await fsReadFile(join(repo, first.reportPath), "utf8");
-        const repair = await loadPlan(repo, first.repairChild.childPlanName!);
+        const repair = await checkoutPlanDocuments.open(repo).load(first.repairChild.childPlanName!);
         for (const id of ["R1-1", "R1-2"]) {
             assertStringIncludes(report, `### ${id}.`);
             assertStringIncludes(repair!.markdown, `### ${id}.`);
@@ -180,12 +180,14 @@ test("integration findings retain their IDs across delivery and verify only the 
         assertStringIncludes(calls[1].userRequest, "fix claimed");
         assertStringIncludes(calls[1].repairDiff || "", "repair.js");
         assertEquals(calls[1].repairDiff?.includes("diff --git a/first.js"), false);
-        const nextRepair = await loadPlan(repo, second.repairChild.childPlanName!);
+        const nextRepair = await checkoutPlanDocuments.open(repo).load(second.repairChild.childPlanName!);
         assertStringIncludes(nextRepair!.markdown, "### R1-2.");
         assertStringIncludes(nextRepair!.markdown, "Still not wired");
         assertEquals(nextRepair!.markdown.includes("### R1-1."), false);
         assertEquals(
-            (await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.ledger.items.map((item) => item.status),
+            (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.ledger.items.map(
+                (item) => item.status,
+            ),
             ["fix_confirmed", "fix_rejected"],
         );
     });
@@ -219,7 +221,7 @@ test("a verify verdict cannot omit an open integration finding", async () => {
         assertEquals(result.kind, "passed");
         assertEquals(calls.length, 2);
         assertEquals(
-            (await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.ledger.items.every(
+            (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.ledger.items.every(
                 (item) => item.status === "fix_confirmed",
             ),
             true,
@@ -236,7 +238,10 @@ for (const choice of ["stop", "repair", "unanswered"]) {
                 requestInteraction: async (request) => {
                     assertEquals(request.type, "select");
                     assertEquals((await readEpicDeliveryState(repo, "epic"))?.children.length, 2);
-                    assertEquals((await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.round, 3);
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round,
+                        3,
+                    );
                     return choice === "unanswered" ? { outcome: "canceled" } : { outcome: "selected", value: choice };
                 },
             });
@@ -282,7 +287,7 @@ for (const checksPass of [true, false]) {
             });
             assertEquals(result.kind, checksPass ? "passed" : "paused");
             assertEquals(codeReviewOpened, checksPass);
-            const epic = await loadPlan(repo, "epic");
+            const epic = await checkoutPlanDocuments.open(repo).load("epic");
             if (checksPass) {
                 assertEquals(epic?.attrs.status, "reviewed");
                 assert(epic?.attrs.epicIntegrationReview?.userTakeoverAt);
@@ -347,7 +352,7 @@ for (const change of ["head", "controller"]) {
             });
             assertEquals(result.kind, "not_ready");
             assertEquals(
-                (await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.round,
+                (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round,
                 change === "head" ? undefined : 9,
             );
             assertEquals((await readEpicDeliveryState(repo, "epic"))?.children.length, 2);
@@ -366,7 +371,7 @@ test("a reviewer without a verdict pauses without consuming a round", async () =
             },
         });
         assertEquals(result.kind, "paused");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.round, 2);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round, 2);
         assertEquals((await readEpicDeliveryState(repo, "epic"))?.children.length, 2);
     });
 });
@@ -391,7 +396,7 @@ test("project-check failures alone reach the limit without becoming ledger findi
             localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "a deterministic failure" }),
         });
         assertEquals(result.kind, "paused");
-        const saved = (await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview;
+        const saved = (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview;
         assertEquals(saved?.round, 3);
         assertEquals(saved?.ledger.items, []);
         assertEquals((await readEpicDeliveryState(repo, "epic"))?.children.length, 2);
@@ -419,7 +424,10 @@ test("repair names do not reuse a surviving repair after an earlier member is re
         });
         if (result.kind !== "findings") throw new Error(`Expected findings, got ${result.kind}`);
         assertEquals(result.repairChild.childPlanName, "epic/repair-integration-findings-3");
-        assertEquals((await loadPlan(repo, "epic/repair-integration-findings-3"))?.attrs.order, 41);
+        assertEquals(
+            (await checkoutPlanDocuments.open(repo).load("epic/repair-integration-findings-3"))?.attrs.order,
+            41,
+        );
         assertEquals(await git(repo, ["show", `epic/epic:docs/plans/${oldName}.md`]), before);
     });
 });

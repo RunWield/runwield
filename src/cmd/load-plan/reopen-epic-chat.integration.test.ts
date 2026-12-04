@@ -1,9 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -81,9 +81,9 @@ test("saved Epic chat review keeps one conversation and live page across two run
             const firstAnswer = await first;
             assertEquals(firstAnswer.outcome, "selected");
             assertEquals(turns[0], true);
-            assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status, "draft");
 
-            const current = await loadPlan(projectRoot, "epic");
+            const current = await checkoutPlanDocuments.open(projectRoot).load("epic");
             assert(current);
             await seedPlan(
                 projectRoot,
@@ -94,7 +94,7 @@ test("saved Epic chat review keeps one conversation and live page across two run
                     expectedRevision: current.revision,
                 },
             );
-            const revised = await loadPlan(projectRoot, "epic");
+            const revised = await checkoutPlanDocuments.open(projectRoot).load("epic");
             assert(revised);
             assert(revised.attrs.planId);
             let secondReady = false;
@@ -126,7 +126,7 @@ test("saved Epic chat review keeps one conversation and live page across two run
                 assertEquals(status.revision, 1);
                 assertStringIncludes(status.plan, "Revised delivery boundary with clear milestones.");
                 assertEquals(secondAnswer.outcome, "accepted");
-                assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "approved");
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status, "approved");
                 await runtime.closeAllSessionsWhenIdle();
                 const closed = await fetch(new URL(`/api/review/conversation?token=${token}`, page.origin)).catch(
                     () => null,

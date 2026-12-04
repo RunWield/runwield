@@ -1,3 +1,5 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import type { RetainedFamilyIdentity, RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects } from "@runwield/projects";
 import process from "node:process";
@@ -72,7 +74,7 @@ export async function runRemotePreflight(): Promise<void> {
 
 export interface RemoteInteractiveConfig {
     view: import("../../ui/tui/remote-connection-view.ts").RemoteConnectionViewConfig;
-    connection: import("./session-control-client.ts").RemoteSessionControlConnection;
+    connection: import("@runwield/session-runtime/remote").RemoteSessionControlConnection;
     resources: import("./personal-resources.ts").RemotePersonalResources;
     cwd: string;
     memoryCollection: string;
@@ -112,9 +114,9 @@ export async function runRemoteView(): Promise<void> {
     const config = await parseRemoteInteractiveConfig(await readPrivateHeader());
     const { activateRemoteProjectOwner } = await import("./managed-project-owner.ts");
     const clearPlanStore = await activateRemoteProjectOwner(config);
-    const { configureRemoteSettingsConnection } = await import("./settings-bridge.ts");
+    const { configureRemoteSettingsConnection } = await import("@runwield/pi-ai/settings/remote");
     configureRemoteSettingsConnection(config.connection);
-    const { configureRemoteMcpConnection } = await import("./mcp-bridge.ts");
+    const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
     const clearMcp = configureRemoteMcpConnection(config.connection);
     const { configureRemoteMemoryConnection } = await import("./memory-bridge.ts");
     const clearMemory = configureRemoteMemoryConnection({ ...config.connection, collection: config.memoryCollection });
@@ -142,7 +144,7 @@ export async function runRemoteView(): Promise<void> {
         stopTUI = tuiModule.stopTUI;
         for (const signal of signals) process.on(signal, end);
         process.chdir(config.cwd);
-        const { RemoteSessionControl } = await import("./session-control-client.ts");
+        const { RemoteSessionControl } = await import("@runwield/session-runtime/remote");
         const { createRemoteBrowserPort } = await import("./browser-bridge.ts");
         const { startInteractiveSession } = await import("../../ui/tui/chat-session.ts");
         const browser = createRemoteBrowserPort(config.connection);
@@ -172,7 +174,7 @@ export async function runRemoteView(): Promise<void> {
                 clearModels?.();
                 stopTUI?.();
             } finally {
-                const { disposeRemoteBackgroundTaskLogs } = await import("./background-task-logs.ts");
+                const { disposeRemoteBackgroundTaskLogs } = await import("@runwield/session-runtime/background-tasks");
                 disposeRemoteBackgroundTaskLogs();
             }
         }
@@ -250,11 +252,12 @@ export async function runRemotePublicationProof(): Promise<void> {
         cwd: string;
         ownerIdentity: string;
         manifest?: import("@runwield/plans/store").PackagePublicationManifest;
-        execution?: import("../../plan-store/index.ts").RetainedManagedExecution;
-        family?: import("../../plan-store/index.ts").RetainedFamilyIdentity;
-        recovery?: import("@runwield/plans/project-store-wire").ExecutionRecoveryRequest;
+        execution?: RetainedManagedExecution;
+        family?: RetainedFamilyIdentity;
+        recovery?: import("@runwield/plans/execution").ExecutionRecoveryRequest;
         importSource?: import("../../plan-store/index.ts").ManagedImportPreparationRequest;
-        nonGit?: import("../workflow/execution-recovery-proof.ts").ManagedExecutionIdentity;
+        nonGit?: import("@runwield/plans/execution").ManagedExecutionIdentity;
+        publicationCandidate?: import("@runwield/plans/lifecycle").ManagedPublicationCandidateRequest;
         retention?: import("@runwield/plans/project-store-wire").ProjectStoreBinding;
         candidateOnly?: boolean;
         requireCleanup?: boolean;
@@ -289,6 +292,21 @@ export async function runRemotePublicationProof(): Promise<void> {
             console.log(JSON.stringify({ binding: input.retention, context }));
             return;
         }
+        if (input.publicationCandidate) {
+            const request = input.publicationCandidate;
+            if (
+                input.manifest ||
+                input.execution ||
+                input.recovery ||
+                input.nonGit ||
+                input.importSource ||
+                request.personalOwner !== input.ownerIdentity
+            )
+                throw new Error("Mixed publication candidate proof request.");
+            const evidence = await checkoutPlanPublication.observeReviewedCandidate(input.cwd, request);
+            console.log(JSON.stringify({ request, evidence }));
+            return;
+        }
         if (input.nonGit) {
             if (
                 input.manifest ||
@@ -298,10 +316,8 @@ export async function runRemotePublicationProof(): Promise<void> {
                 input.nonGit.personalOwner !== input.ownerIdentity
             )
                 throw new Error("Mixed non-Git recovery request.");
-            await (
-                await import("../workflow/execution-recovery-proof.ts")
-            ).inspectNonGitExecution(input.cwd, input.nonGit);
-            console.log(JSON.stringify({ identity: input.nonGit, executionMode: "non_git_in_place" }));
+            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+            console.log(JSON.stringify(await executionRecoveryEvidence.inspectNonGit(input.cwd, input.nonGit)));
             return;
         }
         if (input.importSource) {
@@ -325,12 +341,11 @@ export async function runRemotePublicationProof(): Promise<void> {
         if (input.recovery) {
             if (input.manifest || input.execution || input.recovery.personalOwner !== input.ownerIdentity)
                 throw new Error("Mixed execution recovery proof request.");
-            const evidence = await (
-                await import("../workflow/execution-recovery-proof.ts")
-            ).inspectExecutionRecoveryEvidence(input.cwd, input.recovery);
+            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
+            const evidence = await executionRecoveryEvidence.inspect(input.cwd, input.recovery);
             if (input.family) {
                 const entry = await (
-                    await import("../worktree-registry.ts")
+                    await import("@runwield/project-runtime/retained-registry")
                 ).findById(input.cwd, input.recovery.attemptId);
                 if (!entry) throw new Error("Original family execution is unavailable.");
                 console.log(
@@ -364,8 +379,8 @@ export async function runRemotePublicationProof(): Promise<void> {
                   requireCleanup: input.requireCleanup === true,
               });
         if (input.recordingSource && input.execution) {
-            const { publicationCopiesForCheckout, readPublishedDeliverySources } =
-                await import("../../plan-store/index.ts");
+            const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
+                await import("@runwield/plans/published-sources");
             const sources = await readPublishedDeliverySources(input.cwd, {
                 ...proof,
                 artifactCommit: input.candidateOnly ? proof.validatedCommit : proof.publishedCommit,
@@ -373,7 +388,7 @@ export async function runRemotePublicationProof(): Promise<void> {
             const recordPath = sources.workRecordOwner?.attrs.workRecord?.path;
             const text =
                 !input.candidateOnly && recordPath
-                    ? await publicationCopiesForCheckout(input.cwd).readPublishedWorkRecord(proof, recordPath)
+                    ? await readPublishedRecordMarkdown(input.cwd, proof, recordPath)
                     : null;
             const recordCopy = text && recordPath ? { kind: "work-record", path: recordPath, text } : null;
             console.log(JSON.stringify({ proof, sources, recordCopy }));

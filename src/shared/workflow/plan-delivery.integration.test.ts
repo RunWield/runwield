@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { join } from "node:path";
@@ -11,22 +13,20 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
-import { archivePlan } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "../settings.ts";
-import { createGitPort } from "../git-port.ts";
-import { listEntries } from "../worktree-registry.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { loadPublishedWorkRecordSource } from "../../plan-store/index.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { executePlan } from "./plan-executor.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
-import { verifyRecordedPublication } from "./validation-merge-verification.ts";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 const repo = defineCommittedGitFixture();
 
@@ -76,7 +76,7 @@ for (const autoMerge of [false, true]) {
                     assert(cwd);
                     const landing = autoMerge ? "main" : "plan/full-delivery-name";
                     assertEquals((await listEntries(root))[0].baseBranch, landing);
-                    const plan = await loadPlan(cwd, "Full Delivery Name");
+                    const plan = await checkoutPlanDocuments.open(cwd).load("Full Delivery Name");
                     assert(plan);
                     assertEquals(plan.attrs.targetBranch, "main");
                     assertEquals(plan.attrs.deliveryBranch, landing);
@@ -165,7 +165,7 @@ for (const autoMerge of [false, true]) {
                         false,
                     );
                     assertEquals(await listEntries(root), []);
-                    const delivered = await loadPublishedWorkRecordSource(root, "Full Delivery Name");
+                    const delivered = await checkoutWorkRecords.preparePublishedSource(root, "Full Delivery Name");
                     assert(delivered);
                     assertEquals(delivered.attrs.status, "verified");
                     assertEquals(delivered.attrs.targetBranch, "scratch");
@@ -181,7 +181,7 @@ for (const autoMerge of [false, true]) {
                     );
                     assertEquals(
                         (
-                            await verifyRecordedPublication(root, delivered.attrs, {
+                            await planPublicationRecovery.inspectRecorded(root, delivered.attrs, {
                                 planName: "Full Delivery Name",
                                 markdown: delivered.markdown,
                             })
@@ -197,7 +197,7 @@ for (const autoMerge of [false, true]) {
                         {},
                     );
                     assertEquals(evidence.state.publicationReceipt?.targetBranch, landing);
-                    const location = await resolveWorkflowPlanLocation(root, "Full Delivery Name", { readOnly: true });
+                    const location = await checkoutPlanLocations.inspect(root, "Full Delivery Name");
                     assertEquals(location.plan?.attrs.deliveryBranch, landing);
                     assertEquals(location.plan?.path, primaryPath);
                     assertEquals(location.plan?.markdown, primaryPlan);
@@ -206,7 +206,7 @@ for (const autoMerge of [false, true]) {
                     await seedPlanState(root, "Full Delivery Name", { status: "user_verified" }, location.plan.attrs, {
                         expectedRevision: location.plan.revision,
                     });
-                    const reloaded = await resolveWorkflowPlanLocation(root, "Full Delivery Name");
+                    const reloaded = await checkoutPlanLocations.resolve(root, "Full Delivery Name");
                     assertEquals(reloaded.plan?.attrs.status, "user_verified");
                     assertStringIncludes(reloaded.plan?.body || "", "Newer user notes.");
                     const archived = await archivePlan(root, "Full Delivery Name");

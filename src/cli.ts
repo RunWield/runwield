@@ -184,7 +184,11 @@ async function main(): Promise<void> {
         await import("./cmd/registry.ts");
     const { printCommandHelp, printGlobalHelp } = await import("./cmd/help/index.ts");
 
-    const helpRequest = resolveHelpRequest(args, COMMAND_NAMES);
+    const helpArgs =
+        normalizedArgs[0] === COMMAND_NAMES.WR && normalizedArgs[1] === "retry" && normalizedArgs[2] === "--"
+            ? args.slice(0, args.indexOf("--"))
+            : args;
+    const helpRequest = resolveHelpRequest(helpArgs, COMMAND_NAMES);
     if (helpRequest.requested) {
         if (!helpRequest.commandName) {
             printGlobalHelp();

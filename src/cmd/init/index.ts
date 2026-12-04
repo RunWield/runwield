@@ -12,18 +12,18 @@ import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-en
 import { parseArgs } from "../../shared/cli-args.ts";
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { AGENTS, SUBAGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 import { EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY, isEmptyProjectDirectory } from "../../shared/project-state.ts";
-import { bundledSkills } from "../../shared/session/skill-assets.ts";
-import { extractBundledModelPresets } from "../../shared/model-presets.ts";
+import { bundledSkills } from "@runwield/session-runtime/native-commands";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getCustomSetting, getSettingsManager } from "../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { printCommandHelp } from "../help/index.ts";
 import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
@@ -31,7 +31,7 @@ import { createInitVerificationCommandOperation } from "../../tools/init-verific
 import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
 import { enter } from "@runwield/project-runtime";
 import { confirmInitFiles, INIT_DECLINED_MESSAGE } from "./init-consent.ts";
-import { recordInitializedProjectContext } from "../../shared/worktree-project-context.ts";
+import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
 
 interface InitCommandBaseOptions {
     uiAPI?: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage"> &
@@ -54,22 +54,15 @@ type InitCommandOptions = AttachedInitCommandOptions | StandaloneInitCommandOpti
 
 export const __dirname = dirname(fromFileUrl(import.meta.url));
 
-/**
- * @param {{ getRegisteredProviderIds?: () => readonly string[], find?: (provider: string, modelId: string) => unknown }} registry
- * @param {{ getDefaultModel?: () => string | undefined, getDefaultProvider?: () => string | undefined }} settingsManager
- * @returns {boolean}
- */
-function shouldLaunchTuiForModelSetup(
-    registry: ReturnType<typeof getModelRegistry>,
-    settingsManager: ReturnType<typeof getSettingsManager>,
-): boolean {
+function shouldLaunchTuiForModelSetup(registry: ReturnType<typeof getModelRegistry>, projectRoot: string): boolean {
     const configuredProviderIds = registry.getRegisteredProviderIds();
     if (configuredProviderIds.length === 0) return true;
 
-    const defaultModel = settingsManager.getDefaultModel()?.trim();
+    const defaults = modelPreferences.defaults(projectRoot);
+    const defaultModel = defaults.model?.trim();
     if (!defaultModel) return true;
 
-    const defaultProvider = settingsManager.getDefaultProvider()?.trim() || "";
+    const defaultProvider = defaults.provider?.trim() || "";
     return !registry.find(defaultProvider, defaultModel);
 }
 
@@ -121,11 +114,11 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
     // stops because no model is configured.
     await agentRegistry.getBundledDefinitionsPath();
     await bundledSkills.getPath();
-    extractBundledModelPresets();
+    modelPreferences.initialize();
 
-    if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), getSettingsManager(projectRoot))) {
+    if (!options.uiAPI && shouldLaunchTuiForModelSetup(getModelRegistry(), projectRoot)) {
         await options.sessionPort.startInteractiveSession(`/${COMMAND_NAMES.INIT}`, {
-            initialAgentName: AGENTS.ROUTER,
+            initialAgentName: agentRegistry.ids.primary.ROUTER,
         });
         return;
     }
@@ -154,9 +147,9 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
     // Run the canonical hidden init agent, distinct from user-selectable Agents.
     try {
         const result = await sessionRuntime.runIsolatedAgent(createdSessionId, {
-            agentName: AGENTS.INIT,
+            agentName: agentRegistry.ids.primary.INIT,
             userRequest: "Initialize this project for RunWield. Follow the instructions in your system prompt.",
-            subAgentDefinition: { id: SUBAGENTS.INIT },
+            subAgentDefinition: { id: agentRegistry.ids.isolated.INIT },
             customTools: [verificationCommandOperation.tool],
         });
         if (!Array.isArray(result) && result?.ok === false) {

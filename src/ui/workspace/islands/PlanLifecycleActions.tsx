@@ -9,8 +9,7 @@ import {
 } from "../constants.ts";
 
 import type { PlanFrontMatter } from "@runwield/plans/format";
-import type { PlanResource } from "../../../plan-store/index.ts";
-import type { PlanActionRequest } from "../../../shared/workflow/plan-actions.ts";
+import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
 import type { getPlanLifecycleActionMetadata } from "@runwield/plans/lifecycle";
 import type { ACTION_META, ResumeCheck } from "../server/plan-adapter.ts";
 
@@ -71,10 +70,10 @@ export interface LifecycleActions extends Partial<
 
 export interface PlanLifecycleActionPlan
     extends
-        Pick<PlanResource, "planId">,
-        Partial<Pick<PlanResource, "revision">>,
+        Pick<PlanLifecycleActionIntent, "planId">,
         Pick<PlanFrontMatter, "holdReason" | "userVerificationNote" | "closedWithoutVerificationReason"> {
     status: string;
+    revision?: string;
     actions?: LifecycleActions | null;
 }
 

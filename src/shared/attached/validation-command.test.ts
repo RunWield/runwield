@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readAttachedAction } from "./coordinator.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { resolveValidationCommand } from "../workflow/validation-local-ci.ts";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 
 test("a configured validation command runs unchanged without a command question", async () => {
     const command = "printf supplied > chosen-command; sh verify.sh";
@@ -15,7 +15,7 @@ test("a configured validation command runs unchanged without a command question"
         const started = await fixture.call("start_validation", await fixture.status());
         assert(started.ok && started.workflow.nextAction.kind === "validation");
         equal(started.workflow.nextAction.request.kind, "reviewer");
-        equal(await resolveValidationCommand(fixture.cwd, "exact-project"), command);
+        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), command);
         equal(await readFile(join(fixture.cwd, "chosen-command"), "utf8"), "supplied");
         equal(await fixture.ciCount(), 1);
     } finally {
@@ -49,7 +49,7 @@ test("a missing command exposes the exact durable question and runs nothing unti
             answer: { outcome: "text", value: "   " },
         });
         assert(!invalid.ok);
-        equal(await resolveValidationCommand(fixture.cwd, "exact-project"), "");
+        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), "");
         equal(await fixture.ciCount(), 0);
         const waiting = await fixture.status();
         equal(waiting.nextAction.kind, "validation_recovery");
@@ -80,7 +80,7 @@ test("an explicit Plan command can answer Core's question and remains the exact 
         });
         assert(answered.ok && answered.workflow.nextAction.kind === "validation");
         equal(answered.workflow.nextAction.request.kind, "reviewer");
-        equal(await resolveValidationCommand(fixture.cwd, "exact-project"), command);
+        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), command);
         equal(await readFile(join(fixture.cwd, "chosen-command"), "utf8"), "plan");
         equal(await fixture.ciCount(), 1);
         const restored = await fixture.call("start_validation", await fixture.status());

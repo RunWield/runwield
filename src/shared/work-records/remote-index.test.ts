@@ -1,3 +1,4 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import process from "node:process";
 import { tmpdir } from "node:os";
@@ -8,11 +9,12 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { configureRemotePersonalResources } from "../remote/personal-resources.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { restoreWorkRecordDocument } from "./store.ts";
-import { rebuildWorkRecordIndex, runMnemotecaWorkRecordCommand, syncWorkRecordToIndex } from "./index-adapter.ts";
-import { searchWorkRecords } from "./search.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaCommandOptions } from "./mnemoteca-port.ts";
+import {
+    SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    type WorkRecordMnemotecaCommandOptions,
+} from "@runwield/plans/work-record-mnemoteca";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { installMemoryProcessFixture } from "../remote/memory-process-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -28,8 +30,8 @@ test("retained remote Work Record rebuild, search, and sync use only the project
         const calls: WorkRecordMnemotecaCommandOptions[] = [];
         const external = createWorkRecordMnemotecaFixture();
         const port = {
-            run: (args: string[], options?: WorkRecordMnemotecaCommandOptions) => {
-                calls.push(options || {});
+            run: (args: string[], options: WorkRecordMnemotecaCommandOptions) => {
+                calls.push(options);
                 return external.run(args, options);
             },
         };
@@ -53,14 +55,14 @@ test("retained remote Work Record rebuild, search, and sync use only the project
                     },
                     "# Remote Work\n\n## Summary\n\nDurable knowledge.\n",
                 );
-                const rebuild = await rebuildWorkRecordIndex(root, { mnemotecaPort: port });
+                const rebuild = await workRecordIndex.rebuild(root, { mnemotecaPort: port });
                 assertEquals(rebuild.added, 1);
-                const search = await searchWorkRecords(root, "knowledge", { mnemotecaPort: port });
+                const search = await workRecordIndex.search(root, "knowledge", { mnemotecaPort: port });
                 assertEquals(
                     search.records.map((hit) => hit.recordId),
                     [record.attrs.recordId],
                 );
-                await syncWorkRecordToIndex(root, record, { mnemotecaPort: port });
+                await workRecordIndex.sync(root, record, { mnemotecaPort: port });
                 const database = resolveProjectRuntimeLayout(root).primary.workRecordIndexDatabasePath;
                 assert(calls.length > 0);
                 for (const call of calls) assertEquals(call, { cwd: root, env: { MNEMOTECA_DB_PATH: database } });
@@ -68,26 +70,21 @@ test("retained remote Work Record rebuild, search, and sync use only the project
                 assertEquals(process.env["MNEMOTECA_DB_PATH"], personalDatabase);
                 const bin = await installMemoryProcessFixture(mount);
                 process.env["PATH"] = `${bin}:${path}`;
-                await runMnemotecaWorkRecordCommand(root, ["add", "--name", "derived", "Project-only data"], {
-                    mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                });
+                await workRecordIndex.sync(root, record, { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT });
                 assert((await stat(database)).isFile());
-                const output = await runMnemotecaWorkRecordCommand(root, ["list", "--name", "derived"], {
-                    mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                });
-                assertEquals(output.includes("Project-only data"), true);
+                assert((await readFile(database, "utf8")).includes(record.summary));
                 if (personalDatabase) {
                     try {
-                        assertEquals((await readFile(personalDatabase, "utf8")).includes("Project-only data"), false);
+                        assertEquals((await readFile(personalDatabase, "utf8")).includes(record.summary), false);
                     } catch (error) {
                         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
                     }
                 }
             });
             const retainedCallCount = calls.length;
-            await rejects(rebuildWorkRecordIndex(root, { mnemotecaPort: port }), /Managed Plan owner is unavailable/i);
+            await rejects(workRecordIndex.rebuild(root, { mnemotecaPort: port }), /Managed Plan owner is unavailable/i);
             await rejects(
-                searchWorkRecords(root, "knowledge", { mnemotecaPort: port }),
+                workRecordIndex.search(root, "knowledge", { mnemotecaPort: port }),
                 /Managed Plan owner is unavailable/i,
             );
             assertEquals(calls.length, retainedCallCount);

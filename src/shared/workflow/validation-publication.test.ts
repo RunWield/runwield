@@ -1,4 +1,6 @@
-import { seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
@@ -12,28 +14,27 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
-import { listWorkRecords } from "../work-records/index.ts";
-import { recordPlanEvent, stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
 import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
-import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "../worktree.ts";
+import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeSystemStatusEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import { createProgressRecord } from "./validation-emit.ts";
-import { createGitPort } from "../git-port.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildVerifiedResult } from "./validation-publication.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { PlanLockTimeoutError } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 
-import { classifyValidationOperationalError, type GitPublicationErrorKind } from "./validation-operational-errors.ts";
+import { classifyValidationOperationalError, type GitPublicationErrorKind } from "@runwield/workflow/decisions";
 import { decideValidationRecovery, DEFAULT_VALIDATION_RETRY_POLICY } from "./validation-recovery.ts";
 import {
     annotatePublicationStage,
@@ -41,7 +42,7 @@ import {
     publicationFailureNeedsUserAction,
 } from "./validation-merge-repair.ts";
 import { publicationFailureKindFromMergeKind } from "./validation-publication.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 function decidePublicationFailure(kind: GitPublicationErrorKind) {
     return decideValidationRecovery({
@@ -208,7 +209,7 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                             const session = createValidationSessionPort(hostedSession);
                             try {
                                 const sourceRoot = worktree?.path || projectRoot;
-                                const existing = await loadPlan(sourceRoot, planName);
+                                const existing = await checkoutPlanDocuments.open(sourceRoot).load(planName);
                                 await seedPlan(
                                     sourceRoot,
                                     planName,
@@ -247,16 +248,27 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         currentStatus: "reviewed",
                                         details: {
                                             executionMode: "non_git_in_place",
-                                            deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+                                            deliveryEvidence: {
+                                                version: 1,
+                                                mode: "non_git_in_place",
+                                                workRecordSource: await checkoutWorkRecords.bindRetainedInPlaceSource(
+                                                    sourceRoot,
+                                                    planName,
+                                                ),
+                                            },
                                         },
                                     });
                                 }
                                 if (epic) {
                                     assertEquals(
-                                        (await loadPlan(sourceRoot, ownerName))?.attrs.epicCompletionMode,
+                                        (await checkoutPlanDocuments.open(sourceRoot).load(ownerName))?.attrs
+                                            .epicCompletionMode,
                                         "done_enough",
                                     );
-                                    assertEquals((await loadPlan(sourceRoot, planName))?.attrs.workRecord, undefined);
+                                    assertEquals(
+                                        (await checkoutPlanDocuments.open(sourceRoot).load(planName))?.attrs.workRecord,
+                                        undefined,
+                                    );
                                 }
                                 await fsMkdir(`${sourceRoot}/docs/work-records`, { recursive: true });
                                 const invalidRecord = "# Existing invalid record without front matter\n";
@@ -270,7 +282,7 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 assertEquals(recording.status, "failed");
                                 assertStringIncludes(recording.error || "", "invalid.md");
                                 assertEquals(recording.targetPlanName, ownerName);
-                                const saved = await loadPlan(sourceRoot, ownerName);
+                                const saved = await checkoutPlanDocuments.open(sourceRoot).load(ownerName);
                                 assertEquals(saved?.attrs.status, worktree ? "reviewed" : "verified");
                                 assertEquals(saved?.attrs.workRecord?.status, "failed");
                                 assertStringIncludes(saved?.attrs.workRecord?.error || "", "invalid.md");
@@ -335,9 +347,15 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         "invalid.md",
                                     );
                                     await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true });
-                                    assertEquals((await loadPlan(projectRoot, ownerName))?.attrs.workRecord, undefined);
+                                    assertEquals(
+                                        (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.attrs
+                                            .workRecord,
+                                        undefined,
+                                    );
                                 }
-                                session.setCurrentProgress(createProgressRecord({ kind: "workflow", stage: "merge" }));
+                                session.setCurrentProgress(
+                                    createValidationProgress({ kind: "workflow", stage: "merge" }),
+                                );
                                 const result = await buildVerifiedResult(
                                     {
                                         planName,
@@ -364,12 +382,16 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 assertEquals(final?.validationProgress?.checks.merge, "passed");
                                 assertEquals(final?.validationProgress?.workRecordFailed, true);
                                 assertStringIncludes(final?.message || "", "Work Record failed");
-                                assertStringIncludes(final?.message || "", "wld wr backfill");
+                                assertStringIncludes(
+                                    final?.message || "",
+                                    epic ? "run wld wr retry epic/01-child." : "run wld wr retry completed.",
+                                );
                                 assertEquals(final?.validationProgress?.workRecordPlanName, planName);
                                 if (remote && remoteRoot) {
                                     const primaryHead = await git(projectRoot, ["rev-parse", "HEAD"]);
                                     const remoteHead = await git(remoteRoot, ["rev-parse", "main"]);
-                                    const originalBody = (await loadPlan(projectRoot, ownerName))?.body;
+                                    const originalBody = (await checkoutPlanDocuments.open(projectRoot).load(ownerName))
+                                        ?.body;
                                     if (primaryCopy === "missing") {
                                         await fsRm(`${projectRoot}/docs/plans/${planName}.md`);
                                         if (epic) await fsRm(`${projectRoot}/docs/plans/${ownerName}.md`);
@@ -390,10 +412,14 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                     assertEquals(retried.status, "generated", retried.message);
                                     assertEquals((await listWorkRecords(projectRoot)).length, 1);
                                     if (primaryCopy === "stale") {
-                                        assertEquals((await loadPlan(projectRoot, ownerName))?.body, originalBody);
+                                        assertEquals(
+                                            (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.body,
+                                            originalBody,
+                                        );
                                     } else {
                                         assertEquals(
-                                            (await loadPlan(projectRoot, ownerName))?.attrs.planId,
+                                            (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.attrs
+                                                .planId,
                                             epic ? "parent-plan" : "completed-plan",
                                         );
                                     }
@@ -405,6 +431,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         mnemotecaPort: createWorkRecordMnemotecaFixture(),
                                     });
                                     assertEquals(again.reason, "existing_backlink");
+                                    assertEquals(again.recordId, retried.recordId);
+                                    assertEquals(
+                                        (await listWorkRecords(projectRoot)).map(({ attrs }) => attrs.recordId),
+                                        [retried.recordId],
+                                    );
                                 }
                             } finally {
                                 hostedSession.dispose();

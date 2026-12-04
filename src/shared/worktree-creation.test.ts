@@ -17,14 +17,14 @@ import { tmpdir } from "node:os";
 import { match as assertMatch } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
-import { addEntry, findByPlanId } from "./worktree-registry.ts";
+import { addEntry, findByPlanId } from "@runwield/project-runtime/test-fixtures";
 import {
     findReusableWorktree,
     getWorktreeStatus,
     prepareTargetBranchRef,
     removeWorktreeGitArtifacts,
     resolveWorktreeParent,
-} from "./worktree.ts";
+} from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 

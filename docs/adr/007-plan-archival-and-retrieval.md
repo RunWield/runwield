@@ -27,8 +27,8 @@ The first command surface is explicit and reversible:
 - `wld plans archive` lists archived Plans.
 - `wld plans archive <plan-name-or-id> [--reason <text>] [--force]` archives one
   active Plan.
-- `wld plans archive restore <archived-plan-name-or-id> [--to <plan-name>]`
-  restores one archived Plan to active `docs/plans/`.
+- `wld plans archive restore <archived-plan-name-or-id>` restores one archived
+  Plan to the active catalog with its saved name and ID.
 - `wld plans read <plan-name-or-id>` inspects active or archived Plans.
 
 A later follow-up adds exact-status bulk archival:

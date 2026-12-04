@@ -1,4 +1,4 @@
-import { planDocumentReference } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 /**
  * @module shared/workflow/validation-semantic
@@ -7,36 +7,43 @@ import { planDocumentReference } from "../../plan-store/index.ts";
  */
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordDeliveryEvidence } from "./delivery-evidence.ts";
-import { AGENTS } from "../session/agent-registry.ts";
-import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "./git-snapshot.ts";
-import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "./review-diff.ts";
-import { ReviewInspection } from "./review-inspection.ts";
-import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";
-import { logValidationFailure } from "./validation-state-errors.ts";
+import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { agentRegistry } from "@runwield/agents";
+import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "@runwield/workflow/review";
 import {
+    ReviewInspection,
     applyRoundFindings,
     claimReviewFixes,
     openItems,
     renderOpenItems,
     renderResolvedItems,
     unaccountedOpenItems,
-} from "./review-ledger.ts";
-import { candidateIdentity, hasImplementationDiff, requiresImplementationDiff } from "./validation-scope.ts";
-import { buildValidationUserMessage, validationReviewerPauseMessage } from "./validation-user-messages.ts";
+    makeValidationCheckpoint,
+    type SemanticRoundState,
+    type ValidationWorkflowState,
+} from "@runwield/workflow/state";
+import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";
+import { logValidationFailure } from "./validation-state-errors.ts";
+import {
+    candidateIdentity,
+    hasImplementationDiff,
+    requiresImplementationDiff,
+    buildValidationUserMessage,
+    classifyValidationOperationalError,
+    validationReviewerPauseMessage,
+    reviewCompletionMetricDetails,
+    SEMANTIC_REVIEW_CYCLES,
+    semanticReviewMode,
+    ValidationInteractionTypes,
+} from "@runwield/workflow/decisions";
 import type {
     IsolatedAgentSessionOutcome,
+    ReviewFeedbackRepairPacket,
     ValidationReviewData,
     ValidationReviewOutcome,
-    ValidationWorkflowState,
-} from "./validation-ports.ts";
-import type {
-    PhaseContext,
-    ReviewFeedbackRepairPacket,
-    SemanticRoundState,
-    ValidationLoopArgs,
-    ValidationPhaseResult,
-} from "./validation-types.ts";
+} from "@runwield/workflow/host-contract";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import {
     hasFinalHumanReviewDecision,
     readHumanReviewMetadata,
@@ -44,17 +51,12 @@ import {
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { SEMANTIC_REVIEW_CYCLES, semanticReviewMode } from "./validation-types.ts";
 import { clampCycle, emitHalted, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
 import { requestInteraction } from "@runwield/workflow/interactions";
-import { ValidationInteractionTypes } from "./validation-ports.ts";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,
@@ -62,14 +64,11 @@ import {
     waitForValidationRetryWithSessionCancellation,
 } from "./validation-recovery.ts";
 
-import { sameHostIdentity, ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
-import {
-    hostReviewerIdentity,
-    hostSemanticRepairPrompt,
-    requestHostRepair,
-    saveHostCheckpoint,
-} from "./validation-host-state.ts";
+import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { requestHostRepair } from "./validation-host-repair.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 /** Every pass, including human takeover and repair skips, binds the current candidate. */
 async function semanticPassedCheckpoint(args: ValidationLoopArgs, context: PhaseContext) {
@@ -418,14 +417,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                 phase: "delivery",
                 state: "ready",
                 reviewState,
-                candidateIdentity: candidateIdentity(
-                    await getWorktreeReviewDiff(
-                        context.executionCwd,
-                        context.worktreeBaseBranch || "",
-                        context.worktreeBaseRef,
-                    ),
-                    args.planName,
-                ),
+                candidateIdentity: candidateIdentity(diffText, args.planName),
             });
             await recordLifecycleEvent(
                 args,
@@ -536,7 +528,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             return await requestHostRepair(
                 args,
                 context,
-                hostSemanticRepairPrompt(context, diffText, findingsSection),
+                validationHostEvidence.repair.semanticPrompt(context, diffText, findingsSection),
                 "semantic",
             );
         }
@@ -666,14 +658,14 @@ export async function runReviewerRound(
             args.planContent,
             inspection,
             epicContext?.section || "",
-            args.hostTurn ? await planDocumentReference(context.executionCwd, args.planName) : undefined,
+            args.hostTurn ? await checkoutPlanDocuments.open(context.executionCwd).reference(args.planName) : undefined,
         );
         const correction = nudgeReason;
         nudgeReason = undefined;
         try {
             const request = {
                 kind: "reviewer" as const,
-                agentName: AGENTS.REVIEWER,
+                agentName: primaryAgentIds.REVIEWER,
                 userRequest: config.prompt,
                 cwd: context.executionCwd,
                 reviewerMode: reviewMode,
@@ -684,39 +676,20 @@ export async function runReviewerRound(
             };
             let sessionOutcome: Extract<IsolatedAgentSessionOutcome, { kind: "reviewer" }>;
             if (args.hostTurn) {
-                const checkpoint = args.validationCheckpoint!;
-                const identity = await hostReviewerIdentity(
-                    checkpoint,
-                    state.semanticRound,
-                    reviewMode,
-                    attempt - 1,
-                    diffText,
-                    repairDiffText,
-                );
                 const resume = args.hostTurn.resume;
-                if (resume?.kind === "reviewer" && !args.hostTurn.consumed) {
-                    if (!sameHostIdentity(identity, resume.identity)) throw new ValidationHostRejected();
-                    try {
-                        inspection = ReviewInspection.fromRecorded(
-                            requiredFiles.map((file) => ({
-                                scope: requiredScope,
-                                path: file.path,
-                                byteLength: file.byteLength,
-                            })),
-                            requiredScope,
-                            resume.coverage,
-                        );
-                    } catch (error) {
-                        throw new ValidationHostRejected(
-                            `Review is incomplete. ${error instanceof Error ? error.message : String(error)}`,
-                        );
-                    }
-                    const normalized = resume.outcome
-                        ? normalizeReviewOutcome(resume.outcome, state.reviewLedger)
-                        : null;
-                    const coverageFeedback = resume.coverage.length ? inspection.feedback() : "";
-                    if (normalized && !resume.failure && !inspection.feedback()) {
-                        const metricDetails = reviewCompletionMetricDetails(normalized);
+                const receivingReport = resume?.kind === "reviewer" && !args.hostTurn.consumed;
+                const candidate = {
+                    semanticRound: state.semanticRound,
+                    reviewMode,
+                    correctionCount: attempt - 1,
+                    fullDiff: diffText,
+                    repairDiff: repairDiffText,
+                };
+                if (receivingReport) {
+                    const accepted = await validationHostEvidence.reviewer.acceptReport(args, candidate, resume, state);
+                    inspection = accepted.inspection;
+                    if (accepted.coveredReview) {
+                        const metricDetails = reviewCompletionMetricDetails(accepted.coveredReview);
                         if (metricDetails) {
                             await recordWorkflowOutcome(context.projectRoot, {
                                 category: "validation",
@@ -732,43 +705,21 @@ export async function runReviewerRound(
                             });
                         }
                     }
-                    nudgeReason =
-                        coverageFeedback || (normalized && !normalized.accepted ? normalized.message : undefined);
-                    sessionOutcome = resume.failure
-                        ? { kind: "reviewer", outcome: "operational_failure", failure: resume.failure }
-                        : {
-                              kind: "reviewer" as const,
-                              outcome: "completed" as const,
-                              reviewOutcome: normalized?.accepted && !coverageFeedback ? normalized.details : null,
-                              usedDiffTool:
-                                  resume.coverage.some((span) => span.end > span.start) || requiredFiles.length === 0,
-                              trustedOpaqueMcpReview: false,
-                          };
+                    nudgeReason = accepted.nudgeReason;
+                    sessionOutcome = accepted.sessionOutcome;
                     args.hostTurn.consumed = true;
                 } else {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...checkpoint.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt - 1,
-                            correction,
-                        },
-                    });
-                    throw new ValidationHostWait({
-                        kind: "reviewer",
-                        identity,
-                        prompt: config.prompt,
+                    return await validationHostEvidence.reviewer.wait(args, {
+                        ...candidate,
                         cwd: context.executionCwd,
-                        reviewMode,
-                        requiredScope,
-                        fullDiff: diffText,
-                        repairDiff: repairDiffText,
+                        prompt: config.prompt,
+                        correction,
                     });
                 }
             } else sessionOutcome = await args.session.runIsolatedAgentSession(request);
             if (sessionOutcome.outcome === "operational_failure") {
                 if (args.hostTurn && sessionOutcome.failure.recoveryClass === "transient") {
-                    await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+                    await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
                 }
                 const decision = decideValidationRecovery({
                     failure: sessionOutcome.failure,
@@ -780,7 +731,7 @@ export async function runReviewerRound(
                 await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
                 emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
                 if (decision.action === "retry" && args.hostTurn) {
-                    await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+                    await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
                     return {
                         kind: "paused",
                         result: {
@@ -810,14 +761,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn && sessionOutcome.failure.recoveryClass === "correctable") {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -869,14 +818,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -911,14 +858,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -958,14 +903,12 @@ export async function runReviewerRound(
                 }
                 preserveReviewerRoundState();
                 if (args.hostTurn) {
-                    await saveHostCheckpoint(args, {
-                        hostReview: {
-                            ...args.validationCheckpoint?.hostReview,
-                            semanticRound: state.semanticRound,
-                            correctionCount: attempt,
-                            correction: decision.result.message,
-                        },
-                    });
+                    await validationHostEvidence.reviewer.saveCorrection(
+                        args,
+                        state.semanticRound,
+                        attempt,
+                        decision.result.message,
+                    );
                 }
                 return {
                     kind: "paused",
@@ -1079,7 +1022,7 @@ function emitReviewerLedgerReport(
     const openLabel = openCount === 1 ? "1 issue open" : `${openCount} issues open`;
     const resolvedNote = resolvedCount > 0 ? `, ${resolvedCount} resolved this round` : "";
     args.session.emitAssistantMessage(
-        AGENTS.REVIEWER,
+        primaryAgentIds.REVIEWER,
         `Semantic review rejected — ${openLabel}${resolvedNote}:\n${renderOpenItems(ledger)}`,
         {
             messageKind: "workflow",
@@ -1198,7 +1141,7 @@ export async function dispatchReviewConversationTurn(
         const outcome = await args.session.runIsolatedAgentSession({
             kind: "feedback_engineer",
             conversationTurn: true,
-            agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+            agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
             userRequest: [
                 "## Code Review conversation turn",
                 "Reply in chat to explain, clarify, or ask back. Edit working files only when the request needs a code change.",
@@ -1255,7 +1198,7 @@ export async function dispatchReviewFeedbackRepair(
         await requestHostRepair(
             args,
             context,
-            buildValidationRepairPrompt({
+            validationHostEvidence.repair.prompt({
                 executionCwd: context.executionCwd,
                 repairCwd: context.executionCwd,
                 worktreeId: context.worktreeId,
@@ -1274,8 +1217,8 @@ export async function dispatchReviewFeedbackRepair(
         args.session.setActiveWorkflow(workflowState);
         const sessionOutcome = await args.session.runIsolatedAgentSession({
             kind: "feedback_engineer",
-            agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
-            userRequest: buildValidationRepairPrompt({
+            agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+            userRequest: validationHostEvidence.repair.prompt({
                 executionCwd: context.executionCwd,
                 repairCwd: context.executionCwd,
                 worktreeId: context.worktreeId,

@@ -1,4 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { test } from "node:test";
@@ -110,7 +113,7 @@ async function runJourney(carrier: Carrier) {
     });
 }
 
-test("the CLI and MCP return equal lifecycle results for the same mutation inputs", async () => {
+test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence by ID", async () => {
     const cliProject = await projectFixture.checkout({ prefix: "runwield-attached-parity-cli-" });
     const mcpProject = await projectFixture.checkout({ prefix: "runwield-attached-parity-mcp-" });
     const transport = new StdioClientTransport({
@@ -142,6 +145,7 @@ test("the CLI and MCP return equal lifecycle results for the same mutation input
                 "get_role_instructions",
                 "start_planning",
                 "activate",
+                "open_sequence_review",
                 "triage_report",
                 "review_reply",
                 "status",
@@ -165,6 +169,14 @@ test("the CLI and MCP return equal lifecycle results for the same mutation input
             assertEquals(tool.inputSchema.required?.includes("evidence"), false);
             assertEquals(Object.hasOwn(tool.inputSchema.properties ?? {}, "evidence"), false);
         }
+
+        const sequence = tools.tools.find((tool) => tool.name === "open_sequence_review");
+        assert(sequence);
+        assertEquals(sequence.inputSchema.required, ["operationId", "payload"]);
+        const sequenceSchema: AttachedJsonObject = JSON.parse(JSON.stringify(sequence.inputSchema));
+        const sequencePayload = schemaObject(schemaObject(sequenceSchema.properties).payload);
+        assertEquals(sequencePayload.required, ["planId"]);
+        assertEquals(sequencePayload.additionalProperties, false);
 
         const review = tools.tools.find((tool) => tool.name === "review_complete");
         assert(review);
@@ -199,6 +211,57 @@ test("the CLI and MCP return equal lifecycle results for the same mutation input
             return result;
         });
         assertEquals(viaMcp, viaCli);
+
+        await seedPlan(mcpProject, "saved-sequence", "# Saved Sequence\n", {
+            classification: "PROJECT",
+            type: "sequence",
+        });
+        await seedPlan(mcpProject, "saved-sequence/child", "# Child\n", {
+            classification: "PLANNED_CHANGE",
+            parentPlan: "saved-sequence",
+            order: 1,
+            dependencies: [],
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        });
+        const saved = await checkoutPlanDocuments.open(mcpProject).load("saved-sequence");
+        assert(saved?.attrs.planId);
+        const openRequest = {
+            name: "open_sequence_review",
+            arguments: { operationId: "test-open-saved-sequence", payload: { planId: saved.attrs.planId } },
+        };
+        const opened = await client.callTool(openRequest);
+        assert(!opened.isError, JSON.stringify(opened.structuredContent));
+        const result: AttachedJsonObject = JSON.parse(JSON.stringify(opened.structuredContent));
+        const workflow = schemaObject(result.workflow);
+        assertEquals(schemaObject(schemaObject(workflow.sequence).parent).planId, saved.attrs.planId);
+        assertEquals(schemaObject(workflow.nextAction).kind, "review");
+        assertEquals(result.sequenceDocuments, undefined);
+        const { url } = schemaObject(result.review);
+        assert(typeof url === "string");
+        const page = await readReviewPagePayload(url);
+        assertEquals(
+            page.sequenceDocuments?.map(({ planName }) => planName),
+            ["saved-sequence", "saved-sequence/child"],
+        );
+        const browser = new URL(url);
+        const approved = await fetch(new URL(`/api/review/decision${browser.search}`, browser), {
+            method: "POST",
+            body: JSON.stringify({
+                approvalAction: "later",
+                documentRevision: page.documentRevision,
+                reviewRevision: page.reviewRevision,
+                documents: page.sequenceDocuments?.map(({ planId, plan }) => ({ planId, plan })),
+            }),
+        });
+        assertEquals(approved.status, 200, await approved.text());
+        const retried = await client.callTool(openRequest);
+        assert(!retried.isError, JSON.stringify(retried.structuredContent));
+        const replay: AttachedJsonObject = JSON.parse(JSON.stringify(retried.structuredContent));
+        const settled = schemaObject(replay.workflow);
+        assertEquals(settled.workflowId, workflow.workflowId);
+        assertEquals(schemaObject(settled.nextAction).kind, "plan_saved");
+        assertEquals(replay.review, undefined);
     } finally {
         await client.close().catch(() => undefined);
         await transport.close().catch(() => undefined);

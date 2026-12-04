@@ -1,3 +1,5 @@
+import type { PlanId } from "@runwield/plan-storage-format";
+import type { ProjectId } from "@runwield/projects";
 import type { DeliveryEvidence, ExecutionMode, PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
 
 import { isPlannedChangeClassification } from "./classification.ts";
@@ -9,6 +11,178 @@ import {
     normalizeExecutionMode,
 } from "./format.ts";
 import { isEpicPlan, isProjectPlan } from "./project-plan.ts";
+
+declare const reviewVersion: unique symbol;
+
+/** A reference to the retained content displayed in a Plan review. */
+export interface PlanReviewVersion {
+    readonly [reviewVersion]: true;
+    readonly planId: PlanId;
+    readonly revision: string;
+}
+
+/** Identifies one displayed source and answer without carrying any of its content. */
+export interface ReviewAnswerReference {
+    planId: string;
+    operationId: string;
+    documentRevision: string;
+    decisionDigest: string;
+}
+
+export type PlanApprovalAction = "run" | "decompose" | "later";
+
+/** An explicit answer submitted with the Plan review. */
+export interface PlanQuestionAnswer {
+    id: string;
+    value: boolean | string;
+}
+
+/** An image attached to a review, identified by its path or display name. */
+export interface ReviewImageInput {
+    path?: string;
+    name?: string;
+}
+
+/** Images attached to a single review annotation. */
+export interface ReviewAnnotationInput {
+    images?: ReviewImageInput[];
+}
+
+/** The answers, edits, feedback, and execution choices submitted for one Plan. */
+export interface PlanReviewContent {
+    questionAnswers?: PlanQuestionAnswer[];
+    feedback?: string;
+    plan?: string;
+    executionAgent?: "engineer" | "frontend-engineer";
+    collaborationRecommendation?: "autonomous" | "pair";
+}
+
+/** Attachments submitted with a review or with its document and code annotations. */
+export interface ReviewImageDecision {
+    images?: ReviewImageInput[];
+    globalAttachments?: ReviewImageInput[];
+    annotations?: ReviewAnnotationInput[];
+    codeAnnotations?: ReviewAnnotationInput[];
+}
+
+/** Visible document content and controls for one tab of a grouped Sequence review. */
+export interface SequenceReviewPresentation {
+    body: string;
+    planId: string;
+    planName: string;
+    planPath: string;
+    plan: string;
+    revision: string;
+    reviewRevision?: string;
+    frontmatter: PlanFrontMatter;
+    executionAgent?: "engineer" | "frontend-engineer";
+    collaborationRecommendation?: "autonomous" | "pair";
+    planVersions?: Array<{ plan: string; timestamp: string }>;
+}
+
+/** The edited text and review choices for one Plan in a Sequence. */
+export interface PlanSequenceDocumentDecision extends PlanReviewContent, ReviewImageDecision {
+    planId: string;
+    plan: string;
+}
+
+/** The reviewer's edits, feedback, or approval choices. */
+export interface PlanReviewDecisionInput extends PlanReviewContent {
+    approvalAction?: PlanApprovalAction;
+    documents?: PlanSequenceDocumentDecision[];
+}
+
+/** Apply the reviewer's decision against the source displayed to them. */
+export interface ApplyProjectPlanReviewEvent extends PlanReviewDecisionInput {
+    event: "review_approved" | "review_feedback";
+    displayedVersion: PlanReviewVersion;
+}
+
+/** Saved approval fields used to choose and prepare the next Workflow step. */
+export interface PlanReviewApproval {
+    status: "approved";
+    classification: "PROJECT" | "PLANNED_CHANGE";
+    type?: "epic" | "sequence";
+    workKind?: PlanFrontMatter["workKind"];
+    executionAgent?: PlanReviewContent["executionAgent"];
+    collaborationRecommendation?: PlanReviewContent["collaborationRecommendation"];
+    frontend?: boolean;
+}
+
+/** The committed revision and decision, or the information needed to refresh or recover the review. */
+export interface ProjectPlanReviewEventResult {
+    approved: boolean;
+    conversationTurn?: boolean;
+    feedback?: string;
+    planId?: PlanId;
+    revision?: string;
+    planAttrs?: PlanReviewApproval;
+    approvalAction?: PlanApprovalAction;
+    cancellationReason?: "stale_plan_review" | "sequence_handoff_failed";
+    recoveryRequired?: { message: string };
+}
+
+/** The observed revision and options for archiving a Plan. */
+export interface ArchiveProjectPlan {
+    expectedRevision: string;
+    reason?: string;
+    force?: boolean;
+}
+
+export type BasicPlanEvent = Exclude<PlanEvent, "review_approved" | "review_feedback">;
+
+/** A lifecycle event and its evidence for one observed Plan revision. */
+export interface ApplyBasicProjectPlanEvent {
+    event: BasicPlanEvent;
+    expectedRevision: string;
+    details?: Omit<PlanEventDetails, "triageMeta" | "now">;
+}
+
+/** The Plan generation committed by a lifecycle action. */
+export interface ProjectPlanLifecycleResult {
+    readonly planId: PlanId;
+    readonly revision: string;
+}
+
+/** Transitions for the Plans of one admitted Project. */
+export interface ProjectPlanLifecycle {
+    readonly projectId: ProjectId;
+    /** Apply a named transition against the observed saved revision. */
+    applyEvent(planId: PlanId, request: ApplyBasicProjectPlanEvent): Promise<ProjectPlanLifecycleResult>;
+    /** Commit a decision about the displayed Plan or complete Sequence. */
+    applyEvent(planId: PlanId, request: ApplyProjectPlanReviewEvent): Promise<ProjectPlanReviewEventResult>;
+    /** Move a saved Plan to the archived catalog. */
+    archive(planId: PlanId, options: ArchiveProjectPlan): Promise<ProjectPlanLifecycleResult>;
+    /** Return the archived Plan to the active catalog under the same Plan ID. */
+    restore(planId: PlanId, expectedRevision: string): Promise<ProjectPlanLifecycleResult>;
+}
+
+export type PlanWorktreeExpectation =
+    | { kind: "none" }
+    | {
+          kind: "attempt";
+          id: string;
+          planId: string;
+          status: string;
+          branch: string;
+          baseBranch: string;
+          baseRef: string;
+          baseCommit: string;
+      };
+
+/** Compare the recorded attempt and base generation independent of wire field order. */
+export function samePlanWorktreeExpectation(left: PlanWorktreeExpectation, right: PlanWorktreeExpectation): boolean {
+    if (left.kind === "none" || right.kind === "none") return left.kind === right.kind;
+    return (
+        left.id === right.id &&
+        left.planId === right.planId &&
+        left.status === right.status &&
+        left.branch === right.branch &&
+        left.baseBranch === right.baseBranch &&
+        left.baseRef === right.baseRef &&
+        left.baseCommit === right.baseCommit
+    );
+}
 
 export type PlanStatus = PlanFrontMatter["status"];
 
@@ -56,6 +230,7 @@ export interface PlanEventDetails {
     worktreeBaseBranch?: string;
     worktreeStatus?: PlanFrontMatter["worktreeStatus"];
     nonGitInPlace?: boolean;
+    inPlaceAttemptId?: string;
     cleanupMergedWorktrees?: boolean;
     executionReport?: string;
     humanReviewMode?: PlanFrontMatter["humanReviewMode"];
@@ -356,6 +531,11 @@ function assertKnownHoldResumeStatus(event: PlanStatus) {
             `Invalid Plan Lifecycle transition: hold_resumed cannot restore terminal/protected status "${event}".`,
         );
     }
+}
+
+/** Check a saved lifecycle event name against the Plan transition table. */
+export function isPlanEvent(value: string): value is PlanEvent {
+    return Object.hasOwn(ALLOWED_FROM, value);
 }
 
 /**
@@ -714,6 +894,9 @@ export function buildPlanEventUpdates(
     if (event === "review_feedback") {
         updates.failureReason = null;
     }
+    if (targetStatus === "draft" && updates.retainedReviewApprovalId) updates.retainedReviewApprovalId = undefined;
+    if (targetStatus === "draft" && updates.inPlaceAttemptId) updates.inPlaceAttemptId = null;
+    if (targetStatus === "draft" && updates.retainedReviewExecution) updates.retainedReviewExecution = null;
 
     if (event === "review_approved") {
         updates.failureReason = null;
@@ -728,10 +911,15 @@ export function buildPlanEventUpdates(
         updates.userVerificationNote = null;
         updates.closedWithoutVerificationReason = null;
         updates.closedWithoutVerificationAt = null;
+        if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
+        if (updates.inPlaceAttemptId) updates.inPlaceAttemptId = null;
     }
 
     if (event === "execution_started") {
+        if (updates.retainedReviewExecution) updates.retainedReviewExecution = null;
         updates.executionMode = details.nonGitInPlace ? "non_git_in_place" : "worktree";
+        if (details.inPlaceAttemptId || updates.inPlaceAttemptId)
+            updates.inPlaceAttemptId = details.nonGitInPlace ? (details.inPlaceAttemptId ?? null) : null;
         updates.deliveryEvidence = null;
         if (details.nonGitInPlace) {
             updates.executionBaselineTree = null;
@@ -1007,4 +1195,122 @@ export function reopensReviewOnEdit(
  */
 export function isPlanReviewableWithoutReopen(status: string) {
     return ALLOWED_FROM.review_approved.includes(status);
+}
+
+export interface PlanHumanReviewMetadata {
+    humanReviewMode: PlanFrontMatter["humanReviewMode"];
+    humanReviewDecision: PlanFrontMatter["humanReviewDecision"];
+    humanReviewedAt: string | null;
+}
+
+export const MANAGED_LIFECYCLE_DECISIONS = [
+    "manual_status_change",
+    "manual_closed_without_verification",
+    "manual_user_verified",
+    "plan_held",
+    "hold_resumed",
+    "validation_invalidated",
+    "recovery_continue",
+    "review_reopened",
+    "epic_done_enough",
+    "epic_children_delivered",
+    "epic_integration_passed",
+    "epic_integration_failed",
+    "epic_integration_stale",
+] as const;
+
+export interface ManagedLifecycleDecision {
+    event: (typeof MANAGED_LIFECYCLE_DECISIONS)[number];
+    details: Pick<
+        PlanEventDetails,
+        | "manualTargetStatus"
+        | "holdReason"
+        | "closedWithoutVerificationReason"
+        | "closedWithoutVerificationAt"
+        | "userVerificationNote"
+        | "holdStalenessBaseline"
+        | "heldFromStatus"
+        | "epicDoneEnoughSummary"
+        | "epicDeliveryTargetBranch"
+        | "integrationCommit"
+        | "integrationReport"
+        | "failureReason"
+    >;
+}
+
+export type ManagedExecutionCheckpoint = ManagedLifecycleCheckpoint | ManagedPublicationCandidateCheckpoint;
+
+/** Owner-supplied identity for the trusted execution launcher's Git observation. */
+export interface ManagedPublicationCandidateRequest {
+    projectId: string;
+    repositoryId: string;
+    personalOwner: string;
+    planId: PlanId;
+    attemptId: string;
+    generation: string;
+    targetBranch?: string;
+    reviewedIdentity?: string;
+}
+
+interface ManagedPublicationCandidateCheckpoint {
+    event: "publication_candidate_staged";
+    details: { validatedCommit: string; targetBranch: string };
+}
+
+interface ManagedLifecycleCheckpoint {
+    event:
+        | "validation_checkpoint_saved"
+        | "validation_invalidated"
+        | "execution_started"
+        | "execution_failed"
+        | "implementation_finished"
+        | "mechanical_validation_failed"
+        | "mechanical_validation_passed"
+        | "semantic_review_feedback"
+        | "semantic_review_passed"
+        | "validation_passed"
+        | "validation_failed";
+    details: Pick<
+        PlanEventDetails,
+        | "failureReason"
+        | "executionReport"
+        | "executionBaselineTree"
+        | "validationCiAttempts"
+        | "validationSemanticRounds"
+        | "mechanicalFailureKind"
+        | "validationCheckpoint"
+        | "humanReviewMode"
+        | "humanReviewDecision"
+        | "humanReviewedAt"
+    >;
+}
+
+export interface SharedPlanReviewDecision extends PlanReviewContent {
+    approved?: boolean;
+    conversationTurn?: boolean;
+    approvalAction?: PlanApprovalAction;
+}
+
+export interface SequenceChildInput {
+    planName: string;
+    executionAgent?: "engineer" | "frontend-engineer";
+    collaborationRecommendation?: "autonomous" | "pair";
+}
+
+export interface SequenceReviewDecision {
+    conversationTurn?: boolean;
+    approved?: boolean;
+    approvalAction?: PlanApprovalAction;
+    feedback?: string;
+    documents?: PlanSequenceDocumentDecision[];
+}
+
+export interface PlanReviewPresentation {
+    planId: string;
+    plan: string;
+    planName: string;
+    frontmatter: PlanFrontMatter;
+    classification: PlanFrontMatter["classification"];
+    documentRevision: string;
+    linkedFiles: Record<string, string>;
 }

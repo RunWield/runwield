@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -13,15 +14,15 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { runValidationPhase } from "./validation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { findWorkRecordById, generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
+import { findWorkRecordById } from "@runwield/plans/work-record-store";
+import { generateWorkRecordForSource, previewWorkRecordBackfill } from "../work-records/index.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.ts";
 
@@ -130,7 +131,7 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
                 worktreeBaseCommit: baselineCommit,
                 baselineTree,
             });
-            const loadedForValidation = await loadPlan(executionRoot, "navigation");
+            const loadedForValidation = await checkoutPlanDocuments.open(executionRoot).load("navigation");
             if (!loadedForValidation) throw new Error("Plan disappeared before validation.");
 
             const phase = await runValidationPhase({
@@ -163,7 +164,7 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
             assertStringIncludes(reviewPrompts[0], "Replacement requirement: Keep the existing navigation.");
             validationSession.dispose();
 
-            const readyForRecord = await loadPlan(executionRoot, "navigation");
+            const readyForRecord = await checkoutPlanDocuments.open(executionRoot).load("navigation");
             if (!readyForRecord) throw new Error("Plan disappeared before record generation.");
             await seedPlan(
                 executionRoot,

@@ -8,13 +8,13 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createPairCheckpointTool } from "../pair-checkpoint.ts";
-import { readCurrentPairCheckpoint } from "../../shared/session/pair-checkpoint-session.ts";
+import { readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 import { createTaskCompletedTool, type TaskCompletedDetails } from "../task-completed.ts";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { RequestDispatchKind } from "../../shared/session/request-dispatch.ts";
+import { recordRequestAttemptSnapshot, type RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RuntimeAssistantTextDeltaEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { PairCheckpointDetails } from "../pair-checkpoint.ts";
 import type { BrowserPreflightOutcome, PairCheckpointResolutionDecision } from "@runwield/tools";
@@ -60,7 +60,7 @@ function beginRequest(
     const activeTurnId = hostedSession.getActiveTurnId();
     if (activeTurnId) hostedSession.endTurn(activeTurnId);
     hostedSession.beginTurn(`turn:${crypto.randomUUID()}`);
-    sessionManager.appendCustomEntry("runwield.request_attempt", {
+    recordRequestAttemptSnapshot(sessionManager, {
         version: 1,
         requestId: `request:${crypto.randomUUID()}`,
         attemptId: `attempt:${crypto.randomUUID()}`,
@@ -393,10 +393,11 @@ test("task_completed records a final Pair checkpoint before accepting completion
     });
     hostedSession.setActiveExecutionWorkflow({
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 1,
     });
@@ -455,10 +456,11 @@ test("a later revision revokes final Pair assent", async () => {
     });
     hostedSession.setActiveExecutionWorkflow({
         planName: "revised-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "revised-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 0,
     });
@@ -506,10 +508,11 @@ test("final Pair assent cannot authorize a different execution attempt", async (
     });
     const workflow: ActiveExecutionWorkflow = {
         planName: "visual-plan",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
         executionAgent: "frontend-engineer",
         executionStarted: true,
         executionAttemptStartedAtMs: 1000,
+        executionCwd: TASK_PROJECT_ROOT,
         collaborationStyle: "pair",
         pairCheckpointCount: 0,
     };
@@ -521,11 +524,15 @@ test("final Pair assent cannot authorize a different execution attempt", async (
         browserPreflightOutcome: "succeeded",
     });
     beginRequest(hostedSession, sessionManager);
-    await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)("resolve-first", {
-        action: "resolve",
-        checkpointId: pending.details.checkpointId,
-        decision: "continue",
-    });
+    const accepted = await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)(
+        "resolve-first",
+        {
+            action: "resolve",
+            checkpointId: pending.details.checkpointId,
+            decision: "continue",
+        },
+    );
+    assertEquals(accepted.details.decision, "continue");
 
     hostedSession.setActiveExecutionWorkflow({
         ...workflow,
@@ -553,10 +560,11 @@ for (const outcome of ["succeeded", "failed", "externally_blocked"] satisfies Br
             });
             hostedSession.setActiveExecutionWorkflow({
                 planName: "visual-plan",
-                triageMeta: { classification: "PLANNED_CHANGE" },
+                triageMeta: { classification: "PLANNED_CHANGE", planId: "visual-plan-id" },
                 executionAgent: "frontend-engineer",
                 executionStarted: true,
                 executionAttemptStartedAtMs: 1000,
+                executionCwd: projectRoot,
                 collaborationStyle: "pair",
                 pairCheckpointCount: 2,
                 pairSwitchedToAutonomous: true,
@@ -574,11 +582,15 @@ for (const outcome of ["succeeded", "failed", "externally_blocked"] satisfies Br
                 browserPreflightOutcome: outcome,
             });
             beginRequest(hostedSession, sessionManager);
-            await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)("resolve", {
-                action: "resolve",
-                checkpointId: pending.details.checkpointId,
-                decision: "continue",
-            });
+            const accepted = await (createPairCheckpointTool({ hostedSession }).execute as CompletionTestExecute)(
+                "resolve",
+                {
+                    action: "resolve",
+                    checkpointId: pending.details.checkpointId,
+                    decision: "continue",
+                },
+            );
+            assertEquals(accepted.details.decision, "continue");
             const result = await (tool.execute as CompletionTestExecute)("accepted", {
                 message: "- URL: http://localhost:5173/private\n- Screenshot: /tmp/secret.png",
                 browserPreflightOutcome: outcome,

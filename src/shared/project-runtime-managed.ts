@@ -3,18 +3,18 @@ import {
     type WorktreeRegistryEntry,
 } from "@runwield/project-runtime/registry-inspection";
 import { projects, type ProjectIdentity } from "@runwield/projects";
-import { withWorktreeRegistryLockAtPath } from "./worktree-registry.ts";
+import { withRegistryTransferSource } from "@runwield/project-runtime/registry-maintenance";
 import { isLockHolderGone, readLockFileSnapshot } from "@runwield/resources/locks";
 /** Staged personal-runtime transfer. The verified launcher binds both hosts before exchanging bytes. */
 import { createHash } from "node:crypto";
-import { join, dirname, relative, isAbsolute } from "node:path";
+import { join, dirname } from "node:path";
 import fs from "node:fs/promises";
-import { getRunWieldRuntimeDir, WORKTREE_REGISTRY_LOCK_FILE } from "@runwield/project-runtime/legacy-paths";
+import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { ensurePrivateDir, writeJsonAtomically, syncParentDirectory } from "./private-json-file.ts";
 import { openNativeFileLock, type NativeFileLock } from "./native-file-lock.ts";
 import { DatabaseSync } from "./sqlite.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
+import { assertManagedRuntimePath, isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-paths";
 
 const personalNames = [
     "controller",
@@ -117,19 +117,6 @@ export function validateManagedRuntimeTransfer(transfer: ManagedRuntimeTransfer)
     )
         throw new Error("Personal runtime transfer digest changed.");
 }
-export async function assertManagedRuntimePath(path: string, root: string): Promise<void> {
-    const suffix = relative(root, path);
-    if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith("../"))
-        throw new Error("Runtime transfer leaves its owner.");
-    for (let cursor = path; ; cursor = dirname(cursor)) {
-        const stat = await fs.lstat(cursor).catch((error) => {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-            throw error;
-        });
-        if (stat?.isSymbolicLink()) throw new Error("Personal runtime transfer contains a symbolic link.");
-        if (cursor === root) break;
-    }
-}
 async function readSourceFile(
     source: string,
     root: string,
@@ -209,9 +196,7 @@ async function validateSourceLocation(identity: ProjectIdentity, file: SourceFil
 async function withRegistrySources<T>(registries: SourceRegistry[], run: () => Promise<T>): Promise<T> {
     const [first, ...rest] = registries;
     if (!first) return await run();
-    return await withWorktreeRegistryLockAtPath(join(dirname(first.source), WORKTREE_REGISTRY_LOCK_FILE), () =>
-        withRegistrySources(rest, run),
-    );
+    return await withRegistryTransferSource(first.source, () => withRegistrySources(rest, run));
 }
 async function readRegistrySource(registry: SourceRegistry): Promise<WorktreeRegistryEntry[]> {
     const base =

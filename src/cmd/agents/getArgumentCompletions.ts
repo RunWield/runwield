@@ -1,5 +1,5 @@
 import { getCwd } from "../../constants.ts";
-import { agentRegistry, AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import type { CommandCompletionItem } from "../registry.ts";
 
 export async function getAgentCompletions(argumentPrefix: string): Promise<CommandCompletionItem[]> {
@@ -8,7 +8,10 @@ export async function getAgentCompletions(argumentPrefix: string): Promise<Comma
         .map((agent) => ({
             value: agent.name,
             label: agent.name,
-            description: agent.name === AGENTS.ROUTER ? "Reset to default router (triage) flow" : agent.description,
+            description:
+                agent.name === agentRegistry.ids.primary.ROUTER
+                    ? "Reset to default router (triage) flow"
+                    : agent.description,
         }))
         .filter((item) => item.value.startsWith(argumentPrefix));
 }

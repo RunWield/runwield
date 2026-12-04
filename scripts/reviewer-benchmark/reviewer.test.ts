@@ -7,7 +7,7 @@ import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command
 import { getModelRegistry } from "@runwield/pi-ai";
 import { setExactProjectCustomSetting } from "../../src/shared/settings.ts";
 import { getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.ts";
-import { parseDiffFiles } from "../../src/shared/workflow/review-diff-tool.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { loadFixture } from "./fixtures.ts";
 import { materializeFixture } from "./materialize.ts";
 import type { MaterializedProject } from "./materialize.ts";

@@ -1,4 +1,5 @@
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -254,7 +255,7 @@ test("conversation handoffs and direct reads preserve an older open delivery and
     await withHome(async (root) => {
         const older = await submitReview(root);
         const olderBytes = await readRecordBytes(root, older.workflowId);
-        const plan = await loadPlan(root, "dark-mode-toggle");
+        const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
         assert.ok(plan);
         for (const role of ["guide", "ideator"] as const) {
             const activated = await runOperation("activate", root, {
@@ -289,7 +290,7 @@ test("conversation handoffs and direct reads preserve an older open delivery and
             assert.deepEqual(status.workflow.nextAction, older.nextAction);
             assert.equal(status.workflow.revision, older.revision);
             assert.equal(await readRecordBytes(root, older.workflowId), olderBytes);
-            assert.equal((await loadPlan(root, "dark-mode-toggle"))?.revision, plan.revision);
+            assert.equal((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.revision, plan.revision);
         }
     });
 });

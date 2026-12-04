@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -10,7 +12,12 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { TargetBranchSnapshotUnavailableError } from "@runwield/plans/retained-checkout";
-import { inspectTargetBranchPlansByParent } from "./planning-worktree.ts";
+import {
+    findTargetBranchPlan,
+    findTargetBranchPlansByParent,
+    inspectTargetBranchPlansByParent,
+    loadTargetPlan,
+} from "@runwield/plans/project-plan-catalog";
 
 const smallCount = 2;
 const largeCount = 32;
@@ -210,8 +217,6 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
             await git(remote, ["config", "uploadpack.allowFilter", "true"]);
             await git(source, ["clone", "--filter=blob:none", "--no-checkout", `file://${remote}`, partial]);
             const { captureForegroundProcess } = await import("@runwield/resources/process");
-            const { findTargetBranchPlan, loadTargetPlan } = await import("./planning-worktree.ts");
-            const { readMissingExecutionPlan } = await import("./execution-worktree-rescue.ts");
             const { readdir } = await import("node:fs/promises");
             const commit = await git(partial, ["rev-parse", "HEAD"]);
             const missing = await captureForegroundProcess("git", {
@@ -220,7 +225,6 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
                 args: ["cat-file", "-e", `${commit}:docs/plans/${childName(0)}.md`],
             });
             assertEquals(missing.success, false, "fixture must lack the promised Plan blob");
-            const { listPlans } = await import("../testing/plan-query-fixture.ts");
             await mkdir(join(partial, "docs/plans"), { recursive: true });
             await writeFile(
                 join(partial, "docs/plans/epic.md"),
@@ -244,16 +248,16 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
             await assertRejects(
                 () =>
                     readMissingExecutionPlan(partial, {
-                        id: "missing",
                         planId: "child-0",
                         planName: childName(0),
-                        path: `${partial}-missing`,
                         branch: "small",
                         baseCommit: commit,
                     }),
                 TargetBranchSnapshotUnavailableError,
             );
-            const catalog = await withRetainedPlanReadFixture(partial, () => listPlans(partial));
+            const catalog = await withRetainedPlanReadFixture(partial, () =>
+                checkoutPlanDocuments.open(partial).list(),
+            );
             assertEquals(catalog.find((plan) => plan.name === "epic")?.readAvailability?.kind, "pending");
             assertEquals(
                 catalog
@@ -298,7 +302,6 @@ for (const primary of [true, false]) {
                     await git(repo, ["update-ref", "refs/remotes/origin/small", "HEAD"]);
                     await git(repo, ["switch", "main"]);
                 }
-                const { findTargetBranchPlansByParent } = await import("./planning-worktree.ts");
                 const children = await findTargetBranchPlansByParent(repo, "small", "epic-0");
                 assertEquals(
                     children.map((child) => child.name),

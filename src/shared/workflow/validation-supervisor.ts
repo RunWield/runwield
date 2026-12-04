@@ -1,46 +1,61 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import {
+    acknowledgeTaskCompletion,
+    releaseTaskCompletion,
+    type PendingTaskCompletionClaim,
+} from "@runwield/workflow/completion-outbox";
+import type { WorkflowTaskCompletionHost } from "@runwield/workflow/events";
+import {
+    validationCheckpointCanResume,
+    validationPhaseForStatus,
+    makeValidationCheckpoint,
+    readValidationReviewState,
+    claimReviewFixes,
+    renderOpenItems,
+} from "@runwield/workflow/state";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
-import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
 import { preparePlanController } from "../../plan-store/index.ts";
-import { type OutcomeSession, recordWorkflowOutcome } from "./outcome-observations.ts";
-import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { StaleControllerWriteError } from "../../plan-store/index.ts";
+import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import type { OutcomeSession } from "@runwield/workflow/host-contract";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
+import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
 import { getLockHostname } from "@runwield/resources/locks";
-import { findActiveByPlanName as findWorktreeByPlanName } from "../worktree-registry.ts";
-import { hostSemanticRepairPrompt, requestHostRepair } from "./validation-host-state.ts";
+import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { requestHostRepair } from "./validation-host-repair.ts";
 import { runValidationLoop } from "./validation-engine.ts";
 import { type ValidationLoopArgs, type WorkflowValidationResult } from "./validation-types.ts";
-import { isValidationCheckpoint, type ValidationCheckpoint } from "@runwield/plans/controller-state";
 import {
-    makeValidationCheckpoint,
-    readValidationReviewState,
-    validationCheckpointCanResume,
-    validationPhaseForStatus,
-} from "./validation-checkpoint.ts";
+    isValidationCheckpoint,
+    type ValidationCheckpoint,
+    type ValidationHostReportReceipt,
+} from "@runwield/plans/controller-state";
 import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
-import { validationUserMessage } from "./validation-user-messages.ts";
+import { executionRoles, validationUserMessage } from "@runwield/workflow/decisions";
 import { resolvePhaseContext } from "./validation-context.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
-import { claimReviewFixes, renderOpenItems } from "./review-ledger.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import {
+    hostReportReceipt,
+    hostValidationPause,
     sameHostIdentity,
     ValidationHostRejected,
     ValidationHostShutdown,
     ValidationHostWait,
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
+import { hostDecisionResponseDigest } from "@runwield/workflow/interactions";
 import process from "node:process";
 /**
  * @module shared/workflow/validation-supervisor
@@ -73,6 +88,8 @@ export type RunValidationAttemptArgs = {
     hostResume?: ValidationHostResume;
     projectRoot: string;
     planName: string;
+    expectedPlanId?: string;
+    expectedWorktreeId?: string;
     trigger?: ValidationTrigger;
     taskCompletionId?: string;
     runtime: ValidationRuntime;
@@ -97,28 +114,38 @@ async function ownerIsAlive(checkpoint: ValidationCheckpoint): Promise<boolean> 
     return await isRecordedProcessAlive(checkpoint.ownerPid, checkpoint.updatedAt, checkpoint.ownerIdentity);
 }
 
-async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string> {
+async function validationPlanSource(args: RunValidationAttemptArgs) {
     const projectRoot = args.projectRoot;
     // Validation's execution-context boundary verifies Git and repairs legacy
     // Plan IDs. Select its registered directory here without rejecting those
     // repairable IDs first, and never substitute a cached Session directory.
-    const attempt = await findWorktreeByPlanName(projectRoot, args.planName);
-    if (attempt) return attempt.path;
-    return (await resolveWorkflowPlanLocation(projectRoot, args.planName)).documentRoot;
+    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
+    if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
+        throw new ValidationHostRejected("The recorded execution attempt changed.");
+    if (attempt) return { cwd: attempt.path, worktreeId: attempt.id, worktreePlanId: attempt.planId };
+    return { cwd: (await checkoutPlanLocations.resolve(projectRoot, args.planName)).documentRoot };
 }
 
 async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimResult> {
     const projectRoot = args.projectRoot;
     await preparePlanController(projectRoot, args.planName);
-    const planCwd = await validationPlanCwd(args);
-    const selected = await planDocumentsForCheckout(planCwd).load(args.planName);
+    const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
+    const canonical = checkoutPlanAccess.hasCanonicalAccess();
+    const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (selected && !selected.attrs.planId) await ensurePlanIdentity(planCwd, args.planName);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
         if (!plan) throw new ValidationStateError("plan_missing");
+        if (
+            (args.expectedPlanId && plan.attrs.planId !== args.expectedPlanId) ||
+            (canonical && worktreePlanId && plan.attrs.planId !== worktreePlanId) ||
+            (!canonical && args.expectedWorktreeId && plan.attrs.worktreeId !== args.expectedWorktreeId)
+        ) {
+            throw new ValidationHostRejected("The recorded execution attempt changed.");
+        }
         let phase = validationPhaseForStatus(plan.attrs.status, plan.attrs.validationPhase);
         if (!phase && plan.attrs.status === "validated" && planCwd !== projectRoot) {
-            const pendingPublication = await findWorktreeByPlanName(projectRoot, args.planName);
+            const pendingPublication = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
             if (pendingPublication) phase = "delivery";
         }
         if (!phase) {
@@ -127,7 +154,11 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
             }
             return { kind: "settled_completion", projectRoot };
         }
-        const attemptId = plan.attrs.worktreeId || "in-place";
+        // The managed owner cannot project an execution checkout from its laptop filesystem.
+        const attemptId =
+            plan.attrs.executionMode === "non_git_in_place"
+                ? "in-place"
+                : worktreeId || plan.attrs.worktreeId || "in-place";
         const prior = checkpointRecord(plan.attrs.validationCheckpoint);
         const compatible = validationCheckpointCanResume(
             prior,
@@ -160,7 +191,8 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
         try {
             if (args.runtime.kind === "core")
                 args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
-            await savePlanValidationCheckpoint(planCwd, args.planName, checkpoint, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(planCwd, args.planName, checkpoint, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
@@ -185,12 +217,21 @@ async function settleValidation(
     checkpoint: ValidationCheckpoint,
     result: WorkflowValidationResult,
     planCwd: string,
+    hostReport?: ValidationHostReportReceipt,
 ): Promise<void> {
     // Publication can remove the execution checkout before controller settlement.
     // Canonical controller state remains owned by the admitted Project.
     planCwd = planControllerRoot(result.kind === "verified" ? args.projectRoot : planCwd);
+    const decision =
+        args.hostResume?.kind === "decision" && (result.kind === "paused" || result.kind === "failed")
+            ? {
+                  ...args.hostResume,
+                  digest: await hostDecisionResponseDigest(args.hostResume.answer),
+                  outcome: hostValidationPause(result.kind, result.reason, result.recovery),
+              }
+            : undefined;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
         if (!plan) return;
         const current = checkpointRecord(plan.attrs.validationCheckpoint);
         if (
@@ -200,6 +241,11 @@ async function settleValidation(
         )
             return;
         const phase = validationPhaseForStatus(plan.attrs.status, plan.attrs.validationPhase);
+        const acceptedDecision =
+            decision &&
+            current.attemptId === decision.identity.attemptId &&
+            current.generation === decision.identity.generation &&
+            current.hostDecisionResponses?.[decision.identity.key] === decision.digest;
         const validationCheckpoint =
             result.kind === "verified" || !phase
                 ? null
@@ -226,11 +272,19 @@ async function settleValidation(
                           ? current.lastSettledOperationId
                           : args.taskCompletionId || current.lastSettledOperationId,
                       reviewState: current.reviewState,
+                      lastHostReport: hostReport ?? current.lastHostReport,
+                      ...(acceptedDecision && {
+                          hostDecisionOutcomes: {
+                              ...current.hostDecisionOutcomes,
+                              [decision.identity.key]: decision.outcome,
+                          },
+                      }),
                   });
         try {
             if (args.runtime.kind === "core")
                 args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
-            await savePlanValidationCheckpoint(planCwd, args.planName, validationCheckpoint, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(planCwd, args.planName, validationCheckpoint, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
@@ -266,7 +320,7 @@ type ValidationRepairCompletionArgs = {
  */
 export async function recordValidationRepairCompletion(args: ValidationRepairCompletionArgs): Promise<void> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-        const plan = await planDocumentsForCheckout(args.projectRoot).load(args.planName);
+        const plan = await checkoutPlanDocuments.open(args.projectRoot).load(args.planName);
         if (!plan) throw new Error(`Plan not found: ${args.planName}`);
         const checkpoint = checkpointRecord(plan.attrs.validationCheckpoint);
         if (!checkpoint || checkpoint.repairGeneration !== args.repairGeneration) {
@@ -312,7 +366,8 @@ export async function recordValidationRepairCompletion(args: ValidationRepairCom
                     : reviewState,
         });
         try {
-            await savePlanValidationCheckpoint(args.projectRoot, args.planName, completed, {
+            await checkoutPlanUpdates.saveValidationCheckpoint(args.projectRoot, args.planName, completed, {
+                expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
@@ -333,6 +388,23 @@ export async function recordValidationRepairCompletion(args: ValidationRepairCom
                 throw error;
         }
     }
+}
+
+/** Settle only the claimed report after its repair checkpoint has been recorded. */
+export async function settleClaimedValidationRepair(
+    args: Omit<ValidationRepairCompletionArgs, "report">,
+    hostedSession: WorkflowTaskCompletionHost,
+    completion: PendingTaskCompletionClaim,
+): Promise<void> {
+    try {
+        if (completion.workflow?.validationRepairGeneration !== args.repairGeneration)
+            throw new Error("Semantic repair completion does not match the saved validation attempt.");
+        await recordValidationRepairCompletion({ ...args, report: completion.report });
+    } catch (error) {
+        releaseTaskCompletion(hostedSession, completion);
+        throw error;
+    }
+    acknowledgeTaskCompletion(hostedSession, completion);
 }
 
 async function rebuildSemanticRepairHandoff(
@@ -366,7 +438,11 @@ async function rebuildSemanticRepairHandoff(
             return await requestHostRepair(
                 engineArgs,
                 context,
-                hostSemanticRepairPrompt(context, diffText, renderOpenItems(reviewState.reviewLedger)),
+                validationHostEvidence.repair.semanticPrompt(
+                    context,
+                    diffText,
+                    renderOpenItems(reviewState.reviewLedger),
+                ),
                 "semantic",
             );
         } catch (error) {
@@ -444,8 +520,13 @@ function pausedResult(
 
 /** Reconcile canonical Plan state, claim one owner, run, and durably settle. */
 export async function runValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
-    if (requiresPlanWorkflow(args.projectRoot))
-        return await withLocalPlanWorkflow(args.projectRoot, args.planName, () => runValidationAttempt(args));
+    if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
+        return await checkoutPlanAccess.withWorkflow(
+            args.projectRoot,
+            args.planName,
+            () => runValidationAttempt(args),
+            args.expectedPlanId,
+        );
     await preparePlanValidationInput(args.projectRoot, args.planName);
     return await continueValidationAttempt(
         { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
@@ -462,7 +543,7 @@ async function continueValidationAttempt(
     try {
         const projectRoot = args.projectRoot;
         if (args.hostResume?.kind === "decision") {
-            const plan = await planDocumentsForCheckout(await validationPlanCwd(args)).load(args.planName);
+            const plan = await checkoutPlanDocuments.open((await validationPlanSource(args)).cwd).load(args.planName);
             const pending = plan?.attrs.validationCheckpoint?.pendingHostDecision;
             if (!pending || !sameHostIdentity(pending.identity, args.hostResume.identity)) {
                 return {
@@ -474,8 +555,8 @@ async function continueValidationAttempt(
             }
         }
         if (args.hostResume?.kind === "task_completed") {
-            const cwd = await validationPlanCwd(args);
-            const plan = await planDocumentsForCheckout(cwd).load(args.planName);
+            const { cwd } = await validationPlanSource(args);
+            const plan = await checkoutPlanDocuments.open(cwd).load(args.planName);
             const checkpoint = plan?.attrs.validationCheckpoint;
             const resume = args.hostResume;
             if (
@@ -590,8 +671,7 @@ async function continueValidationAttempt(
                 ? cachedWorkflow
                 : null;
         const durableReview = readValidationReviewState(claim.checkpoint);
-        const registryEntry = await findWorktreeByPlanName(projectRoot, args.planName);
-        const policy = resolvePlanExecutionPolicy(claim.triageMeta);
+        const registryEntry = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
         engineArgs.session.setActiveWorkflow({
             ...(activeWorkflow || {}),
             planName: args.planName,
@@ -602,7 +682,7 @@ async function continueValidationAttempt(
                     : {}),
                 ...(registryEntry?.publication ? { publication: registryEntry.publication } : {}),
             },
-            executionAgent: policy.ok ? policy.policy.executionAgent : "engineer",
+            executionAgent: executionRoles.recoverPolicyOwner(claim.triageMeta),
             ...(registryEntry
                 ? {
                       projectRoot,
@@ -622,6 +702,10 @@ async function continueValidationAttempt(
                           registryEntry?.baseBranch ||
                           claim.triageMeta.worktreeBaseBranch ||
                           engineArgs.executionContext?.worktreeBaseBranch,
+                      worktreeBaseRef:
+                          registryEntry.baseRef ||
+                          activeWorkflow?.worktreeBaseRef ||
+                          engineArgs.executionContext?.worktreeBaseRef,
                   }
                 : { executionMode: "non_git_in_place", executionCwd: claim.planCwd }),
             validationGeneration: claim.checkpoint.generation,
@@ -662,7 +746,13 @@ async function continueValidationAttempt(
                 result = { kind: "failed", planName: args.planName, projectRoot, reason: error.message };
             } else throw error;
         }
-        await settleValidation(args, claim.checkpoint, result, claim.planCwd);
+        const report = engineArgs.hostTurn?.consumed ? args.hostResume : undefined;
+        const receipt =
+            report?.kind === "reviewer" || report?.kind === "recorder" ? await hostReportReceipt(report) : undefined;
+        if (receipt && (result.kind === "paused" || result.kind === "failed")) {
+            receipt.outcome = hostValidationPause(result.kind, result.reason, result.recovery);
+        }
+        await settleValidation(args, claim.checkpoint, result, claim.planCwd, receipt);
         return result;
     } catch (error) {
         if (args.runtime.kind === "core")

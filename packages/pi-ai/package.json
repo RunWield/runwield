@@ -4,18 +4,27 @@
     "type": "module",
     "exports": {
         ".": "./index.ts",
+        "./invocation-models": "./invocation-models.ts",
         "./coding-agent": "./coding-agent.ts",
         "./mcp": "./mcp.ts",
+        "./model-presets": "./model-presets.ts",
         "./models": "./models.ts",
+        "./package-resources": "./package-resources.ts",
         "./remote-models": "./remote-models.ts",
+        "./settings": "./settings.ts",
+        "./settings/remote": "./remote-settings.ts",
         "./turn": "./turn.ts"
     },
     "dependencies": {
         "@earendil-works/pi-ai": "1.6.0",
         "@earendil-works/pi-coding-agent": "1.6.0",
         "@earendil-works/pi-mcp": "1.6.0",
-        "@modelcontextprotocol/sdk": "1.32.0",
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "@runwield/agents": "workspace:*",
+        "@runwield/bundled-assets": "workspace:*",
         "@runwield/parsing": "workspace:*",
-        "@runwield/resources": "workspace:*"
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "proper-lockfile": "4.1.2"
     }
 }

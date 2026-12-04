@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -5,7 +6,6 @@ import { readFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -60,7 +60,7 @@ for (const source of ["new", "saved"] as const)
                             await new Promise((resolve) => setTimeout(resolve, 10));
                         const first = service.getOperation(created.operationId);
                         assert(first.liveInteraction);
-                        const before = await loadPlan(projectRoot, "target");
+                        const before = await checkoutPlanDocuments.open(projectRoot).load("target");
                         assert(before);
                         const eventStartIndex = first.events.length;
                         const request = {
@@ -89,7 +89,10 @@ for (const source of ["new", "saved"] as const)
                                 : "The scope is unchanged",
                         );
                         assertEquals(await readFile(before.path, "utf8"), before.markdown);
-                        assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                            "ready_for_work",
+                        );
                         await service.answerInteraction(request); // A repeated send must not close the new round.
                         assertEquals(
                             service.getOperation(created.operationId).liveInteraction?.interactionId,
@@ -104,7 +107,10 @@ for (const source of ["new", "saved"] as const)
                         for (let i = 0; i < 500 && service.getOperation(created.operationId).status === "running"; i++)
                             await new Promise((resolve) => setTimeout(resolve, 10));
                         assertEquals(service.getOperation(created.operationId).status, "completed");
-                        assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "ready_for_work");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
+                            "ready_for_work",
+                        );
                     } finally {
                         await service.close();
                         store.close();

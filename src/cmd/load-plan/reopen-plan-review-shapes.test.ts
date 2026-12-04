@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
@@ -5,7 +6,6 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
@@ -44,7 +44,7 @@ for (const classification of ["PLANNED_CHANGE", "PROJECT"] as const) {
                 });
                 assertEquals((await runtime.reopenPlanReview(sessionId)).kind, "unanswered");
                 assertEquals(requested, true);
-                assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "draft");
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status, "draft");
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 ownerStore.close();

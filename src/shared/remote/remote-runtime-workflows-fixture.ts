@@ -12,6 +12,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { git } from "../workflow/validation-test-helpers.ts";
 import { type RuntimeFixture, type RuntimeProcess } from "./remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./remote-runtime-test-client.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 export const deliveryContextMarkdown = `# Remote delivery
 
@@ -87,11 +88,15 @@ export async function planDelivery(f: RuntimeFixture, client: RuntimeProcess) {
     const page = new URL(ready.reviewUrl);
     const token = page.searchParams.get("token");
     assert(token);
+    const { documentRevision, reviewRevision } = await readReviewPagePayload(page, f.review.socketPath);
+    assert(documentRevision, "The forwarded Plan review must identify the displayed document");
     const response = await fetch(new URL(`/api/review/decision?token=${token}`, page.origin), {
         unix: f.review.socketPath,
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-review-token": token },
         body: JSON.stringify({
+            documentRevision,
+            reviewRevision,
             approved: true,
             approvalAction: "later",
             executionAgent: "engineer",
@@ -122,11 +127,13 @@ export async function executeDelivery(f: RuntimeFixture, client: RuntimeProcess)
 }
 
 /** Read-only diff inspection and real terminal tools, never transcript stand-ins. */
-export function scriptReviewAndRecord(f: RuntimeFixture, repair = false) {
+export function scriptReviewAndRecord(f: Pick<RuntimeFixture, "setModelResponseFactories">, repairRounds = 0) {
     let review = 0;
     let boundaryTurns = 0;
     let recordings = 0;
     let checklists = 0;
+    const writtenRepairRounds = new Set<number>();
+    const completedRepairRounds = new Set<number>();
     const respond: FauxResponseFactory = (context) => {
         const tools = getCurrentTools(context.messages).map((tool) => tool.name);
         if (tools.includes("boundary_scenario"))
@@ -151,13 +158,18 @@ export function scriptReviewAndRecord(f: RuntimeFixture, repair = false) {
             );
         }
         if (!tools.includes("review_complete")) {
-            const toolResults = context.messages.filter((message) => message.role === "toolResult");
-            if (!toolResults.some((message) => message.toolName === "write"))
+            if (!writtenRepairRounds.has(review)) {
+                writtenRepairRounds.add(review);
                 return fauxAssistantMessage(
-                    fauxToolCall("write", { path: "sentinel.txt", content: "remote delivered\n" }),
+                    fauxToolCall("write", {
+                        path: "sentinel.txt",
+                        content: review < repairRounds ? "remote adjusted\n" : "remote delivered\n",
+                    }),
                 );
+            }
+            completedRepairRounds.add(review);
             return fauxAssistantMessage(
-                fauxToolCall("task_completed", { message: "R1-1: fixed. sentinel.txt now says remote delivered." }),
+                fauxToolCall("task_completed", { message: "R1-1: changed the sentinel for this repair." }),
             );
         }
         const results = context.messages
@@ -182,11 +194,19 @@ export function scriptReviewAndRecord(f: RuntimeFixture, repair = false) {
         review++;
         return fauxAssistantMessage(
             fauxToolCall("review_complete", {
-                approved: !repair || review > 1,
-                findings: repair
+                approved: review > repairRounds,
+                findings: repairRounds
                     ? [
                           {
-                              ...(review > 1 ? { id: "R1-1", status: "fix_confirmed" } : {}),
+                              ...(review > 1 && {
+                                  id: "R1-1",
+                                  ...(review > repairRounds
+                                      ? { status: "fix_confirmed" }
+                                      : {
+                                            status: "fix_rejected",
+                                            rejectionReason: "The sentinel still lacks the requested value.",
+                                        }),
+                              }),
                               title: "The sentinel is not delivered",
                               requirement: "The sentinel must say remote delivered",
                               evidence: "sentinel.txt",
@@ -198,7 +218,12 @@ export function scriptReviewAndRecord(f: RuntimeFixture, repair = false) {
         );
     };
     f.setModelResponseFactories(Array.from({ length: 80 }, () => respond));
-    return { reviews: () => review, recordings: () => recordings, checklists: () => checklists };
+    return {
+        reviews: () => review,
+        repairs: () => completedRepairRounds.size,
+        recordings: () => recordings,
+        checklists: () => checklists,
+    };
 }
 
 export async function readWorkflowResult(client: RuntimeProcess): Promise<RuntimeClientReport> {

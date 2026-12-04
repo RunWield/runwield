@@ -1,9 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { archivePlan } from "../../plan-store/index.ts";
-import { loadArchivedPlan } from "../../shared/testing/plan-query-fixture.ts";
+
+import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansReadCommand } from "./read.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
@@ -162,7 +163,7 @@ retainedReadTest("read command reports duplicate archived durable ids from fixtu
     });
 
     await assertRejects(() => runPlansReadCommand(["duplicate-id", "--no-open"]), Error, "Duplicate archived planId");
-    assertEquals((await loadArchivedPlan(projectRoot, "first"))?.body, "# First");
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("first"))?.body, "# First");
 });
 
 readTest("read command validates arguments and reports missing fixture Plans", async () => {
@@ -192,7 +193,7 @@ readTest(
         const { defineGitFixture, git } = await import("../../shared/git-test-fixture.ts");
         const { cp, mkdir, writeFile } = await import("node:fs/promises");
         const { join } = await import("node:path");
-        const { addEntry } = await import("../../shared/worktree-registry.ts");
+        const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
         // Copy a real fixture into the command fixture so cwd stays under its process lock.
         const fixture = defineGitFixture(async (root) => {
             await mkdir(join(root, "docs/plans"), { recursive: true });
@@ -241,8 +242,8 @@ retainedReadTest(
     async ({ projectRoot }) => {
         const { mkdir } = await import("node:fs/promises");
         const { join } = await import("node:path");
-        const { addEntry } = await import("../../shared/worktree-registry.ts");
-        const { RegisteredPlanDocumentUnavailableError } = await import("../../plan-store/index.ts");
+        const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
+        const { RegisteredPlanDocumentUnavailableError } = await import("@runwield/plans/store-errors");
         const path = join(projectRoot, "unowned-directory");
         await mkdir(path);
         await addEntry(projectRoot, {

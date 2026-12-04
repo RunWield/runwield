@@ -1,4 +1,6 @@
-import { holdPlanFixtureCatalogLock, holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, holdPlanFixtureCatalogLock, holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
 import {
     seedPlanState,
     seedPlan,
@@ -28,19 +30,18 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 
-import { listPlans, loadPlan } from "../testing/plan-query-fixture.ts";
-
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
-import { findById, getWorktreeRegistryPath, pruneEntry } from "../worktree-registry.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { applySharedPlanReviewDecision } from "../../plan-store/index.ts";
-import { executePlanAction, loadPlanActionEvidence } from "./plan-actions.ts";
+import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// application\n" });
 
@@ -190,7 +191,7 @@ test("session start rebuilds a missing execution worktree from one rescued branc
             const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
             await git(root, ["switch", "-c", "rescued/demo"]);
             await fsWriteFile(`${root}/app.ts`, "// rescued implementation\n");
-            const plan = await loadPlan(root, "demo");
+            const plan = await checkoutPlanDocuments.open(root).load("demo");
             assert(plan);
             await seedPlanState(root, "demo", { status: "implemented" }, plan.attrs, {
                 expectedRevision: plan.revision,
@@ -222,15 +223,15 @@ test("session start rebuilds a missing execution worktree from one rescued branc
                 updatedAt: new Date().toISOString(),
             });
 
-            await assertRejects(() => resolveWorkflowPlanLocation(root, "demo"), Error, "execution Plan is missing");
+            await assertRejects(() => checkoutPlanLocations.resolve(root, "demo"), Error, "execution Plan is missing");
             const prepared = await prepareSessionPlanningWorktree(root, "demo");
             assertEquals(prepared.documentRoot, executionPath);
-            const listed = await listPlans(root);
+            const listed = await checkoutPlanDocuments.open(root).list();
 
             assertEquals(listed.find((item) => item.name === "demo")?.attrs.status, "implemented");
-            assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, executionPath);
+            assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, executionPath);
             assertEquals(await git(root, ["rev-parse", "worktree/demo-missing"]), rescuedCommit);
-            assertEquals((await loadPlan(root, "demo"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "ready_for_work");
         } finally {
             await git(root, ["worktree", "remove", "--force", executionPath]).catch(() => {});
             await fsRm(container, { recursive: true }).catch(() => {});
@@ -255,7 +256,7 @@ for (const surface of ["primary", "execution"]) {
                     collaborationRecommendation: "autonomous",
                     targetBranch: "main",
                 });
-                const initial = await loadPlan(root, "demo");
+                const initial = await checkoutPlanDocuments.open(root).load("demo");
                 assert(initial);
                 await startActiveExecutionWorkflow({
                     planName: "demo",
@@ -268,30 +269,29 @@ for (const surface of ["primary", "execution"]) {
                 assert(started?.executionCwd && started.worktreeId);
                 trees.push(started.executionCwd);
                 const primaryBytes = await fsReadFile(initial.path, "utf8");
-                const execution = await loadPlan(started.executionCwd, "demo");
+                const execution = await checkoutPlanDocuments.open(started.executionCwd).load("demo");
                 assert(execution);
                 const reviewedMarkdown = execution.markdown.replace(
                     "Implement demo.",
                     "The revised approved definition.",
                 );
-                const review = await applySharedPlanReviewDecision({
-                    cwd: surface === "primary" ? root : started.executionCwd,
-                    planName: "demo",
-                    planPath: execution.path,
-                    planWithFrontMatter: reviewedMarkdown,
-                    planRevision: execution.revision,
-                    originalAttrs: execution.attrs,
-                    trustedClassification: "PLANNED_CHANGE",
-                    decision: {
-                        approved: true,
-                        approvalAction: "run",
-                        executionAgent: "engineer",
-                        collaborationRecommendation: "autonomous",
-                    },
+                const reviewCwd = surface === "primary" ? root : started.executionCwd;
+                const { displayedVersion } = await preparePlanReviewVersion(reviewCwd, "demo", execution.path, {
+                    expectedRevision: execution.revision,
+                });
+                const lifecycle = openPlanLifecycleForCheckout(reviewCwd);
+                assert(lifecycle);
+                const review = await lifecycle.applyEvent(displayedVersion.planId, {
+                    event: "review_approved",
+                    displayedVersion,
+                    plan: reviewedMarkdown,
+                    approvalAction: "run",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
                 });
                 assertEquals(review.approved, true, review.feedback);
                 assertEquals((await findById(root, started.worktreeId))?.status, "active");
-                const reopened = await resolveWorkflowPlanLocation(root, "demo");
+                const reopened = await checkoutPlanLocations.resolve(root, "demo");
                 assert(reopened.plan);
                 assertEquals(reopened.plan.attrs.status, "approved");
                 assertEquals(reopened.plan.attrs.worktreeId, started.worktreeId);
@@ -313,7 +313,10 @@ for (const surface of ["primary", "execution"]) {
                         expectedWorktree: fresh.evidence.worktree,
                     });
                     assertEquals(changed.kind, "success", changed.message);
-                    assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, started.executionCwd);
+                    assertEquals(
+                        (await checkoutPlanLocations.resolve(root, "demo")).documentRoot,
+                        started.executionCwd,
+                    );
                 }
                 await recordPlanEvent({
                     cwd: root,
@@ -321,7 +324,7 @@ for (const surface of ["primary", "execution"]) {
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const next = await resolveWorkflowPlanLocation(root, "demo");
+                const next = await checkoutPlanLocations.resolve(root, "demo");
                 assert(next.plan);
                 first.dispose();
                 const reader = await captureForegroundProcess(process.execPath, {
@@ -351,9 +354,14 @@ for (const surface of ["primary", "execution"]) {
                 assert(result?.executionCwd && result.worktreeId);
                 assertEquals(result.worktreeId, started.worktreeId);
                 assertEquals(result.worktreeBranch, started.worktreeBranch);
-                assertEquals((await loadPlan(result.executionCwd, "demo"))?.attrs.status, "in_progress");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(result.executionCwd).load("demo"))?.attrs.status,
+                    "in_progress",
+                );
                 assert(
-                    (await loadPlan(result.executionCwd, "demo"))?.body.includes("The revised approved definition."),
+                    (await checkoutPlanDocuments.open(result.executionCwd).load("demo"))?.body.includes(
+                        "The revised approved definition.",
+                    ),
                 );
                 assertEquals(await fsReadFile(initial.path, "utf8"), primaryBytes);
                 assertEquals(
@@ -362,7 +370,7 @@ for (const surface of ["primary", "execution"]) {
                     true,
                 );
                 await pruneEntry(root, result.worktreeId);
-                assertEquals((await resolveWorkflowPlanLocation(root, "demo")).documentRoot, root);
+                assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, root);
             } finally {
                 first.dispose();
                 second.dispose();

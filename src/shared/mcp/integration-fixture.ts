@@ -2,7 +2,7 @@ import type { McpIntegrationServer } from "@runwield/pi-ai/mcp";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
-import { getSettingsDir, getSettingsManager } from "../settings.ts";
+import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 
 export function mcpFixtureHost(cwd: string) {
     return { cwd, agentDir: getSettingsDir("global"), settingsManager: getSettingsManager(cwd) };

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { isAbsolute, join } from "node:path";
@@ -9,21 +10,27 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { listEntries as listWorktreeRegistryEntries } from "../worktree-registry.ts";
+import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan } from "./plan-executor.ts";
+import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { openPlanLifecycleForCheckout, openPlanStoreForCheckout, renamePlan } from "../../plan-store/index.ts";
+import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 
 interface PlanExecutorSessionFixture {
     hostedSession: HostedSession;
     sessionManager: SessionManager;
 }
 
-type InteractionHandler = (request: RuntimeInteractionRequest) => RuntimeInteractionResponse;
+type InteractionHandler = (
+    request: RuntimeInteractionRequest,
+) => RuntimeInteractionResponse | Promise<RuntimeInteractionResponse>;
 
 function createSessionFixture(projectRoot: string, interaction?: InteractionHandler): PlanExecutorSessionFixture {
     const sessionManager = SessionManager.inMemory(projectRoot);
@@ -123,38 +130,323 @@ test("executePlan recovers a genuinely missing Plan through the HostedSession in
             );
             assertEquals(result.intentionalComplete, true);
             assertEquals(result.intentionalCompleteReason, "plan_not_found");
-            assertEquals(await loadPlan(projectRoot, "missing"), null);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("missing"), null);
         } finally {
             fixture.hostedSession.dispose();
         }
     });
 });
 
+test("executePlan records readiness for a recovered approval that supplies only the committed revision", async () => {
+    await withRuntimeCommandFixture("plan-executor-recovered-", async ({ projectRoot }) => {
+        await initializeGitProject(projectRoot);
+        const requests: RuntimeInteractionRequest[] = [];
+        const planName = "recovered";
+        const planId = crypto.randomUUID();
+        const fixture = createSessionFixture(projectRoot, async (request) => {
+            requests.push(request);
+            if (request.type === "approval" && requests.length === 1) {
+                await saveExecutablePlan(projectRoot, planName, { planId, status: "draft" });
+                return { outcome: "accepted", value: true };
+            }
+            if (request.type === "plan_review") {
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const displayedVersion = request._meta?.displayedVersion;
+                assert(lifecycle && displayedVersion);
+                const approved = await lifecycle.applyEvent(displayedVersion.planId, {
+                    event: "review_approved",
+                    displayedVersion,
+                    approvalAction: "later",
+                });
+                assert(approved.approved && approved.revision);
+                return {
+                    outcome: "accepted",
+                    _meta: { approved: true, approvalAction: approved.approvalAction, revision: approved.revision },
+                };
+            }
+            return { outcome: "canceled" };
+        });
+
+        try {
+            const result = await executePlan({
+                planName,
+                triageMeta: { classification: "PLANNED_CHANGE" },
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+
+            assertEquals(
+                requests.map((request) => request.type),
+                ["approval", "plan_review"],
+            );
+            assertEquals(result.intentionalCompleteReason, "saved_for_later");
+            const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            assertEquals(ready?.attrs.planId, planId);
+            assertEquals(ready?.attrs.status, "ready_for_work");
+        } finally {
+            fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("recovered Approve and Run cannot execute a newer approval after execution confirmation", async () => {
+    await withRuntimeCommandFixture("plan-executor-recovered-run-", async ({ projectRoot }) => {
+        const planName = "recovered-run";
+        const planId = crypto.randomUUID();
+        const requests: RuntimeInteractionRequest[] = [];
+        const newerBody = "# Separately reapproved while confirmation was open\n";
+        const decision = {
+            event: "review_approved" as const,
+            approvalAction: "run" as const,
+            executionAgent: "engineer" as const,
+            collaborationRecommendation: "autonomous" as const,
+        };
+        const fixture = createSessionFixture(projectRoot, async (request) => {
+            requests.push(request);
+            if (request.type === "approval" && requests.length === 1) {
+                await saveExecutablePlan(projectRoot, planName, { planId, status: "draft" });
+                return { outcome: "accepted", value: true };
+            }
+            const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+            assert(lifecycle);
+            if (request.type === "plan_review") {
+                const displayedVersion = request._meta?.displayedVersion;
+                assert(displayedVersion);
+                const approval = await lifecycle.applyEvent(displayedVersion.planId, { ...decision, displayedVersion });
+                assert(approval.approved && approval.revision);
+                return { outcome: "accepted", _meta: { ...approval } };
+            }
+            if (request.type === "select" && request.prompt.startsWith("Git is not available")) {
+                const saved = await checkoutPlanDocuments.open(projectRoot).load(planName);
+                const store = openPlanStoreForCheckout(projectRoot);
+                assert(saved && store);
+                assertEquals(saved.attrs.status, "ready_for_work");
+                const version = await preparePlanReviewVersion(projectRoot, planName, saved.path);
+                const id = version.displayedVersion.planId;
+                await store.editBody(id, { body: newerBody, expectedRevision: saved.revision });
+                const { displayedVersion } = await preparePlanReviewVersion(projectRoot, planName, saved.path);
+                const approval = await lifecycle.applyEvent(id, { ...decision, displayedVersion });
+                assert(approval.approved && approval.revision);
+                await lifecycle.applyEvent(id, { event: "readiness_passed", expectedRevision: approval.revision });
+                return { outcome: "selected", value: "proceed" };
+            }
+            return { outcome: "canceled" };
+        });
+
+        try {
+            const result = await executePlan({
+                planName,
+                triageMeta: { planId, classification: "PLANNED_CHANGE" },
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+            assertEquals(
+                requests.map((request) => request.type),
+                ["approval", "plan_review", "select"],
+            );
+            assertEquals(result.executionComplete, false);
+            assertStringIncludes(result.error || "", "Plan revision changed after approval.");
+            const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            assertEquals(current?.body, newerBody);
+            assertEquals(current?.attrs.status, "ready_for_work");
+            assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
+        } finally {
+            fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("execution reservation rejects a newer approved generation after handoff", async () => {
+    await withRuntimeCommandFixture("plan-executor-stale-handoff-", async ({ projectRoot }) => {
+        await initializeGitProject(projectRoot);
+        const planName = "bound-approval";
+        await saveExecutablePlan(projectRoot, planName, { status: "ready_for_work" });
+        const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
+        assert(ready?.attrs.planId);
+        const evidence = await loadPlanActionEvidence(projectRoot, ready.attrs.planId);
+        assert(evidence.kind === "success");
+        const store = openPlanStoreForCheckout(projectRoot);
+        const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+        const { displayedVersion: version } = await preparePlanReviewVersion(projectRoot, planName, ready.path);
+        assert(store && lifecycle);
+        await store.editBody(version.planId, {
+            body: "# Separately approved Plan\n",
+            expectedRevision: ready.revision,
+        });
+        const { displayedVersion } = await preparePlanReviewVersion(projectRoot, planName, ready.path);
+        const approved = await lifecycle.applyEvent(version.planId, {
+            event: "review_approved",
+            displayedVersion,
+            approvalAction: "run",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        });
+        assert(approved.revision);
+        const newer = await lifecycle.applyEvent(version.planId, {
+            event: "readiness_passed",
+            expectedRevision: approved.revision,
+        });
+        const fixture = createSessionFixture(projectRoot);
+        try {
+            const result = await executePlan({
+                planName,
+                triageMeta: ready.attrs,
+                approvalEvidence: evidence.evidence,
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+            assertEquals(result.executionComplete, false);
+            assertStringIncludes(result.error || "", "Plan revision changed after approval.");
+            assertEquals((await store.read(version.planId)).revision, newer.revision);
+            assertEquals(
+                (await listWorktreeRegistryEntries(projectRoot)).some((entry) => entry.planId === version.planId),
+                false,
+            );
+        } finally {
+            fixture.hostedSession.dispose();
+        }
+    });
+});
+
+for (const { change, expectedStatus, replacePlan } of [
+    { change: "a same-name approved replacement", expectedStatus: "approved", replacePlan: true },
+    { change: "a same-name ready replacement", expectedStatus: "ready_for_work", replacePlan: true },
+    { change: "a newer approved revision of the same Plan", expectedStatus: "approved", replacePlan: false },
+] as const) {
+    test(`executePlan rejects ${change} after recovered approval`, async () => {
+        await withRuntimeCommandFixture("plan-executor-replacement-", async ({ projectRoot }) => {
+            await initializeGitProject(projectRoot);
+            const planName = "recovered";
+            const originalId = crypto.randomUUID();
+            const requests: RuntimeInteractionRequest[] = [];
+            const pendingReview = Promise.withResolvers<RuntimeInteractionRequest>();
+            const pendingDecision = Promise.withResolvers<RuntimeInteractionResponse>();
+            const fixture = createSessionFixture(projectRoot, async (request) => {
+                requests.push(request);
+                if (request.type === "approval" && requests.length === 1) {
+                    await saveExecutablePlan(projectRoot, planName, { planId: originalId, status: "draft" });
+                    return { outcome: "accepted", value: true };
+                }
+                if (request.type !== "plan_review") return { outcome: "canceled" };
+                pendingReview.resolve(request);
+                return await pendingDecision.promise;
+            });
+
+            const execution = executePlan({
+                planName,
+                triageMeta: { planId: originalId, classification: "PLANNED_CHANGE" },
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+            try {
+                const request = await Promise.race([pendingReview.promise, execution.then(() => null)]);
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const store = openPlanStoreForCheckout(projectRoot);
+                const displayedVersion = request?._meta?.displayedVersion;
+                assert(lifecycle && store && displayedVersion);
+                const approved = await lifecycle.applyEvent(displayedVersion.planId, {
+                    event: "review_approved",
+                    displayedVersion,
+                    approvalAction: "later",
+                });
+                assert(approved.approved && approved.revision);
+                assertEquals(displayedVersion.planId, originalId);
+                let changed;
+                if (replacePlan) {
+                    await renamePlan(projectRoot, planName, "original", approved.revision);
+                    changed = await store.create({
+                        planName,
+                        contextMarkdown: "# Replacement Plan\n",
+                        definition: { classification: "PLANNED_CHANGE" },
+                    });
+                } else {
+                    changed = await store.editBody(displayedVersion.planId, {
+                        expectedRevision: approved.revision,
+                        body: "# Revised Plan\n\nNew content requiring approval.\n",
+                    });
+                    assertEquals(changed.planId, displayedVersion.planId);
+                }
+                const current = await checkoutPlanDocuments.open(projectRoot).load(planName);
+                assertEquals(current?.attrs.planId, changed.planId);
+                assert(current);
+                const { displayedVersion: changedVersion } = await preparePlanReviewVersion(
+                    projectRoot,
+                    planName,
+                    current.path,
+                );
+                const newerApproval = await lifecycle.applyEvent(changedVersion.planId, {
+                    event: "review_approved",
+                    displayedVersion: changedVersion,
+                    approvalAction: "later",
+                });
+                assert(newerApproval.approved && newerApproval.revision);
+                assert(newerApproval.revision !== approved.revision);
+                const newerRevision =
+                    expectedStatus === "approved"
+                        ? newerApproval.revision
+                        : (
+                              await lifecycle.applyEvent(changedVersion.planId, {
+                                  event: "readiness_passed",
+                                  expectedRevision: newerApproval.revision,
+                              })
+                          ).revision;
+                pendingDecision.resolve({ outcome: "accepted", _meta: { ...approved } });
+                const result = await execution;
+
+                assertEquals(result.executionComplete, false);
+                assertEquals(result.intentionalCompleteReason, "stale_plan_review");
+                assertEquals(
+                    requests.map((request) => request.type),
+                    ["approval", "plan_review", "approval"],
+                );
+                const saved = await store.read(changed.planId);
+                assertEquals(saved.attrs.status, expectedStatus);
+                assertEquals(saved.revision, newerRevision);
+                assertEquals((await store.read(displayedVersion.planId)).attrs.status, "approved");
+            } finally {
+                pendingDecision.resolve({ outcome: "canceled" });
+                fixture.hostedSession.dispose();
+            }
+        });
+    });
+}
+
 test("executePlan runs preparation, Engineer, checkpoint, lifecycle, and registry machinery together", async () => {
-    await withRuntimeCommandFixture("plan-executor-complete-", async ({ projectRoot, setModelMessages }) => {
+    await withRuntimeCommandFixture("plan-executor-complete-", async ({ projectRoot, setModelResponseFactories }) => {
         await initializeGitProject(projectRoot);
         await saveExecutablePlan(projectRoot, "feature");
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("write", {
-                    path: "implemented.txt",
-                    content: "implemented in execution worktree\n",
-                }),
-            ),
-            fauxAssistantMessage(
-                fauxToolCall("task_completed", {
-                    message: "- Implemented the fixture.\n- Verified the fixture.",
-                }),
-            ),
+        const transcriptDir = join(projectRoot, "sessions");
+        const sessionManager = SessionManager.create(projectRoot, transcriptDir);
+        const hostedSession = new HostedSession({ id: "plan-executor-receipt", cwd: projectRoot });
+        hostedSession.setRootSessionManager(sessionManager);
+        const report = "- Implemented the fixture.\n- Verified the fixture.";
+        let otherCompletionId: string | null = null;
+        setModelResponseFactories([
+            () =>
+                fauxAssistantMessage(
+                    fauxToolCall("write", {
+                        path: "implemented.txt",
+                        content: "implemented in execution worktree\n",
+                    }),
+                ),
+            () => {
+                otherCompletionId = recordAcceptedTaskCompletion({
+                    hostedSession,
+                    toolCallId: "other-completion",
+                    agentName: "plan-engineer",
+                    report,
+                    timestampMs: Date.now(),
+                });
+                return fauxAssistantMessage(fauxToolCall("task_completed", { message: report }));
+            },
         ]);
-        const fixture = createSessionFixture(projectRoot);
 
         try {
             const result = await executePlan({
                 planName: "feature",
                 triageMeta: { classification: "PLANNED_CHANGE" },
-                sessionManager: fixture.sessionManager,
-                hostedSession: fixture.hostedSession,
+                sessionManager: sessionManager,
+                hostedSession: hostedSession,
                 routerMessage: "Implement the fixture Plan.",
             });
 
@@ -172,14 +464,29 @@ test("executePlan runs preparation, Engineer, checkpoint, lifecycle, and registr
                     .catch(() => false),
                 false,
             );
-            const persisted = await loadPlan(result.executionContext.executionCwd, "feature");
+            const persisted = await checkoutPlanDocuments.open(result.executionContext.executionCwd).load("feature");
             assertEquals(persisted?.attrs.status, "implemented");
-            assertEquals(persisted?.attrs.executionReport, "- Implemented the fixture.\n- Verified the fixture.");
+            assertEquals(persisted?.attrs.executionReport, report);
             const registryEntries = await listWorktreeRegistryEntries(projectRoot);
             assertEquals(registryEntries.length, 1);
             assertEquals(registryEntries[0].status, "completed");
+
+            const path = sessionManager.getSessionFile();
+            assert(path);
+            assert(otherCompletionId);
+            const reopened = new HostedSession({ id: "plan-executor-reopened", cwd: projectRoot });
+            reopened.setRootSessionManager(SessionManager.open(path, transcriptDir, projectRoot));
+            try {
+                const pending = listPendingTaskCompletions(reopened);
+                assertEquals(
+                    pending.map(({ completionId, report }) => ({ completionId, report })),
+                    [{ completionId: otherCompletionId, report }],
+                );
+            } finally {
+                reopened.dispose();
+            }
         } finally {
-            fixture.hostedSession.dispose();
+            hostedSession.dispose();
         }
     });
 });
@@ -252,7 +559,8 @@ test("executePlan leaves real execution state resumable when Engineer omits task
             assertEquals(result.executionContext?.executionMode, "worktree");
             assert(result.executionContext?.executionCwd);
             assertEquals(
-                (await loadPlan(result.executionContext.executionCwd, "paused-feature"))?.attrs.status,
+                (await checkoutPlanDocuments.open(result.executionContext.executionCwd).load("paused-feature"))?.attrs
+                    .status,
                 "in_progress",
             );
             assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "paused-feature");
@@ -263,6 +571,19 @@ test("executePlan leaves real execution state resumable when Engineer omits task
     });
 });
 
+const PAIR_UNAVAILABLE_NOTICE =
+    "Pair Execution is recommended by the Plan but unavailable in this host; continuing with autonomous Plan execution.";
+
+function recordSystemStatus(session: HostedSession): string[] {
+    const messages: string[] = [];
+    session.setEventSink((event) => {
+        if (event.type === RuntimeEventTypes.SYSTEM_STATUS && "message" in event && typeof event.message === "string") {
+            messages.push(event.message);
+        }
+    });
+    return messages;
+}
+
 test("executePlan resolves Pair collaboration from the real Plan and host capability", async () => {
     await withRuntimeCommandFixture("plan-executor-pair-", async ({ projectRoot, setModelMessages }) => {
         await initializeGitProject(projectRoot);
@@ -272,6 +593,10 @@ test("executePlan resolves Pair collaboration from the real Plan and host capabi
         });
         setModelMessages([fauxAssistantMessage(fauxText("Pair execution is paused for another increment."))]);
         const fixture = createSessionFixture(projectRoot);
+        fixture.hostedSession.setInteractionAdapter({
+            requestInteraction: () => ({ outcome: "canceled", message: "Fixture supplied no answer." }),
+        });
+        const messages = recordSystemStatus(fixture.hostedSession);
 
         try {
             const result = await executePlan({
@@ -285,6 +610,37 @@ test("executePlan resolves Pair collaboration from the real Plan and host capabi
             assertEquals(result.executionContext?.executionAgent, "frontend-engineer");
             assertEquals(result.executionContext?.collaborationStyle, "pair");
             assertEquals(result.executionContext?.collaborationRecommendation, "pair");
+            assertEquals(messages.includes("=== Executing Plan: visual-feature ==="), true);
+            assertEquals(messages.includes(PAIR_UNAVAILABLE_NOTICE), false);
+        } finally {
+            fixture.hostedSession.dispose();
+        }
+    });
+});
+
+test("executePlan announces an unavailable Pair host and retains the Plan recommendation", async () => {
+    await withRuntimeCommandFixture("plan-executor-pair-unavailable-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        await saveExecutablePlan(projectRoot, "paired-feature", { collaborationRecommendation: "pair" });
+        setModelMessages([fauxAssistantMessage(fauxText("Continuing implementation."))]);
+        const fixture = createSessionFixture(projectRoot);
+        fixture.hostedSession.setInteractionAdapter(null);
+        const messages = recordSystemStatus(fixture.hostedSession);
+
+        try {
+            const result = await executePlan({
+                planName: "paired-feature",
+                triageMeta: { classification: "PLANNED_CHANGE" },
+                sessionManager: fixture.sessionManager,
+                hostedSession: fixture.hostedSession,
+            });
+
+            assertEquals(result.executionComplete, false);
+            assertEquals(result.executionContext?.executionAgent, "engineer");
+            assertEquals(result.executionContext?.collaborationStyle, "autonomous");
+            assertEquals(result.executionContext?.collaborationRecommendation, "pair");
+            assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
+            assertEquals(messages.filter((message) => message === PAIR_UNAVAILABLE_NOTICE).length, 1);
         } finally {
             fixture.hostedSession.dispose();
         }

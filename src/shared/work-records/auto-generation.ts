@@ -1,3 +1,8 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workRecords } from "@runwield/plans/work-records";
 import {
     readPlanRecordingContext,
@@ -10,8 +15,7 @@ import {
     generatePlanPreparedRecord as generatePreparedPackageRecord,
     settlePlanPreparedRecord as settlePreparedPackageRecord,
 } from "../../plan-store/index.ts";
-import { findWorkRecordById } from "./store.ts";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
+import { findWorkRecordById } from "@runwield/plans/work-record-store";
 
 /**
  * @module shared/work-records/auto-generation
@@ -19,26 +23,17 @@ import { readPublishedDeliverySources } from "../../plan-store/index.ts";
  */
 
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import { isPlannedChangeClassification, isChildFeaturePlan, isProjectPlan } from "@runwield/plans/format";
 
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import { shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../settings.ts";
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
-import {
-    attachEpicChildren,
-    buildActiveWorkRecordSource,
-    evaluateWorkRecordSource,
-    generateWorkRecordForSource,
-} from "./generation.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
 
-type WorkRecordSource = import("./generation.ts").WorkRecordSource;
 type WorkRecordSupersessionCandidate = import("@runwield/plans/work-records").WorkRecordSupersessionCandidate;
 
 export interface WorkRecordAutoGenerationResult {
     status: "disabled" | "skipped" | "generated" | "linked" | "failed";
     planName: string;
     targetPlanName?: string;
+    recordingPlanId?: string;
     message: string;
     path?: string;
     recordId?: string;
@@ -57,98 +52,19 @@ export interface AutoGenerateWorkRecordArgs {
     runRecorderStep?: import("./generation.ts").GenerationOptions["runRecorderStep"];
 }
 
-interface TargetedWorkRecordSource {
-    source?: WorkRecordSource;
-    skipReason?: string;
-    targetPlanName?: string;
-}
-
-type WorkRecordParentState = Pick<import("@runwield/plans").PlanFrontMatter, "status" | "epicCompletionMode">;
-
-/** The parent must be terminal before a child completion can record its Epic. */
-export function isTerminalWorkRecordParent(attrs: WorkRecordParentState): boolean {
-    return (
-        (["verified", "closed_without_verification"].includes(attrs.status) &&
-            attrs.epicCompletionMode === "done_enough") ||
-        attrs.status === "user_verified"
-    );
-}
-
 function conciseError(value: Error | string): string {
     const message = value instanceof Error ? value.message : value || "Unknown Work Record generation failure.";
     return message.replace(/\s+/g, " ").trim().slice(0, 240) || "Unknown Work Record generation failure.";
 }
 
-async function loadActiveSource(cwd: string, name: string): Promise<WorkRecordSource | null> {
-    const { plan } = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
-    return plan ? buildActiveWorkRecordSource(name, plan) : null;
-}
-
-async function withEpicChildren(cwd: string, source: WorkRecordSource): Promise<WorkRecordSource> {
-    if (!isProjectPlan(source.attrs)) return source;
-    const children: WorkRecordSource[] = [];
-    for (const child of await planDocumentsForCheckout(cwd).children(source.name)) {
-        const loaded = await loadActiveSource(cwd, child.name);
-        if (loaded) children.push(loaded);
-    }
-    for (const child of await planDocumentsForCheckout(cwd).archives()) {
-        if (!isPlannedChangeClassification(child.attrs.classification) || child.attrs.parentPlan !== source.name) {
-            continue;
-        }
-        const loaded = await planDocumentsForCheckout(cwd).archived(child.name);
-        if (!loaded) continue;
-        children.push({
-            sourceKind: "archived",
-            name: child.name,
-            relativePath: child.relativePath,
-            path: loaded.path,
-            planId: loaded.attrs.planId || "",
-            attrs: loaded.attrs,
-            body: loaded.body,
-            markdown: loaded.markdown,
-        });
-    }
-    return attachEpicChildren([source, ...children])[0] || source;
-}
-
-/**
- * Resolve a targeted active Plan to the source eligible for automatic generation.
- * Child Plans resolve to their parent Epic and skip quietly until the parent is terminal.
- */
-export async function resolveTargetedWorkRecordSource(
-    cwd: string,
-    planName: string,
-    pendingPublication = false,
-): Promise<TargetedWorkRecordSource> {
-    const source = await loadActiveSource(cwd, planName);
-    if (!source) return { skipReason: "plan_not_found", targetPlanName: planName };
-
-    if (isChildFeaturePlan(source)) {
-        const parentName = source.attrs.parentPlan || "";
-        const parent = parentName ? await loadActiveSource(cwd, parentName) : null;
-        if (!parent) return { skipReason: "parent_not_found", targetPlanName: parentName || planName };
-        const parentWithChildren = await withEpicChildren(cwd, parent);
-        if (
-            !isTerminalWorkRecordParent(parentWithChildren.attrs) &&
-            !(
-                pendingPublication &&
-                parentWithChildren.attrs.status === "reviewed" &&
-                parentWithChildren.attrs.epicCompletionMode === "done_enough"
-            )
-        ) {
-            return { skipReason: "parent_not_terminal", targetPlanName: parent.name };
-        }
-        return {
-            source: { ...parentWithChildren, deliveryCheckpoint: source.attrs.validationCheckpoint ?? null },
-            targetPlanName: parentWithChildren.name,
-        };
-    }
-
-    return { source: await withEpicChildren(cwd, source), targetPlanName: source.name };
-}
-
 function withMessage(result: WorkRecordAutoGenerationResult): WorkRecordAutoGenerationResult {
     return { ...result, message: formatWorkRecordAutoGenerationResult(result) };
+}
+
+/** Format the retry command so the delivered Plan name is one literal POSIX shell argument. */
+export function formatWorkRecordRetryCommand(planName: string): string {
+    const argument = /^[a-zA-Z0-9_./+-]+$/.test(planName) ? planName : `'${planName.replaceAll("'", "'\\''")}'`;
+    return `wld wr retry ${planName.startsWith("-") ? "-- " : ""}${argument}`;
 }
 
 export function formatWorkRecordAutoGenerationResult(result: WorkRecordAutoGenerationResult): string {
@@ -162,9 +78,7 @@ export function formatWorkRecordAutoGenerationResult(result: WorkRecordAutoGener
     if (result.status === "failed") {
         return `Work Record generation failed for ${result.targetPlanName || result.planName}: ${
             result.error || "unknown error"
-        }. Code delivery is unchanged. Retry this Plan with wld wr retry ${
-            result.targetPlanName || result.planName
-        }. The wld wr backfill command regenerates missing or failed records across completed Plans.`;
+        }. Code delivery is unchanged. Retry this delivery with ${formatWorkRecordRetryCommand(result.planName)}. The wld wr backfill command regenerates missing or failed records across completed Plans.`;
     }
     const verb = result.status === "linked" ? "linked" : "generated";
     const warning = result.indexWarning ? ` Warning: ${result.indexWarning}` : "";
@@ -184,8 +98,24 @@ export function autoGenerateWorkRecordForCompletedPlan(
 }
 
 /** Explicit retry regenerates only this source record; it never re-enters delivery. */
-export function retryWorkRecordForPlan(args: AutoGenerateWorkRecordArgs): Promise<WorkRecordAutoGenerationResult> {
-    return generateTargetedWorkRecord(args, false);
+export async function retryWorkRecordForPlan(
+    args: AutoGenerateWorkRecordArgs,
+): Promise<WorkRecordAutoGenerationResult> {
+    const { cwd, planName } = args;
+    if (checkoutPlanAccess.requiresWorkflow(cwd)) {
+        const plan = await checkoutWorkRecords.readActiveSource(cwd, planName);
+        const delivery = plan?.planId
+            ? await checkoutPlanPublication.readReference(cwd, planName, plan.planId)
+            : undefined;
+        if (delivery)
+            return await checkoutPlanAccess.withWorkflow(
+                cwd,
+                planName,
+                () => generateTargetedWorkRecord(args, false),
+                delivery.planId,
+            );
+    }
+    return await generateTargetedWorkRecord(args, false);
 }
 
 async function generateTargetedWorkRecord(
@@ -197,17 +127,19 @@ async function generateTargetedWorkRecord(
         automatic,
     );
     if (retained) return retained;
-    const recording = await readPlanRecordingContext(planName, automatic, pendingPublication);
+    const recording = await readPlanRecordingContext(cwd, planName, automatic, pendingPublication);
     const preparation = recording?.preparation;
     if (
         automatic &&
-        !(preparation ? recording!.autoGenerateRecords !== false : shouldAutoGenerateWorkRecordsOnPlanCompletion(cwd))
+        !(
+            recording?.autoGenerateRecords ??
+            (preparation ? true : workflowExecutionPreferences.read(cwd).publication.autoGenerateRecords)
+        )
     ) {
         return withMessage({ status: "disabled", planName, message: "" });
     }
 
     try {
-        const { loadPublishedWorkRecordSource } = await import("../../plan-store/index.ts");
         const publishedReference = recording?.publishedReference;
         if (recording && !automatic && !publishedReference)
             throw new Error(
@@ -229,7 +161,7 @@ async function generateTargetedWorkRecord(
             }
         }
 
-        const published = automatic ? null : await loadPublishedWorkRecordSource(cwd, planName);
+        const published = automatic ? null : await checkoutWorkRecords.preparePublishedSource(cwd, planName);
         const frozen = preparation
             ? await readPublishedDeliverySources(cwd, {
                   packageInput: preparation,
@@ -246,7 +178,7 @@ async function generateTargetedWorkRecord(
               }
             : published
               ? { source: published, targetPlanName: published.name }
-              : await resolveTargetedWorkRecordSource(cwd, planName, automatic && pendingPublication);
+              : await checkoutWorkRecords.resolveSource(cwd, planName, automatic && pendingPublication);
         if (!resolved.source) {
             return withMessage({
                 status: "skipped",
@@ -257,7 +189,7 @@ async function generateTargetedWorkRecord(
             });
         }
 
-        const executingPlan = frozen ? await loadActiveSource(cwd, planName) : null;
+        const executingPlan = frozen ? await checkoutWorkRecords.readActiveSource(cwd, planName) : null;
         const deliveryCheckpoint = frozen
             ? ((executingPlan?.planId === frozen.delivered.planId ? executingPlan : frozen.delivered)?.attrs
                   .validationCheckpoint ?? null)
@@ -278,6 +210,9 @@ async function generateTargetedWorkRecord(
                 status: "skipped",
                 planName,
                 targetPlanName: evaluated.name,
+                recordingPlanId: evaluated.planId,
+                recordId:
+                    evaluated.skipReason === "existing_backlink" ? evaluated.attrs.workRecord?.recordId : undefined,
                 reason: evaluated.skipReason,
                 message: "",
             });
@@ -303,6 +238,7 @@ async function generateTargetedWorkRecord(
             status,
             planName,
             targetPlanName: outcome.source.name || evaluated.name,
+            recordingPlanId: outcome.source.planId,
             path: "path" in outcome ? outcome.path : undefined,
             recordId: "recordId" in outcome ? outcome.recordId : undefined,
             error: "error" in outcome ? outcome.error : undefined,

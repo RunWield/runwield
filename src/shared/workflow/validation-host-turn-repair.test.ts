@@ -9,9 +9,8 @@ import { git } from "../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { captureWorktreeTree } from "./git-snapshot.ts";
-import { applyRoundFindings, createLedger } from "./review-ledger.ts";
+import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
+import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 
 import process from "node:process";

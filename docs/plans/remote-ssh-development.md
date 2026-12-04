@@ -444,7 +444,7 @@ platform scope, trust, persistence ownership, or dependency strategy returns for
 - `packages/pi-ai/model-registry.ts`, `src/shared/session/backends/` — local model runtime, remote catalog/stream
   contract, supported-backend checks, refresh and cancellation.
 - `src/shared/session/root-session.ts`, `file-session-*.ts`, `session-runtime.js`, `segment-rollover.ts`,
-  `session-resume-list.ts`, and `image-attachments.ts` — explicit remote identity, mounted Pi files, local
+  `live/resume-list.ts`, and `image-attachments.ts` — explicit remote identity, mounted Pi files, local
   locks/commits, settlement, rollover, attachments, offline history and resume.
 - `src/extensions/mnemoteca/`, `src/cmd/sleep/`, and Work Record indexing — one explicit personal Memory mapping and
   remote canonical records. Other extensions retain the correct execution location.

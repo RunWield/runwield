@@ -8,9 +8,10 @@ import { fauxAssistantMessage, fauxText, getCurrentSystemPrompt, type Transcript
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { buildAgentSession, expandSkillCommand, listSkills } from "./session.ts";
-import { listVisibleSkillCatalog } from "./skill-catalog.ts";
-import { resolveNamedInvocation } from "./named-invocation.ts";
+import { buildAgentSession } from "./session.ts";
+import { expandSkillCommand, listSkills } from "@runwield/session-runtime/native-commands";
+import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
+import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
 import { extractYaml } from "../front-matter.ts";
 
 async function writeSkill(

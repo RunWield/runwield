@@ -107,6 +107,26 @@ export async function checkBunPackage(
             }
         }
         const project = join(home, "agent-project");
+        const preferences = join(home, ".wld");
+        await mkdir(preferences, { recursive: true });
+        const settingsPath = join(preferences, "settings.json");
+        const settings = JSON.stringify({ activeModelPreset: "codex" });
+        await writeFile(settingsPath, settings);
+        const presetCheck = start(["package-smoke", "model-presets"], home);
+        const presetTimeout = setTimeout(() => presetCheck.child.kill("SIGKILL"), 30_000);
+        try {
+            equal(await presetCheck.finished, 0, presetCheck.output());
+            match(presetCheck.output(), /Packaged model presets passed/);
+            const extracted = await readFile(join(preferences, "bundled-model-presets", "codex.json"), "utf8");
+            deepEqual(
+                JSON.parse(extracted),
+                JSON.parse(await readFile(join(ROOT, "packages/bundled-assets/model-presets/codex.json"), "utf8")),
+            );
+            equal(await readFile(settingsPath, "utf8"), settings);
+        } finally {
+            clearTimeout(presetTimeout);
+            await unlink(settingsPath);
+        }
         const personalDefinitions = join(home, ".wld", "agents");
         const projectDefinitions = join(project, ".wld", "agents");
         const personalPrompt = `Personal Router instructions ${randomUUID()}.`;

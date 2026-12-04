@@ -12,9 +12,10 @@ import { SessionHost } from "@runwield/session-runtime/host";
 import { summarizeProjectedEntries } from "@runwield/session-runtime/transcript";
 import { configureRemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
-import { configureRemoteSettingsConnection } from "./settings-bridge.ts";
+import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
+import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
-import { RemoteSessionControl } from "./session-control-client.ts";
+import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "./remote-runtime-lines.ts";
 import { type RuntimeClientInput } from "./remote-runtime-test-client.ts";
 import { type RuntimeFixture, within, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
@@ -51,6 +52,7 @@ async function runSettingsClient() {
         personalOwner: { kind: "managed-remote", identity: input.laptopHome },
     });
     configureRemoteSettingsConnection(input.connection);
+    const clearMcp = configureRemoteMcpConnection(input.connection);
     const clearMemory = configureRemoteMemoryConnection({ ...input.connection, collection: input.memoryCollection });
     const clearModels = await configureRemoteModelConnection(input.connection);
     const host = new SessionHost();
@@ -125,6 +127,7 @@ async function runSettingsClient() {
         }
     } finally {
         await runtime.closeAllSessionsWhenIdle();
+        await clearMcp();
         clearModels();
         clearMemory();
         await lines.cancel();

@@ -1,4 +1,4 @@
-import { readControllerRecord, writeControllerState } from "./controllers.ts";
+import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
 import { resolveCollectionEpoch, type JournalResult } from "../shared/workflow/metrics-journal.ts";

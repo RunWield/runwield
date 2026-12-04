@@ -1,4 +1,5 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -10,7 +11,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { git } from "../workflow/validation-test-helpers.ts";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
-import { type BackgroundTaskStatus } from "../session/background-tasks.ts";
+import { type BackgroundTaskStatus } from "@runwield/session-runtime/background-tasks";
 import { scriptReviewAndRecord } from "./remote-runtime-workflows-fixture.ts";
 
 interface ScenarioReport {
@@ -218,9 +219,8 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                 const { createValidationSessionPort } = await import("../workflow/validation-session-adapter.ts");
                 const { resolvePhaseContext } = await import("../workflow/validation-context.ts");
                 const { runPublicationPhase } = await import("../workflow/validation-publication.ts");
-                const { createGitPort } = await import("../git-port.ts");
-                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("../work-records/mnemoteca-port.ts");
-                const { loadPlan } = await import("../testing/plan-query-fixture.ts");
+                const { createGitPort } = await import("@runwield/project-runtime/git-port");
+                const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const { writeFile } = await import("node:fs/promises");
                 await savePlan(f.remoteProject, "effect-gate", "# Local effect gate\n", {
                     planId: "local-effect-plan",
@@ -256,7 +256,9 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                 parameters: Type.Object({}),
                                 execute: async () => {
                                     const session = host.requireSession(id);
-                                    const plan = (await loadPlan(f.remoteProject, "effect-gate"))!;
+                                    const plan = (await checkoutPlanDocuments
+                                        .open(f.remoteProject)
+                                        .load("effect-gate"))!;
                                     // This entry is a normal local save, not a remote capability fault.
                                     session
                                         .getRootSessionManager()!
@@ -275,15 +277,19 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                             "local implementation\n",
                                         );
                                         await (
-                                            await openWorkflow({
-                                                cwd: f.remoteProject,
-                                                planName: "effect-gate",
-                                            }).resumeAttempt({
+                                            await (
+                                                await openCheckoutWorkflow({
+                                                    cwd: f.remoteProject,
+                                                    planName: "effect-gate",
+                                                })
+                                            ).resumeAttempt({
                                                 attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                                                 hostedSession: session,
                                             })
                                         ).acceptCompletion({});
-                                        const implemented = (await loadPlan(workflow.executionCwd!, "effect-gate"))!;
+                                        const implemented = (await checkoutPlanDocuments
+                                            .open(workflow.executionCwd!)
+                                            .load("effect-gate"))!;
                                         const args = {
                                             workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                                             hostedSession: session,

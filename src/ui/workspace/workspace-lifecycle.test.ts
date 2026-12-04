@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { savePlanWithController as savePlan } from "../../shared/testing/plan-controller-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 
@@ -8,8 +9,6 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-
-import { loadPlanBodyById } from "../../shared/testing/plan-query-fixture.ts";
 
 import { PLAN_UI_TOKEN_HEADER } from "../../constants.ts";
 import {
@@ -33,7 +32,7 @@ import {
 import { createWorkspaceApp } from "./server.ts";
 import { COLLABORATION_STATE_REMOTE_CANONICAL } from "@runwield/plans/format";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { listWorkRecords } from "../../shared/work-records/store.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 
 import { git } from "./workspace-test-helpers.ts";
@@ -505,7 +504,7 @@ test("Workspace APIs return lock-aware 409 responses without mutating locked Pla
                 collaborationServerUrl: "https://plans.example.test",
                 collaborationSpaceId: "space-1",
             });
-            const loaded = await loadPlanBodyById(cwd, "locked-api-id");
+            const loaded = await checkoutPlanDocuments.open(cwd).bodyById("locked-api-id");
             const before = await fsReadFile(`${cwd}/docs/plans/locked.md`, "utf8");
             const app = createWorkspaceApp({
                 cwd,

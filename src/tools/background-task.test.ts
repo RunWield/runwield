@@ -7,13 +7,15 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
+import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createBackgroundTaskTool } from "./background-task.ts";
+import { createRunWieldReadToolDefinition } from "./read.ts";
 
-test("background_task starts real shell work and controls it through the owning Session", async () => {
+test("background_task starts real shell work and exposes long output through the returned log path", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     const session = new HostedSession({ id: crypto.randomUUID(), cwd });
     const tool = createBackgroundTaskTool({
@@ -32,7 +34,7 @@ import { existsSync, writeFileSync } from "node:fs";
 process.stdout.write("ready\\n");
 while (!existsSync(${JSON.stringify(release)})) await new Promise(r => setTimeout(r, 20));
 writeFileSync(${JSON.stringify(marker)}, "complete");
-process.stdout.write("complete");
+process.stdout.write("x".repeat(8192) + "\\nbackground log tail");
 `,
         );
         const command = [execPath, ...["--no-env-file", "--no-install"], script]
@@ -80,8 +82,24 @@ process.stdout.write("complete");
             () => {},
             {} as never,
         );
-        assertEquals(result.details?.output, "ready\ncomplete");
-        assertEquals(result.details?.state, "completed");
+        assert(result.details);
+        assertEquals(result.details.output, undefined);
+        assertEquals(result.details.state, "completed");
+        assertEquals(
+            result.details.byte_count,
+            Buffer.byteLength("ready\n" + "x".repeat(8192) + "\nbackground log tail"),
+        );
+        const read = createRunWieldReadToolDefinition(cwd);
+        const displayed = await read.execute(
+            "read-task-log",
+            { path: result.details.log_path },
+            new AbortController().signal,
+            () => {},
+            {} as never,
+        );
+        const text = displayed.content.find((block) => block.type === "text");
+        assertStringIncludes(text?.text || "", "ready\n");
+        assertStringIncludes(text?.text || "", "\nbackground log tail");
     } finally {
         await session.backgroundTasks.cancelAllAndSuppress();
         await fsRm(cwd, { recursive: true });

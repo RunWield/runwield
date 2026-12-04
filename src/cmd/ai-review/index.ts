@@ -1,5 +1,5 @@
 import process from "node:process";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -62,7 +62,10 @@ export async function runAiReviewCommand(io: AiReviewCommandIo): Promise<number>
     }
 
     const runtime = createSessionRuntime({ ownerProcessKind: "workspace" });
-    const { sessionId } = await runtime.createSession({ cwd: getCwd(), agentName: AGENTS.AI_REVIEWER });
+    const { sessionId } = await runtime.createSession({
+        cwd: getCwd(),
+        agentName: agentRegistry.ids.primary.AI_REVIEWER,
+    });
     const pendingUsageWrites: Promise<void>[] = [];
     const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event: RuntimeUsageEventLike) => {
         if (!isRuntimeUsageEvent(event)) return;

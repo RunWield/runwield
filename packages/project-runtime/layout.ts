@@ -410,12 +410,24 @@ export function invalidateProjectRuntimeReadScope(): void {
 }
 
 /** Prepare an admitted checkout before opening its runtime authorities. */
-export async function enter(checkout: ProjectIdentity): Promise<ProjectRuntimeLayout> {
+export function enter(checkout: ProjectIdentity): Promise<ProjectRuntimeLayout> {
+    return enterCheckoutRuntime(checkout, true);
+}
+
+/** The integration owner must see the checkout's existing files and index. */
+export function enterForWorktreeIntegration(checkout: ProjectIdentity): Promise<ProjectRuntimeLayout> {
+    return enterCheckoutRuntime(checkout, false);
+}
+
+async function enterCheckoutRuntime(
+    checkout: ProjectIdentity,
+    reconcileIgnore: boolean,
+): Promise<ProjectRuntimeLayout> {
     invalidateProjectRuntimeReadScope();
     try {
         const { layout } = await enterHomeProjectRuntime(checkout);
         await prepareProjectCheckout(checkout.checkoutRoot);
-        await reconcileRuntimeIgnore(layout.primary.checkoutRoot);
+        if (reconcileIgnore) await reconcileRuntimeIgnore(layout.primary.checkoutRoot);
         return layout;
     } finally {
         invalidateProjectRuntimeReadScope();

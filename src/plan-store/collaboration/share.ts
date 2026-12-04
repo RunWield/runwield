@@ -1,8 +1,12 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { PlanResource } from "@runwield/plans/project-plan-catalog";
+import type { LegacySharePreferences } from "@runwield/plans/sharing";
 import { plans } from "@runwield/plans";
 import { COLLABORATION_STATE_REMOTE_CANONICAL, hashPlanBody, normalizePlanServerUrl } from "@runwield/plans/format";
+import { PlanShareServerMismatchError } from "@runwield/plans/store-errors";
 import { openShareAttemptJournal, type ShareAttempt } from "@runwield/plans/share-attempt-journal";
 import type { ProjectStoreIdentity } from "@runwield/projects";
-import { updatePlanCollaborationMetadata, type PlanResource } from "../../plan-store.ts";
+import { updatePlanCollaborationMetadata } from "../../plan-store.ts";
 import {
     MAINTAINER_SCOPE,
     REVIEWER_SCOPE,
@@ -19,43 +23,30 @@ import {
     ensureProjectSecretStoreIgnored,
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
-    getSecretRecord,
+    resolveCompatibleSecretRecord,
     putSharedPlanSecretRecord,
     secretRecordKey,
     type SecretStoreLocation,
 } from "../../shared/collaboration/secrets.ts";
 import { getDefaultPlanServerUrl } from "../../shared/settings.ts";
 import {
+    type SharedPlanReviewLink as PlanShareResult,
     markCollaborationNetworkEffect,
     markReplayableShareNetworkEffect,
     retainCollaborationOperationResult,
     retainGoneShareOperationResult,
-} from "../operation-results.ts";
-import { loadPlan } from "../queries.ts";
+} from "@runwield/plans/collaboration-operation-receipts";
+
+export type SharedPlanReviewLink = Awaited<ReturnType<typeof sharePreparedPlan>>;
 
 /** Sharing preferences used by the active Plan owner. */
-export interface PlanSharePreferences {
-    planServer?: string;
-    projectSecrets?: boolean;
-    allowExisting?: boolean;
-    requireSelectedServer?: boolean;
+export interface PlanSharePreferences extends LegacySharePreferences {
+    /** Checked after choosing the saved or initial destination. */
+    assertedServer?: string;
 }
 
-/** Links and metadata for a published Shared Space. */
-export interface SharedPlanReviewLink {
-    planName: string;
-    planId: string;
-    reviewerUrl: string;
-    maintainerUrl: string;
-    serverUrl: string;
-    spaceId: string;
-    revision: number;
-    expiresAt?: string;
-    reused: boolean;
-}
-
-function resolvePlanServerUrl(args: PlanSharePreferences): string {
-    const configured = args.planServer || getDefaultPlanServerUrl();
+function resolvePlanServerUrl(cwd: string, args: PlanSharePreferences): string {
+    const configured = args.planServer ?? getDefaultPlanServerUrl(cwd);
     if (!configured) {
         throw new Error(
             "Missing Plan Server URL. Pass --plan-server <url> or configure planServerUrl in RunWield settings.",
@@ -64,30 +55,31 @@ function resolvePlanServerUrl(args: PlanSharePreferences): string {
     return normalizePlanServerUrl(configured);
 }
 
+export function assertShareServerMatches(boundServer: string, selectedServer: string): void {
+    if (normalizePlanServerUrl(boundServer) !== normalizePlanServerUrl(selectedServer))
+        throw new PlanShareServerMismatchError();
+}
+
 async function reuseSharedPlan(
     resource: PlanResource,
     args: PlanSharePreferences,
     preferredStore: SecretStoreLocation,
     fallbackStore: SecretStoreLocation,
-): Promise<SharedPlanReviewLink> {
+): Promise<PlanShareResult> {
     if (!args.allowExisting) {
         throw new Error(
             "This Plan is already shared and remote-canonical. Use future `wld plans pull`, `wld plans push`, or `wld plans unshare` flows.",
         );
     }
-    const serverUrl = String(resource.attrs.collaborationServerUrl || "");
-    if (!serverUrl) throw new Error("Shared Plan is missing collaborationServerUrl; cannot reconstruct review URL.");
-    if (args.requireSelectedServer && normalizePlanServerUrl(serverUrl) !== resolvePlanServerUrl(args)) {
-        throw new Error("This Plan is already shared on a different Plan Server.");
-    }
+    const savedServer = resource.attrs.collaborationServerUrl;
+    if (!savedServer) throw new Error("Shared Plan is missing collaborationServerUrl; cannot reconstruct review URL.");
+    const serverUrl = normalizePlanServerUrl(savedServer);
+    if (args.assertedServer !== undefined) assertShareServerMatches(serverUrl, args.assertedServer);
     const spaceId = String(resource.attrs.collaborationSpaceId || "");
     if (!spaceId) throw new Error("Shared Plan is missing collaborationSpaceId; cannot reconstruct review URL.");
-    const key = secretRecordKey(resource.planId, spaceId);
-    const secretRecord =
-        (await getSecretRecord(preferredStore, key)) ||
-        (await getSecretRecord(preferredStore, resource.planId)) ||
-        (await getSecretRecord(fallbackStore, key)) ||
-        (await getSecretRecord(fallbackStore, resource.planId));
+    const secretRecord = (
+        await resolveCompatibleSecretRecord([preferredStore, fallbackStore], resource.planId, spaceId, serverUrl)
+    )?.record;
     if (!secretRecord?.contentKey || !secretRecord?.reviewerCapability) {
         throw new Error("Shared Plan local reviewer secrets are missing; cannot reconstruct review URL.");
     }
@@ -112,7 +104,7 @@ interface ReviewSecrets {
     maintainerCapability?: string;
 }
 
-function shareLinks(resource: PlanResource, space: ReviewSpace, secrets: ReviewSecrets): SharedPlanReviewLink {
+function shareLinks(resource: PlanResource, space: ReviewSpace, secrets: ReviewSecrets): PlanShareResult {
     const { serverUrl, spaceId } = space;
     const base = { serverUrl, spaceId, contentKey: secrets.contentKey };
     return {
@@ -136,12 +128,12 @@ export async function sharePreparedPlan(
     project: ProjectStoreIdentity,
     selected: PlanResource,
     args: PlanSharePreferences,
-): Promise<SharedPlanReviewLink> {
+): Promise<PlanShareResult> {
     if (!plans.identity.isValid(selected.planId)) throw new Error("Plan sharing requires a durable Plan ID.");
     return await openShareAttemptJournal(project).withAttempt(
         selected.planId,
         async ({ current: pendingAttempt, save, finish }) => {
-            const latest = await loadPlan(cwd, selected.name);
+            const latest = await checkoutPlanDocuments.open(cwd).load(selected.name);
             if (!latest || latest.attrs.planId !== selected.planId)
                 throw new Error("Plan changed before it could be shared.");
             const resource = { ...selected, attrs: latest.attrs, body: latest.body };
@@ -162,7 +154,8 @@ export async function sharePreparedPlan(
                 }
             }
 
-            const serverUrl = pendingAttempt?.serverUrl ?? resolvePlanServerUrl(args);
+            const serverUrl = pendingAttempt?.serverUrl ?? resolvePlanServerUrl(cwd, args);
+            if (args.assertedServer !== undefined) assertShareServerMatches(serverUrl, args.assertedServer);
             const projectSecrets = pendingAttempt?.projectSecrets ?? Boolean(args.projectSecrets);
             if (projectSecrets) await ensureProjectSecretStoreIgnored(cwd);
             const attempt: ShareAttempt = pendingAttempt ?? {
@@ -197,6 +190,7 @@ export async function sharePreparedPlan(
                 await putSharedPlanSecretRecord(store, {
                     planId: resource.planId,
                     spaceId: created.spaceId,
+                    serverUrl,
                     contentKey,
                     reviewerCapability,
                     maintainerCapability,

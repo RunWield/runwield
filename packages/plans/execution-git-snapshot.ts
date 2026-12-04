@@ -1,15 +1,6 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { parsePlanFrontMatter, parsePlanTextStrict, type PlanTextLoaded } from "./format.ts";
-
-export class TargetBranchSnapshotUnavailableError extends Error {
-    constructor(
-        targetBranch: string,
-        readonly reason: "missing_ref" | "unreadable" = "unreadable",
-    ) {
-        super(`Local target branch evidence is unavailable: ${targetBranch}.`);
-        this.name = "TargetBranchSnapshotUnavailableError";
-    }
-}
+import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 
 interface RecordedExecutionPlan {
     planName: string;

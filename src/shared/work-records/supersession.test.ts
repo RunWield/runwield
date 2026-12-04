@@ -1,3 +1,4 @@
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { platform } from "node:process";
 import fs from "node:fs/promises";
@@ -15,19 +16,17 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
+import { findWorkRecordById, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     acquireRecoveryLock,
     acquireSupersessionLock,
     applyWorkRecordSupersession,
     confirmWorkRecordSupersession,
-    findWorkRecordById,
-    generateWorkRecordForSource,
     listWorkRecordSupersessionProposals,
-    previewWorkRecordBackfill,
     rejectWorkRecordSupersession,
     WorkRecordSupersessionRollbackError,
-    restoreWorkRecordDocument,
-} from "./index.ts";
+} from "@runwield/plans/work-record-supersession";
+import { generateWorkRecordForSource, previewWorkRecordBackfill } from "./index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 
@@ -197,8 +196,8 @@ test("supersession lock release does not remove a replacement owned by another t
         let releaseSync: (() => void) | undefined;
         const syncGate = new Promise<void>((resolve) => (releaseSync = resolve));
         let delayed = false;
-        const mnemotecaPort = {
-            async run(args: string[], options?: { cwd?: string }) {
+        const mnemotecaPort: WorkRecordMnemotecaPort = {
+            async run(args, options) {
                 if (!delayed && args[0] === "add") {
                     delayed = true;
                     signalSync?.();
@@ -268,8 +267,8 @@ test("concurrent supersession retains both canonical predecessor relations", asy
         let releaseFirstSync: (() => void) | undefined;
         const firstSyncGate = new Promise<void>((resolve) => (releaseFirstSync = resolve));
         let delayed = false;
-        const mnemotecaPort = {
-            async run(args: string[], options?: { cwd?: string }) {
+        const mnemotecaPort: WorkRecordMnemotecaPort = {
+            async run(args, options) {
                 if (!delayed && args[0] === "add") {
                     delayed = true;
                     signalFirstSync?.();

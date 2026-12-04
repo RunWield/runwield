@@ -1,4 +1,4 @@
-import type { MergeRepairError } from "./worktree.ts";
+import type { MergeRepairError } from "@runwield/project-runtime/test-fixtures";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -19,7 +19,7 @@ import {
     checkpointExecutionWorktree,
     mergeExecutionWorktree,
     removeWorktreeGitArtifacts,
-} from "./worktree.ts";
+} from "@runwield/project-runtime/test-fixtures";
 
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
 

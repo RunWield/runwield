@@ -1,5 +1,8 @@
 # Implementation
 
+For `plan_saved` with `workflow.sequence`, report that the Sequence is saved and stop. To run the first child,
+the user reopens the saved Sequence by parent ID and selects Approve & Run in the browser.
+
 For `plan_ready`, immediately call `start_execution` with the current workflow ID and revision, a new operation ID,
 and `payload: {}`. A later explicit resume or implementation request also starts a `plan_saved` Plan, unless the user
 asked only to inspect or review it. Reaching `plan_saved` through Approve for Later during this invocation means report

@@ -1,12 +1,13 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
+import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
-import {
-    selectedPublicationCopies,
-    withPlanPublication,
-    type RetainedManagedExecution,
-} from "../../src/plan-store/index.ts";
-import type { WorkRecordMnemotecaPort } from "../../src/shared/work-records/mnemoteca-port.ts";
-import { withWorktreeRegistryLock } from "../../src/shared/worktree-registry.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
 import type {
     PublicationAttempt,
     PublicationFailureInput,
@@ -23,7 +24,6 @@ import {
     proveManagedPublication,
     proveRetainedManagedPublication,
     publicationRootForAttempt,
-    publishedWorkRecordFailed,
     readPublicationForResume,
     reconcileStoredPublication,
     startPublicationAttempt,
@@ -98,6 +98,8 @@ export interface Publication {
     attempt(attemptId: string): PublicationAttemptReference;
     /** Bind publication operations to the revision in a previously read attempt. */
     resume(record: PublicationAttempt): RecordedPublicationAttempt;
+    /** Read the current retained Plan's frozen policy before preparing its publication artifacts. */
+    retainedRecordingPolicy(planName: string): Promise<Readonly<ExecutionPublicationPolicy> | undefined>;
     /** Restart validation for a changed candidate before integration. Return its archive path, or null if no reset ran. */
     revalidate(planName: string): Promise<string | null>;
     /** Restart validation if the reviewed candidate changed before publication. Return true when validation restarts. */
@@ -111,6 +113,22 @@ export interface Publication {
     ): Promise<PublicationAttempt>;
 }
 
+async function readRetainedRecordingPolicy(
+    cwd: string,
+    planName: string,
+): Promise<Readonly<ExecutionPublicationPolicy> | undefined> {
+    const { plan, registryRoot } = await checkoutPlanLocations.inspect(cwd, planName);
+    if (!plan?.attrs.planId) return undefined;
+    const evidence = await readPlanActionWorktreeEvidence(registryRoot, plan.attrs.planId);
+    if (evidence.kind !== "ok") throw new Error(evidence.message);
+    const record = evidence.live?.publication;
+    if (!record || record.packageInput) return undefined;
+    if (record.planId !== plan.attrs.planId || record.planName !== planName)
+        throw new Error("Retained publication belongs to a different Plan.");
+    const { record: current } = await readPublicationForResume(registryRoot, record);
+    return current.retainedPublicationPolicy;
+}
+
 /** Open publication operations for a project's checkout. */
 export function openPublication(projectRoot: string): Publication {
     return {
@@ -121,6 +139,7 @@ export function openPublication(projectRoot: string): Publication {
                 stagingRoot: () => publicationRootForAttempt(projectRoot, attemptId),
             };
         },
+        retainedRecordingPolicy: (planName) => readRetainedRecordingPolicy(projectRoot, planName),
         resume(snapshot) {
             const current = (allowRetained = false) => readPublicationForResume(projectRoot, snapshot, allowRetained);
             const prepareCopies = async () => {
@@ -133,7 +152,7 @@ export function openPublication(projectRoot: string): Publication {
                     if (record.phase !== "candidate_sealed" || record.revalidation || !record.packageInput) {
                         throw new Error("Publication copies require a current sealed candidate.");
                     }
-                    await selectedPublicationCopies.assertOwner(record);
+                    await checkoutPlanPublication.assertOwner(record);
                     await assertPublicationSourceCheckout(projectRoot, record);
                     return { record, evidence: await preparePublicationCopies(projectRoot, record) };
                 });
@@ -173,7 +192,7 @@ export function openPublication(projectRoot: string): Publication {
                 },
                 async commitCopies() {
                     const { record } = await current();
-                    return await withPlanPublication(projectRoot, record.planName, async () => {
+                    return await checkoutPlanPublication.withScope(projectRoot, record.planName, async () => {
                         const { record: sealed, evidence } = await prepareCopies();
                         return await advanceStoredPublication(projectRoot, sealed, "artifacts_committed", evidence);
                     });

@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { basename, dirname, join, normalize } from "node:path";
 import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
@@ -7,23 +9,19 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
  */
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
-import {
-    executionWorktreePathExists,
-    readMissingExecutionPlan,
-} from "../../shared/workflow/execution-worktree-rescue.ts";
+import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
-import { probeGitRepository } from "../../shared/git.ts";
-import { createGitPort } from "../../shared/git-port.ts";
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import {
     buildPlanRecoveryUserMessage,
     buildValidationUserMessage,
     validationUserMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+} from "@runwield/workflow/decisions";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
-import { verifyRecordedPublication } from "../../shared/workflow/validation-merge-verification.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { isUserVerifiableStatus } from "./plan-hold.ts";
 import {
     confirmWorktreeAction,
@@ -132,7 +130,7 @@ export async function resumeManagedRecreationFromLoadPlan(opts: ResumeManagedRec
         );
         return true;
     }
-    if (!recreated) return false;
+    if (!recreated || "kind" in recreated) return false;
     await executeRecreatedRecovery({
         ...opts,
         recordRecoveryResult: async (action, result) => {
@@ -168,9 +166,7 @@ export async function handlePlanRecovery(
         // A lost checkout still needs the recovery menu. Do not recreate it or read the stale primary document.
         const { plan: refreshed } = missingCheckout
             ? { plan: null }
-            : await resolveWorkflowPlanLocation(projectRoot, plan.planName, {
-                  readOnly: true,
-              });
+            : await checkoutPlanLocations.inspect(projectRoot, plan.planName);
         if (refreshed) {
             plan.path = refreshed.path;
             plan.markdown = refreshed.markdown;
@@ -228,7 +224,7 @@ export async function handlePlanRecovery(
     // (`refreshRecoveryWorktree`), keeping the first menu cheap.
     context.worktreeContext = recordedAttempt;
     if (!missingCheckout && context.worktreeContext?.path && context.worktreeContext.path !== projectRoot) {
-        const executionRecovery = await healSettledTransitionRecords(context.worktreeContext.path, {
+        const executionRecovery = await transitionRecovery.reconcile(context.worktreeContext.path, {
             planName: plan.planName,
             evidenceProjectRoot: projectRoot,
         });
@@ -250,7 +246,7 @@ export async function handlePlanRecovery(
         }
     }
     if (!context.worktreeContext) {
-        const publication = await verifyRecordedPublication(projectRoot, plan.attrs, plan);
+        const publication = await planPublicationRecovery.inspectRecorded(projectRoot, plan.attrs, plan);
         if (publication.published) {
             uiAPI.appendSystemMessage(
                 buildValidationUserMessage({
@@ -332,8 +328,6 @@ async function isAttemptPhysicallyLost(
     if (
         worktree.baseCommit &&
         (await readMissingExecutionPlan(projectRoot, {
-            id: worktree.id,
-            path: worktree.path,
             branch: worktree.branch,
             baseCommit: worktree.baseCommit,
             planName: plan.planName,

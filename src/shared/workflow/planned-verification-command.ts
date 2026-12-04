@@ -1,11 +1,10 @@
 /** Retain a full-project command chosen during planning, including without Init. */
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
-    getCustomSetting,
-    getExactProjectCustomSetting,
-    setCustomSetting,
-    setExactProjectCustomSetting,
-} from "../settings.ts";
-import { captureValidationSettingsWrite, recordValidationSettingsWrite } from "../worktree-project-context.ts";
+    captureValidationSettingsWrite,
+    recordValidationSettingsWrite,
+} from "@runwield/project-runtime/worktree-project-context";
 
 export interface PlannedVerificationCommand {
     command: string;

@@ -1,4 +1,4 @@
-import { TUTORIAL_CONTEXT_VERSION, type TutorialContext } from "../../shared/session/tutorial-context-session.ts";
+import { TUTORIAL_CONTEXT_VERSION, type TutorialContext } from "@runwield/session-runtime/events";
 
 export const ONBOARDING_WARNING =
     "This tutorial makes a real change in your current project and uses your configured AI model. " +

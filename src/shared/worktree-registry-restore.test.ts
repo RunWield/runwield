@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { defineGitFixture, git } from "./git-test-fixture.ts";
-import { addEntry, removeEntry, restoreEntryFromPlanEvidence } from "./worktree-registry.ts";
-import type { WorktreeRestoreEvidence } from "./worktree-registry.ts";
+import { addEntry, removeEntry, restoreEntryFromPlanEvidence } from "@runwield/project-runtime/test-fixtures";
+import type { WorktreeRestoreEvidence } from "@runwield/project-runtime/test-fixtures";
 
 type LiveWorktreeEntry = WorktreeRegistryEntry & WorktreeRestoreEvidence;
 

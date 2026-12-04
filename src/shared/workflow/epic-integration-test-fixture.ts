@@ -1,3 +1,4 @@
+import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -7,8 +8,8 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
 import type { IsolatedAgentSessionOptions, SemanticReviewPort } from "./validation-session-adapter.ts";
 import type { ReviewFinding, ReviewAdvisory } from "@runwield/tools";
-import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
-import { parseDiffFiles } from "./review-diff-tool.ts";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { makeRecordedSession, makeUi } from "./validation-test-helpers.ts";
 
 type PlanFixtureAttribute = string | number | string[];
@@ -176,7 +177,7 @@ export function scriptedReviewer(
     };
 }
 
-export function scriptedChecks(result: LocalCIResult, cwds: string[] = []): LocalCIPort {
+export function scriptedChecks(result: ValidationLocalCIResult, cwds: string[] = []): LocalCIPort {
     return {
         run: ({ cwd }) => {
             cwds.push(cwd);
@@ -185,7 +186,7 @@ export function scriptedChecks(result: LocalCIResult, cwds: string[] = []): Loca
     };
 }
 
-export const PASSING_CHECKS: LocalCIResult = { kind: "completed", exitCode: 0, output: "all good" };
+export const PASSING_CHECKS: ValidationLocalCIResult = { kind: "completed", exitCode: 0, output: "all good" };
 
 export function gateSession() {
     const recorder = makeUi();

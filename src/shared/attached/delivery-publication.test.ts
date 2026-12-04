@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { writeFile, readFile, stat } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -6,12 +7,12 @@ import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { type CliRun, DENO_CONFIG_PATH, EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { findById } from "../worktree-registry.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import process from "node:process";
 import type { AttachedNextAction, AttachedOperationResult } from "./operations.ts";
@@ -85,7 +86,7 @@ for (const resolve of [true, false]) {
                 assertEquals(await readFile(ciCountPath, "utf8"), "ci");
                 if (resolve) {
                     assert(result.ok && result.workflow.nextAction.kind === "delivered", JSON.stringify(result));
-                    const plan = await loadPlan(fixture.root, "p");
+                    const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
                     const publishedCommit = plan?.attrs.publicationReceipt?.publishedCommit;
                     assert(publishedCommit);
                     assertEquals(await git(remote, ["merge-base", "--is-ancestor", publishedCommit, "main"]), "");
@@ -188,7 +189,7 @@ test("status polling preserves the live Recorder claim after publication cleanup
             await Promise.race([exitedBeforeGate, new Promise((resolve) => setTimeout(resolve, 10))]);
         }
         assertEquals(await findById(fixture.root, fixture.id), null);
-        const published = await loadPlan(fixture.root, "p");
+        const published = await checkoutPlanDocuments.open(fixture.root).load("p");
         assert(published?.attrs.publicationReceipt?.publishedCommit);
         const location = locateAttachedWorkflows(fixture.root);
         const claim = await loadAttachedWorkflowRecord(location, fixture.workflowId);

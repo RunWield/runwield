@@ -51,6 +51,13 @@ function reviewMarkdownEvidence(source: string): string {
     return JSON.stringify({ protectedSource, ordinals, tables, normalized });
 }
 
+export function reviewFrontMatterEvidence(attrs: PlanFrontMatter): string {
+    // Retained Plans may synthesize createdAt when historical files omit it.
+    return planDocumentMarkdown(
+        injectFrontMatter("", stripRuntimeFields({ ...attrs, createdAt: "1970-01-01T00:00:00.000Z" })),
+    );
+}
+
 export function sameReviewedMarkdown(left: string, right: string): boolean {
     return left === right || reviewMarkdownEvidence(left) === reviewMarkdownEvidence(right);
 }
@@ -69,10 +76,8 @@ export function reviewSourceStillMatches(
     originalAttrs: PlanFrontMatter,
     originalBody: string,
 ): boolean {
-    const canonicalAttrs = (attrs: PlanFrontMatter) =>
-        planDocumentMarkdown(injectFrontMatter("", stripRuntimeFields(attrs)));
     return (
         sameReviewedMarkdown(current.body, originalBody) &&
-        canonicalAttrs(current.attrs) === canonicalAttrs(originalAttrs)
+        reviewFrontMatterEvidence(current.attrs) === reviewFrontMatterEvidence(originalAttrs)
     );
 }

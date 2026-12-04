@@ -1,3 +1,5 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/orchestrator
  * Workflow Orchestrator for Triage outcomes.
@@ -24,13 +26,11 @@
  */
 
 import { routeInteractiveTriage } from "@runwield/workflow/routing";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { probeGitRepository } from "../git.ts";
-import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
-import { resolvePlanExecutionRuntimeAgent } from "./execution-agent.ts";
+
+import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { switchActiveAgent } from "../session/agent-switching.ts";
 import { runRootTurn } from "../session/session.ts";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
@@ -41,28 +41,30 @@ import {
 } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { decidePostExecution, decidePostPlanning, summarizeWorkflowDecision } from "@runwield/workflow/decisions";
+import {
+    executionRoles,
+    decidePostExecution,
+    decidePostPlanning,
+    shouldRunWorkflowValidation,
+    summarizeWorkflowDecision,
+} from "@runwield/workflow/decisions";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { buildPostTriageRequest } from "./workflow-prompts.ts";
-import {
-    executePlan,
-    extractAssistantOutput,
-    resolveExecutionOwner,
-    runPlanningAgent,
-    runSlicerAgent,
-} from "./workflow.ts";
-import { runMechanicalValidation, shouldRunWorkflowValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
+import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
-import type { LocalCIPort } from "./validation-local-ci.ts";
-import { createGitPort } from "../git-port.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "../session/task-completion-session.ts";
-import { workflowEvents, WorkflowStepCompleted } from "@runwield/workflow/events";
+import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
+import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
-import { loadPlanActionEvidence } from "./plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 
-export { runLocalCI, runMechanicalValidation } from "./validation.ts";
+export { runMechanicalValidation } from "./validation.ts";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
 const { sanitize: sanitizeSessionName } = toolRegistry.get("set_session_name");
@@ -111,7 +113,7 @@ function createQuickFixWorkflow(
     return {
         planName: "quick-fix",
         triageMeta: { ...triage, classification: "QUICK_FIX" },
-        executionAgent: "engineer",
+        executionAgent: executionRoles.quickFixAgent,
         executionStarted: true,
         executionAttemptStartedAtMs: Date.now(),
         projectRoot,
@@ -136,9 +138,12 @@ async function runRootTurnUntilTaskCompletion(args: {
     agentName: string;
     userRequest: string;
     images?: import("@runwield/session-runtime/events").ImageAttachment[];
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind;
     signal?: AbortSignal;
-}): Promise<AgentMessage[]> {
+}) {
+    const turnId = args.hostedSession.getActiveTurnId?.() || undefined;
+    const owner = args.hostedSession.getRootAgentSession() || null;
+    const completions = openTaskCompletionTurn(args.hostedSession, owner, turnId);
     const waitController = new AbortController();
     const turnController = new AbortController();
     const abortBoth = () => {
@@ -148,13 +153,7 @@ async function runRootTurnUntilTaskCompletion(args: {
     };
     if (args.signal?.aborted) abortBoth();
     args.signal?.addEventListener("abort", abortBoth, { once: true });
-    const turnId = args.hostedSession.getActiveTurnId?.() || undefined;
-    const eventPromise = workflowEvents(args.hostedSession).wait({
-        kinds: ["task_completed"],
-        owningSession: args.hostedSession.getRootAgentSession() || null,
-        ...(turnId ? { turnId } : {}),
-        signal: waitController.signal,
-    });
+    const completionPromise = completions.wait(waitController.signal);
     const turnPromise = runRootTurn({
         hostedSession: args.hostedSession,
         agentName: args.agentName,
@@ -165,21 +164,22 @@ async function runRootTurnUntilTaskCompletion(args: {
     });
     try {
         const first = await Promise.race([
-            eventPromise.then(() => ({ kind: "event" as const })),
+            completionPromise.then((completion) => ({ kind: "completion" as const, completion })),
             turnPromise.then((messages) => ({ kind: "turn" as const, messages })),
         ]);
-        if (first.kind === "event") {
+        if (first.kind === "completion") {
             // Completion stops provider work, but the turn still has metrics and
             // request-attempt writes to finish before the Session can checkpoint.
             turnController.abort(new WorkflowStepCompleted());
             await turnPromise.catch(() => undefined);
-            return [];
+            return { messages: [], completion: first.completion };
         }
         waitController.abort(new DOMException("Agent turn finished without workflow event.", "AbortError"));
-        return first.messages;
+        const completion = (await completionPromise.catch(() => null)) ?? completions.claim();
+        return { messages: first.messages, completion };
     } finally {
         waitController.abort();
-        await eventPromise.catch(() => undefined);
+        await completionPromise.catch(() => undefined);
         args.signal?.removeEventListener("abort", abortBoth);
     }
 }
@@ -207,7 +207,7 @@ async function confirmNonGitQuickFixExecution(
         hostedSession.getManagedOperationCapability?.() || null,
     );
     if (response.outcome !== "selected" || response.value !== "proceed") return false;
-    await rememberNonGitExecutionConsent("quickFix", projectRoot);
+    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "quickFix");
     return true;
 }
 
@@ -356,17 +356,13 @@ export async function dispatchPostTriage({
         const operatorDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         await activateAgent(route.agentName);
 
-        await runRootTurnUntilTaskCompletion({
+        const { completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
             hostedSession,
             agentName: route.agentName,
             userRequest: decoratedRequest,
             images,
             signal,
         });
-        const acceptedCompletion = claimPendingTaskCompletion(
-            hostedSession,
-            hostedSession.getRootAgentSession() || null,
-        );
         const completed = Boolean(acceptedCompletion);
         if (acceptedCompletion) acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
         await recordMetric({
@@ -392,7 +388,7 @@ export async function dispatchPostTriage({
         const gitProbe = await probeGitRepository(projectRoot);
         if (
             !gitProbe.ok &&
-            !hasNonGitExecutionConsent("quickFix", projectRoot) &&
+            !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "quickFix") &&
             !(await confirmNonGitQuickFixExecution(hostedSession, projectRoot))
         ) {
             emitSystemStatus(
@@ -414,7 +410,7 @@ export async function dispatchPostTriage({
             createQuickFixWorkflow(normalizedTriage, projectRoot, manualQaName, initialManualQaContext),
         );
 
-        const messages = await runRootTurnUntilTaskCompletion({
+        const { messages, completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
             hostedSession,
             agentName: route.agentName,
             userRequest: decoratedRequest,
@@ -422,12 +418,7 @@ export async function dispatchPostTriage({
             dispatchKind: "quick_fix",
             signal,
         });
-        const acceptedCompletion = claimPendingTaskCompletion(
-            hostedSession,
-            hostedSession.getRootAgentSession() || null,
-        );
-        const completed = Boolean(acceptedCompletion);
-        if (!completed) {
+        if (!acceptedCompletion) {
             await recordMetric({
                 category: "execution",
                 event: "quick_fix_completed_observed",
@@ -454,9 +445,7 @@ export async function dispatchPostTriage({
             },
             localCI,
         );
-        if (acceptedCompletion) {
-            acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
-        }
+        acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
         if (quickFixWorkflow) {
             hostedSession.setActiveExecutionWorkflow(refreshedQuickFixWorkflow(quickFixWorkflow));
         }
@@ -506,22 +495,22 @@ export async function dispatchPostTriage({
             const slicerResult = await runSlicerAgent({
                 planName,
                 triageMeta: slicerTriageMeta,
+                reviewFeedback: decision.payload.reviewFeedback,
+                reviewImages: decision.payload.reviewImages,
+                decompositionApproval: decision.payload.decompositionApproval,
                 hostedSession,
                 sessionManager,
             });
             await recordMetric({
                 category: "planning",
                 event: "active_agent_transition",
-                agentName: slicerResult.ok ? AGENTS.SLICER : agentName,
+                agentName: slicerResult.ok ? agentRegistry.ids.primary.SLICER : agentName,
                 planName,
                 details: {
                     transition: slicerResult.ok ? "start_slicer" : "slicer_start_failed",
                     decisionKind: decision.kind,
                 },
             });
-            if (!slicerResult.ok) {
-                await activateAgent(agentName);
-            }
             return;
         }
 
@@ -559,9 +548,30 @@ export async function dispatchPostTriage({
 
         const planName = String(decision.payload.planName);
         const decisionTriageMeta = normalizeTriageOutcome(decision.payload.triageMeta) || normalizedTriage;
+        const approval = decision.payload.approval;
+        const { reviewFeedback, reviewImages } = decision.payload;
+        const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
         checkCanceled();
+        if (approval && !approvalEvidence) {
+            emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+            await activateAgent(agentName);
+            return;
+        }
         if (hostedSession.getManagedMetadata?.()) {
-            const approvedPlan = await planDocumentsForCheckout(projectRoot).load(planName);
+            if (approvalEvidence) {
+                return {
+                    kind: "approved_execution",
+                    executionToStart: {
+                        planName,
+                        triageMeta: decisionTriageMeta,
+                        routerMessage: userRequest,
+                        reviewFeedback,
+                        reviewImages,
+                        approvalEvidence,
+                    },
+                };
+            }
+            const approvedPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
             const evidence = await loadPlanActionEvidence(projectRoot, approvedPlan?.attrs.planId || "");
             checkCanceled();
             if (evidence.kind !== "success") throw new Error(evidence.message);
@@ -571,6 +581,8 @@ export async function dispatchPostTriage({
                     planName,
                     triageMeta: { ...decisionTriageMeta, ...approvedPlan?.attrs },
                     routerMessage: userRequest,
+                    reviewFeedback,
+                    reviewImages,
                     approvalEvidence: evidence.evidence,
                 },
             };
@@ -580,14 +592,18 @@ export async function dispatchPostTriage({
             executionResult = await executePlan({
                 planName,
                 triageMeta: decisionTriageMeta,
+                approvalEvidence,
                 routerMessage: userRequest,
+                reviewFeedback,
+                reviewImages,
                 sessionManager,
                 hostedSession,
             });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
-            const executionOwner = resolvePlanExecutionRuntimeAgent(
-                hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(decisionTriageMeta),
+            const executionOwner = executionRoles.planRuntimeAgent(
+                hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                    executionRoles.planPolicyOwner(decisionTriageMeta),
             );
             await recordMetric({
                 category: "execution",
@@ -612,8 +628,9 @@ export async function dispatchPostTriage({
             return;
         }
 
-        const executionOwner = resolvePlanExecutionRuntimeAgent(
-            hostedSession.getActiveExecutionWorkflow()?.executionAgent || resolveExecutionOwner(decisionTriageMeta),
+        const executionOwner = executionRoles.planRuntimeAgent(
+            hostedSession.getActiveExecutionWorkflow()?.executionAgent ||
+                executionRoles.planPolicyOwner(decisionTriageMeta),
         );
         const executionDecision = decidePostExecution(executionResult, {
             planName,
@@ -647,7 +664,7 @@ export async function dispatchPostTriage({
         }
         if (executionDecision.kind === "run_validation") {
             const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-            const plan = await planDocumentsForCheckout(validationRoot).load(planName);
+            const plan = await checkoutPlanDocuments.open(validationRoot).load(planName);
             const validationTriageMeta = plan?.attrs ? { ...decisionTriageMeta, ...plan.attrs } : decisionTriageMeta;
             if (shouldRunWorkflowValidation(decisionTriageMeta)) {
                 const validationResult = await runWorkflowValidationToStableBoundary({
@@ -693,7 +710,7 @@ export async function dispatchPostTriage({
             const nextAgentName =
                 typeof executionDecision.payload.agentName === "string"
                     ? executionDecision.payload.agentName
-                    : AGENTS.ENGINEER;
+                    : agentRegistry.ids.primary.ENGINEER;
             await recordMetric({
                 category: "execution",
                 event: "feature_project_outcome",

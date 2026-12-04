@@ -1,5 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { create as createPlanPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
-import { seedPlanState, seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
+import {
+    recordPlanEvent,
+    seedPlanState,
+    seedPlan,
+    seedPlanController,
+} from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
@@ -29,9 +35,8 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 
+import { plans } from "@runwield/plans";
 import { parsePlanFrontMatter, type PlanFrontMatterInput } from "@runwield/plans/format";
-import { resolveSiblingChildPlanDependencies } from "../../plan-store/index.ts";
-import { loadArchivedPlan, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
@@ -39,19 +44,30 @@ import {
 } from "@runwield/session-runtime/services";
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
-import { discardWorktreeGitArtifacts } from "../../shared/worktree.ts";
-import { addEntry, findById, removeEntry, updateEntry } from "../../shared/worktree-registry.ts";
+import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { executePlanAction, loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
-import { importPlans, PlanAccessMismatchError, recordPlanEvent } from "../../plan-store/index.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { importPlans } from "../../plan-store/index.ts";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
+import { putPlanOnHold } from "./plan-hold.ts";
+import { openPlanLifecycleForCheckout, openPlanStoreForCheckout } from "../../plan-store/index.ts";
+import {
+    preparePlanReviewVersion,
+    prepareSequenceReviewPresentation,
+    prepareSequenceReviewVersion,
+} from "@runwield/plans/retained-plan-review";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import type { EditorAPI, SelectOption, UiAPI } from "../../ui/tui/api.ts";
 
@@ -157,7 +173,7 @@ async function prepareImplementedFollowUpPlan(
     const worktreePath = `${projectRoot}-follow-up-worktree`;
     const branch = `rw/follow-up-${executionAgent}`;
     await git(projectRoot, ["worktree", "add", "-b", branch, worktreePath, "HEAD"]);
-    const plan = await loadPlan(projectRoot, "follow-up");
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("follow-up");
     if (!plan) throw new Error("follow-up Plan fixture disappeared");
     await seedPlanState(
         projectRoot,
@@ -218,7 +234,7 @@ async function prepareValidatedPublicationPlan(
         planId: `${planName}-plan`,
         attemptId: `${planName.replaceAll("/", "-")}-attempt`,
     });
-    const worktreePlan = await loadPlan(worktree.path, planName);
+    const worktreePlan = await checkoutPlanDocuments.open(worktree.path).load(planName);
     if (!worktreePlan) throw new Error("worktree Plan fixture disappeared");
     await seedPlan(
         worktree.path,
@@ -361,12 +377,9 @@ test("sibling dependency resolution reads canonical child Plans from the fixture
 
         await writePlan(projectRoot, "epic/04-attested", { status: "user_verified", parentPlan: "epic" });
 
-        const dependencies = await resolveSiblingChildPlanDependencies(projectRoot, "epic", [
-            "01-first",
-            "epic/02-second",
-            "03-missing",
-            "04-attested",
-        ]);
+        const dependencies = await checkoutPlanDocuments
+            .open(projectRoot)
+            .siblingDependencies("epic", ["01-first", "epic/02-second", "03-missing", "04-attested"]);
 
         assertEquals(
             dependencies.map(({ dependency, planName, status, state }) => ({ dependency, planName, status, state })),
@@ -427,8 +440,8 @@ for (const otherDocument of ["available", "unavailable"] as const) {
                 const imported = await importPlans(root, path);
                 assertEquals(imported.importedPlanIds, [planId]);
             }
-            const first = (await loadPlan(projectRoot, planName))!;
-            const second = (await loadPlan(alternateRoot, planName))!;
+            const first = (await checkoutPlanDocuments.open(projectRoot).load(planName))!;
+            const second = (await checkoutPlanDocuments.open(alternateRoot).load(planName))!;
             assertEquals(first.body, "# First Project\n");
             assertEquals(second.body, "# Second Project\n");
             const displacedDocument = `${second.path}.unavailable`;
@@ -457,8 +470,8 @@ for (const otherDocument of ["available", "unavailable"] as const) {
                 assertEquals(ui.prompts, ["Load plan:"]);
                 assertEquals(ui.messages, []);
                 if (otherDocument === "unavailable") await fsRename(displacedDocument, second.path);
-                assertEquals(await loadPlan(projectRoot, planName), first);
-                assertEquals(await loadPlan(alternateRoot, planName), second);
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).load(planName), first);
+                assertEquals(await checkoutPlanDocuments.open(alternateRoot).load(planName), second);
             } finally {
                 runtime.closeAllSessions();
             }
@@ -675,8 +688,11 @@ test("load-plan archives a verified Plan through the real Plan store", async () 
             });
             await waitForArchive(ui);
 
-            assertEquals(await loadPlan(projectRoot, "finished"), null);
-            assertEquals((await loadArchivedPlan(projectRoot, "finished"))?.attrs.archivedFromStatus, "verified");
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("finished"), null);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).archived("finished"))?.attrs.archivedFromStatus,
+                "verified",
+            );
             assertStringIncludes(ui.messages.join("\n"), "Archived finished");
         } finally {
             runtime.closeAllSessions();
@@ -723,8 +739,11 @@ test("load-plan offers lifecycle actions for a validated Plan already published 
                 await waitForArchive(ui);
 
                 assertEquals(ui.prompts.includes("What would you like to do?"), true);
-                assertEquals(await loadPlan(projectRoot, "published"), null);
-                assertEquals((await loadArchivedPlan(projectRoot, "published"))?.attrs.archivedFromStatus, "verified");
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).load("published"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).archived("published"))?.attrs.archivedFromStatus,
+                    "verified",
+                );
             } finally {
                 runtime.closeAllSessions();
             }
@@ -755,7 +774,10 @@ test("load-plan offers completed actions for a validated non-Git Plan without co
                     ui.prompts.some((prompt) => prompt.startsWith("Plan recovery")),
                     false,
                 );
-                assertEquals((await loadArchivedPlan(projectRoot, "finished"))?.attrs.archivedFromStatus, "verified");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).archived("finished"))?.attrs.archivedFromStatus,
+                    "verified",
+                );
             } finally {
                 runtime.closeAllSessions();
             }
@@ -793,9 +815,13 @@ test("load-plan resumes publication, removes the worktree, and leaves Engineer i
                     });
 
                     const snapshot = runtime.getSessionSnapshot(sessionId);
-                    assertEquals(await pathExists(fixture.worktreePath), false);
+                    assertEquals(
+                        await pathExists(fixture.worktreePath),
+                        false,
+                        `Publication kept its execution checkout.\n${ui.messages.join("\n")}`,
+                    );
                     assertEquals(await findById(projectRoot, fixture.worktreeId), null);
-                    assertEquals(snapshot?.activeAgent, AGENTS.ENGINEER);
+                    assertEquals(snapshot?.activeAgent, agentRegistry.ids.primary.ENGINEER);
                     assertEquals(snapshot?.cwd, canonicalProjectRoot);
                     assertEquals(snapshot?.activeExecutionWorkflow, null);
 
@@ -827,7 +853,7 @@ for (const confirmRemoval of [true, false]) {
                 const fixture = await prepareImplementedFollowUpPlan(projectRoot);
                 await updateEntry(projectRoot, "follow-up-worktree", { status: "active" });
                 await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project", projectRoot);
-                const execution = await loadPlan(fixture.worktreePath, fixture.planName);
+                const execution = await checkoutPlanDocuments.open(fixture.worktreePath).load(fixture.planName);
                 if (!execution) throw new Error("Missing execution Plan");
                 await fsWriteFile(execution.path, execution.markdown + "\nExecution-only completion notes.\n");
                 const { runtime, sessionId } = await createRuntime(projectRoot);
@@ -852,7 +878,7 @@ for (const confirmRemoval of [true, false]) {
                         uiAPI: verify.uiAPI,
                         editor: verify.editor,
                     });
-                    const accepted = await loadPlan(projectRoot, fixture.planName);
+                    const accepted = await checkoutPlanDocuments.open(projectRoot).load(fixture.planName);
                     assertEquals(accepted?.attrs.status, "user_verified");
                     assertEquals(accepted?.attrs.userVerificationNote, "Shipped through the release PR.");
                     assertEquals(accepted?.attrs.verifiedAt, undefined);
@@ -884,7 +910,8 @@ for (const confirmRemoval of [true, false]) {
                         false,
                     );
                     assertEquals(
-                        (await loadArchivedPlan(projectRoot, fixture.planName))?.attrs.archivedFromStatus,
+                        (await checkoutPlanDocuments.open(projectRoot).archived(fixture.planName))?.attrs
+                            .archivedFromStatus,
                         "user_verified",
                     );
                     assertEquals(await pathExists(fixture.worktreePath), false);
@@ -942,8 +969,8 @@ test("load-plan confirms cleanup of unregistered legacy recovery when archiving 
                 });
                 await waitForArchive(ui);
 
-                assertEquals(await loadPlan(projectRoot, "finished-with-stale-worktree"), null);
-                const archived = await loadArchivedPlan(projectRoot, "finished-with-stale-worktree");
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).load("finished-with-stale-worktree"), null);
+                const archived = await checkoutPlanDocuments.open(projectRoot).archived("finished-with-stale-worktree");
                 assertEquals(archived?.attrs.archivedFromStatus, "user_verified");
                 assertEquals(archived?.attrs.worktreeStatus, undefined, "unregistered recovery hints remain cleared");
                 assertEquals(archived?.attrs.worktreeId, undefined);
@@ -975,17 +1002,23 @@ test("load-plan archives a verified Epic with every child Plan and keeps the fol
             });
             await waitForArchive(ui);
 
-            assertEquals(await loadPlan(projectRoot, "epic"), null);
-            assertEquals(await loadPlan(projectRoot, "epic/01-first"), null);
-            assertEquals(await loadPlan(projectRoot, "epic/02-second"), null);
-            assertEquals((await loadArchivedPlan(projectRoot, "epic"))?.attrs.archivedFromStatus, "verified");
-            assertEquals((await loadArchivedPlan(projectRoot, "epic/01-first"))?.attrs.archivedFromStatus, "verified");
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic"), null);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic/01-first"), null);
+            assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic/02-second"), null);
             assertEquals(
-                (await loadArchivedPlan(projectRoot, "epic/02-second"))?.attrs.archivedFromStatus,
+                (await checkoutPlanDocuments.open(projectRoot).archived("epic"))?.attrs.archivedFromStatus,
+                "verified",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).archived("epic/01-first"))?.attrs.archivedFromStatus,
+                "verified",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).archived("epic/02-second"))?.attrs.archivedFromStatus,
                 "ready_for_work",
             );
             for (const name of ["epic", "epic/01-first", "epic/02-second"]) {
-                const archived = await loadArchivedPlan(projectRoot, name);
+                const archived = await checkoutPlanDocuments.open(projectRoot).archived(name);
                 assertEquals(archived?.path.includes("/.wld/projects/"), true);
                 await fsStat(archived!.path);
             }
@@ -1035,10 +1068,13 @@ test("load-plan refuses to archive an Epic whose child has a recoverable worktre
                     editor: ui.editor,
                 });
 
-                assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "verified");
-                assertEquals((await loadPlan(projectRoot, "epic/child"))?.attrs.worktreeStatus, "active");
-                assertEquals(await loadArchivedPlan(projectRoot, "epic"), null);
-                assertEquals(await loadArchivedPlan(projectRoot, "epic/child"), null);
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status, "verified");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("epic/child"))?.attrs.worktreeStatus,
+                    "active",
+                );
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("epic"), null);
+                assertEquals(await checkoutPlanDocuments.open(projectRoot).archived("epic/child"), null);
                 assertStringIncludes(ui.messages.join("\n"), "epic/child");
                 assertStringIncludes(ui.messages.join("\n"), "active");
             } finally {
@@ -1063,13 +1099,41 @@ test("load-plan puts a draft Plan on hold through the lifecycle transaction", as
                 editor: ui.editor,
             });
 
-            const plan = await loadPlan(projectRoot, "paused");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("paused");
             assertEquals(plan?.attrs.status, "on_hold");
             assertEquals(plan?.attrs.holdReason, "Waiting for fixture input");
         } finally {
             runtime.closeAllSessions();
         }
     });
+});
+
+test("putting a Plan on hold rejects a body edit made while the reason was open", async () => {
+    const fixture = await packageFixture();
+    try {
+        const store = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
+        const opened = await store.create({ planName: "paused", contextMarkdown: "Original plan.\n" });
+        const ui = makeUi([]);
+        ui.uiAPI.promptText = async () => {
+            await store.editBody(opened.planId, { body: "New plan.\n", expectedRevision: opened.revision });
+            return "Wait for review";
+        };
+        await assertRejects(
+            () =>
+                putPlanOnHold({
+                    projectRoot: fixture.root,
+                    plan: { planName: opened.name, attrs: opened.attrs, revision: opened.revision },
+                    uiAPI: ui.uiAPI,
+                }),
+            Error,
+            "changed",
+        );
+        const saved = await store.read(opened.planId);
+        assertEquals(saved.attrs.status, "draft");
+        assertEquals(saved.body, "New plan.\n");
+    } finally {
+        await fixture.cleanup();
+    }
 });
 
 test("load-plan resumes an on-hold Plan after the real non-Git Resume Check", async () => {
@@ -1089,7 +1153,7 @@ test("load-plan resumes an on-hold Plan after the real non-Git Resume Check", as
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "paused"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("paused"))?.attrs.status, "draft");
             assertStringIncludes(ui.messages.join("\n"), "Resumed from hold");
         } finally {
             runtime.closeAllSessions();
@@ -1115,10 +1179,13 @@ test("load-plan marks an Epic done enough only after the real lifecycle write", 
                 editor: ui.editor,
             });
 
-            const epic = await loadPlan(projectRoot, "epic");
+            const epic = await checkoutPlanDocuments.open(projectRoot).load("epic");
             assertEquals(epic?.attrs.status, "closed_without_verification");
             assertEquals(typeof epic?.attrs.epicDoneEnoughAt, "string");
-            assertEquals((await loadPlan(projectRoot, "epic/child"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("epic/child"))?.attrs.status,
+                "ready_for_work",
+            );
             const reloaded = makeUi(["cancel"]);
             await runLoadPlanCommand(["epic"], {
                 sessionRuntime: runtime,
@@ -1271,7 +1338,7 @@ test("Approve for Later creates no execution segment", async () => {
         const { runtime, sessionId } = await createRuntime(projectRoot);
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async (request) => {
-                const before = await loadPlan(projectRoot, "reviewed");
+                const before = await checkoutPlanDocuments.open(projectRoot).load("reviewed");
                 await recordPlanEvent({
                     cwd: projectRoot,
                     planName: "reviewed",
@@ -1280,7 +1347,7 @@ test("Approve for Later creates no execution segment", async () => {
                     expectedRevision: before!.revision,
                     details: { triageMeta: before!.attrs },
                 });
-                const plan = await loadPlan(projectRoot, "reviewed");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("reviewed");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1303,7 +1370,7 @@ test("Approve for Later creates no execution segment", async () => {
             });
 
             assertEquals(
-                (await loadPlan(projectRoot, "reviewed"))?.attrs.status,
+                (await checkoutPlanDocuments.open(projectRoot).load("reviewed"))?.attrs.status,
                 "ready_for_work",
                 ui.messages.join("\n"),
             );
@@ -1336,7 +1403,7 @@ test("direct review from draft approves for later without a planning turn", asyn
         const { runtime, sessionId } = await createRuntime(projectRoot);
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
-                const beforeReview = await loadPlan(projectRoot, "direct-draft");
+                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("direct-draft");
                 if (!beforeReview) throw new Error("Fixture Plan disappeared before direct review");
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.workflowContext?.planName, undefined);
                 await recordPlanEvent({
@@ -1347,7 +1414,7 @@ test("direct review from draft approves for later without a planning turn", asyn
                     expectedRevision: beforeReview.revision,
                     details: { triageMeta: beforeReview.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "direct-draft");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("direct-draft");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1368,13 +1435,216 @@ test("direct review from draft approves for later without a planning turn", asyn
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "direct-draft"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-draft"))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
             assertEquals(runtime.getEffectiveAgentName(sessionId), "planner");
             assertEquals(
                 ui.promptOptions[0].some((option) => option.value === "review" && option.label === "Review plan"),
                 true,
             );
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("direct review never starts work from a different revision after approval", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "direct-run-replaced";
+        await writePlan(projectRoot, planName, { status: "draft" });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                if (request.type !== "plan_review") return { outcome: "canceled" };
+                const displayedVersion = request._meta?.displayedVersion;
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const store = openPlanStoreForCheckout(projectRoot);
+                if (!displayedVersion || !lifecycle || !store) throw new Error("Fixture Plan review is unavailable.");
+                const decision = await lifecycle.applyEvent(displayedVersion.planId, {
+                    displayedVersion,
+                    event: "review_approved",
+                    approvalAction: "run",
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                });
+                if (!decision.approved || !decision.revision) throw new Error("Approval did not commit.");
+                await store.editBody(displayedVersion.planId, {
+                    expectedRevision: decision.revision,
+                    body: "# New edits after approval\n",
+                });
+                return { outcome: "accepted", _meta: { ...decision } };
+            },
+        });
+        const ui = makeUi(["review"]);
+        try {
+            await runLoadPlanCommand([planName], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+
+            assertStringIncludes(
+                ui.messages.join("\n"),
+                "Plan approval was saved. Its reviewed revision is unavailable.",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load(planName))?.body,
+                "# New edits after approval\n",
+            );
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            assertEquals(runtime.getEffectiveAgentName(sessionId), "planner");
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("direct review Run keeps the readiness generation across affected-path confirmation", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "run-confirmation";
+        await git(projectRoot, ["init", "-b", "main"]);
+        await git(projectRoot, ["config", "user.email", "tests@example.com"]);
+        await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
+        await fsWriteFile(join(projectRoot, "affected.ts"), "export {};\n");
+        await git(projectRoot, ["add", "affected.ts"]);
+        const commit = await captureForegroundProcess("git", {
+            cwd: projectRoot,
+            args: ["commit", "-m", "Edit the affected path"],
+            env: { GIT_COMMITTER_DATE: "2037-01-01T00:00:00Z", GIT_AUTHOR_DATE: "2037-01-01T00:00:00Z" },
+        });
+        assertEquals(commit.success, true);
+        await writePlan(projectRoot, planName, { status: "draft", affectedPaths: ["affected.ts"] });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+        const store = openPlanStoreForCheckout(projectRoot);
+        if (!lifecycle || !store) throw new Error("Fixture Plan Store is unavailable.");
+        const run = {
+            event: "review_approved" as const,
+            approvalAction: "run" as const,
+            executionAgent: "engineer" as const,
+            collaborationRecommendation: "autonomous" as const,
+        };
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                const displayedVersion = request._meta?.displayedVersion;
+                if (!displayedVersion) return { outcome: "canceled" };
+                const decision = await lifecycle.applyEvent(displayedVersion.planId, { ...run, displayedVersion });
+                return { outcome: "accepted", _meta: { ...decision } };
+            },
+        });
+        const ui = makeUi(["review"]);
+        const savedPrompt = ui.uiAPI.promptSelect;
+        let confirmation = false;
+        ui.uiAPI.promptSelect = async (title, options) => {
+            if (!title.startsWith("Proceed with execution")) return await savedPrompt(title, options);
+            confirmation = true;
+            const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            const planId = plans.identity.parse(ready?.attrs.planId);
+            if (!ready || !planId) throw new Error("Fixture readiness was unavailable.");
+            assertEquals(ready.attrs.status, "ready_for_work");
+            await store.editBody(planId, { body: "# Independently reapproved\n", expectedRevision: ready.revision });
+            const { displayedVersion } = await preparePlanReviewVersion(projectRoot, planName, ready.path);
+            const approval = await lifecycle.applyEvent(planId, { ...run, displayedVersion });
+            if (!approval.revision) throw new Error("Fixture reapproval did not commit.");
+            const secondReady = await lifecycle.applyEvent(planId, {
+                event: "readiness_passed",
+                expectedRevision: approval.revision,
+            });
+            assertEquals(secondReady.revision === ready.revision, false);
+            return "proceed";
+        };
+        try {
+            await runLoadPlanCommand([planName], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            assertEquals(confirmation, true);
+            assertStringIncludes(
+                ui.messages.join("\n"),
+                "Plan approval was saved. Its reviewed revision is unavailable.",
+            );
+            const saved = await checkoutPlanDocuments.open(projectRoot).load(planName);
+            assertEquals(saved?.body, "# Independently reapproved\n");
+            assertEquals(saved?.attrs.status, "ready_for_work");
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
+test("load-plan rejects a replayed Sequence Run after the first child is edited and approved again", async () => {
+    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
+        const planName = "direct-sequence-replaced";
+        await writePlan(projectRoot, planName, { classification: "PROJECT", type: "sequence", status: "draft" });
+        await writePlan(projectRoot, `${planName}/child`, { status: "draft", parentPlan: planName, order: 1 });
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        const newerBody = "# New child edits approved separately\n";
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: async (request) => {
+                if (request.type !== "plan_review") return { outcome: "canceled" };
+                const displayedVersion = request._meta?.displayedVersion;
+                const documents = request._meta?.sequenceDocuments;
+                const store = openPlanStoreForCheckout(projectRoot);
+                if (!displayedVersion || !documents || !store)
+                    throw new Error("Fixture Sequence review is unavailable.");
+                const sequenceDecision = {
+                    approved: true,
+                    approvalAction: "run" as const,
+                    documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                };
+                const childId = plans.identity.parse(documents[1].planId);
+                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                if (!lifecycle || !childId) throw new Error("Fixture Sequence child is unavailable.");
+                const original = await lifecycle.applyEvent(displayedVersion.planId, {
+                    ...sequenceDecision,
+                    event: "review_approved",
+                    displayedVersion,
+                });
+                assertEquals(original.approved, true);
+                const ready = await store.read(childId);
+                await store.editBody(childId, { body: newerBody, expectedRevision: ready.revision });
+                const revised = await prepareSequenceReviewPresentation(projectRoot, planName);
+                const version = await prepareSequenceReviewVersion(projectRoot, planName, revised);
+                const newer = await lifecycle.applyEvent(version.planId, {
+                    ...sequenceDecision,
+                    event: "review_approved",
+                    displayedVersion: version,
+                    documents: revised.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
+                });
+                assertEquals(newer.approved, true);
+                assertEquals((await store.read(childId)).revision === ready.revision, false);
+                return { outcome: "accepted", _meta: { sequenceDecision } };
+            },
+        });
+        const sequence = await checkoutPlanDocuments.open(projectRoot).load(planName);
+        if (!sequence?.attrs.planId) throw new Error("Fixture Sequence is unavailable.");
+        const messages: string[] = [];
+        try {
+            const result = await reopenSavedPlanReview(
+                runtime,
+                sessionId,
+                {
+                    planId: sequence.attrs.planId,
+                    planName,
+                    planningAgentName: "planner",
+                    requestedAt: new Date().toISOString(),
+                },
+                (message) => messages.push(message),
+            );
+            assertEquals(result.kind, "complete");
+            assertEquals(result.executionToStart, undefined);
+            assertStringIncludes(messages.join("\n"), "Plan approval was saved. Its reviewed revision is unavailable.");
+            const child = await checkoutPlanDocuments.open(projectRoot).load(`${planName}/child`);
+            assertEquals(child?.body, newerBody);
+            assertEquals(child?.attrs.status, "ready_for_work");
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
         } finally {
             runtime.closeAllSessions();
         }
@@ -1406,7 +1676,7 @@ for (const status of ["draft", "feedback", "approved", "ready_for_work"] as cons
                     true,
                 );
                 assertEquals(
-                    (await loadPlan(projectRoot, "review-without-checks"))?.attrs.status,
+                    (await checkoutPlanDocuments.open(projectRoot).load("review-without-checks"))?.attrs.status,
                     status === "feedback" ? "draft" : status,
                 );
             } finally {
@@ -1444,7 +1714,7 @@ test("direct review from draft can approve and start execution", async () => {
                 ) {
                     return { outcome: "selected", value: "proceed" };
                 }
-                const beforeReview = await loadPlan(projectRoot, "direct-run");
+                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("direct-run");
                 if (!beforeReview) throw new Error("Fixture Plan disappeared before direct review");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -1454,7 +1724,7 @@ test("direct review from draft can approve and start execution", async () => {
                     expectedRevision: beforeReview.revision,
                     details: { triageMeta: beforeReview.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "direct-run");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("direct-run");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1475,8 +1745,14 @@ test("direct review from draft can approve and start execution", async () => {
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "direct-run"))?.attrs.executionMode, "non_git_in_place");
-            assertEquals((await loadPlan(projectRoot, "direct-run"))?.attrs.status === "draft", false);
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-run"))?.attrs.executionMode,
+                "non_git_in_place",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-run"))?.attrs.status === "draft",
+                false,
+            );
             assertEquals(
                 ui.promptOptions[0].some((option) => option.value === "review" && option.label === "Review plan"),
                 true,
@@ -1517,7 +1793,7 @@ test("direct review from feedback can send feedback back through Planner", async
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
                 reviewCount += 1;
-                const plan = await loadPlan(projectRoot, "direct-feedback");
+                const plan = await checkoutPlanDocuments.open(projectRoot).load("direct-feedback");
                 if (!plan) throw new Error("Fixture Plan disappeared before review");
                 if (reviewCount === 1) {
                     await recordPlanEvent({
@@ -1545,7 +1821,7 @@ test("direct review from feedback can send feedback back through Planner", async
                     expectedRevision: plan.revision,
                     details: { triageMeta: plan.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "direct-feedback");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("direct-feedback");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1567,7 +1843,10 @@ test("direct review from feedback can send feedback back through Planner", async
             });
 
             assertEquals(reviewCount, 2);
-            assertEquals((await loadPlan(projectRoot, "direct-feedback"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-feedback"))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(runtime.getSessionSnapshot(sessionId)?.workflowContext?.planName, "direct-feedback");
         } finally {
             runtime.closeAllSessions();
@@ -1601,7 +1880,7 @@ test("direct review from ready_for_work reopens review and approves for later", 
         const { runtime, sessionId } = await createRuntime(projectRoot);
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
-                const readyPlan = await loadPlan(projectRoot, "direct-ready");
+                const readyPlan = await checkoutPlanDocuments.open(projectRoot).load("direct-ready");
                 if (!readyPlan) throw new Error("Fixture Plan disappeared before review");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -1611,7 +1890,7 @@ test("direct review from ready_for_work reopens review and approves for later", 
                     expectedRevision: readyPlan.revision,
                     details: { triageMeta: readyPlan.attrs },
                 });
-                const reopenedPlan = await loadPlan(projectRoot, "direct-ready");
+                const reopenedPlan = await checkoutPlanDocuments.open(projectRoot).load("direct-ready");
                 if (!reopenedPlan) throw new Error("Fixture Plan disappeared after reopen");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -1621,7 +1900,7 @@ test("direct review from ready_for_work reopens review and approves for later", 
                     expectedRevision: reopenedPlan.revision,
                     details: { triageMeta: reopenedPlan.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "direct-ready");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("direct-ready");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1642,7 +1921,10 @@ test("direct review from ready_for_work reopens review and approves for later", 
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "direct-ready"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-ready"))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(modelTurns, 0);
             assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
             assertEquals(
@@ -1722,7 +2004,7 @@ for (const status of ["draft", "approved", "ready_for_work"] as const) {
                     options.filter((option) => option.value === "review"),
                     status === "draft" ? [{ value: "review", label: "Resume planning with Architect" }] : [],
                 );
-                assertEquals((await loadPlan(projectRoot, "epic-menu"))?.attrs.status, status);
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic-menu"))?.attrs.status, status);
             } finally {
                 runtime.closeAllSessions();
             }
@@ -1737,7 +2019,7 @@ test("direct review on a PROJECT Epic approves and slices", async () => {
         const { runtime, sessionId } = await createRuntime(projectRoot);
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
-                const beforeReview = await loadPlan(projectRoot, "direct-epic");
+                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("direct-epic");
                 if (!beforeReview) throw new Error("Fixture Epic disappeared before direct review");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -1747,7 +2029,7 @@ test("direct review on a PROJECT Epic approves and slices", async () => {
                     expectedRevision: beforeReview.revision,
                     details: { triageMeta: beforeReview.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "direct-epic");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("direct-epic");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1768,7 +2050,10 @@ test("direct review on a PROJECT Epic approves and slices", async () => {
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "direct-epic"))?.attrs.status, "ready_for_decomposition");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("direct-epic"))?.attrs.status,
+                "ready_for_decomposition",
+            );
             assertEquals(
                 ui.promptOptions[0].some(
                     (option) => option.value === "direct_review" && option.label === "Open Epic review",
@@ -1800,7 +2085,7 @@ test("load-plan runs the real Planner and plan_written machinery against the fau
         const { runtime, sessionId } = await createRuntime(projectRoot);
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
-                const beforeReview = await loadPlan(projectRoot, "planned");
+                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("planned");
                 if (!beforeReview) throw new Error("Fixture Plan disappeared before review");
                 await recordPlanEvent({
                     cwd: projectRoot,
@@ -1810,7 +2095,7 @@ test("load-plan runs the real Planner and plan_written machinery against the fau
                     expectedRevision: beforeReview.revision,
                     details: { triageMeta: beforeReview.attrs },
                 });
-                const approved = await loadPlan(projectRoot, "planned");
+                const approved = await checkoutPlanDocuments.open(projectRoot).load("planned");
                 return {
                     outcome: "accepted",
                     _meta: {
@@ -1831,7 +2116,10 @@ test("load-plan runs the real Planner and plan_written machinery against the fau
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "planned"))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("planned"))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "planner");
             // The resumed Planner turn records the Plan it was opened on, so a
             // compaction mid-draft still has a pointer back to the file.
@@ -1869,7 +2157,7 @@ test("load-plan uses real Git history and cancels stale affected-path execution"
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "stale"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("stale"))?.attrs.status, "ready_for_work");
             assertStringIncludes(ui.messages.join("\n"), "touched affected paths");
             assertStringIncludes(ui.messages.join("\n"), "Execution canceled");
         } finally {
@@ -1892,7 +2180,7 @@ test("load-plan blocks a child Plan while its real parent Epic is on hold", asyn
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "epic/child"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/child"))?.attrs.status, "draft");
             assertStringIncludes(ui.messages.join("\n"), 'Parent Epic "epic" is on hold');
         } finally {
             runtime.closeAllSessions();
@@ -1915,7 +2203,7 @@ test("load-plan recursively loads a real child selected from an Epic", async () 
             });
 
             assertStringIncludes(ui.messages.join("\n"), "Plan loaded: epic/child");
-            assertEquals((await loadPlan(projectRoot, "epic/child"))?.attrs.status, "draft");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/child"))?.attrs.status, "draft");
         } finally {
             runtime.closeAllSessions();
         }
@@ -1936,7 +2224,7 @@ test("load-plan adopts a plain Markdown file into the real Plan catalogue", asyn
                 editor: ui.editor,
             });
 
-            const plan = await loadPlan(projectRoot, "external");
+            const plan = await checkoutPlanDocuments.open(projectRoot).load("external");
             assertEquals(plan?.attrs.status, "draft");
             assertEquals(typeof plan?.attrs.planId, "string");
             assertStringIncludes(plan?.body || "", "Keep this body.");
@@ -2005,7 +2293,10 @@ test("load-plan recovery rejects replaced worktree registry evidence before muta
                 });
 
                 assertEquals(result.kind, "recovery_required");
-                assertEquals((await loadPlan(worktreePath, "failed-worktree"))?.attrs.status, "failed");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(worktreePath).load("failed-worktree"))?.attrs.status,
+                    "failed",
+                );
             } finally {
                 await git(projectRoot, ["worktree", "remove", "--force", worktreePath]).catch(() => {});
             }
@@ -2030,7 +2321,7 @@ test("load-plan enters real recovery for a failed Plan and cancellation preserve
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "failed"))?.attrs.status, "failed");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("failed"))?.attrs.status, "failed");
             assertEquals(ui.prompts.filter((prompt) => prompt === "Plan recovery (failed):").length, 2);
         } finally {
             runtime.closeAllSessions();
@@ -2055,7 +2346,7 @@ test("load-plan hold recovery exits after one prompt and puts the failed Plan on
                 editor: ui.editor,
             });
 
-            assertEquals((await loadPlan(projectRoot, "failed-hold"))?.attrs.status, "on_hold");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("failed-hold"))?.attrs.status, "on_hold");
             assertEquals(ui.prompts.filter((prompt) => prompt === "Plan recovery (failed):").length, 1);
         } finally {
             runtime.closeAllSessions();
@@ -2207,7 +2498,7 @@ test("load-plan resuming a draft Plan publishes exactly one Plan-named generatio
         );
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async () => {
-                const current = await loadPlan(projectRoot, "resumed-draft");
+                const current = await checkoutPlanDocuments.open(projectRoot).load("resumed-draft");
                 if (!current) throw new Error("Fixture Plan disappeared before review");
                 return {
                     outcome: "accepted",
@@ -2373,7 +2664,7 @@ for (const orders of [
                 );
                 assertStringIncludes(ui.messages.join("\n"), "Planned Change: long-parent-prefix/99-first");
                 if (orders[0] === 2) {
-                    const last = await loadPlan(projectRoot, "long-parent-prefix/01-last");
+                    const last = await checkoutPlanDocuments.open(projectRoot).load("long-parent-prefix/01-last");
                     if (!last) throw new Error("Expected last child");
                     await seedPlanState(
                         projectRoot,
@@ -2460,7 +2751,8 @@ for (const status of ["ready_for_decomposition", "ready_for_work"] as const) {
                 modelTurns++;
                 const snapshot = runtime.getSessionSnapshot(sessionId);
                 agentAtTurn = snapshot?.activeAgent || "";
-                statusAtTurn = (await loadPlan(snapshot?.cwd || projectRoot, "epic"))?.attrs.status || "";
+                statusAtTurn =
+                    (await checkoutPlanDocuments.open(snapshot?.cwd || projectRoot).load("epic"))?.attrs.status || "";
                 systemPrompt = getCurrentSystemPrompt(context.messages);
                 requestText = JSON.stringify(context.messages);
                 return fauxAssistantMessage(fauxText("Let us discuss the Epic architecture."));
@@ -2486,7 +2778,11 @@ for (const status of ["ready_for_decomposition", "ready_for_work"] as const) {
                 assertEquals(ui.prompts.length, 1);
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
                 assertEquals(
-                    (await loadPlan(runtime.getSessionSnapshot(sessionId)?.cwd || projectRoot, "epic"))?.attrs.status,
+                    (
+                        await checkoutPlanDocuments
+                            .open(runtime.getSessionSnapshot(sessionId)?.cwd || projectRoot)
+                            .load("epic")
+                    )?.attrs.status,
                     "draft",
                 );
                 assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
@@ -2514,7 +2810,10 @@ for (const approvalAction of ["later", "decompose"] as const) {
                     async () => {
                         agents.push(runtime.getSessionSnapshot(sessionId)?.activeAgent || "");
                         assertEquals(reviewCount, 0);
-                        assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "draft");
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status,
+                            "draft",
+                        );
                         return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "epic" }));
                     },
                     () => {
@@ -2525,7 +2824,7 @@ for (const approvalAction of ["later", "decompose"] as const) {
                 runtime.setInteractionAdapter(sessionId, {
                     requestInteraction: async () => {
                         reviewCount++;
-                        const current = await loadPlan(projectRoot, "epic");
+                        const current = await checkoutPlanDocuments.open(projectRoot).load("epic");
                         if (!current) throw new Error("Epic missing before approval");
                         await recordPlanEvent({
                             cwd: projectRoot,
@@ -2535,7 +2834,7 @@ for (const approvalAction of ["later", "decompose"] as const) {
                             expectedRevision: current.revision,
                             details: { triageMeta: current.attrs },
                         });
-                        const approved = await loadPlan(projectRoot, "epic");
+                        const approved = await checkoutPlanDocuments.open(projectRoot).load("epic");
                         return {
                             outcome: "accepted",
                             _meta: {
@@ -2552,7 +2851,10 @@ for (const approvalAction of ["later", "decompose"] as const) {
                     await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
                     assertEquals(reviewCount, 1);
                     assertEquals(agents, approvalAction === "later" ? ["architect"] : ["architect", "slicer"]);
-                    assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "ready_for_decomposition");
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status,
+                        "ready_for_decomposition",
+                    );
                     assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
                 } finally {
                     runtime.closeAllSessions();
@@ -2619,7 +2921,8 @@ test("Epic send-back preserves started child documents, attempts, dependencies, 
             let agentAtTurn = "";
             setModelResponseFactory(async () => {
                 const snapshot = runtime.getSessionSnapshot(sessionId);
-                statusAtTurn = (await loadPlan(snapshot?.cwd || projectRoot, "epic"))?.attrs.status || "";
+                statusAtTurn =
+                    (await checkoutPlanDocuments.open(snapshot?.cwd || projectRoot).load("epic"))?.attrs.status || "";
                 agentAtTurn = snapshot?.activeAgent || "";
                 return fauxAssistantMessage(fauxText("Discuss the parent without changing its children."));
             });
@@ -2655,7 +2958,7 @@ for (const status of ["ready_for_decomposition", "ready_for_work"] as const) {
             const ui = makeUi(["view", "cancel"]);
             try {
                 await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
-                assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, status);
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status, status);
                 assertEquals(modelTurns, 0);
             } finally {
                 runtime.closeAllSessions();
@@ -2681,7 +2984,10 @@ for (const attrs of [
                     ui.promptOptions[0].some((option) => option.value === "architect_re_review"),
                     false,
                 );
-                assertEquals((await loadPlan(projectRoot, "container"))?.attrs.status, attrs.status);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("container"))?.attrs.status,
+                    attrs.status,
+                );
             } finally {
                 runtime.closeAllSessions();
             }
@@ -2708,7 +3014,7 @@ test("Epic send-back uses the registered ready parent instead of a stale primary
             await git(projectRoot, ["branch", "epic/epic"]);
             const location = await prepareSessionPlanningWorktree(projectRoot, "epic");
             assertEquals(location.documentRoot === projectRoot, false);
-            const saved = await loadPlan(location.documentRoot, "epic");
+            const saved = await checkoutPlanDocuments.open(location.documentRoot).load("epic");
             if (!saved) throw new Error("Registered parent missing");
             await seedPlan(
                 location.documentRoot,
@@ -2723,7 +3029,7 @@ test("Epic send-back uses the registered ready parent instead of a stale primary
             let statusAtTurn = "";
             setModelResponseFactory(async () => {
                 modelCwd = runtime.getSessionSnapshot(sessionId)?.cwd || "";
-                statusAtTurn = (await loadPlan(modelCwd, "epic"))?.attrs.status || "";
+                statusAtTurn = (await checkoutPlanDocuments.open(modelCwd).load("epic"))?.attrs.status || "";
                 return fauxAssistantMessage(fauxText("Discuss the authoritative Epic."));
             });
             runtime.setInteractionAdapter(sessionId, {
@@ -2738,7 +3044,10 @@ test("Epic send-back uses the registered ready parent instead of a stale primary
                 assertEquals(statusAtTurn, "draft");
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
                 assertEquals(await fsReadFile(`${projectRoot}/docs/plans/epic.md`, "utf8"), primaryBefore);
-                assertEquals((await loadPlan(location.documentRoot, "epic"))?.body, "# Authoritative Epic\n");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(location.documentRoot).load("epic"))?.body,
+                    "# Authoritative Epic\n",
+                );
             } finally {
                 runtime.closeAllSessions();
             }

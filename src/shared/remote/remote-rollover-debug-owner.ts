@@ -1,10 +1,10 @@
 /** A real laptop owner in a separate process. The debugger supplies a stop barrier, not a machinery seam. */
-import { LaptopSessionControl, type LaptopSessionTarget } from "./laptop-session-control.ts";
+import type { LaptopSessionTarget } from "./laptop-session-control.ts";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 
 declare global {
-    var rolloverControl: LaptopSessionControl;
+    var rolloverControl: InstanceType<typeof LaptopSessionControl>;
 }
 interface OwnerInput {
     target: LaptopSessionTarget;
@@ -12,6 +12,9 @@ interface OwnerInput {
 }
 const lines = processLines(stdinStream());
 const input: OwnerInput = JSON.parse((await lines.read()).value || "{}");
+// The parent sends admission only after Debugger.enable has returned. Load the
+// Session modules here so their scriptParsed events reach the attached debugger.
+const { LaptopSessionControl } = await import("./laptop-session-control.ts");
 const control = new LaptopSessionControl(input.target);
 globalThis.rolloverControl = control;
 const admitted = await control.handle({ kind: "begin", sessionId: input.sessionId, admissionId: crypto.randomUUID() });

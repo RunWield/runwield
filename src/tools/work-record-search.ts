@@ -1,10 +1,11 @@
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 /** Agent Custom Tool for canonical Work Record search. */
 
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { formatWorkRecordSearchResults, searchWorkRecords } from "../shared/work-records/index.ts";
-import type { WorkRecordMnemotecaPort } from "../shared/work-records/mnemoteca-port.ts";
+import { formatWorkRecordSearchResults } from "../shared/work-records/index.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 const definition = toolRegistry.get("work_record_search").definition;
 
@@ -14,7 +15,7 @@ interface WorkRecordSearchToolOptions {
     mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
-type SearchResult = Awaited<ReturnType<typeof searchWorkRecords>>;
+type SearchResult = Awaited<ReturnType<typeof workRecordIndex.search>>;
 
 interface WorkRecordSearchDetails {
     accessMode: "current" | "all";
@@ -33,7 +34,7 @@ export function createWorkRecordSearchTool(opts: WorkRecordSearchToolOptions) {
 
         async execute(_toolCallId, params): Promise<WorkRecordSearchResult> {
             try {
-                const result = await searchWorkRecords(opts.cwd, params.query, { accessMode, mnemotecaPort });
+                const result = await workRecordIndex.search(opts.cwd, params.query, { accessMode, mnemotecaPort });
                 return {
                     content: [{ type: "text" as const, text: formatWorkRecordSearchResults(result) }],
                     details: {

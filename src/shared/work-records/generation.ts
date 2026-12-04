@@ -1,16 +1,18 @@
-import { workRecordFiles } from "@runwield/plans/work-record-files";
-import type { RecordingPreparation } from "@runwield/plans/work-record-files";
-import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
-import { createHash } from "node:crypto";
+import { recordingAttemptKey, recordingCheckpoint } from "@runwield/plans/work-records";
+import { normalizeRecorderOutput } from "@runwield/plans/work-records";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
+import { attachEpicChildren, buildActiveWorkRecordSource } from "@runwield/plans/work-records";
+import type { WorkRecordSource } from "@runwield/plans/work-records";
+import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { recordPlanWorkRecord, ensureArchivedPlanIdentity } from "../../plan-store/index.ts";
-import { capturePlanAccess } from "../../plan-store/index.ts";
-import { currentWorkRecordOwner } from "./owner.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 /**
  * @module shared/work-records/generation
  * Generate canonical internal Work Records from completed Plans.
  */
 
-import type { WorkRecordMnemotecaPort } from "./mnemoteca-port.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type {
     GeneratedWorkRecordSections,
     WorkRecordCompletionMode,
@@ -23,8 +25,6 @@ import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/h
 import {
     isPlannedChangeClassification,
     type PlanFrontMatter,
-    type PlanTextLoaded,
-    type PlanDeviation,
     compareChildPlansByOrder,
     isChildFeaturePlan,
     isProjectPlan,
@@ -32,8 +32,8 @@ import {
     readPlanDeviations,
     renderPlanDeviationsForWorkRecord,
 } from "@runwield/plans/format";
-import { AGENTS } from "../session/agent-registry.ts";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { agentRegistry } from "@runwield/agents";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
@@ -46,9 +46,11 @@ import {
     listWorkRecords,
     readWorkRecordCreation,
     resumePreparedWorkRecordCreation,
-} from "./store.ts";
-import { syncWorkRecordToIndex } from "./index-adapter.ts";
-import { applyWorkRecordSupersession, WorkRecordSupersessionRollbackError } from "./supersession.ts";
+} from "@runwield/plans/work-record-store";
+import {
+    applyWorkRecordSupersession,
+    WorkRecordSupersessionRollbackError,
+} from "@runwield/plans/work-record-supersession";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -58,33 +60,6 @@ const DONE_ENOUGH_TEXT = "The Epic was closed as done enough.";
 const USER_VERIFIED_TEXT = "The user attested verification; RunWield Workflow Validation did not establish this result";
 
 type GeneratedWorkRecordScope = Extract<WorkRecordScope, "planned_change" | "epic">;
-
-export interface WorkRecordSource {
-    recordingAttemptId?: string;
-    preparation?: Pick<RecordingPreparation, "attemptId" | "recordId">;
-    deliveryCheckpoint?: ValidationCheckpoint | null;
-    /** Explicit artifact preparation, never ordinary backfill eligibility. */
-    pendingPublication?: boolean;
-    sourceKind: "active" | "archived";
-    name: string;
-    relativePath: string;
-    path: string;
-    planId: string;
-
-    /** Expected local document revision when recording a published source. */
-    documentRevision?: string;
-    attrs: PlanFrontMatter;
-    planDeviations?: PlanDeviation[];
-    body: string;
-    markdown: string;
-    scope?: GeneratedWorkRecordScope;
-    completionMode?: WorkRecordCompletionMode;
-    closureReason?: string;
-    executionReport?: string;
-    children?: WorkRecordSource[];
-    skipReason?: string;
-    existingRecord?: WorkRecordResource;
-}
 
 export interface GenerationOptions {
     /** Cancellation of the recording operation. */
@@ -118,10 +93,7 @@ export interface BackfillResult extends WorkRecordBackfillPreview {
     outcomes: WorkRecordGenerationOutcome[];
 }
 
-type ActiveWorkRecordPlan = Pick<PlanTextLoaded, "path" | "markdown" | "attrs" | "body">;
 type WorkRecordsBySourcePlanId = Map<string, WorkRecordResource[]>;
-type RecorderInputFields = Record<string, unknown>;
-type RecorderProposalFields = Partial<Record<keyof WorkRecordSupersessionCandidate, unknown>>;
 
 function iso(date: Date) {
     return date.toISOString();
@@ -138,10 +110,6 @@ function conciseError(value: unknown) {
     return normalized.slice(0, 240) || "Unknown Work Record generation failure.";
 }
 
-function optionalTrimmedString(value: unknown) {
-    return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
 function parseJsonObjectFromText(text: string): unknown {
     const trimmed = String(text || "").trim();
     if (!trimmed) throw new Error("Recorder returned no structured output.");
@@ -155,70 +123,6 @@ function parseJsonObjectFromText(text: string): unknown {
         if (start >= 0 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
         throw new Error("Recorder output must be structured JSON.");
     }
-}
-
-function normalizeSupersessionProposals(value: unknown): WorkRecordSupersessionCandidate[] | undefined {
-    if (value === undefined) return undefined;
-    if (!Array.isArray(value)) throw new Error("Recorder supersessionProposals must be an array.");
-    const candidates = [];
-    const seen = new Set();
-    for (const item of value) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) {
-            throw new Error("Each Recorder supersession proposal must be an object.");
-        }
-        const candidate = item as RecorderProposalFields;
-        const recordId = optionalTrimmedString(candidate.recordId);
-        const reason = optionalTrimmedString(candidate.reason);
-        if (!recordId || !UUID_RE.test(recordId)) {
-            throw new Error("Recorder supersession proposal recordId must be a valid UUID.");
-        }
-        if (!reason) throw new Error("Recorder supersession proposal reason must be non-blank.");
-        const identity = recordId.toLowerCase();
-        if (seen.has(identity)) continue;
-        seen.add(identity);
-        candidates.push({ recordId, reason });
-    }
-    return candidates.length ? candidates : undefined;
-}
-
-// Recorder submissions cross the model boundary and need runtime shape checks.
-export function normalizeRecorderOutput(value: unknown): GeneratedWorkRecordSections {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-        throw new Error("Recorder output must be a JSON object.");
-    }
-    const record = value as RecorderInputFields;
-    for (const key of Object.keys(record)) {
-        if (
-            ![
-                "title",
-                "summary",
-                "deviationsFromPlan",
-                "deferredWork",
-                "outOfScope",
-                "futurePlanningNotes",
-                "supersessionProposals",
-            ].includes(key)
-        ) {
-            throw new Error(`Recorder output field is not supported: ${key}.`);
-        }
-        if (key !== "supersessionProposals" && typeof record[key] !== "string") {
-            throw new Error(`Recorder output ${key} must be text.`);
-        }
-    }
-    const title = optionalTrimmedString(record.title);
-    const summary = optionalTrimmedString(record.summary);
-    if (!title) throw new Error("Recorder output requires a non-empty title.");
-    if (!summary) throw new Error("Recorder output requires a non-empty summary.");
-    const supersessionProposals = normalizeSupersessionProposals(record.supersessionProposals);
-    return {
-        title,
-        summary,
-        ...(optionalTrimmedString(record.outOfScope) ? { outOfScope: optionalTrimmedString(record.outOfScope) } : {}),
-        ...(optionalTrimmedString(record.futurePlanningNotes)
-            ? { futurePlanningNotes: optionalTrimmedString(record.futurePlanningNotes) }
-            : {}),
-        ...(supersessionProposals ? { supersessionProposals } : {}),
-    };
 }
 
 export function parseRecorderSections(text: string): GeneratedWorkRecordSections {
@@ -258,25 +162,10 @@ export function recordsBySourcePlanId(records: WorkRecordResource[]): WorkRecord
     return map;
 }
 
-export function recordingCheckpoint(source: WorkRecordSource): ValidationCheckpoint | undefined {
-    return (
-        (source.deliveryCheckpoint === undefined ? source.attrs.validationCheckpoint : source.deliveryCheckpoint) ??
-        undefined
-    );
-}
-
 function retainedRecordingId(source: WorkRecordSource): string | undefined {
-    return source.preparation?.recordId ?? recordingCheckpoint(source)?.hostRecorder?.recordId;
-}
-
-function recordingAttemptKey(source: WorkRecordSource): string {
-    const checkpoint = recordingCheckpoint(source);
-    const delivery = source.recordingAttemptId ?? source.attrs.publicationReceipt?.publishedCommit;
-    const completion = source.attrs.verifiedAt ?? source.attrs.userVerifiedAt;
-    const operation = delivery ?? (checkpoint ? [checkpoint.attemptId, checkpoint.generation] : completion);
-    return createHash("sha256")
-        .update(JSON.stringify([source.planId, operation]))
-        .digest("hex");
+    return (
+        source.preparation?.recordId ?? source.reservedRecordId ?? recordingCheckpoint(source)?.hostRecorder?.recordId
+    );
 }
 
 function findLinkableExistingRecord(
@@ -330,15 +219,15 @@ export function evaluateWorkRecordSource(
 
 export async function discoverWorkRecordSources(cwd: string): Promise<WorkRecordSource[]> {
     const sources: WorkRecordSource[] = [];
-    for (const entry of await planDocumentsForCheckout(cwd).list()) {
-        const loaded = await planDocumentsForCheckout(cwd).load(entry.name);
+    for (const entry of await checkoutPlanDocuments.open(cwd).list()) {
+        const loaded = await checkoutPlanDocuments.open(cwd).load(entry.name);
         if (!loaded) continue;
         sources.push(buildActiveWorkRecordSource(entry.name, loaded));
     }
     // Repository archives retain their legacy owner; admitted retries use package sources only.
-    if (capturePlanAccess()) return sources;
-    for (const entry of await planDocumentsForCheckout(cwd).archives()) {
-        const loaded = await planDocumentsForCheckout(cwd).archived(entry.name);
+    if (checkoutPlanAccess.capture()) return sources;
+    for (const entry of await checkoutPlanDocuments.open(cwd).archives()) {
+        const loaded = await checkoutPlanDocuments.open(cwd).archived(entry.name);
         if (!loaded) continue;
         sources.push({
             sourceKind: "archived",
@@ -353,34 +242,6 @@ export async function discoverWorkRecordSources(cwd: string): Promise<WorkRecord
         });
     }
     return sources;
-}
-
-export function buildActiveWorkRecordSource(name: string, loaded: ActiveWorkRecordPlan): WorkRecordSource {
-    return {
-        sourceKind: "active",
-        name,
-        relativePath: `docs/plans/${name}.md`,
-        path: loaded.path,
-        planId: loaded.attrs.planId || "",
-        attrs: loaded.attrs,
-        planDeviations: readPlanDeviations(loaded.attrs.planDeviations),
-        body: loaded.body,
-        markdown: loaded.markdown,
-    };
-}
-
-export function attachEpicChildren(sources: WorkRecordSource[]): WorkRecordSource[] {
-    return sources.map((source) => {
-        if (!isProjectPlan(source.attrs)) return source;
-        const children = sources
-            .filter(
-                (candidate) =>
-                    isPlannedChangeClassification(candidate.attrs.classification) &&
-                    candidate.attrs.parentPlan === source.name,
-            )
-            .sort(compareChildPlansByOrder);
-        return { ...source, children };
-    });
 }
 
 export async function previewWorkRecordBackfill(cwd: string): Promise<WorkRecordBackfillPreview> {
@@ -535,7 +396,7 @@ export async function generateRecorderSections(
                     hostedSession,
                     signal: options.signal,
                     cwd,
-                    agentName: AGENTS.RECORDER,
+                    agentName: agentRegistry.ids.primary.RECORDER,
                     userRequest:
                         attempt === 1
                             ? prompt
@@ -666,7 +527,7 @@ async function bestEffortSyncGeneratedRecord(
     options: WorkRecordGenerationOptions,
 ) {
     try {
-        await syncWorkRecordToIndex(cwd, record, {
+        await workRecordIndex.sync(cwd, record, {
             mnemotecaPort: options.mnemotecaPort,
         });
         return "";
@@ -702,6 +563,7 @@ export async function generateWorkRecordForSource(
 ): Promise<WorkRecordGenerationOutcome> {
     const now = options.now ? options.now() : new Date();
     let source = inputSource;
+    let reservedRecordId: string | undefined;
     try {
         source = await ensureSourcePlanId(cwd, source);
         source = evaluateWorkRecordSource(source);
@@ -752,8 +614,9 @@ export async function generateWorkRecordForSource(
 
         const creation = source.preparation
             ? await resumePreparedWorkRecordCreation(cwd, source.preparation.attemptId)
-            : await beginWorkRecordCreation(cwd, attemptKey, recordingCheckpoint(source)?.hostRecorder);
+            : await beginWorkRecordCreation(cwd, attemptKey, retainedId);
         const { recordId } = creation;
+        reservedRecordId = recordId;
         declaredIds = await validateDeclaredSupersession(cwd, recordId, declaredIds);
         const sections = await generateRecorderSections(cwd, source, options, recordId, declaredIds);
         const declaredIdentities = new Set(declaredIds.map((id) => id.toLowerCase()));
@@ -826,7 +689,7 @@ export async function generateWorkRecordForSource(
     } catch (error) {
         if (error instanceof ValidationHostWait || error instanceof ValidationHostRejected) throw error;
         await recordGenerationFailure(cwd, source, now, error);
-        return { source, status: "failed", error: conciseError(error) };
+        return { source, status: "failed", recordId: reservedRecordId, error: conciseError(error) };
     }
 }
 
@@ -838,7 +701,7 @@ export async function runWorkRecordBackfill(
 
     const outcomes: WorkRecordGenerationOutcome[] = [];
     for (const source of preview.eligible) {
-        if (capturePlanAccess() && source.sourceKind === "active") {
+        if (checkoutPlanAccess.capture() && source.sourceKind === "active") {
             const { retryWorkRecordForPlan } = await import("./auto-generation.ts");
             const result = await retryWorkRecordForPlan({ cwd, planName: source.name, ...options });
             outcomes.push({

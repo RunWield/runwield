@@ -1,24 +1,30 @@
 import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { test } from "node:test";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
-import type { ProjectStoreReply } from "../../plan-store/index.ts";
+import {
+    type ProjectStoreBinding,
+    ProjectStoreClient,
+    type ProjectStoreReply,
+    type ProjectStoreRequest,
+} from "@runwield/plans/project-store-wire";
+import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import type { PlanHistory } from "@runwield/plans/history";
 import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
-import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
-import { openProjectPlanStore } from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
 import { composedRemoteFixture } from "./composed-store-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { git } from "../git-test-fixture.ts";
 import { serveHttp } from "../http-server.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { ProjectStoreClient } from "./project-store-client.ts";
-import type { ProjectStoreRequest } from "./project-store-protocol.ts";
 import { tree } from "../testing/plan-package-fixture.ts";
 import { readWorktreeRegistryAtPath, type WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
-import type { RecoveryJournal } from "../workflow/execution-recovery-proof.ts";
+import type { transitionRecovery } from "@runwield/plans/transition-recovery";
+
+type SavedTransitionJournal = Awaited<ReturnType<typeof transitionRecovery.list>>[number];
 
 test("only authenticated, matching host observations settle canonical Plan recovery", () =>
     withProcessGlobalTestLock(async () => {
@@ -132,9 +138,216 @@ interface ManagedRecreateSeed {
 
 interface ManagedRecreateResult {
     confirmations: number;
+    offeredPlanning?: boolean;
     executions: number;
     errors: string[];
 }
+
+async function writeUnrelatedDamagedJournals(directory: string) {
+    await mkdir(directory, { recursive: true });
+    const files = [
+        { path: join(directory, `${crypto.randomUUID()}.json`), contents: '{"operation":' },
+        {
+            path: join(directory, `${crypto.randomUUID()}.json`),
+            contents: JSON.stringify({
+                transitionId: crypto.randomUUID(),
+                planName: "other-plan",
+                operation: "recovery_recreate",
+                state: "prepared",
+                intendedPostconditions: { managedRecreation: { originalAttemptId: "other-attempt" } },
+                resources: [{ kind: "plan", id: "other-plan" }],
+            }),
+        },
+    ];
+    for (const { path, contents } of files) await writeFile(path, contents);
+    return files;
+}
+
+test("managed Load Plan and fresh recreation proceed alongside unrelated damaged journals", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            const seed: ManagedRecreateSeed = JSON.parse(await fixture.run("managed-recovery-seed"));
+            const damaged = await writeUnrelatedDamagedJournals(seed.journalDirectory);
+            const before = await git(fixture.root, ["worktree", "list", "--porcelain"]);
+            const initial: ManagedRecreateResult = JSON.parse(await fixture.run("managed-recovery-resume-recreate"));
+            deepEqual(initial, { confirmations: 0, executions: 0, errors: [] });
+            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), before);
+            const recreated: ManagedRecreateResult = JSON.parse(await fixture.run("managed-recovery-recreate"));
+            deepEqual(recreated, { confirmations: 1, executions: 1, errors: [] });
+            notEqual(await git(fixture.root, ["worktree", "list", "--porcelain"]), before);
+            for (const { path, contents } of damaged) equal(await readFile(path, "utf8"), contents);
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("authenticated abandonment reads the original attempt from its interrupted removal journal", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            const seed: ManagedRecreateSeed = JSON.parse(await fixture.run("managed-recovery-seed"));
+            const binding: ProjectStoreBinding = await (
+                await fetch(`${fixture.endpoint}/project-store/admit`, { method: "POST", headers: fixture.headers })
+            ).json();
+            const client = new ProjectStoreClient(
+                authenticatedProjectStoreRequest(fixture.endpoint, fixture.input.connection.credential),
+                binding,
+            );
+            const { result } = await client.execute({ kind: "resolve-plan", reference: seed.planId });
+            ok("plan" in result && result.plan);
+            const command = {
+                kind: "recover-execution" as const,
+                operationId: crypto.randomUUID(),
+                planId: seed.planId,
+                attemptId: seed.attemptId,
+                expectedRevision: result.plan.revision,
+                controllerRevision: null,
+                action: "stop" as const,
+            };
+            await rm(join(fixture.root, ".gitignore"), { force: true });
+            await git(fixture.root, ["merge", "--ff-only", seed.original.branch]);
+            const interrupted = await fixture.runRaw(
+                "managed-recovery-interrupt-abandonment",
+                undefined,
+                seed.attemptId,
+            );
+            equal(interrupted.code, 75, new TextDecoder().decode(interrupted.stderr));
+            const records = await readWorktreeRegistryAtPath(seed.registryPath);
+            ok(!records.some(({ id }) => id === seed.attemptId));
+            const files = (await readdir(seed.journalDirectory)).filter((name) => name.endsWith(".json"));
+            equal(files.length, 1);
+            const path = join(seed.journalDirectory, files[0]);
+            const damaged = await writeUnrelatedDamagedJournals(seed.journalDirectory);
+            const bytes = await readFile(path, "utf8");
+            const journal: SavedTransitionJournal = JSON.parse(bytes);
+            equal(journal.state, "applying");
+            await writeFile(path, JSON.stringify({ ...journal, transitionId: crypto.randomUUID() }));
+            await rejects(client.execute(command), /refused/);
+            const stillReserved = await client.execute({ kind: "read-execution", planId: seed.planId });
+            ok("execution" in stillReserved.result);
+            equal(stillReserved.result.execution?.attemptId, seed.attemptId);
+            await writeFile(
+                path,
+                JSON.stringify({
+                    ...journal,
+                    beforeFacts: { ...journal.beforeFacts, plan: { planId: crypto.randomUUID() } },
+                }),
+            );
+            await rejects(client.execute(command), /refused/, "saved Plan conflicts with the registry before-fact");
+            const conflicted = await client.execute({ kind: "read-execution", planId: seed.planId });
+            ok("execution" in conflicted.result);
+            equal(conflicted.result.execution?.attemptId, seed.attemptId);
+            const originalFacts = journal.beforeFacts?.worktreeRegistry;
+            ok(originalFacts?.[0].entry);
+            await writeFile(
+                path,
+                JSON.stringify({
+                    ...journal,
+                    beforeFacts: {
+                        ...journal.beforeFacts,
+                        worktreeRegistry: [
+                            { ...originalFacts[0], entry: { ...originalFacts[0].entry, id: crypto.randomUUID() } },
+                        ],
+                    },
+                }),
+            );
+            await rejects(client.execute(command), /refused/, "registry fact names another old attempt");
+            const wrongRegistry = await client.execute({ kind: "read-execution", planId: seed.planId });
+            ok("execution" in wrongRegistry.result);
+            equal(wrongRegistry.result.execution?.attemptId, seed.attemptId);
+            const { plan: _plan, ...legacyFacts } = journal.beforeFacts!;
+            await writeFile(path, JSON.stringify({ ...journal, beforeFacts: legacyFacts }));
+            const settled = await client.execute(command);
+            equal("status" in settled.result && settled.result.status, "completed");
+            const cleared = await client.execute({ kind: "read-execution", planId: seed.planId });
+            ok("execution" in cleared.result);
+            equal(cleared.result.execution?.attemptId, undefined);
+            for (const { path, contents } of damaged) equal(await readFile(path, "utf8"), contents);
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("the native recovery owner keeps a prepared operation until the original discard is authorized", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            const seed: ManagedRecreateSeed = JSON.parse(await fixture.run("managed-recovery-seed"));
+            const binding: ProjectStoreBinding = await (
+                await fetch(`${fixture.endpoint}/project-store/admit`, { method: "POST", headers: fixture.headers })
+            ).json();
+            const client = new ProjectStoreClient(
+                authenticatedProjectStoreRequest(fixture.endpoint, fixture.input.connection.credential),
+                binding,
+            );
+            const { result } = await client.execute({ kind: "resolve-plan", reference: seed.planId });
+            ok("plan" in result && result.plan);
+            const operationId = crypto.randomUUID();
+            const saved: SavedTransitionJournal = {
+                transitionId: operationId,
+                operation: "recovery_recreate",
+                planName: seed.original.planName,
+                state: "prepared",
+                resources: [
+                    { kind: "plan", id: seed.original.planName },
+                    { kind: "attempt", id: seed.attemptId },
+                ],
+                intendedPostconditions: {
+                    managedRecreation: {
+                        originalAttemptId: seed.attemptId,
+                        replacementAttemptId: crypto.randomUUID().slice(0, 8),
+                        baseCommit: seed.original.baseCommit,
+                        baseBranch: seed.original.baseBranch,
+                    },
+                },
+                beforeFacts: {
+                    plan: { planId: seed.planId, revision: result.plan.revision },
+                    worktreeRegistry: [{ id: seed.attemptId, entry: seed.original }],
+                },
+                completedEffects: [],
+            };
+            const path = join(seed.journalDirectory, `${operationId}.json`);
+            const bytes = JSON.stringify(saved);
+            await mkdir(seed.journalDirectory, { recursive: true });
+            await writeFile(path, bytes);
+            const checkout = await git(fixture.root, ["worktree", "list", "--porcelain"]);
+            const value = await fixture.run("managed-recovery-owner-resume", undefined, {
+                planId: seed.planId,
+                revision: result.plan.revision,
+            });
+            equal(JSON.parse(value), "confirmation");
+            equal(await readFile(path, "utf8"), bytes);
+            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), checkout);
+            const current = await client.execute({ kind: "read-execution", planId: seed.planId });
+            ok("execution" in current.result);
+            equal(current.result.execution?.attemptId, seed.attemptId);
+
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const packages = join(owner.executionAccountHome, ".wld", "projects", binding.projectId, "plans");
+            const planBytes = await tree(packages);
+            const registryBytes = await readFile(seed.registryPath, "utf8");
+            const missingId = crypto.randomUUID();
+            const missingPredecessor = JSON.stringify({
+                ...saved,
+                state: "applying",
+                beforeFacts: { ...saved.beforeFacts, supersededTransitionIds: [missingId] },
+                completedEffects: [{ effect: "recovery_recreate_prepared", proof: { worktreeId: seed.attemptId } }],
+            });
+            await writeFile(path, missingPredecessor);
+            const rejected: ManagedRecreateResult = JSON.parse(await fixture.run("managed-recovery-recreate"));
+            equal(rejected.confirmations, 0);
+            equal(rejected.executions, 0);
+            ok(rejected.errors.some((error) => error.includes(`missing a named predecessor (${missingId})`)));
+            equal(await readFile(path, "utf8"), missingPredecessor);
+            equal(await readFile(seed.registryPath, "utf8"), registryBytes);
+            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), checkout);
+            deepEqual(await tree(packages), planBytes);
+            deepEqual(await client.execute({ kind: "read-execution", planId: seed.planId }), current);
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
 
 test("approved managed Recreate switches the reservation only after matching evidence for its linked replacement", () =>
     withProcessGlobalTestLock(async () => {
@@ -254,17 +467,175 @@ test("approved managed Recreate switches the reservation only after matching evi
                 await rename(detachedPath, replacementPath[0]);
             }
             await assertUnchanged();
+            await rename(replacementPath[0], detachedPath);
+            try {
+                await git(fixture.root, ["clone", "--no-hardlinks", fixture.upstream, replacementPath[0]]);
+                await rejects(
+                    client.execute(command),
+                    /refused/,
+                    "foreign repository at the recorded replacement path",
+                );
+            } finally {
+                await rm(replacementPath[0], { recursive: true, force: true });
+                await rename(detachedPath, replacementPath[0]);
+            }
+            await assertUnchanged();
+            const registryBytes = await readFile(seed.registryPath, "utf8");
+            const registryEntries = await readWorktreeRegistryAtPath(seed.registryPath);
+            const originalRow = registryEntries.find(({ id }) => id === seed.attemptId);
+            const savedReplacement = originalRow?.replacement;
+            ok(savedReplacement);
+            equal(savedReplacement.attemptId, command.replacementAttemptId);
+            const writeOriginal = async (original: WorktreeRegistryEntry) => {
+                await writeFile(
+                    seed.registryPath,
+                    JSON.stringify({
+                        version: 2,
+                        entries: registryEntries.map((entry) => (entry.id === original.id ? original : entry)),
+                    }),
+                );
+            };
+            for (const [field, value] of [
+                ["attemptId", crypto.randomUUID().slice(0, 8)],
+                ["baseCommit", "0".repeat(savedReplacement.baseCommit.length)],
+                ["baseBranch", "another-base-branch"],
+                ["retiredBranch", savedReplacement.retiredBranch === "retained" ? "removed" : "retained"],
+            ] as const) {
+                await writeOriginal({ ...originalRow, replacement: { ...savedReplacement, [field]: value } });
+                try {
+                    await rejects(
+                        client.execute(command),
+                        /refused/,
+                        `recorded original replacement has changed ${field}`,
+                    );
+                    await assertUnchanged();
+                } finally {
+                    await writeFile(seed.registryPath, registryBytes);
+                }
+            }
             const journalPath = join(seed.journalDirectory, `${command.operationId}.json`);
             const journalBytes = await readFile(journalPath, "utf8");
-            const journal: RecoveryJournal = JSON.parse(journalBytes);
+            const journal: SavedTransitionJournal = JSON.parse(journalBytes);
             const settledEffect = journal.completedEffects?.find(
                 ({ effect }) => effect === "recovery_recreate_registry_settled",
             );
-            ok(settledEffect?.proof?.baseCommit);
+            ok(typeof settledEffect?.proof?.baseCommit === "string");
             settledEffect.proof.baseCommit = "0".repeat(settledEffect.proof.baseCommit.length);
             await writeFile(journalPath, JSON.stringify(journal));
             try {
                 await rejects(client.execute(command), /refused/, "handoff base differs from saved intent");
+                await assertUnchanged();
+            } finally {
+                await writeFile(journalPath, journalBytes);
+            }
+            const originalFacts = journal.beforeFacts?.worktreeRegistry;
+            ok(originalFacts?.[0].entry);
+            const settledRecord: SavedTransitionJournal = JSON.parse(journalBytes);
+            await writeFile(
+                journalPath,
+                JSON.stringify({
+                    ...settledRecord,
+                    beforeFacts: {
+                        ...settledRecord.beforeFacts,
+                        worktreeRegistry: [
+                            { ...originalFacts[0], entry: { ...originalFacts[0].entry, id: crypto.randomUUID() } },
+                        ],
+                    },
+                }),
+            );
+            try {
+                await rejects(client.execute(command), /refused/, "registry fact names another original attempt");
+                await assertUnchanged();
+            } finally {
+                await writeFile(journalPath, journalBytes);
+            }
+
+            const predecessorId = crypto.randomUUID();
+            const predecessorPath = join(seed.journalDirectory, `${predecessorId}.json`);
+            const predecessor = {
+                version: 1,
+                transitionId: predecessorId,
+                operation: "recovery_reset",
+                planName: seed.original.planName,
+                state: "needs_recovery",
+                resources: settledRecord.resources,
+                beforeFacts: {
+                    plan: { planId: seed.planId, revision: before.revision },
+                    worktreeRegistry: [{ id: seed.attemptId, entry: seed.original }],
+                },
+                completedEffects: [],
+            };
+            const withPredecessor = {
+                ...settledRecord,
+                beforeFacts: { ...settledRecord.beforeFacts, supersededTransitionIds: [predecessorId] },
+            };
+            const contradictoryRegistry = (entry: WorktreeRegistryEntry) => ({
+                ...predecessor,
+                beforeFacts: { ...predecessor.beforeFacts, worktreeRegistry: [{ id: seed.attemptId, entry }] },
+            });
+            const rejectedPredecessors = [
+                { ...predecessor, planName: "another-plan" },
+                { ...predecessor, operation: 7 },
+                {
+                    ...predecessor,
+                    resources: [
+                        { kind: "plan", id: predecessor.planName },
+                        { kind: "attempt", id: "foreign-attempt" },
+                    ],
+                },
+                contradictoryRegistry({ ...seed.original, planId: crypto.randomUUID() }),
+                contradictoryRegistry({ ...seed.original, planName: "another-plan" }),
+                contradictoryRegistry({ ...seed.original, id: crypto.randomUUID() }),
+            ];
+            await writeFile(journalPath, JSON.stringify(withPredecessor));
+            for (const invalid of rejectedPredecessors) {
+                const bytes = JSON.stringify(invalid);
+                await writeFile(predecessorPath, bytes);
+                await rejects(client.execute(command), /refused/, bytes);
+                await assertUnchanged();
+                equal(await readFile(predecessorPath, "utf8"), bytes);
+            }
+            await rm(predecessorPath);
+            equal(withPredecessor.state, "applying");
+            await rejects(client.execute(command), /refused/, "an applying recreation names a missing predecessor");
+            await assertUnchanged();
+            equal(await readFile(journalPath, "utf8"), JSON.stringify(withPredecessor));
+
+            const claimedCommit = JSON.stringify({ ...withPredecessor, state: "committed" });
+            await writeFile(journalPath, claimedCommit);
+            await rejects(client.execute(command), /refused/, "the host claims commit before the owner accepts it");
+            const unacknowledged: ManagedRecreateResult = JSON.parse(
+                await fixture.run("managed-recovery-resume-recreate"),
+            );
+            equal(unacknowledged.confirmations, 0);
+            equal(unacknowledged.executions, 0);
+            ok(unacknowledged.errors.length, "Recovery accepted a committed host journal without an owner receipt.");
+            equal(await readFile(journalPath, "utf8"), claimedCommit);
+            await assertUnchanged();
+            await writeFile(journalPath, journalBytes);
+
+            const discarded = journal.completedEffects?.find(
+                ({ effect }) => effect === "recovery_discard_registry_settled",
+            );
+            ok(typeof discarded?.proof?.retained === "boolean");
+            const settledJournal: SavedTransitionJournal = JSON.parse(journalBytes);
+            await writeFile(
+                journalPath,
+                JSON.stringify({
+                    ...settledJournal,
+                    completedEffects: [
+                        ...settledJournal.completedEffects!,
+                        {
+                            effect: discarded.proof.retained
+                                ? "recovery_discard_complete"
+                                : "recovery_discard_retained",
+                            proof: { worktreeId: seed.attemptId },
+                        },
+                    ],
+                }),
+            );
+            try {
+                await rejects(client.execute(command), /refused/, "late disposition contradicts the settled discard");
                 await assertUnchanged();
             } finally {
                 await writeFile(journalPath, journalBytes);
@@ -287,9 +658,23 @@ test("approved managed Recreate switches the reservation only after matching evi
             }
             await rm(fixture.recoveryFaultPath);
 
-            const lostReply: ManagedRecreateResult = JSON.parse(
-                await fixture.run("managed-recovery-resume-recreate", proxy.addr.port),
-            );
+            const remainingId = crypto.randomUUID();
+            const remainingPath = join(seed.journalDirectory, `${remainingId}.json`);
+            const remainingBytes = JSON.stringify({ ...predecessor, transitionId: remainingId });
+            const withPredecessors = {
+                ...withPredecessor,
+                beforeFacts: { ...withPredecessor.beforeFacts, supersededTransitionIds: [predecessorId, remainingId] },
+            };
+            await writeFile(predecessorPath, JSON.stringify(predecessor));
+            await writeFile(remainingPath, remainingBytes);
+            await writeFile(journalPath, JSON.stringify(withPredecessors));
+            await writeOriginal({ ...originalRow, replacement: undefined });
+            let lostReply: ManagedRecreateResult;
+            try {
+                lostReply = JSON.parse(await fixture.run("managed-recovery-resume-recreate", proxy.addr.port));
+            } finally {
+                await writeFile(seed.registryPath, registryBytes);
+            }
             equal(lostReply.confirmations, 0);
             equal(lostReply.executions, 0);
             ok(lostReply.errors.length, "Recovery did not report the lost owner response.");
@@ -298,17 +683,68 @@ test("approved managed Recreate switches the reservation only after matching evi
             const settled = await readPlan();
             equal(settled.attrs.status, "ready_for_work");
             equal(settled.body, before.body);
-            const settledBytes = await tree(packages);
+            const unacknowledgedJournal: SavedTransitionJournal = JSON.parse(await readFile(journalPath, "utf8"));
+            equal(unacknowledgedJournal.state, "applying");
+            const updateAfterLostReply = await client.execute({
+                kind: "save-prose",
+                planId: seed.planId,
+                operationId: crypto.randomUUID(),
+                expectedRevision: settled.revision,
+                body: "# Edit after the recreation reply was lost\n",
+            });
+            ok("revision" in updateAfterLostReply.result && updateAfterLostReply.result.revision);
+            const editedBeforeRetry = await readPlan();
+            equal(editedBeforeRetry.body, "# Edit after the recreation reply was lost\n");
+            notEqual(editedBeforeRetry.revision, settled.revision);
+            const editedBeforeRetryBytes = await tree(packages);
             const retry: ManagedRecreateResult = JSON.parse(
                 await fixture.run("managed-recovery-resume-recreate", proxy.addr.port),
             );
-            deepEqual(retry, { confirmations: 0, executions: 1, errors: [] });
+            // Editing the recreated Plan returns it to draft, so the ordinary Load Plan menu offers planning.
+            deepEqual(retry, { confirmations: 0, executions: 0, errors: [], offeredPlanning: true });
             deepEqual(requests, [interrupted, interrupted, interrupted]);
             const receipt = await client.execute(command);
             equal("status" in receipt.result && receipt.result.status, "completed");
             deepEqual(receipt, accepted);
-            deepEqual(await readPlan(), settled);
-            deepEqual(await tree(packages), settledBytes);
+            deepEqual(await readPlan(), editedBeforeRetry);
+            deepEqual(await tree(packages), editedBeforeRetryBytes);
+            equal((await readAttempt())?.attemptId, command.replacementAttemptId);
+            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), replacementGit);
+            equal(await readFile(sentinel, "utf8"), "Preserve independent execution work.\n");
+            await rejects(readFile(predecessorPath), { code: "ENOENT" });
+            await rejects(readFile(remainingPath), { code: "ENOENT" });
+            await rejects(readFile(journalPath), { code: "ENOENT" });
+
+            const updated = await client.execute({
+                kind: "save-prose",
+                planId: seed.planId,
+                operationId: crypto.randomUUID(),
+                expectedRevision: editedBeforeRetry.revision,
+                body: "# Edit after acknowledged recreation\n",
+            });
+            ok("revision" in updated.result && updated.result.revision);
+            const edited = await readPlan();
+            equal(edited.body, "# Edit after acknowledged recreation\n");
+            notEqual(edited.revision, editedBeforeRetry.revision);
+            const editedBytes = await tree(packages);
+
+            // Restore the durable cleanup state after the first predecessor was retired.
+            await writeFile(remainingPath, remainingBytes);
+            await writeFile(
+                journalPath,
+                JSON.stringify({ ...withPredecessors, state: "committed", committedAt: new Date().toISOString() }),
+            );
+            const cleanupRetry: ManagedRecreateResult = JSON.parse(
+                await fixture.run("managed-recovery-resume-recreate", proxy.addr.port),
+            );
+            deepEqual(cleanupRetry, { confirmations: 0, executions: 0, errors: [], offeredPlanning: true });
+            deepEqual(requests, [interrupted, interrupted, interrupted, interrupted]);
+            await rejects(readFile(predecessorPath), { code: "ENOENT" });
+            await rejects(readFile(remainingPath), { code: "ENOENT" });
+            await rejects(readFile(journalPath), { code: "ENOENT" });
+            deepEqual(await readPlan(), edited);
+            deepEqual(await tree(packages), editedBytes);
+            equal(await readFile(seed.registryPath, "utf8"), registryBytes);
             equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), replacementGit);
             equal(await readFile(sentinel, "utf8"), "Preserve independent execution work.\n");
         } finally {
@@ -350,7 +786,7 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
             const journals = (await readdir(seed.journalDirectory)).filter((name) => name.endsWith(".json"));
             equal(journals.length, 1);
             const journalPath = join(seed.journalDirectory, journals[0]);
-            const journal: RecoveryJournal = JSON.parse(await readFile(journalPath, "utf8"));
+            const journal: SavedTransitionJournal = JSON.parse(await readFile(journalPath, "utf8"));
             const worktreesAfterCrash = await git(fixture.root, ["worktree", "list", "--porcelain"]);
             const intent = journal.intendedPostconditions?.managedRecreation;
             ok(intent);
@@ -365,6 +801,9 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
             const records = await readRegistry();
             const pending = records.find(({ id }) => id === intent.replacementAttemptId);
             ok(pending?.creationContext, "Git creation finished before registry settlement");
+            ok(pending.creationLockToken, "The reservation must record the Git lock before creation");
+            const creationLockReason = `RunWield creation ${pending.creationLockToken}`;
+            ok(worktreesAfterCrash.split("\n").includes(`locked ${creationLockReason}`));
             equal(pending.path, replacement.path);
             equal(pending.branch, replacement.branch);
             equal(records.find(({ id }) => id === seed.attemptId)?.status, "abandoned");
@@ -381,14 +820,14 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
                     rescueContents.trim(),
                 );
             };
-            const assertRefused = async () => {
+            const assertRefused = async (expected = /preserve|changed.*evidence/i) => {
                 const rejected: ManagedRecreateResult = JSON.parse(
                     await fixture.run("managed-recovery-resume-recreate"),
                 );
                 equal(rejected.confirmations, 0);
                 equal(rejected.executions, 0);
                 ok(
-                    rejected.errors.some((error) => /preserve|changed.*evidence/i.test(error)),
+                    rejected.errors.some((error) => expected.test(error)),
                     JSON.stringify(rejected),
                 );
                 equal(await readAttempt(), seed.attemptId);
@@ -397,6 +836,47 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
                 equal(await readFile(replacementMarker, "utf8"), replacementContents);
                 await assertOriginalPreserved();
             };
+
+            const savedJournal = await readFile(journalPath, "utf8");
+            const prepared = journal.completedEffects?.find(({ effect }) => effect === "recovery_recreate_prepared");
+            ok(prepared);
+            await writeFile(
+                journalPath,
+                JSON.stringify({ ...journal, completedEffects: [...journal.completedEffects!, prepared] }),
+            );
+            try {
+                await assertRefused(/does not link the discarded and replacement attempts/i);
+            } finally {
+                await writeFile(journalPath, savedJournal);
+            }
+
+            const unrelatedId = crypto.randomUUID();
+            const unrelatedPath = join(seed.journalDirectory, `${unrelatedId}.json`);
+            const unrelatedBytes = JSON.stringify({
+                transitionId: unrelatedId,
+                planName: seed.original.planName,
+                operation: "recovery_reset",
+                state: "needs_recovery",
+                resources: journal.resources,
+                beforeFacts: {
+                    plan: { planId: seed.planId, revision: journal.beforeFacts?.plan?.revision },
+                    worktreeRegistry: [{ id: seed.attemptId, entry: { ...seed.original, planName: "another-plan" } }],
+                },
+            });
+            await writeFile(unrelatedPath, unrelatedBytes);
+            await writeFile(
+                journalPath,
+                JSON.stringify({
+                    ...journal,
+                    beforeFacts: { ...journal.beforeFacts, supersededTransitionIds: [unrelatedId] },
+                }),
+            );
+            try {
+                await assertRefused(/cannot supersede an unrelated or unproven transition/i);
+                equal(await readFile(unrelatedPath, "utf8"), unrelatedBytes);
+            } finally {
+                await writeFile(journalPath, savedJournal);
+            }
 
             const wrongBranch = "fixture-wrong-recreation";
             await git(fixture.root, ["branch", wrongBranch, replacement.baseCommit]);
@@ -415,17 +895,52 @@ test("TUI Load Plan resumes a killed managed recreation only while the replaceme
                 await git(fixture.root, ["update-ref", `refs/heads/${replacement.branch}`, replacement.baseCommit]);
             }
 
+            await git(fixture.root, ["worktree", "unlock", replacement.path]);
+            await git(fixture.root, [
+                "worktree",
+                "lock",
+                "--reason",
+                "Different checkout reservation",
+                replacement.path,
+            ]);
+            try {
+                await assertRefused(/does not match the saved worktree creation reservation/i);
+            } finally {
+                await git(fixture.root, ["worktree", "unlock", replacement.path]);
+                await git(fixture.root, ["worktree", "lock", "--reason", creationLockReason, replacement.path]);
+            }
+
+            // An older writer recorded path and disposition again after each interruption before discard settlement.
+            const removed = { effect: "recovery_discard_path_removed", proof: { worktreeId: seed.attemptId } };
+            const retained = { effect: "recovery_discard_retained", proof: { worktreeId: seed.attemptId } };
+            const legacyPrefix = [prepared, removed, removed, retained, removed, retained, removed];
+            const saveEffects = (completedEffects: SavedTransitionJournal["completedEffects"]) =>
+                writeFile(journalPath, JSON.stringify({ ...journal, completedEffects }));
+            for (const badEffect of [
+                { ...retained, effect: "recovery_discard_complete" },
+                { ...removed, proof: { ...removed.proof, path: replacement.path } },
+                { ...retained, proof: { worktreeId: intent.replacementAttemptId } },
+            ]) {
+                await saveEffects([...legacyPrefix, badEffect]);
+                await assertRefused(/does not link the discarded and replacement attempts/i);
+            }
+            await saveEffects(legacyPrefix);
             const resume: ManagedRecreateResult = JSON.parse(await fixture.run("managed-recovery-resume-recreate"));
             deepEqual(resume, { confirmations: 0, executions: 1, errors: [] });
             equal(await readAttempt(), intent.replacementAttemptId);
             await rejects(readFile(journalPath), { code: "ENOENT" });
-            equal(await git(fixture.root, ["worktree", "list", "--porcelain"]), worktreesAfterCrash);
+            equal(await readFile(unrelatedPath, "utf8"), unrelatedBytes);
+            equal(
+                await git(fixture.root, ["worktree", "list", "--porcelain"]),
+                worktreesAfterCrash.replace(`\nlocked ${creationLockReason}`, ""),
+            );
             const finalRegistry = await readRegistry();
             deepEqual(finalRegistry.map(({ id }) => id).sort(), records.map(({ id }) => id).sort());
             const settled = finalRegistry.find(({ id }) => id === intent.replacementAttemptId);
             equal(settled?.path, replacement.path);
             equal(settled?.branch, replacement.branch);
             equal(settled?.creationContext, undefined);
+            equal(settled?.creationLockToken, undefined);
             equal(await git(replacement.path, ["rev-parse", "HEAD"]), replacement.baseCommit);
             equal(await readFile(replacementMarker, "utf8"), replacementContents);
             equal(await readFile(join(replacement.path, ".git"), "utf8"), gitLink);
@@ -598,9 +1113,70 @@ test("retrying the restore CLI after a lost reply preserves an intervening edit"
         }
     }));
 
+test("a public managed archive retry returns its committed revision after another client restores the Plan", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        let archived: ProjectPlanLifecycleResult | undefined;
+        let binding: ProjectStoreBinding | undefined;
+        const proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+            const path = new URL(request.url).pathname;
+            const body = await request.text();
+            const input: ProjectStoreRequest | undefined = path === "/project-store" ? JSON.parse(body) : undefined;
+            const reply = await fetch(fixture.endpoint + path, {
+                method: request.method,
+                headers: request.headers,
+                body: body || undefined,
+            });
+            if (!archived && input?.command.kind === "archive-plan" && reply.ok) {
+                const { result }: ProjectStoreReply = await reply.json();
+                const planId = plans.identity.parse(input.command.planId);
+                ok(planId && "revision" in result && result.revision);
+                binding = input.binding;
+                archived = { planId, revision: result.revision };
+                return new Response(null, { status: 503 });
+            }
+            return reply;
+        });
+        try {
+            const history: PlanHistory = JSON.parse(await fixture.run("managed-history-seed"));
+            const source: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-close-plan", undefined, {
+                    planId: history.planId,
+                    revision: history.revision,
+                }),
+            );
+            const interrupted = await fixture.runRaw("managed-archive-plan", proxy.addr.port, source);
+            ok(interrupted.code !== 0 && archived && binding, new TextDecoder().decode(interrupted.stderr));
+            const identity = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const localLifecycle = openProjectPlanLifecycle(binding.projectId, { admitted: identity });
+            const restored = await localLifecycle.restore(archived.planId, archived.revision);
+            notEqual(restored.revision, archived.revision);
+            deepEqual(JSON.parse(await fixture.run("managed-archive-plan", undefined, source)), archived);
+            const current = await openProjectPlanStore(binding.projectId, { admitted: identity }).read(archived.planId);
+            equal(current.revision, restored.revision);
+        } finally {
+            await proxy.shutdown();
+            await fixture.cleanup();
+        }
+    }));
+
 test("managed history CLI reads large catalogs and multi-document milestones across reply boundaries", () =>
     withProcessGlobalTestLock(async () => {
         const fixture = await composedRemoteFixture();
+        const mutationCommands: ProjectStoreRequest["command"]["kind"][] = [];
+        const proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+            const path = new URL(request.url).pathname;
+            const body = await request.text();
+            if (path === "/project-store") {
+                const input: ProjectStoreRequest = JSON.parse(body);
+                mutationCommands.push(input.command.kind);
+            }
+            return await fetch(fixture.endpoint + path, {
+                method: request.method,
+                headers: request.headers,
+                body: body || undefined,
+            });
+        });
         try {
             const history: PlanHistory = JSON.parse(await fixture.run("managed-history-seed"));
             const binding: ProjectStoreBinding = await (
@@ -632,31 +1208,16 @@ test("managed history CLI reads large catalogs and multi-document milestones acr
                 revision = saved.revision;
             }
             const reason = "R".repeat(600000);
-            const closed = (
-                await client.execute({
-                    kind: "lifecycle-decision",
-                    planId,
-                    expectedRevision: revision,
-                    operationId: crypto.randomUUID(),
-                    decision: {
-                        event: "manual_closed_without_verification",
-                        details: { closedWithoutVerificationReason: reason },
-                    },
-                })
-            ).result;
-            ok("revision" in closed && closed.revision);
-            const archived = (
-                await client.execute({
-                    kind: "archive-plan",
-                    planId,
-                    expectedRevision: closed.revision,
-                    operationId: crypto.randomUUID(),
-                    reason,
-                    force: false,
-                    now: "",
-                })
-            ).result;
-            ok("revision" in archived && archived.revision);
+            const closed: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-close-plan", proxy.addr.port, { planId, revision }),
+            );
+            ok(closed.revision && closed.revision !== revision);
+            deepEqual(closed, { planId, revision: closed.revision });
+            const archived: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-archive-plan", proxy.addr.port, closed),
+            );
+            ok(archived.revision && archived.revision !== closed.revision);
+            deepEqual(archived, { planId, revision: archived.revision });
             const lines = (await fixture.run("managed-history-list")).split("\n");
             equal(lines.length, 3);
             const [version, milestone, , why] = lines[1].split("\t");
@@ -667,7 +1228,14 @@ test("managed history CLI reads large catalogs and multi-document milestones acr
                 await fixture.run("managed-history-show", undefined, version),
                 `# context.md\n\n${context}\n# validation.md\n\n${validation}`.trim(),
             );
+            const restored: ProjectPlanLifecycleResult = JSON.parse(
+                await fixture.run("managed-restore-plan", proxy.addr.port, archived),
+            );
+            ok(restored.revision && restored.revision !== archived.revision);
+            deepEqual(restored, { planId, revision: restored.revision });
+            deepEqual(mutationCommands, ["lifecycle-decision", "archive-plan", "restore-plan"]);
         } finally {
+            await proxy.shutdown();
             await fixture.cleanup();
         }
     }));

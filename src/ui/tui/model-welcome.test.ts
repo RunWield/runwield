@@ -10,7 +10,7 @@ import {
     SCRIPTED_OAUTH_PROVIDER_NAME,
     withRuntimeCommandFixture,
 } from "../../cmd/testing/runtime-command-fixture.ts";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getConfiguredModelAvailability, getSelectedDefaultModelAvailability } from "./model-welcome.ts";
 import {

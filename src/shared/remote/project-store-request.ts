@@ -1,4 +1,4 @@
-import type { RequestManagedPlanStore } from "@runwield/plans/project-store-wire";
+import { PROJECT_STORE_REVIEW_ANSWER_HEADER, type RequestManagedPlanStore } from "@runwield/plans/project-store-wire";
 
 /** Authenticate requests to the laptop's Plan store and cancel them when the SSH host disconnects. */
 export function authenticatedProjectStoreRequest(
@@ -17,7 +17,10 @@ export function authenticatedProjectStoreRequest(
                     redirect: "error",
                     headers: {
                         Authorization: `Bearer ${credential}`,
-                        ...(request.route === "/project-store" && { "Content-Type": "application/json" }),
+                        ...(request.route === "/project-store" && {
+                            "Content-Type": "application/json",
+                            ...(request.retainReviewAnswer && { [PROJECT_STORE_REVIEW_ANSWER_HEADER]: "1" }),
+                        }),
                     },
                     body: request.route === "/project-store" ? request.body : undefined,
                     signal: lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal),

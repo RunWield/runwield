@@ -39,7 +39,7 @@ export type PlanReviewExecutionPolicyChange =
  * The workflow-supplied `executionPolicy` wins, then flat payload fields, then Plan Front Matter.
  * Pair is valid for either execution agent, so a stored recommendation is preserved as written;
  * only an absent or invalid recommendation falls back to autonomous. Host capability is decided
- * later by `selectRuntimeCollaborationStyle`, not here.
+ * later by `executionRoles.collaboration`, not here.
  */
 export function readPlanReviewExecutionPolicy(
     payload: PlanReviewPolicyPayload | null | undefined,

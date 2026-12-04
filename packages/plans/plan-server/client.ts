@@ -15,7 +15,8 @@ import type {
     AppendRevisionPayload,
     CommentStateChangePayload,
     CreateSharedSpacePayload,
-    SharedSpaceLifecyclePayload,
+    SharedSpaceDeletePrecondition,
+    SharedSpaceLifecycleAction,
 } from "./protocol.ts";
 
 export interface CollaborationClientOptions {
@@ -42,8 +43,10 @@ export interface CollaborationRequestOptions<Body> {
     redirect?: RequestRedirect;
 }
 
+type CollaborationReadOptions = Pick<CollaborationRequestOptions<never>, "redirect">;
+
 export type CollaborationCommentStatePayload = Pick<CommentStateChangePayload, "action">;
-export type CollaborationLifecyclePayload = Pick<SharedSpaceLifecyclePayload, "action">;
+export type CollaborationLifecyclePayload = SharedSpaceLifecycleAction;
 
 export const SYSTEM_COLLABORATION_FETCH = globalThis.fetch.bind(globalThis);
 
@@ -171,23 +174,27 @@ export class CollaborationClient {
         }
     }
 
-    async getSharedSpace(spaceId: string) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}`);
+    async getSharedSpace(spaceId: string, options?: CollaborationReadOptions) {
+        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}`, options);
     }
 
-    async getRevision(spaceId: string, revision: number) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}`);
+    async getRevision(spaceId: string, revision: number, options?: CollaborationReadOptions) {
+        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}`, options);
     }
 
     async appendRevision(spaceId: string, payload: AppendRevisionPayload) {
         return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions`, {
             method: "POST",
+            redirect: "error",
             body: normalizeAppendRevisionPayload(payload),
         });
     }
 
-    async listComments(spaceId: string, revision: number) {
-        return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}/comments`);
+    async listComments(spaceId: string, revision: number, options?: CollaborationReadOptions) {
+        return await this.requestJson(
+            `/api/spaces/${encodeURIComponent(spaceId)}/revisions/${revision}/comments`,
+            options,
+        );
     }
 
     async appendComment(spaceId: string, revision: number, payload: AppendCommentPayload) {
@@ -211,11 +218,37 @@ export class CollaborationClient {
         return await this.requestJson(`/api/spaces/${encodeURIComponent(spaceId)}/lifecycle`, {
             method: "POST",
             body: payload,
+            ...(payload.action !== "close" && { redirect: "error" }),
         });
     }
 
-    async deleteSharedSpace(spaceId: string) {
-        return await this.updateSharedSpaceLifecycle(spaceId, { action: "delete" });
+    async deleteSharedSpace(spaceId: string, expected?: SharedSpaceDeletePrecondition) {
+        if (!expected) return await this.updateSharedSpaceLifecycle(spaceId, { action: "delete" });
+        let result;
+        try {
+            result = await this.updateSharedSpaceLifecycle(spaceId, { action: "delete-if-current", expected });
+        } catch (error) {
+            if (
+                error instanceof CollaborationApiError &&
+                error.status === 400 &&
+                getErrorMessage(error.payload) === "Shared Space lifecycle action must be close or delete"
+            ) {
+                throw new CollaborationApiError(
+                    "Upgrade the Plan Server to support deletion of the confirmed revision.",
+                    { status: 400, payload: error.payload },
+                );
+            }
+            throw error;
+        }
+        if (
+            !result ||
+            typeof result !== "object" ||
+            Array.isArray(result) ||
+            result.deleted !== true ||
+            result.spaceId !== spaceId
+        )
+            throw new CollaborationApiError("The Plan Server did not confirm deletion of the selected Shared Space.");
+        return result;
     }
 }
 

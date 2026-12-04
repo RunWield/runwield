@@ -54,6 +54,7 @@ export interface AgentRegistry {
     ): string[];
 }
 
+/** Create a registry with its own in-memory caches for an independent consumer. */
 export function createAgentRegistry(): AgentRegistry {
     return {
         ...createRoleRegistry(),

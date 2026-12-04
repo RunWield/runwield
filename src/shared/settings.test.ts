@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -16,26 +17,26 @@ import { getCwd, getHomeDir } from "../constants.ts";
 
 import { assertEquals, assertRejects, assertThrows } from "../testing/assertions.ts";
 import { join } from "node:path";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     __resetSettingsForTests,
     getCodeReviewMode,
-    getCustomSetting,
     getDefaultPlanServerUrl,
-    getExactProjectCustomSetting,
     getGuidedReviewMode,
     getPlanArchiveRetentionPolicy,
-    getResolvedVisionFallbackModelSetting,
+    setCustomSetting,
+    setDefaultPlanServerUrl,
+    setExactProjectCustomSetting,
+} from "./settings.ts";
+import {
+    getCustomSetting,
+    getExactProjectCustomSetting,
     getSettingsManager,
     migratePiSettingsOnce,
     PLAN_SERVER_URL_SETTING_KEY,
     setCompactionKeepRecentTokens,
     setCompactionReserveTokens,
-    setCustomSetting,
-    setDefaultPlanServerUrl,
-    setExactProjectCustomSetting,
-    shouldAutoGenerateWorkRecordsOnPlanCompletion,
-    shouldCleanupMergedWorktrees,
-} from "./settings.ts";
+} from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineGitFixture, git } from "./git-test-fixture.ts";
 
@@ -175,7 +176,7 @@ settingsTest("getResolvedVisionFallbackModelSetting prefers active preset over t
         );
         __resetSettingsForTests();
 
-        assertEquals(getResolvedVisionFallbackModelSetting(tempProject), "preset/model");
+        assertEquals(modelPreferences.visionFallback(tempProject), "preset/model");
     } finally {
         __resetSettingsForTests();
         process.chdir(originalCwd);
@@ -211,7 +212,7 @@ settingsTest("getResolvedVisionFallbackModelSetting reads the requested Project 
         process.chdir(projectA);
         __resetSettingsForTests();
 
-        assertEquals(getResolvedVisionFallbackModelSetting(projectB), "right/model");
+        assertEquals(modelPreferences.visionFallback(projectB), "right/model");
     } finally {
         __resetSettingsForTests();
         process.chdir(originalCwd);
@@ -321,13 +322,13 @@ settingsTest(
             process.chdir(tempProject);
             __resetSettingsForTests();
 
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: "false" }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), false);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, false);
         } finally {
             process.chdir(originalCwd);
             if (originalHome === undefined) delete process.env["HOME"];
@@ -352,10 +353,10 @@ settingsTest(
             __resetSettingsForTests();
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "global");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), false);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, false);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: true }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
         } finally {
             process.chdir(originalCwd);
             if (originalHome === undefined) delete process.env["HOME"];
@@ -377,10 +378,10 @@ settingsTest("shouldCleanupMergedWorktrees defaults true and honors false settin
         process.chdir(tempProject);
         __resetSettingsForTests();
 
-        assertEquals(shouldCleanupMergedWorktrees(tempProject), true);
+        assertEquals(workflowExecutionPreferences.read(tempProject).cleanupMergedWorktrees, true);
 
         await setCustomSetting("cleanupMergedWorktrees", false, "project");
-        assertEquals(shouldCleanupMergedWorktrees(tempProject), false);
+        assertEquals(workflowExecutionPreferences.read(tempProject).cleanupMergedWorktrees, false);
     } finally {
         process.chdir(originalCwd);
         if (originalHome === undefined) delete process.env["HOME"];

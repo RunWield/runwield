@@ -149,6 +149,7 @@ export const loadPlanResetReviewArchiveScenario = {
         { type: "select", promptIncludes: "What would you like to do", value: "cancel" },
         { type: "select", promptIncludes: "What would you like to do", value: "planner_re_review" },
         { type: "select", promptIncludes: "What would you like to do", value: "archive" },
+        { type: "select", promptIncludes: "Load plan:", value: null },
     ],
     actions: [
         { type: "type", text: "/load-plan reset-held" },
@@ -168,6 +169,7 @@ export const loadPlanResetReviewArchiveScenario = {
         { type: "enter" },
         { type: "waitForIdle", timeoutMs: 12000 },
         { type: "waitForPlanAbsent", planName: "archive-me", timeoutMs: 12000 },
+        { type: "waitForScreen", text: "Archived archive-me to", timeoutMs: 12000 },
         { type: "captureProjectState", planNames: ["reset-held", "re-review", "archive-me"] },
     ],
     assertions: [

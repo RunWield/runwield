@@ -1,29 +1,25 @@
-import { withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
+import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { currentExecutionRecoveryObservation } from "@runwield/plans/project-plan-files";
-import type { ExecutionRecoveryAction } from "@runwield/plans/project-store-wire";
+import type { ExecutionRecoveryAction } from "@runwield/plans/execution";
 import { projects } from "@runwield/projects";
-import {
-    managedPlanStoreActive,
-    reopenManagedPlanReview,
-    recoverManagedExecution,
-    recreateManagedExecution,
-    settleRetainedExecutionAbandonment,
-} from "./managed.ts";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { reopenManagedPlanReview, recoverManagedExecution, settleRetainedExecutionAbandonment } from "./managed.ts";
 import { type PlanFrontMatter } from "@runwield/plans";
-import {
-    loadPlan,
-    updatePlanFrontMatter,
-    withPlanLock,
-    getStoredPlanPath,
-    writePlanMarkdownWithRevision,
-} from "../plan-store.ts";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
+import { getStoredPlanPath } from "../plan-store.ts";
+import { withPlanLock } from "@runwield/plans/checkout-locks";
 import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycle";
-import { writeControllerState } from "./controllers.ts";
-import { currentPackageProject, selectedPackage } from "./workflows.ts";
+import { writeControllerState } from "@runwield/plans/workflow-controller";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { recoveryPlanSnapshot, runPlanFrontMatterTransition, runReviewReopenTransition } from "./transitions.ts";
-import { findById } from "../shared/worktree-registry.ts";
+import {
+    openHostCheckoutWorktrees,
+    readCheckoutWorktree,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 
 async function observeRecoveryAttempt(
     cwd: string,
@@ -32,7 +28,7 @@ async function observeRecoveryAttempt(
     action: ExecutionRecoveryAction,
 ) {
     const identity = currentPackageProject();
-    if (!identity || !projects.home.isOwner(identity)) return await findById(cwd, attemptId);
+    if (!identity || !projects.home.isOwner(identity)) return await readCheckoutWorktree(cwd, attemptId);
     const plan = planId ? await selectedPackage({ planId }) : null;
     const binding = plan?.metadata.workflow?.attempt;
     const observation =
@@ -71,7 +67,7 @@ export async function resetPlanExecutionMetadata(
 ) {
     if (managedPlanStoreActive()) return await recoverManagedExecution(cwd, name, mode, expectedRevision);
     const result = await withPlanLock(cwd, name, async () => {
-        const plan = await loadPlan(cwd, name);
+        const plan = await checkoutPlanDocuments.open(cwd).load(name);
         if (!plan) throw new Error(`Plan not found: ${name}`);
         const updates = buildPlanEventUpdates("recovery_reset", plan.attrs.status, { triageMeta: plan.attrs });
         return await updatePlanFrontMatter(
@@ -106,7 +102,7 @@ export async function refreshPlanExecutionReference(
 ): Promise<PlanFrontMatter> {
     if (managedPlanStoreActive())
         return await recoverManagedExecution(cwd, name, "refresh", expectedRevision, attemptId);
-    const plan = await loadPlan(cwd, name);
+    const plan = await checkoutPlanDocuments.open(cwd).load(name);
     if (!plan) throw new Error(`Plan not found: ${name}`);
     if (plan.attrs.status === "validated" || plan.attrs.worktreeId) return plan.attrs;
     const entry = await observeRecoveryAttempt(cwd, plan.attrs.planId, attemptId, "refresh");
@@ -159,39 +155,29 @@ export async function reopenPlanReview(
         throw new Error(result.message || `Review reopen transition failed for ${name}.`);
 }
 
-export interface ManagedExecutionRecreationContext {
-    planId: string;
-    originalAttemptId: string;
-    operationId: string;
-    expectedRevision: string;
-}
-
-/** Restore the owner-captured document into the freshly registered execution attempt. */
-export async function restoreRecreatedPlanExecution(
-    cwd: string,
-    name: string,
-    attemptId: string,
-    managed?: ManagedExecutionRecreationContext,
-) {
-    if (managedPlanStoreActive()) {
-        if (!managed) throw new Error("Recreation requires the saved host recovery operation.");
-        return await recreateManagedExecution(cwd, attemptId, managed);
-    }
-    const source = projects.home.current() ? await loadPlan(cwd, name) : recoveryPlanSnapshot(name);
+/** Restore the owner-captured document into the freshly registered local execution attempt. */
+export async function restoreRecreatedPlanExecution(cwd: string, name: string, attemptId: string) {
+    if (managedPlanStoreActive()) throw new Error("Managed recreation must settle through its Plan owner.");
+    const source = projects.home.current()
+        ? await checkoutPlanDocuments.open(cwd).load(name)
+        : recoveryPlanSnapshot(name);
     if (!source) throw new Error("The recovery transaction has no retained Plan source.");
     const attempt = await observeRecoveryAttempt(cwd, source.attrs.planId, attemptId, "recreate");
     if (!attempt || attempt.planName !== name || attempt.planId !== source.attrs.planId)
         throw new Error("Recreated execution identity changed.");
     if (!currentPackageProject()) {
-        const path = getStoredPlanPath(attempt.path, name);
-        const current = await loadPlan(attempt.path, name);
-        if (current?.attrs.planId && current.attrs.planId !== source.attrs.planId)
-            throw new Error("The recreated checkout contains a different Plan.");
-        await mkdir(dirname(path), { recursive: true });
-        await writePlanMarkdownWithRevision(path, source.markdown, current?.revision);
+        const restored = await checkoutExecutionDocuments.materialize({
+            executionCwd: attempt.path,
+            planName: name,
+            canonicalSource: source,
+            replaceFromCanonical: true,
+            reconcileFromCanonical: false,
+        });
+        if (restored.kind !== "restored" && restored.kind !== "reconciled" && restored.kind !== "present")
+            throw new Error(restored.reason ?? "Could not restore the recreated checkout Plan.");
     }
     const ownerCwd = projects.home.current() ? cwd : attempt.path;
-    const current = await loadPlan(ownerCwd, name);
+    const current = await checkoutPlanDocuments.open(ownerCwd).load(name);
     if (!current) throw new Error(`Recreated execution Plan is missing: ${name}`);
     const updates = buildPlanEventUpdates("recovery_reset", source.attrs.status, {
         triageMeta: source.attrs,
@@ -220,37 +206,39 @@ export async function retainUserVerifiedPlan(
 ): Promise<void> {
     if (managedPlanStoreActive()) {
         return await withManagedProjectConnection(async () => {
-            const { updateEntry } = await import("../shared/worktree-registry.ts");
-            const accepted = await (await import("./queries.ts")).loadPlan(cwd, name);
+            const accepted = await checkoutPlanDocuments.open(cwd).load(name);
             if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
                 throw new Error("The accepted Plan changed. Reload it.");
             if (attemptId) {
-                const attempt = await findById(cwd, attemptId);
+                const attempt = await readCheckoutWorktree(cwd, attemptId);
                 if (!attempt || attempt.planName !== name || attempt.planId !== accepted.attrs.planId)
                     throw new Error("Accepted Plan execution identity changed.");
-                await updateEntry(cwd, attemptId, { status: "abandoned" });
+                await (await openHostCheckoutWorktrees(cwd)).forAttempt(attemptId).recordOutcome({
+                    planId: requireWorktreePlanId(accepted.attrs.planId),
+                    status: "abandoned",
+                    userVerifiedRevision: expectedRevision,
+                });
             }
             await recoverManagedExecution(cwd, name, "user-verified", expectedRevision, attemptId);
             return;
         });
     }
-    const { resolveWorkflowPlanLocation } = await import("./location.ts");
     const { runRecoveryTransition } = await import("./transitions.ts");
-    const { updateEntry } = await import("../shared/worktree-registry.ts");
+
     const root = projects.checkout.primaryRoot(cwd);
     const location = projects.home.current()
-        ? { documentRoot: cwd, plan: await loadPlan(cwd, name) }
-        : await resolveWorkflowPlanLocation(cwd, name);
+        ? { documentRoot: cwd, plan: await checkoutPlanDocuments.open(cwd).load(name) }
+        : await checkoutPlanLocations.resolve(cwd, name);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified" || accepted.revision !== expectedRevision)
         throw new Error("The accepted Plan changed. Reload it.");
     if (!currentPackageProject() && location.documentRoot !== root) {
         await withPlanLock(location.documentRoot, name, async () => {
-            const current = await loadPlan(location.documentRoot, name);
+            const current = await checkoutPlanDocuments.open(location.documentRoot).load(name);
             if (!current || current.revision !== expectedRevision)
                 throw new Error("The accepted Plan changed. Reload it.");
             await withPlanLock(root, name, async () => {
-                const primary = await loadPlan(root, name);
+                const primary = await checkoutPlanDocuments.open(root).load(name);
                 if (primary && primary.attrs.planId !== accepted.attrs.planId)
                     throw new Error("The primary checkout contains a different Plan. Nothing was overwritten.");
                 await writePlanMarkdownWithRevision(
@@ -274,7 +262,12 @@ export async function retainUserVerifiedPlan(
             if (attempt) {
                 if (attempt.planName !== name || attempt.planId !== accepted.attrs.planId)
                     throw new Error("Accepted Plan execution identity changed.");
-                if (!projects.home.current()) await updateEntry(root, attempt.id, { status: "abandoned" });
+                if (!projects.home.current())
+                    await (await openHostCheckoutWorktrees(root)).forAttempt(attempt.id).recordOutcome({
+                        planId: requireWorktreePlanId(accepted.attrs.planId),
+                        status: "abandoned",
+                        userVerifiedRevision: expectedRevision,
+                    });
             }
             await writeControllerState(
                 root,

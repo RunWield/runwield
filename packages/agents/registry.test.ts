@@ -7,7 +7,7 @@ import { test } from "node:test";
 import * as agents from "@runwield/agents";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 
-const { createAgentRegistry } = agents;
+const { agentRegistry, createAgentRegistry } = agents;
 
 async function createLayer(root: string): Promise<string> {
     const layer = join(root, ".wld", "agents");
@@ -19,11 +19,11 @@ function definition(displayName: string, prompt: string, tools: string[]): strin
     return `---\nname: ${displayName}\ntools: ${JSON.stringify(tools)}\n---\n\n${prompt}\n`;
 }
 
-test("the zero-argument registry loads bundled roles and their system template", async () => {
-    assert.deepEqual(Object.keys(agents), ["createAgentRegistry"]);
+test("the shared registry loads bundled roles and their system template", async () => {
+    assert.deepEqual(Object.keys(agents), ["agentRegistry", "createAgentRegistry"]);
     const factoryArity: Parameters<typeof createAgentRegistry>["length"] extends 0 ? 0 : never = 0;
     assert.equal(createAgentRegistry.length, factoryArity);
-    const registry = createAgentRegistry();
+    const registry = agentRegistry;
     const router = await registry.get(registry.ids.primary.ROUTER);
     assert.equal(router.name, "router");
     assert.equal(router.displayName, registry.displayName("router"));
@@ -61,7 +61,7 @@ test("the zero-argument registry loads bundled roles and their system template",
     assert.equal(await readFile(reference, "utf8"), expected);
 });
 
-test("the registry applies project and personal overrides and refreshes its presentation metadata on load", async () => {
+test("the shared registry applies overrides and a fresh registry starts with its own presentation cache", async () => {
     const home = env.WLD_TEST_SANDBOX_HOME;
     assert.ok(home);
     const root = await mkdtemp(join(tmpdir(), "runwield-agent-registry-"));
@@ -74,7 +74,7 @@ test("the registry applies project and personal overrides and refreshes its pres
         await writeFile(personalFile, definition("Personal Router", "PERSONAL_ROUTER", ["bash"]));
         await writeFile(routerFile, definition("Project Router", "PROJECT_ROUTER", ["delegate_agent_read"]));
 
-        const registry = createAgentRegistry();
+        const registry = agentRegistry;
         assert.equal(registry.displayName("router", projectRoot), "Project Router");
         const router = await registry.get(" ROUTER ", projectRoot);
         assert.ok(router.rolePrompt.includes("PERSONAL_ROUTER\n\nPROJECT_ROUTER"));
@@ -94,6 +94,7 @@ test("the registry applies project and personal overrides and refreshes its pres
         assert.equal(freshRegistry.displayName("router", projectRoot), "Edited Router");
         assert.equal((await registry.get("router", projectRoot)).displayName, "Edited Router");
         assert.equal(registry.displayName("router", projectRoot), "Edited Router");
+        assert.equal((await registry.get("router")).displayName, "Personal Router");
         assert.equal(registry.displayName("router"), "Personal Router");
     } finally {
         await rm(personalFile, { force: true });
@@ -114,7 +115,7 @@ test("metadata and the bundled definitions cache follow the active home", async 
             await writeFile(secondRouter, "---\nname: Second Router\nbusyLines: [Second label]\n---\nSecond prompt.");
 
             env.HOME = firstHome;
-            const registry = createAgentRegistry();
+            const registry = agentRegistry;
             assert.equal(
                 await registry.getBundledDefinitionsPath(),
                 join(firstHome, ".wld", "bundled-agent-definitions"),

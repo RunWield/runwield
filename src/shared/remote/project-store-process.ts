@@ -2,9 +2,11 @@ import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 /** Bounded real-process fixture for project-store.integration.test.ts; not a production launcher. */
 import { type HomeProjectOwner } from "@runwield/projects";
 import { startRemoteControlService } from "./control.ts";
-import { ProjectStoreClient } from "./project-store-client.ts";
-import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
-import type { ProjectStoreCommand } from "../../plan-store/index.ts";
+import {
+    type ProjectStoreBinding,
+    ProjectStoreClient,
+    type ProjectStoreCommand,
+} from "@runwield/plans/project-store-wire";
 const mode = process.argv[2];
 if (mode === "owner") {
     const service = startRemoteControlService({ buildId: "a".repeat(64), protocol: 1 });

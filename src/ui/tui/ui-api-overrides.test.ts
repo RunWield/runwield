@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveModelState } from "@runwield/pi-ai";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -6,7 +7,7 @@ import { Container, Editor, Image, Spacer, Text, type TUI, TuiMainScreen } from 
 import { RunWieldModelSelectorComponent } from "./model-selector.ts";
 import { runModelsCommand } from "../../cmd/models/index.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { getSettingsManager } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { getEditorTheme, initRunWieldTheme } from "../theme/theme.ts";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock, ToolExecutionGroupBlock } from "./blocks.ts";
@@ -15,7 +16,6 @@ import { installUiApiOverrides } from "./ui-api-overrides.ts";
 
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { createScriptedReviewBrowser } from "../review/review-test-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 
@@ -187,7 +187,7 @@ for (const type of ["plan_review", "code_review"] as const) {
                                 cwd: projectRoot,
                                 executionCwd: projectRoot,
                                 planName: "feature",
-                                planPath: (await loadPlan(projectRoot, "feature"))!.path,
+                                planPath: (await checkoutPlanDocuments.open(projectRoot).load("feature"))!.path,
                                 diffText: "diff --git a/a b/a\n",
                                 onSurfaceReady: () => {
                                     surfaceReady = true;

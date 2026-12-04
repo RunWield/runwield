@@ -1,6 +1,6 @@
 /** Self-contained, read-only Session Export page. */
 import quikdown from "quikdown";
-import type { SessionExport, SessionExportTimelineEvent } from "../../shared/session/session-export.ts";
+import type { SessionExport, SessionExportTimelineEvent } from "@runwield/session-runtime/transcript";
 import { renderRunWieldThemeCss } from "../design-system/theme-bridge.ts";
 
 function escapeHtml(text: string): string {

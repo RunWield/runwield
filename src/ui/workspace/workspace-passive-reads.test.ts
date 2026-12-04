@@ -1,8 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import { projects } from "@runwield/projects";
 import { seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
-import { authorLocalPlan, importPlans, openProjectPlanStore } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { importPlans } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
+
 import { withRetainedPlanReadFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, strictEqual, ok, rejects } from "node:assert/strict";
@@ -24,7 +27,7 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { enterProjectRuntime, WORKFLOW_DETAILS_PENDING } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { addEntry } from "../../shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadOwnerSidebar } from "./server/owner-dashboard.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 
@@ -134,8 +137,8 @@ test("the owner Plan Board follows the registered Project ID across checkout mov
         deepStrictEqual(await tree(emptyStore), emptyBefore);
         deepStrictEqual(await snapshot(emptyRoot), emptyCheckoutBefore);
 
-        await authorLocalPlan(root, { planName: "proposal", contextMarkdown: "# Registered proposal\n" });
-        const planId = (await loadPlan(root, "proposal"))?.attrs.planId;
+        await authorCheckoutPlan(root, { planName: "proposal", contextMarkdown: "# Registered proposal\n" });
+        const planId = (await checkoutPlanDocuments.open(root).load("proposal"))?.attrs.planId;
         ok(planId);
         const route = `/api/owner/projects/${project.projectId}/plans`;
         const before: ProjectBoardResponse = await (await owner.get(route)).json();
@@ -353,11 +356,10 @@ test("production Workspace reads target-only Plans from local Git objects withou
             await git(root, ["remote", "add", "origin", `${root}-unavailable.git`]);
             const before = await snapshot(root);
             owner = await workspace(root);
-            const { findPlanById } = await import("../../shared/testing/plan-query-fixture.ts");
             const { assertAuthorizedPlanPath, assertReadablePlanResource } =
                 await import("./server/project-artifacts.ts");
             const { loadWorkspaceDetail } = await import("./server/plan-adapter.ts");
-            const resource = await findPlanById(root, "target-id");
+            const resource = await checkoutPlanDocuments.open(root).byId("target-id");
             await assertReadablePlanResource(root, resource);
             await rejects(() => assertAuthorizedPlanPath(root, resource.path, resource.planName));
             strictEqual((await loadWorkspaceDetail(root, "target-id")).capabilities.bodyEditing, false);
@@ -594,7 +596,7 @@ for (const failure of ["newer-package-version", "linked-document-directory"]) {
                         .state,
                     "ready",
                 );
-                const canonical = await loadPlan(root, "ordinary");
+                const canonical = await checkoutPlanDocuments.open(root).load("ordinary");
                 ok(canonical);
                 const packageRoot = dirname(canonical.path);
                 if (failure === "newer-package-version") {

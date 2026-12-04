@@ -15,7 +15,7 @@ import {
 import { assertEquals, assertFalse, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { withLiveWorkspaceInteraction } from "./testing/live-interaction-fixture.ts";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { getWorktreeReviewDiff } from "../../shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });
@@ -78,7 +78,7 @@ test("Workspace Code Review live interaction keeps planTitle in its payload", as
     );
 });
 
-test("Workspace Code Review reload reads the latest proposed branch patch", async () => {
+test("Workspace Code Review reload reads the execution patch and only that revision can be approved", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-workspace-code-reload-"));
     try {
         await runGit(projectRoot, ["init", "-b", "main"]);
@@ -102,13 +102,48 @@ test("Workspace Code Review reload reads the latest proposed branch patch", asyn
                     targetBranch: "target",
                 },
             },
-            async ({ service, reference }) => {
+            async ({ app, cookie, csrf, origin, response, service, reference }) => {
+                const handler = app.handler();
+                const load = (url: string) => handler(new Request(new URL(url, origin), { headers: { cookie } }));
+                const approve = (documentRevision: string, requestId: string) =>
+                    handler(
+                        new Request(
+                            `${origin}/api/owner/projects/${reference.projectId}/session-operations/${reference.operationId}/interactions/${reference.interactionId}/answer`,
+                            {
+                                method: "POST",
+                                headers: {
+                                    cookie,
+                                    "x-runwield-csrf": csrf,
+                                    "content-type": "application/json",
+                                    origin,
+                                },
+                                body: JSON.stringify({
+                                    requestId,
+                                    response: { outcome: "accepted", _meta: { approved: true, documentRevision } },
+                                }),
+                            },
+                        ),
+                    );
+                const original = await service.getLiveCodeReview(reference);
+                const originalRevision = original.request.codeReview.documentRevision;
+                const page = await load(original.request.reviewUrl);
+                assertEquals(page.status, 200);
+                assertStringIncludes(await page.text(), originalRevision);
                 await runGit(projectRoot, ["add", "review.ts"]);
                 await runGit(projectRoot, ["commit", "-m", "advance target"]);
                 await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
                 await fsWriteFile(`${projectRoot}/review.ts`, "export const label = 'second';\n");
+                const rejectedBeforeReload = await approve(originalRevision, "stale-before-reload");
+                assertEquals(rejectedBeforeReload.status, 409);
+                assertStringIncludes(await rejectedBeforeReload.text(), "The diff changed");
                 const expectedPatch = await getWorktreeReviewDiff(projectRoot, "target");
                 const liveReview = await service.getLiveCodeReview(reference);
+                const currentRevision = liveReview.request.codeReview.documentRevision;
+                assertFalse(originalRevision === currentRevision);
+                const reloaded = await load(liveReview.request.reviewUrl);
+                assertEquals(reloaded.status, 200);
+                assertStringIncludes(await reloaded.text(), currentRevision);
+                assertEquals((await approve(originalRevision, "stale-after-reload")).status, 409);
 
                 assertEquals(liveReview?.request?.codeReview?.rawPatch, expectedPatch);
                 assertStringIncludes(
@@ -127,8 +162,10 @@ test("Workspace Code Review reload reads the latest proposed branch patch", asyn
                 await fsRename(indexPath, savedIndexPath);
                 await fsMkdir(indexPath);
                 try {
-                    const fallbackReview = await service.getLiveCodeReview(reference);
-                    assertEquals(fallbackReview?.request?.codeReview?.rawPatch, "stale patch");
+                    const unavailable = await load(liveReview.request.reviewUrl);
+                    assertEquals(unavailable.status, 503);
+                    assertStringIncludes(await unavailable.text(), "The current diff is unavailable");
+                    assertEquals((await approve(currentRevision, "unavailable")).status, 409);
                 } finally {
                     await fsRmdir(indexPath);
                     await fsRename(savedIndexPath, indexPath);
@@ -150,6 +187,10 @@ test("Workspace Code Review reload reads the latest proposed branch patch", asyn
 
                 await runGit(projectRoot, ["update-ref", "-d", "refs/heads/target"]);
                 await assertRejects(() => service.getLiveCodeReview(reference), Error, "refs/heads/target");
+                await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
+                const accepted = await approve(currentRevision, "current");
+                assertEquals(accepted.status, 202);
+                assertEquals((await response)._meta?.approved, true);
             },
             projectRoot,
         );
@@ -194,6 +235,8 @@ test("Workspace live Code Review reads execution worktree files and merge-base b
                 assertStringIncludes(html, "data-astro-review-shell");
                 assertFalse(html.includes('class="workspace-sidebar"'));
                 assertStringIncludes(html, "Worktree review");
+                assertStringIncludes(html, "execution worktree text");
+                assertFalse(html.includes("primary checkout text"));
                 const response = await handler(
                     new Request(`${origin}/api/file-content?path=review.ts`, { headers: { cookie, referer } }),
                 );
