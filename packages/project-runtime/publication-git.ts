@@ -14,6 +14,8 @@ import { resolvePublicationUpstream, type PublicationUpstream } from "./git-upst
 import { withWorktreeRegistryLock } from "./registry-driver.ts";
 import { checkoutWorktreeForPublication } from "./retained-worktrees.ts";
 
+export { ownPublicationMetadataCheckout } from "./publication-checkout-ownership.ts";
+
 export async function assertPublicationSourceCandidate(executionCwd: string, sealedExecutionCommit: string) {
     await assertPreMergeCandidateUnchanged({
         worktreePath: executionCwd,
