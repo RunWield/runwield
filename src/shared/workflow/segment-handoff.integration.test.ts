@@ -3,7 +3,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { mkdtemp as fsMkdtemp, rm } from "node:fs/promises";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import {
     createRootSessionManager,
     openPersistedRootSession,

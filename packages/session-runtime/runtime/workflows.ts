@@ -17,11 +17,10 @@ import { hasRecordedRequestDispatch } from "../request-attempts.ts";
 import { readPlanAssociations } from "../plan-association.ts";
 import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";
 import { executePlanAction } from "../../../src/plan-store/index.ts";
+import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import {
-    loadPlanActionEvidence,
     readApprovedExecutionEvidence,
     SAVED_APPROVAL_CHANGED,
-    type PlanActionEvidence,
     type PlanActionRequest,
     type PlanActionResult,
 } from "@runwield/workflow/plan-actions";

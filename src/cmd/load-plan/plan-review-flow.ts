@@ -3,12 +3,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import {
-    applyObservedPlanEvent,
-    observeCheckoutPlan,
-    prepareSequenceReviewPresentation,
-    prepareSequenceReviewVersion,
-} from "../../plan-store/index.ts";
+import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 import { recoverAcceptedPlanReview } from "../../plan-store/index.ts";
 import { finishAcceptedIndividualPlanReadiness } from "../../shared/workflow/accepted-plan-review.ts";
@@ -27,11 +23,8 @@ import { plans, type PlanFrontMatter } from "@runwield/plans";
 
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
-import {
-    loadPlanActionEvidence,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../../shared/workflow/plan-approval.ts";
 import {
     appendSessionCompleteGuidance,

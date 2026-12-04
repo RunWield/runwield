@@ -503,8 +503,8 @@ async function executeManagedFixture() {
             { summary: "Exercise managed ownership" },
             { expectedRevision: updated.revision, expectedPlanId: plan.attrs.planId },
         );
-        const { capturePlanReviewInput, applyPlanReviewForExecution } =
-            await import("../testing/plan-query-fixture.ts");
+        const { capturePlanReviewInput } = await import("@runwield/plans/testing/retained-review");
+        const { applyPlanReviewForExecution } = await import("../testing/plan-query-fixture.ts");
         const reviewPlan = await checkoutPlanDocuments.open(input.cwd).load("public-tool");
         if (!reviewPlan || reviewPlan.attrs.summary !== "Exercise managed ownership")
             throw new Error("The owner did not retain the submitted Plan definition.");
@@ -811,7 +811,8 @@ async function executeManagedFixture() {
             (await checkoutPlanDocuments.open(input.cwd).children("managed-sequence")).length !== 2
         )
             throw new Error("Managed child family did not retain its owner.");
-        const { prepareSequenceReview, applySequenceReviewDecision } = await import("../testing/plan-query-fixture.ts");
+        const { prepareSequenceReview } = await import("@runwield/plans/testing/retained-review");
+        const { applySequenceReviewDecision } = await import("../testing/plan-query-fixture.ts");
         const sequenceDocuments = await prepareSequenceReview(input.cwd, "managed-sequence");
         if (sequenceDocuments.length !== 3) throw new Error("Managed Sequence snapshot omitted family members.");
         const sequenceDecision = await applySequenceReviewDecision({

@@ -49,7 +49,7 @@ import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts
 import { continueWorkflowValidation } from "../workflow/validation.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { configureRemoteReviewHost } from "../../ui/workspace/server/review-host.ts";
 import { configureGuideRunner } from "../../ui/workspace/routes/api/review-agent-handlers.ts";
 import { runRemoteGuideCommand } from "./guide-runner.ts";
@@ -252,7 +252,8 @@ function attachReviewInput(approval?: "later" | "decompose", images?: PlanReview
             if (request.type !== "plan_review") throw new Error("Unexpected interaction");
             reviewCount++;
             if (approval) {
-                const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
+                const { acceptPlanReview } = await import("../../plan-store/index.ts");
+                const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
                 const displayed = request._meta?.displayedVersion;
                 if (!displayed || !request.id) throw new Error("No displayed Plan review.");
                 const decision = { approved: true, approvalAction: approval } as const;

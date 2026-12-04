@@ -18,16 +18,15 @@ import {
     seedPlanPublicationPolicy,
 } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
+import { openPlanLifecycleForCheckout, openProjectPlanLifecycle } from "./index.ts";
 import {
-    openPlanLifecycleForCheckout,
-    openProjectPlanLifecycle,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-} from "./index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { planReviewDocumentRevision, refreshPlanReviewVersion } from "./lifecycle-review.ts";
+import { planReviewDocumentRevision, refreshPlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import {
     restoreLegacyPlanReviewVersion,
     restorePlanReviewVersion,

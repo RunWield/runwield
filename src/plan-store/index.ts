@@ -69,7 +69,6 @@ export {
     withRecordingPlan,
 } from "./recording.ts";
 
-export { renderPlanReviewMarkdown } from "./resources.ts";
 export { readPlanResource, type PlanDocumentIdentity } from "./documents.ts";
 
 export { loadPlanDetail } from "./resources.ts";
@@ -204,20 +203,9 @@ export {
     openPlanLifecycleForCheckout,
 } from "./project-lifecycle.ts";
 export {
-    preparePlanReviewVersion,
-    planReviewDocumentRevision,
-    getPlanReviewSubmissionSource,
-    refreshPlanReviewVersion,
-    SupersededPlanReviewError,
-    PlanReviewRecoveryRequiredError,
     RetainedPlanReviewWriteInterruptedError,
-    prepareSequenceReviewVersion,
-    prepareSequenceReviewPresentation,
-    snapshotSequenceReviewPresentation,
     applyPlanReviewConversation,
-    validatePlanReviewSequence,
     acceptPlanReview,
-    createPlanReviewSubmission,
     recoverAcceptedPlanReview,
 } from "./lifecycle-review.ts";
 export {

@@ -35,11 +35,10 @@ import {
     applyProjectPlanReviewEvent,
     applyRetainedPlanReviewConversation,
     completeSequenceReviewForWorkflow,
-    planReviewDocumentRevision,
     presentPlanReviewResult,
     recoverRefreshedSequenceReview,
-    refreshPlanReviewVersion,
 } from "./lifecycle-review.ts";
+import { planReviewDocumentRevision, refreshPlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { type InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { checkRevision, openPlanStoreForCheckout, requirePlanId, requireRevision } from "./project-plans.ts";
 

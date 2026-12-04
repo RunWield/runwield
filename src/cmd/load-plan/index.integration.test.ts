@@ -48,7 +48,7 @@ import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixt
 import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { executePlanAction } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { importPlans } from "../../plan-store/index.ts";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 
@@ -57,13 +57,12 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { putPlanOnHold } from "./plan-hold.ts";
+import { openPlanLifecycleForCheckout, openPlanStoreForCheckout } from "../../plan-store/index.ts";
 import {
-    openPlanLifecycleForCheckout,
-    openPlanStoreForCheckout,
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-} from "../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";

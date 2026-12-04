@@ -42,7 +42,7 @@ import {
     formatWorkRecordAutoGenerationResult,
 } from "../../../shared/work-records/auto-generation.ts";
 import { executePlanAction } from "../../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
 export type WorkspacePlanDetailOptions = { reviewOnly?: boolean; documentName?: string };

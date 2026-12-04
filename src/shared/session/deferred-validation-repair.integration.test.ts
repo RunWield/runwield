@@ -33,7 +33,7 @@ import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const repository = defineCommittedGitFixture({
     ".gitignore": ".wld/internal/\n",

@@ -4,7 +4,7 @@ import {
     type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
 import type { WorkflowContext } from "./workflow-context-session.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId, type ProjectIdentity } from "@runwield/projects";

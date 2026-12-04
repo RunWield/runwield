@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { loadPlanActionEvidence } from "./workflow-action-observations.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { realpath } from "node:fs/promises";
@@ -31,7 +33,6 @@ import {
     sequenceReviewBody,
     sequenceReviewFreshness,
     type SequenceReviewDocument,
-    type SharedPlanReviewEvidence,
 } from "./live-review.ts";
 import { selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import {
@@ -216,22 +217,17 @@ export async function snapshotPackageSequenceReview(cwd: string, planName: strin
     );
 }
 
-interface RetainedSequenceEvidence {
-    childNames: (parent: string) => Promise<string[]>;
-    reviewEvidence: (planId: string) => Promise<Pick<SharedPlanReviewEvidence, "planId" | "worktree">>;
+async function retainedChildNames(cwd: string, parent: string) {
+    return (await checkoutPlanDocuments.open(cwd).children(parent)).map(({ name }) => name);
 }
 
 /** Freeze retained checkout documents while the catalog and every current member are locked. */
-export async function snapshotRetainedSequenceReview(
-    cwd: string,
-    planName: string,
-    evidence: RetainedSequenceEvidence,
-): Promise<SequenceReviewDocument[]> {
+export async function snapshotRetainedSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
     const { name } = canonicalizeStoredPlanName(planName);
     return await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], async () => {
-        const names = [name, ...(await evidence.childNames(name))];
+        const names = [name, ...(await retainedChildNames(cwd, name))];
         return await withOrderedTransitionResources(cwd, retainedSequenceResources(names), () =>
-            captureRetainedSequenceReview(cwd, name, names, evidence),
+            captureRetainedSequenceReview(cwd, name, names),
         );
     });
 }
@@ -240,10 +236,9 @@ async function captureRetainedSequenceReview(
     cwd: string,
     planName: string,
     lockedNames: string[],
-    evidence: RetainedSequenceEvidence,
 ): Promise<SequenceReviewDocument[]> {
     return await withProjectRuntimeReadScope(async () => {
-        const names = [planName, ...(await evidence.childNames(planName))];
+        const names = [planName, ...(await retainedChildNames(cwd, planName))];
         if (names.length !== lockedNames.length || names.some((name, index) => name !== lockedNames[index]))
             throw new Error("Sequence membership or order changed. Refresh the complete review.");
         const members: SequenceMember[] = [];
@@ -261,7 +256,9 @@ async function captureRetainedSequenceReview(
         assertSequenceMembers(planName, members[0], members.slice(1));
         const documents: SequenceReviewDocument[] = [];
         for (const member of members) {
-            const worktree = await evidence.reviewEvidence(member.attrs.planId || member.name);
+            const observed = await loadPlanActionEvidence(cwd, member.attrs.planId || member.name);
+            if (observed.kind !== "success") throw new Error(observed.message);
+            const worktree = observed.evidence;
             if (worktree.planId !== member.attrs.planId)
                 throw new Error(`Plan ${member.name} changed identity while opening the Sequence review.`);
             if (worktree.worktree.kind !== "none")
@@ -587,10 +584,9 @@ async function prepareSequenceReviewResult(
     };
 }
 
-/** Commit against the original checkout while the host observes its membership and attempt evidence. */
+/** Commit against the original checkout while observing its membership and attempt evidence under locks. */
 export async function commitRetainedSequenceReview(
     request: SequenceReviewCommit,
-    evidence: RetainedSequenceEvidence,
 ): Promise<PackageSequenceReviewResult> {
     const { cwd, documents, toolCallId } = request;
     const intent = captureBatchOperation();
@@ -641,7 +637,7 @@ export async function commitRetainedSequenceReview(
                     updatedAt: new Date().toISOString(),
                 });
             try {
-                const current = await captureRetainedSequenceReview(cwd, parent.planName, names, evidence);
+                const current = await captureRetainedSequenceReview(cwd, parent.planName, names);
                 if (!sameSequenceMemberOrder(current, documents)) {
                     throw new Error("Sequence membership or order changed. Refresh the complete review.");
                 }
@@ -685,7 +681,7 @@ export async function commitRetainedSequenceReview(
                 }
                 for (const [index, write] of writes.entries()) write.revision = members[index].afterRevision;
                 const result = await prepareSequenceReviewResult({ ...request, decision }, edits, writes);
-                const updated = await captureRetainedSequenceReview(cwd, parent.planName, names, evidence);
+                const updated = await captureRetainedSequenceReview(cwd, parent.planName, names);
                 if (!sameSequenceMemberOrder(updated, documents)) {
                     throw new Error("Sequence membership or order changed before acceptance.");
                 }

@@ -7,7 +7,7 @@ import { openFileSessionStore } from "../../session/file-session-store.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";

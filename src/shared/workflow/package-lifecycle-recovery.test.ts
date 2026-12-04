@@ -11,7 +11,7 @@ import { projects } from "@runwield/projects";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { tmpdir } from "node:os";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
@@ -42,8 +42,8 @@ import {
     getPlanReviewOperationReference,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-    recoverPlanReviewResult,
-} from "../../plan-store/lifecycle-review.ts";
+} from "@runwield/plans/retained-plan-review";
+import { recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
 import { restorePlanReviewVersion, serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 import { importPlanPackages } from "../../plan-store/import-packages.ts";

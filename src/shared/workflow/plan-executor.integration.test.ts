@@ -17,15 +17,11 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan } from "./plan-executor.ts";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
-import {
-    openPlanLifecycleForCheckout,
-    openPlanStoreForCheckout,
-    preparePlanReviewVersion,
-    renamePlan,
-} from "../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout, openPlanStoreForCheckout, renamePlan } from "../../plan-store/index.ts";
+import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 
 interface PlanExecutorSessionFixture {
     hostedSession: HostedSession;

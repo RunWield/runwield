@@ -1056,6 +1056,37 @@ test("private Session review restoration is qualified by caller and operation", 
     );
 });
 
+test("Plan review presentation uses the owner entry and keeps raw source private", () => {
+    const browserHost = "src/ui/workspace/server/session-continuation.ts";
+    const entry = "@runwield/plans/retained-plan-review";
+    equal(
+        inspectPlanStoreImports(
+            browserHost,
+            `import { refreshPlanReviewVersion, createPlanReviewSubmission } from "${entry}";`,
+        ).length,
+        0,
+    );
+    equal(
+        inspectPlanStoreImports(browserHost, `const { preparePlanReviewVersion } = await import("${entry}");`).length,
+        0,
+    );
+    for (const source of [
+        `import * as review from "${entry}";`,
+        `import { getPlanReviewOperationReference, preparePlanReviewVersion } from "${entry}";`,
+        'import { preparePlanReviewDocument } from "../../../../packages/plans/review-snapshots.ts";',
+        'import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";',
+    ]) {
+        equal(inspectPlanStoreImports(browserHost, source).length, 1, source);
+    }
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/native-review-display.ts",
+            'import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";',
+        ).length,
+        1,
+    );
+});
+
 test("checked checkout Plan updates expose only the named operation group", async () => {
     const consumer = "src/shared/workflow/example.ts";
     const entry = "@runwield/plans/checkout-plan-updates";

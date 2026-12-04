@@ -209,13 +209,16 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "src/plan-store/workflows.ts",
         ],
     },
+    "packages/plans/testing/retained-review.ts": {
+        reason: "Provide raw retained review inputs to the existing checkout and managed review fixtures.",
+        modules: ["packages/plans/review-snapshots.ts", "packages/plans/sequence-review-display.ts"],
+    },
     "src/shared/testing/plan-query-fixture.ts": {
         reason: "Observe historical checkout query behavior in retained and managed Plan qualification.",
         modules: [
             "src/plan-store/checkout-mutations.ts",
             "src/plan-store/archiving.ts",
             "src/plan-store/review.ts",
-            "src/plan-store/review-snapshots.ts",
             "src/plan-store/sequence-review.ts",
             "src/plan-store/project-lifecycle.ts",
         ],

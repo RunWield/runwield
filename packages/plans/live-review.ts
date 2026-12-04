@@ -16,11 +16,18 @@ export interface PlanReviewSubmissionSource {
     documentRevision: string;
 }
 
+/** Return the same operation for the original revision and a distinct operation for a refreshed display. */
 export function reviewOperationForDocument(
-    { operationId, planId }: Pick<PlanReviewSubmissionSource, "operationId" | "planId">,
+    { operationId, planId, documentRevision }: PlanReviewSubmissionSource,
     revision: string,
 ) {
-    return { operationId: operationDigest(JSON.stringify([operationId, revision])).slice(0, 36), planId };
+    return {
+        operationId:
+            revision === documentRevision
+                ? operationId
+                : operationDigest(JSON.stringify([operationId, revision])).slice(0, 36),
+        planId,
+    };
 }
 
 /** Check an answer from the originally opened source or a verified refreshed display. */
@@ -28,13 +35,8 @@ export function planReviewSubmissionMatchesInteraction(
     original: PlanReviewSubmissionSource,
     submission: { planId: string; operationId: string; documentRevision: string },
 ): boolean {
-    return (
-        original.planId === submission.planId &&
-        submission.operationId ===
-            (submission.documentRevision === original.documentRevision
-                ? original.operationId
-                : reviewOperationForDocument(original, submission.documentRevision).operationId)
-    );
+    const expected = reviewOperationForDocument(original, submission.documentRevision);
+    return submission.planId === expected.planId && submission.operationId === expected.operationId;
 }
 
 export interface SharedPlanReviewEvidence {

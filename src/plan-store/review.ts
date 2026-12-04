@@ -11,7 +11,7 @@ import { preparePlanWorkflow } from "./index.ts";
 import { recordPlanEvent } from "./events.ts";
 import { recordReviewTransitionOutcome } from "./transitions.ts";
 import type { SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 export interface SharedPlanReviewActionOptions extends IndividualReviewDecisionOptions {
     packageSelection?: PlanAccess;

@@ -1,6 +1,7 @@
 import { equal } from "node:assert/strict";
 import { test } from "node:test";
-import { planActionEvidenceMismatch, type PlanActionEvidence } from "./plan-actions.ts";
+import { planActionEvidenceMismatch } from "./plan-actions.ts";
+import { type PlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const worktree = {
     kind: "attempt",

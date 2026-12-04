@@ -3,14 +3,8 @@ import { planFixtureJournalPath } from "../shared/testing/plan-state-fixture.ts"
 import { seedPlanState, seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 
-import {
-    openPlanLifecycleForCheckout,
-    openPlanStoreForCheckout,
-    prepareSequenceReviewPresentation,
-    prepareSequenceReviewVersion,
-    renamePlan,
-    runPlansDoctor,
-} from "./index.ts";
+import { openPlanLifecycleForCheckout, openPlanStoreForCheckout, renamePlan, runPlansDoctor } from "./index.ts";
+import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from "node:fs";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -29,15 +23,13 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture } from "../shared/git-test-fixture.ts";
 
-import {
-    applyProjectPlanReviewEvent,
-    getPlanReviewOperationReference,
-    recoverPlanReviewResult,
-} from "./lifecycle-review.ts";
+import { applyProjectPlanReviewEvent, recoverPlanReviewResult } from "./lifecycle-review.ts";
+import { getPlanReviewOperationReference } from "@runwield/plans/retained-plan-review";
 import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "../constants.ts";
-import { applySequenceReviewDecision, prepareSequenceReview } from "./sequence-review.ts";
+import { applySequenceReviewDecision } from "./sequence-review.ts";
+import { prepareSequenceReview } from "@runwield/plans/testing/retained-review";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
 import {

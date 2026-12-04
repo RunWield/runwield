@@ -348,3 +348,14 @@ async function findRetainedSequenceChild(executionRoot: string, planId: PlanId):
     }
     return name;
 }
+
+export {
+    loadPlanActionEvidence,
+    observePlanAction,
+    planActionAttemptExpectation,
+    planActionStatus,
+    readPlanActionCandidate,
+    sanitizePlanActionMessage,
+    type PlanActionEvidence,
+    type PlanActionRecovery,
+} from "./workflow-action-observations.ts";

@@ -33,19 +33,21 @@ export interface CodeReviewRefreshContext {
 import {
     acceptPlanReview,
     applyPlanReviewConversation,
-    createPlanReviewSubmission,
     openPlanLifecycleForCheckout,
     recoverAcceptedPlanReview,
+    RetainedPlanReviewWriteInterruptedError,
+} from "../../../plan-store/index.ts";
+import {
+    createPlanReviewSubmission,
+    getPlanReviewSubmissionSource,
     planReviewDocumentRevision,
     refreshPlanReviewVersion,
     PlanReviewRecoveryRequiredError,
-    RetainedPlanReviewWriteInterruptedError,
     SupersededPlanReviewError,
     validatePlanReviewSequence,
-} from "../../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 
 import {
-    getPlanReviewOperationReference,
     hasCommittedPlanReviewAnswer,
     recoverSubmittedPlanReview,
     recoverPlanReviewResult,
@@ -2379,7 +2381,7 @@ export class WorkspaceSessionContinuationService {
             }
             const currentReference = recoveredPlanDecision
                 ? retainedReference
-                : version && getPlanReviewOperationReference(version);
+                : version && getPlanReviewSubmissionSource(version);
             if (
                 retainedReference &&
                 (currentReference?.operationId !== retainedReference.operationId ||
@@ -2403,9 +2405,7 @@ export class WorkspaceSessionContinuationService {
             const submission =
                 recoveredSubmission ??
                 (version && decision?.approved === true ? createPlanReviewSubmission(version, decision) : undefined);
-            const documentRevision = recoveredPlanDecision
-                ? retainedReference?.documentRevision
-                : version && planReviewDocumentRevision(version);
+            const documentRevision = currentReference?.documentRevision;
             this.store.updateOperationReceipt(receipt.operationId, {
                 status: "running",
                 ...(currentReference && {

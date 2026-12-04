@@ -94,7 +94,7 @@ import { getPlanRevisionForText } from "@runwield/plans/format";
 import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost, mcpFixtureServer } from "../mcp/integration-fixture.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { agentRegistry } from "@runwield/agents";
@@ -4469,7 +4469,8 @@ test("managed Plan review requests persist the container before the adapter star
 
 test("review conversation rearm carries the committed approval into Plan execution", async () => {
     await withRuntimeCommandFixture("runtime-rearmed-approval-", async ({ projectRoot, setModelResponseFactory }) => {
-        const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
+        const { acceptPlanReview } = await import("../../plan-store/index.ts");
+        const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const planId = "rearmed-review";
         const planName = "rearmed";
@@ -4632,7 +4633,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                 const { projects } = await import("@runwield/projects");
                 const { create, driver, read } = await import("../testing/plan-package-fixture.ts");
                 const { preparePlanReviewVersion, createPlanReviewSubmission } =
-                    await import("../../plan-store/index.ts");
+                    await import("@runwield/plans/retained-plan-review");
                 const admitted = await projects.checkout.admit(projectRoot);
                 assert(admitted.kind === "existing");
                 const identity = admitted.identity;
@@ -4909,7 +4910,8 @@ for (const activationFails of [false, true]) {
             await withRuntimeCommandFixture(
                 "runtime-slicer-approval-",
                 async ({ projectRoot, settingsPath, setModelResponseFactory }) => {
-                    const { acceptPlanReview, createPlanReviewSubmission } = await import("../../plan-store/index.ts");
+                    const { acceptPlanReview } = await import("../../plan-store/index.ts");
+                    const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
                     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
                     const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
                     const { hasRecordedRequestDispatch } = await import("@runwield/session-runtime/request-attempts");

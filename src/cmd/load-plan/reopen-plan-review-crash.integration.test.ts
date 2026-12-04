@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { capturePlanReviewInput } from "../../shared/testing/plan-query-fixture.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";

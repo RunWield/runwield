@@ -38,9 +38,10 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { openPlanLifecycleForCheckout, preparePlanReviewVersion } from "../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { executePlanAction } from "../../plan-store/index.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// application\n" });
 

@@ -14,7 +14,7 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
     validatePlanReviewSequence,
-} from "../../plan-store/index.ts";
+} from "@runwield/plans/retained-plan-review";
 import { startPlanReviewSurface } from "../review/review-launcher.ts";
 import { submitPlanForReview } from "../review/plan-review.ts";
 import { startWorkspaceServer } from "./server.ts";

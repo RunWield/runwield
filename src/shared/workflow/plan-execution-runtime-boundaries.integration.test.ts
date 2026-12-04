@@ -35,7 +35,7 @@ import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-r
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan, executePreparedPlanSegmentHandoff } from "./plan-executor.ts";
 import { ReviewInspection } from "@runwield/workflow/state";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";

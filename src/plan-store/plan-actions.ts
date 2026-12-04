@@ -8,9 +8,11 @@ import {
     loadPlanActionEvidence,
     observePlanAction,
     planActionAttemptExpectation,
-    planActionEvent,
     readPlanActionCandidate,
     sanitizePlanActionMessage,
+} from "@runwield/plans/workflow-observations";
+import {
+    planActionEvent,
     validatePlanActionRequest,
     type PlanActionRequest,
     type PlanActionResult,

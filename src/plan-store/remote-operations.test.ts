@@ -51,7 +51,7 @@ import { PlanNotFoundError, StalePlanWriteError, type ProjectPlanDocument } from
 import type { composedRemoteFixture } from "../shared/remote/composed-store-fixture.ts";
 import { withCollaborationServer } from "../cmd/plans/collaboration-command-test-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { prepareSequenceReview } from "../shared/testing/plan-query-fixture.ts";
+import { prepareSequenceReview } from "@runwield/plans/testing/retained-review";
 import { create, packageFixture, read, startDriver, tree } from "../shared/testing/plan-package-fixture.ts";
 import { recordPlanEvent } from "../shared/testing/plan-state-fixture.ts";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shared/workflow/execution-start.ts";
@@ -701,7 +701,8 @@ test("an ordinary managed review approves its unchanged displayed source", async
 test("managed review checks the original retained generation, and can commit after a timestamp update", async () => {
     const { readPlanPackage, updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
     const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
-    const { planReviewDocumentRevision, preparePlanReviewVersion } = await import("./index.ts");
+    const { planReviewDocumentRevision, preparePlanReviewVersion } =
+        await import("@runwield/plans/retained-plan-review");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const fixture = await packageFixture();
     try {
@@ -778,7 +779,7 @@ test("managed review checks the original retained generation, and can commit aft
 });
 
 test("old managed captures accept only owner-proven bookkeeping generations", async () => {
-    const { capturePlanReviewInput } = await import("../shared/testing/plan-query-fixture.ts");
+    const { capturePlanReviewInput } = await import("@runwield/plans/testing/retained-review");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
     const fixture = await packageFixture();
@@ -838,7 +839,7 @@ test("old managed captures accept only owner-proven bookkeeping generations", as
 
 test("a legacy managed family digest survives key reorder requests for the child and parent", async () => {
     const { readPlanPackage, updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
-    const { capturePlanReviewInput } = await import("../shared/testing/plan-query-fixture.ts");
+    const { capturePlanReviewInput } = await import("@runwield/plans/testing/retained-review");
     const fixture = await packageFixture();
     try {
         const tickets = [{ url: "https://example.test/tickets/1", title: "Preserve this ticket" }];

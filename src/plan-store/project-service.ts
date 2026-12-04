@@ -1,3 +1,4 @@
+import { prepareSequenceReview, snapshotSequenceReview } from "@runwield/plans/retained-plan-review";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { getExecutionPublicationPolicy } from "../shared/settings.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
@@ -1179,7 +1180,6 @@ export class PreparedProjectStore {
                                 return await packageWorkflowLocks(
                                     [planName, ...members.map((member) => member.name)],
                                     async () => {
-                                        const sequence = await import("./sequence-review.ts");
                                         if (command.kind === "prepare-sequence") {
                                             if (
                                                 (await readPlanDocuments(command.planId)).revision !==
@@ -1187,11 +1187,7 @@ export class PreparedProjectStore {
                                             )
                                                 throw new Error("Sequence changed before preparation.");
                                             await checkoutPlanAccess.withWorkflow(this.cwd, planName, () =>
-                                                sequence.prepareSequenceReview(
-                                                    this.cwd,
-                                                    planName,
-                                                    command.inputs ?? undefined,
-                                                ),
+                                                prepareSequenceReview(this.cwd, planName, command.inputs ?? undefined),
                                             );
                                             return { revision: (await readPlanDocuments(command.planId)).revision };
                                         }
@@ -1526,9 +1522,7 @@ export class PreparedProjectStore {
                 if (command.kind === "sequence-snapshot")
                     return {
                         sequenceDocuments: await checkoutPlanAccess.withWorkflow(this.cwd, plan.metadata.name, () =>
-                            import("./sequence-review.ts").then(({ snapshotSequenceReview }) =>
-                                snapshotSequenceReview(this.cwd, plan.metadata.name),
-                            ),
+                            snapshotSequenceReview(this.cwd, plan.metadata.name),
                         ),
                     };
                 if (command.kind === "author-children")
