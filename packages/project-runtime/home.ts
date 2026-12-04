@@ -181,6 +181,7 @@ function readGitWorktreeList(primary: string): string {
 interface GitWorktreeEntry {
     root: string;
     prunable: boolean;
+    locked: boolean;
 }
 
 function* gitWorktreeEntries(records: string): Generator<GitWorktreeEntry> {
@@ -190,6 +191,7 @@ function* gitWorktreeEntries(records: string): Generator<GitWorktreeEntry> {
         yield {
             root: worktree.slice(9),
             prunable: fields.some((field) => field === "prunable" || field.startsWith("prunable ")),
+            locked: fields.some((field) => field === "locked" || field.startsWith("locked ")),
         };
     }
 }
@@ -249,12 +251,34 @@ interface CheckoutInventory {
 
 async function checkoutRoots(identity: ProjectIdentity, admission = false): Promise<CheckoutInventory> {
     const primary = projects.checkout.primaryRoot(identity.checkoutRoot);
-    if (!(await info(join(primary, ".git")))) {
+    const primaryLink = await info(join(primary, ".git"));
+    if (!primaryLink) {
         if (admission && primary !== identity.checkoutRoot)
             refuse("invalid_registered_checkout", [primary], "The primary checkout's Git link is unavailable.");
         return { roots: [identity.checkoutRoot], primary, git: false };
     }
-    const records = await checkoutRecords(primary, admission);
+    return await inspectCheckoutRoots(
+        identity,
+        primary,
+        await checkoutRecords(primary, admission),
+        admission,
+        primaryLink,
+    );
+}
+
+async function inspectCheckoutRoots(
+    identity: ProjectIdentity,
+    primary: string,
+    records: string,
+    admission: boolean,
+    primaryLink: Stats,
+    // An inventory can retry each of its original sibling paths once.
+    unexaminedRetirements = new Set(
+        [...gitWorktreeEntries(records)]
+            .map(({ root }) => resolve(root))
+            .filter((root) => !requiredCheckout(root, identity, primary)),
+    ),
+): Promise<CheckoutInventory> {
     const roots = new Set([primary, identity.checkoutRoot]);
     const prunable = new Set<string>();
     for (const entry of gitWorktreeEntries(records)) {
@@ -287,11 +311,26 @@ async function checkoutRoots(identity: ProjectIdentity, admission = false): Prom
             // The checkout can retire after realpath or the ownership probe. Check
             // Git again only for a remaining locator with missing checkout evidence.
             if (!(await info(root))) continue;
-            const current = [...gitWorktreeEntries(readGitWorktreeList(primary))].some(
+            let currentRecords: string;
+            try {
+                currentRecords = readGitWorktreeList(primary);
+            } catch (error) {
+                if (!(error instanceof Error) || !unexaminedRetirements.delete(resolve(root))) throw error;
+                currentRecords = await reobserveRetiredWorktree(identity, primary, primaryLink, root, error);
+                return await inspectCheckoutRoots(
+                    identity,
+                    primary,
+                    currentRecords,
+                    admission,
+                    primaryLink,
+                    unexaminedRetirements,
+                );
+            }
+            if (!(await info(root))) continue;
+            const current = [...gitWorktreeEntries(currentRecords)].some(
                 (entry) => resolve(entry.root) === resolve(root),
             );
-            if (!current || !(await info(root))) continue;
-            const currentPath = await existingRealpath(root);
+            const currentPath = current ? await existingRealpath(root) : null;
             if (currentPath && (await info(join(currentPath, ".git")))) present.push(currentPath);
             else if (await info(root)) disconnected.push(root);
             continue;
@@ -303,6 +342,31 @@ async function checkoutRoots(identity: ProjectIdentity, admission = false): Prom
     if (disconnected.length) refuse("invalid_registered_checkout", disconnected, disconnectedCheckoutMessage);
     return { roots: present, primary, git: true };
 }
+async function reobserveRetiredWorktree(
+    identity: ProjectIdentity,
+    primary: string,
+    primaryLink: Stats,
+    root: string,
+    error: Error,
+): Promise<string> {
+    if (requiredCheckout(root, identity, primary) || (await info(root))) throw error;
+    // Git can list a registration just before retirement removes its admin directory.
+    verifyAdmittedCheckout(identity);
+    if (projects.checkout.primaryRoot(identity.checkoutRoot) !== primary)
+        refuse("invalid_registered_checkout", [primary], "The primary checkout changed during inspection.");
+    const checkout = { identity, primary, links: new Map([[primary, primaryLink]]) };
+    await verifyCheckoutGitLink(primary, checkout);
+    const current = readGitWorktreeList(primary);
+    await verifyCheckoutGitLink(primary, checkout);
+    verifyAdmittedCheckout(identity);
+    if (await info(root))
+        refuse("invalid_registered_checkout", [root], "The retired checkout path was replaced during inspection.");
+    for (const entry of gitWorktreeEntries(current)) {
+        if (resolve(entry.root) === resolve(root) && (!entry.prunable || entry.locked)) throw error;
+    }
+    return current;
+}
+
 async function assertSafePath(path: string, stop: string): Promise<void> {
     for (let current = path; ; current = dirname(current)) {
         const stat = await info(current);
