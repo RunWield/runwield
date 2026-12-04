@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import { projects } from "@runwield/projects";
 import { managedPlanStoreActive, managedExecutionRoot } from "@runwield/plans/managed-project-connection";
 
-import { readManagedExecution } from "./managed.ts";
+import { readManagedExecution } from "@runwield/plans/managed-plan-client";
 import { planDocumentsForCheckout } from "./project-plans.ts";
 import { restoreRecreatedPlanExecution } from "./recovery.ts";
 import { getTransitionJournalDir } from "@runwield/plans/transition-journal";

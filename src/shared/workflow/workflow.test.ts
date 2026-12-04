@@ -1,3 +1,6 @@
+import { plans } from "@runwield/plans";
+import { projects } from "@runwield/projects";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import process from "node:process";
@@ -1307,5 +1310,39 @@ test("startActiveExecutionWorkflow captures baseline after first Plan materializ
             /** @type {string} */ result.baselineTree,
         ]);
         assertStringIncludes(baselineFiles, "docs/plans/p.md");
+    });
+});
+
+test("retained Workflow finds the exact Sequence child behind a prefixed checkout alias", async () => {
+    const childId = plans.identity.parse("sequence-child");
+    assertExists(childId);
+    const parentId = "sequence-parent";
+    const root = await makeWorkflowProject([
+        { name: "alias", attrs: { planId: `01-${childId}`, status: "verified" } },
+        { name: "sequence", classification: "PROJECT", attrs: { planId: parentId, type: "sequence" } },
+    ]);
+    await withRetainedPlanFixture(root, async () => {
+        const parent = await settleWorktreeAttempt(
+            root,
+            await createWorktreeGitArtifacts({ projectRoot: root, planName: "sequence", planId: parentId }),
+        );
+        await seedPlan(parent.path, "sequence", "# Sequence", {
+            planId: parentId,
+            classification: "PROJECT",
+            type: "sequence",
+        });
+        await seedPlan(parent.path, "sequence/01-child", "# Exact child", {
+            planId: childId,
+            classification: "PLANNED_CHANGE",
+            parentPlan: "sequence",
+            status: "draft",
+        });
+        const checkout = projects.checkout.inspect(root);
+        if (checkout.kind !== "existing") throw new Error("Retained fixture requires an admitted Project.");
+        const progress = await openHostProjectWorkflows(checkout.identity.projectId, { admitted: checkout.identity })
+            .forPlan(childId)
+            .readProgress();
+        assertEquals(progress?.planId, childId);
+        assertEquals(progress?.status, "draft");
     });
 });

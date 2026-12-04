@@ -1,4 +1,8 @@
-import { listLocalArchivedPlans, readLocalArchivedPlan } from "@runwield/plans/project-plan-catalog";
+import {
+    listLocalArchivedPlans,
+    listLocalPlanDocuments,
+    readLocalArchivedPlan,
+} from "@runwield/plans/project-plan-catalog";
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
@@ -57,10 +61,8 @@ export async function listPlanResources(cwd: string): ReturnType<typeof import("
     if (catalog.diagnostics.length) throw new Error(catalog.diagnostics[0].message);
     return catalog.resources;
 }
-export async function listPlanDocuments(cwd: string): ReturnType<typeof import("../plan-store.ts").listPlanDocuments> {
-    return managedPlanStoreActive()
-        ? await listManagedPlans(cwd, true)
-        : await (await import("../plan-store.ts")).listPlanDocuments(cwd);
+export async function listPlanDocuments(cwd: string): Promise<PlanListEntry[]> {
+    return managedPlanStoreActive() ? await listManagedPlans(cwd, true) : await listLocalPlanDocuments(cwd);
 }
 /** Read the body for one menu entry without entering a workflow or resolving its execution checkout. */
 export async function readPlanMenuDocument(cwd: string, entry: Pick<PlanListEntry, "name" | "attrs">) {

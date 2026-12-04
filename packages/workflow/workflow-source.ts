@@ -1,6 +1,6 @@
 import type { PlanId } from "@runwield/plans";
 import { projects, type ProjectIdentity, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
-import { readWorkflowPlanEvidence, type WorkflowPlanEvidence } from "../../src/plan-store/index.ts";
+import { readWorkflowPlanEvidence, type WorkflowPlanEvidence } from "@runwield/plans/workflow-observations";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 
 export interface WorkflowLocation {

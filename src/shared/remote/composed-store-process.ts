@@ -18,6 +18,7 @@ interface ComposedRemoteInput extends Pick<RemoteInteractiveConfig, "cwd" | "res
     confirmationUrl?: string;
     forceUnshare?: boolean;
     planId?: string;
+    planIds?: readonly string[];
     projectId?: string;
     revision?: string;
 }
@@ -1155,11 +1156,28 @@ try {
         } else {
             await runPlansCommand(["history", "show", "proposal", input.attemptId!]);
         }
+    } else if (command === "managed-workflow-observe") {
+        const { plans } = await import("@runwield/plans");
+        const { projects } = await import("@runwield/projects");
+        const { openProjectWorkflows } = await import("@runwield/workflow");
+        const inspection = projects.checkout.inspect(input.cwd);
+        const planId = plans.identity.parse(input.planId || "");
+        const missing = plans.identity.parse("missing-workflow-id");
+        ok(inspection.kind === "existing" && planId && missing);
+        const project = openProjectWorkflows(inspection.identity.projectId);
+        const requestedIds = (input.planIds ?? [planId]).map((id) => {
+            const parsed = plans.identity.parse(id);
+            ok(parsed);
+            return parsed;
+        });
+        const activity = await project.readActivity([missing, ...requestedIds, planId]);
+        const progress = await project.forPlan(planId).readProgress();
+        console.log(JSON.stringify({ progress, activity: [...activity] }));
     } else if (command === "managed-recovery-seed") {
         const { openProjectPlanStore } = await import("@runwield/plans/store");
         const { plans } = await import("@runwield/plans");
         const { projects } = await import("@runwield/projects");
-        const planName = "recovery";
+        const planName = input.preferredName ?? "recovery";
         await authorCheckoutPlan(input.cwd, { planName, contextMarkdown: "# Canonical recovery\n" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });

@@ -1,7 +1,8 @@
 import { plans, type PlanId } from "@runwield/plans";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
-import { selectPlanAccess, workflowActivityRoots } from "../../src/plan-store/index.ts";
+import { workflowActivityRoots } from "@runwield/plans/workflow-observations";
+import { selectPlanAccess } from "../../src/plan-store/index.ts";
 import { hasNonGitExecutionConsent } from "../../src/shared/non-git-execution-consent.ts";
 import { readWorkflowActivity } from "./activity.ts";
 import type { ExecutionStartOptions } from "../../src/shared/workflow/execution-start.ts";

@@ -23,6 +23,7 @@ interface ManagedSharingFixtureOptions {
     confirmationUrl?: string;
     forceUnshare?: boolean;
     planId?: string;
+    planIds?: readonly string[];
     projectId?: string;
     cwd?: string;
 }

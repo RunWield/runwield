@@ -73,6 +73,7 @@
         "./checkout-rollback": "./checkout-rollback.ts",
         "./checkout-plan-read": "./checkout-plan-read.ts",
         "./checkout-markdown": "./checkout-markdown.ts",
+        "./workflow-observations": "./workflow-observations.ts",
         "./workflow-controller": "./workflow-controller.ts",
         "./live-review": "./live-review.ts",
         "./catalog-lifecycle": "./catalog-lifecycle.ts",

@@ -1,12 +1,10 @@
 import {
-    collectPlans,
     loadPlan as loadPlanFromPlans,
     loadPlanFileStrict as loadPlanFileStrictFromPlans,
     loadPlanStrict as loadPlanStrictFromPlans,
     getPlanDocumentRoot,
     planControllerLocation,
     PlanFileIssueError,
-    type PlanParseIssue,
 } from "@runwield/plans/checkout-plan-read";
 import {
     ARCHIVED_DIR_NAME,
@@ -217,7 +215,6 @@ import {
     mergeFrontMatterText,
     hashPlanBody,
     getPlanRevisionForText,
-    comparePlansForList,
     isTerminalArchivableStatus,
     isRecoverableWorktreeStatus,
     compareChildPlansByOrder,
@@ -247,12 +244,7 @@ import { atomicWriteTextFileIfAbsent, syncDirectory } from "@runwield/resources/
 
 import { missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
 
-import {
-    commitPulledPlanPackage,
-    listPlanPackages,
-    listPlanPackageHeaders,
-    savePlanPackageDocument,
-} from "@runwield/plans/package-storage";
+import { commitPulledPlanPackage, listPlanPackages, savePlanPackageDocument } from "@runwield/plans/package-storage";
 
 import {
     selectedPackage,
@@ -1344,66 +1336,6 @@ export async function clearPlanCollaborationMetadata(
         return (await prepareControllerMetadata(plan.path, parsePlanFrontMatter(planDocumentMarkdown(markdown)).attrs))
             .attrs;
     });
-}
-
-/**
- * List local Plan documents for selection. Deliberately does not enter runtime
- * storage, fetch Git refs, repair worktrees, or adopt external Markdown files.
- * Loading the selected Plan is a separate command phase.
- * @param {string} cwd
- * @returns {Promise<Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>>}
- */
-export async function listPlanDocuments(cwd: string): Promise<Array<PlanListEntry>> {
-    return await readLocalHomeStore(
-        cwd,
-        () => listPlanDocumentsInProject(cwd),
-        () => [],
-    );
-}
-
-/**
- * @param {string} cwd
- * @returns {ReturnType<typeof listPlanDocuments>}
- */
-async function listPlanDocumentsInProject(cwd: string): Promise<Array<PlanListEntry>> {
-    const owner = currentPackageProject();
-    if (owner) {
-        const catalog = await listPlanPackageHeaders(owner);
-        if (catalog.issues.length) throw new Error(catalog.issues[0].message);
-        const names = new Map(catalog.packages.map(({ metadata }) => [metadata.planId, metadata.name]));
-        return catalog.packages
-            .filter(({ metadata }) => !metadata.archive || metadata.archive.restoredAt)
-            .map(({ path, metadata }) => ({
-                name: metadata.name,
-                path: join(path, "context.md"),
-                attrs: {
-                    ...metadata.definition,
-                    ...metadata.controller,
-                    planId: metadata.planId,
-                    createdAt: metadata.createdAt,
-                    parentPlan: metadata.parentPlanId
-                        ? names.get(metadata.parentPlanId) || metadata.parentPlanId
-                        : undefined,
-                    dependencies: metadata.dependencyPlanIds.map((id) => names.get(id) || id),
-                    worktreeId: metadata.workflow?.attempt?.attemptId,
-                } as PlanFrontMatter,
-            }))
-            .sort(comparePlansForList);
-    }
-    /** @type {Array<{ name: string, path: string, attrs: PlanFrontMatter, readAvailability?: PlanReadAvailability }>} */
-    const plans: Array<PlanListEntry> = [];
-    /** @type {PlanParseIssue[]} */
-    const issues: PlanParseIssue[] = [];
-    try {
-        await collectPlans(getPlansDir(cwd), [], plans, issues, true);
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-    for (const issue of issues) {
-        if (issue.error instanceof Error) throw issue.error;
-        throw new PlanFileIssueError(issue.path, "malformed", issue.message);
-    }
-    return plans.sort(comparePlansForList);
 }
 
 /**

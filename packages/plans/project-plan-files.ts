@@ -147,14 +147,14 @@ async function selectPackage(
     return selected;
 }
 
-async function observeAttempt(
+/** Check a reservation before exposing its identity or reading its checkout registry. */
+export function inspectPackageAttemptOwner(
     identity: ProjectStoreIdentity,
-    plan: LoadedPlanPackage,
-    binding: PackageAttemptReference | undefined,
+    planId: string,
+    binding: PackageAttemptReference,
 ) {
-    if (!binding) return null;
     const inputMatches = binding.input.inputs.some(
-        (input) => input.planId === plan.metadata.planId && input.projectId === identity.projectId,
+        (input) => input.planId === planId && input.projectId === identity.projectId,
     );
     if (projects.home.isOwner(identity)) {
         if (
@@ -163,7 +163,7 @@ async function observeAttempt(
             !inputMatches
         )
             throw new Error("Package attempt belongs to a different admitted owner or repository.");
-        return currentExecutionRecoveryObservation(identity, plan, binding)?.entry ?? null;
+        return;
     }
     const boundOwner = projects.checkout.inspect(binding.repositoryRoot, { context: identity });
     if (
@@ -175,10 +175,21 @@ async function observeAttempt(
     )
         throw new Error("Package attempt repository or personal owner changed.");
     if (!inputMatches) throw new Error("Package attempt input belongs to a different Plan.");
+    return boundOwner.identity;
+}
 
-    const attempt = await projects.launch.withContext(boundOwner.identity, () =>
+async function observeAttempt(
+    identity: ProjectStoreIdentity,
+    plan: LoadedPlanPackage,
+    binding: PackageAttemptReference | undefined,
+) {
+    if (!binding) return null;
+    const checkout = inspectPackageAttemptOwner(identity, plan.metadata.planId, binding);
+    if (!checkout) return currentExecutionRecoveryObservation(identity, plan, binding)?.entry ?? null;
+
+    const attempt = await projects.launch.withContext(checkout, () =>
         withProjectRuntimeReadScope(async () => {
-            const layout = await checkedProjectRuntimeLayout(boundOwner.identity.checkoutRoot);
+            const layout = await checkedProjectRuntimeLayout(checkout.checkoutRoot);
             const entries = await readWorktreeRegistryAtPath(layout.primary.worktreeRegistryPath);
             return entries.find((entry) => entry.id === binding.attemptId) ?? null;
         }),

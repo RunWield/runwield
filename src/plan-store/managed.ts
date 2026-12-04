@@ -20,6 +20,7 @@ import {
     managedLocator,
     mutateManagedPlan,
     readManagedActivePlanById,
+    readManagedExecution,
     readManagedPlan,
     readManagedRetainedExecution,
     readManagedRetentionPreviewText,
@@ -44,12 +45,8 @@ import {
     PlanPushServerMismatchError,
     PlanUnshareAlreadyDeletedError,
 } from "@runwield/plans/store-errors";
-import {
-    ProjectStoreRequestRefusedError,
-    validateProjectStoreRequest,
-    type ProjectStoreCommand,
-} from "@runwield/plans/project-store-wire";
-import type { PlanExecutionReservation, PlanWorkflowAttempt } from "@runwield/plans/execution";
+import { validateProjectStoreRequest, type ProjectStoreCommand } from "@runwield/plans/project-store-wire";
+import type { PlanExecutionReservation } from "@runwield/plans/execution";
 import { listManagedWorkRecords } from "@runwield/plans/managed-work-records";
 import { projects } from "@runwield/projects";
 import { randomUUID } from "node:crypto";
@@ -110,42 +107,6 @@ export async function reserveManagedExecution(
     });
 }
 
-export async function readManagedExecution(cwd: string, planId: string, mode: "admit" | "inspect" = "admit") {
-    const owner = mode === "inspect" ? await client(cwd) : await client(cwd, true);
-    if (!owner) return null;
-    const result = (await owner.execute({ kind: "read-execution", planId })).result;
-    if (!("execution" in result)) throw new Error("Managed execution context is unavailable.");
-    return result.execution;
-}
-
-/** Read attempt identities for the entire requested dashboard selection in one owner request. */
-export async function inspectManagedWorkflowAttempts(
-    cwd: string,
-    planIds: readonly PlanId[],
-): Promise<PlanWorkflowAttempt[]> {
-    if (!planIds.length) return [];
-    const owner = await client(cwd);
-    if (!owner) return [];
-    try {
-        const result = (await owner.execute({ kind: "read-workflow-attempts", planIds: [...planIds] })).result;
-        if (!("workflowAttempts" in result)) throw new Error("Managed Workflow attempt snapshot is unavailable.");
-        return result.workflowAttempts;
-    } catch (error) {
-        // Older owners reject the batch command before executing it.
-        if (!(error instanceof ProjectStoreRequestRefusedError) || error.status !== 400) throw error;
-    }
-    const active = new Set((await listManagedPlans(cwd, true)).map((item) => item.attrs.planId));
-    const attempts: PlanWorkflowAttempt[] = [];
-    for (const planId of planIds) {
-        const retained = await readManagedRetainedExecution(cwd, planId);
-        if (retained?.planId === planId && !retained.cleanupComplete && !retained.abandonmentComplete) {
-            attempts.push({ planId, attemptId: retained.attempt.id, retainedCheckoutId: retained.checkoutId });
-        } else if (active.has(planId)) {
-            attempts.push({ planId, attemptId: (await readManagedExecution(cwd, planId, "inspect"))?.attemptId });
-        }
-    }
-    return attempts;
-}
 export async function readManagedExecutionDocuments(planName: string, input: PackageWorkflowInput | undefined) {
     const selected = currentManagedPlanSelection();
     if (!selected || selected.planName !== planName || !input)
