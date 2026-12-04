@@ -11,11 +11,11 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
 import {
-    hasCanonicalPlanAccess,
     finalizePlanDecomposition,
     materializePlanChildren,
     planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
@@ -213,7 +213,7 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
  * @returns {Promise<string>}
  */
 async function prepareEpicBranchSummary(cwd, planName) {
-    if (hasCanonicalPlanAccess()) return "";
+    if (checkoutPlanAccess.hasCanonicalAccess()) return "";
     try {
         const branch = await ensureEpicBranch(cwd, planName);
         if (branch.kind !== "ready") return "";

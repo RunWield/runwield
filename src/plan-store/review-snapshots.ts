@@ -10,8 +10,7 @@ import {
 import { captureManagedReviewInput, readManagedPlan } from "@runwield/plans/managed-plan-client";
 import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { loadPlanFileStrict, loadPlan } from "../plan-store.ts";
-import { withLocalPlanWorkflow } from "./access.ts";
-import { capturePlanAccess } from "./handles.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 async function captureManagedReview(cwd: string, reference: string, expectedRevision: string) {
     return await withManagedProjectConnection(async () => {
@@ -32,7 +31,7 @@ export async function preparePlanReviewDocument(path: string, expectedRevision?:
             document.attrs.planId!,
             expectedRevision || document.revision,
         );
-        return { document, packageInput, access: capturePlanAccess() };
+        return { document, packageInput, access: checkoutPlanAccess.capture() };
     }
     const selection = currentPackageSelection();
     if (!selection) {
@@ -48,13 +47,13 @@ export async function preparePlanReviewDocument(path: string, expectedRevision?:
     const captured = await projectPlanFiles
         .forOwner(selection.identity)
         .captureReviewDocument(selection, expectedRevision);
-    return { ...captured, access: capturePlanAccess() };
+    return { ...captured, access: checkoutPlanAccess.capture() };
 }
 
 /** Capture against an already displayed revision; retained legacy review needs no package input. */
 export async function capturePlanReviewInput(cwd: string, planName: string, expectedRevision: string) {
     if (managedPlanStoreActive()) return await captureManagedReview(cwd, planName, expectedRevision);
-    return await withLocalPlanWorkflow(cwd, planName, async () => {
+    return await checkoutPlanAccess.withWorkflow(cwd, planName, async () => {
         if (!currentPackageSelection()) return undefined;
         const plan = await loadPlan(cwd, planName);
         if (!plan) throw new Error("The selected Plan is unavailable.");

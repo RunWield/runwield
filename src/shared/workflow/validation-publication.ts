@@ -4,7 +4,7 @@ import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
 import { preparePlanGeneratedArtifacts } from "../../plan-store/index.ts";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { settlePackageInPlace, selectedPublicationCopies } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
@@ -350,12 +350,12 @@ async function runLockedPublicationPhase(
         const deliveryEvidence: DeliveryEvidence = context.nonGitInPlace
             ? { version: 1, mode: "non_git_in_place" }
             : null;
-        if (args.hostTurn && !hasCanonicalPlanAccess())
+        if (args.hostTurn && !checkoutPlanAccess.hasCanonicalAccess())
             await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
         await recordLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
             executionMode: context.nonGitInPlace ? "non_git_in_place" : undefined,
             deliveryEvidence,
-            pendingPublication: Boolean(hasCanonicalPlanAccess()),
+            pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),
             ...humanReviewMetadata,
         });
         if (await preparePlanInPlacePublication(args.planName)) {
@@ -735,7 +735,7 @@ async function runLockedPublicationPhase(
             const targetHeadAtSeal = candidate.targetCommit ?? targetHead;
             if (!candidate.commit) throw new Error("Validation checkpoint did not record a Git commit.");
             args.session.assertLive();
-            if (hasCanonicalPlanAccess())
+            if (checkoutPlanAccess.hasCanonicalAccess())
                 await stageValidationPassedInExecutionWorktree({
                     projectRoot: context.projectRoot,
                     executionCwd: context.executionCwd,
@@ -752,7 +752,7 @@ async function runLockedPublicationPhase(
                         },
                     },
                 });
-            if (hasCanonicalPlanAccess()) {
+            if (checkoutPlanAccess.hasCanonicalAccess()) {
                 await selectedPublicationCopies.freezePolicy(args.planName, worktreeId, {
                     ...getDeliveryCopyPolicy(context.executionCwd),
                     autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(context.executionCwd),
@@ -976,7 +976,8 @@ export async function runPostVerificationHandoffs(
     projectRoot: string,
     pendingPublication = false,
 ): Promise<void> {
-    if (!isPlannedChangeClassification(args.triageMeta?.classification) && !hasCanonicalPlanAccess()) return;
+    if (!isPlannedChangeClassification(args.triageMeta?.classification) && !checkoutPlanAccess.hasCanonicalAccess())
+        return;
     if (args.hostTurn) return await runHostRecorder(args, projectRoot, pendingPublication);
     await args.session.runPostVerificationHandoffs({
         planName: args.planName,

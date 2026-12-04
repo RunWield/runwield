@@ -16,13 +16,10 @@
 import type { ContextEvent, ExtensionAPI, SessionCompactEvent } from "@earendil-works/pi-coding-agent";
 import { buildReAnchorMessage, type ReAnchorContext } from "../../shared/workflow/workflow-prompts.ts";
 import { projectEngineerPlanBody } from "../../shared/workflow/engineer-plan-projection.ts";
-import {
-    readFrozenPlanExecutionDocuments,
-    resumePlanAttempt,
-    planDocumentsForCheckout,
-} from "../../plan-store/index.ts";
-import { normalizeWorkflowPlanName } from "@runwield/session-runtime/transcript";
-import { normalizeLedger, renderOpenItems } from "@runwield/workflow/state";
+import { readFrozenPlanExecutionDocuments, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { normalizeWorkflowPlanName, readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
+import { normalizeLedger, renderOpenItems, recordedExecutionAttemptId } from "@runwield/workflow/state";
 import type { HostedSession } from "@runwield/session-runtime/host";
 
 export interface ReAnchorOptions {
@@ -72,15 +69,60 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                 const plan = await planDocumentsForCheckout(executionCwd).load(planName);
                 return plan ? projectEngineerPlanBody(plan.markdown) : "";
             };
-            planBody = activeWorkflow?.packageSelection
-                ? await resumePlanAttempt(
-                      executionCwd,
-                      activeWorkflow.packageSelection,
-                      activeWorkflow.packageAttemptId,
-                      readBody,
-                      planName,
-                  )
-                : await readBody();
+            const access = activeWorkflow?.packageSelection;
+            if (!access) {
+                if (!activeWorkflow) {
+                    planBody = await readBody();
+                } else {
+                    const approval =
+                        hostedSession &&
+                        readRetainedExecutionAssociation(
+                            hostedSession.getRootSessionManager(),
+                            activeWorkflow,
+                            hostedSession.getManagedMetadata()?.runwieldSessionId,
+                        );
+                    const recorded = recordedExecutionAttemptId(activeWorkflow);
+                    const id = recorded ?? approval?.reviewAttemptId;
+                    const planId = activeWorkflow.triageMeta.planId;
+                    if ((id || approval) && planId) {
+                        const { openCheckoutWorkflow } = await import("../../shared/workflow/checkout-workflow.ts");
+                        const workflow = await openCheckoutWorkflow({ cwd: executionCwd, planName, planId });
+                        const progress = await workflow.readProgress({
+                            attemptId: id,
+                            retainedReviewOperationId: recorded ? undefined : approval?.reviewOperationId,
+                        });
+                        if (progress?.attemptId) planBody = await readBody();
+                    } else if (
+                        planId &&
+                        activeWorkflow.projectRoot &&
+                        !activeWorkflow.packageInput &&
+                        (activeWorkflow.nonGitInPlace || activeWorkflow.executionMode === "non_git_in_place")
+                    ) {
+                        const markdown = await checkoutPlanAccess.readRetainedInPlaceDocument(
+                            executionCwd,
+                            activeWorkflow.projectRoot,
+                            planName,
+                            planId,
+                            activeWorkflow.triageMeta.revision,
+                        );
+                        if (markdown) planBody = projectEngineerPlanBody(markdown);
+                    }
+                }
+            } else {
+                const attemptId = activeWorkflow.packageAttemptId ?? activeWorkflow.worktreeId;
+                if (attemptId) {
+                    planBody = await checkoutPlanAccess.resumeAttempt(
+                        executionCwd,
+                        access,
+                        attemptId,
+                        readBody,
+                        planName,
+                    );
+                } else if (!activeWorkflow.packageInput) {
+                    const markdown = await checkoutPlanAccess.readAdmittedDocument(executionCwd, access, planName);
+                    planBody = projectEngineerPlanBody(markdown);
+                }
+            }
         }
     }
 

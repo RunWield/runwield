@@ -1,5 +1,5 @@
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "./handles.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -121,7 +121,7 @@ export async function prepareEditedSiblingPlans(
     planName: string,
     planRelativePath: string,
 ): Promise<string[]> {
-    if (hasCanonicalPlanAccess()) return [];
+    if (checkoutPlanAccess.hasCanonicalAccess()) return [];
     const plan = await loadPlan(worktreePath, planName);
     const epicPlanName = typeof plan?.attrs.parentPlan === "string" ? plan.attrs.parentPlan.trim() : "";
     if (!epicPlanName) return [];

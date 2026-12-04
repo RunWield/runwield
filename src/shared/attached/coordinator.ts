@@ -1,7 +1,7 @@
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "../workflow/checkout-workflow.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
-import { PlanAccessMismatchError } from "@runwield/plans/project-store-binding";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import {
     acceptPlanReview,
     acceptedSequenceApprovalIsCurrent,
@@ -10,25 +10,23 @@ import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-    readPlanExecutionAttemptId,
     recoverAcceptedPlanReview,
     retainedApprovalControllerEvidence,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import {
     AcceptedPlanReviewSupersededError,
     finishAcceptedIndividualPlanReadiness,
 } from "../workflow/accepted-plan-review.ts";
-import { withPlanReadScope, readPlanResource } from "../../plan-store/index.ts";
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
+import { readPlanResource } from "../../plan-store/index.ts";
 
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../../plan-store/index.ts";
 
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
 import { formatWorkRecordReadResult } from "../work-records/result-format.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+
 /**
  * @module shared/attached/coordinator
  * The Attached Workflow Coordinator: a sibling runtime to `SessionRuntime` (ADR-014).
@@ -216,8 +214,9 @@ function openAttachedPlanWorkflow(record: AttachedWorkflowRecord) {
 }
 
 async function reopenAttachedAttempt(record: AttachedWorkflowRecord) {
-    return (await openAttachedPlanWorkflow(record)).resumeAttempt({
-        attemptId: record.execution?.packageAttemptId ?? record.execution?.worktreeId,
+    return (await openAttachedPlanWorkflow(record)).resumeSavedAttempt({
+        workflow: record.execution,
+        reviewOperationId: record.review?.approvalOperationId,
     });
 }
 
@@ -225,9 +224,21 @@ async function readAttachedAttemptProgress(
     record: AttachedWorkflowRecord,
     options?: Pick<ReadWorkflowProgressOptions, "confirmDelivery">,
 ) {
-    const attemptId = record.execution?.packageAttemptId ?? record.execution?.worktreeId;
+    const attemptId =
+        record.execution?.packageAttemptId ?? record.execution?.worktreeId ?? record.execution?.inPlaceAttemptId;
+    const retainedReviewOperationId =
+        !attemptId && record.execution?.executionMode === "non_git_in_place"
+            ? record.review?.approvalOperationId
+            : undefined;
+    if (record.execution && !attemptId && !retainedReviewOperationId) return undefined;
     try {
-        return await (await openAttachedPlanWorkflow(record)).readProgress({ ...options, attemptId });
+        return await (
+            await openAttachedPlanWorkflow(record)
+        ).readProgress({
+            ...options,
+            attemptId,
+            retainedReviewOperationId,
+        });
     } catch (error) {
         if (error instanceof WorkflowAttemptChangedError) return undefined;
         throw error;
@@ -241,7 +252,7 @@ async function hasSequenceExecutionReservation(record: AttachedWorkflowRecord, a
     if (attrs?.retainedReviewExecution?.reviewOperationId === operationId) return true;
     const cwd = currentAttachedProjectRoot(record);
     return (
-        (await readPlanExecutionAttemptId(cwd, record.plan.planId)) === operationId ||
+        (await checkoutPlanAccess.readExecutionAttemptId(cwd, record.plan.planId)) === operationId ||
         (await readAttachedAttemptProgress(record))?.attemptId === operationId
     );
 }
@@ -359,11 +370,15 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
     if (record.state === "implementing" && record.execution && record.plan && pending) {
         const executionCwd = record.execution.executionCwd || currentAttachedProjectRoot(record);
         const packagePlan = await planDocumentsForCheckout(
-            hasCanonicalPlanAccess() ? currentAttachedProjectRoot(record) : executionCwd,
+            checkoutPlanAccess.hasCanonicalAccess() ? currentAttachedProjectRoot(record) : executionCwd,
         )
             .load(record.plan.planName)
             .catch((error) => {
-                if (!hasCanonicalPlanAccess() && error instanceof Error && error.message.includes("ENOENT"))
+                if (
+                    !checkoutPlanAccess.hasCanonicalAccess() &&
+                    error instanceof Error &&
+                    error.message.includes("ENOENT")
+                )
                     return null;
                 throw error;
             });
@@ -1676,7 +1691,7 @@ async function prepareAttachedPlanReview(projectRoot: string, planName: string, 
 }
 
 async function prepareAttachedSequenceReview(projectRoot: string, parent: AttachedPlanReference) {
-    return await withLocalPlanWorkflow(projectRoot, parent.planName, async () => {
+    return await checkoutPlanAccess.withWorkflow(projectRoot, parent.planName, async () => {
         const { plan, documentRoot } = await resolveWorkflowPlanLocation(projectRoot, parent.planName, {
             readOnly: true,
         });
@@ -1960,8 +1975,8 @@ export async function applyAttachedReviewDecision(
     round: AttachedReviewPayloadBasis,
     decision: ReviewDecision,
 ): Promise<AttachedReviewOutcome | { kind: "chat" }> {
-    if (requiresPlanWorkflow(projectRoot))
-        return await withLocalPlanWorkflow(projectRoot, round.planName, () =>
+    if (checkoutPlanAccess.requiresWorkflow(projectRoot))
+        return await checkoutPlanAccess.withWorkflow(projectRoot, round.planName, () =>
             applyAttachedReviewDecision(projectRoot, workflowId, round, decision),
         );
     if (decision.conversationTurn) {
@@ -2656,7 +2671,7 @@ export async function runAttachedOperation(
             rejection: rejection("home_unavailable", "Set HOME to use Attached workflows."),
         };
     try {
-        return await withPlanReadScope(projectRoot, () =>
+        return await checkoutPlanAccess.withReadScope(projectRoot, () =>
             runAttachedOperationInScope(name, projectRoot, inputText, options),
         );
     } catch (error) {

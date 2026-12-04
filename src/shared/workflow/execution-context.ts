@@ -60,6 +60,10 @@ export interface ExecutionContextCandidate {
     nonGitInPlace?: boolean;
     baseCommit?: string;
     baseRef?: string;
+    inPlaceAttemptId?: string;
+    packageSelection?: import("@runwield/plans/checkout-access").PlanAccess;
+    packageAttemptId?: string;
+    packageInput?: import("@runwield/plans/store").PackageWorkflowInput;
 }
 
 export interface ResolvedWorktreeValidationContext {

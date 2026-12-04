@@ -22,11 +22,10 @@ import {
     preparePlanReviewVersion,
     readPlanDocuments,
     savePlanProse,
-    withLocalPlanWorkflow,
     withPlanSubmission,
     type PlanSubmissionDocument,
-    selectPlanAccess,
 } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { create, packageFixture, tree } from "../shared/testing/plan-package-fixture.ts";
@@ -408,7 +407,7 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
         });
         const reopened = openProjectPlanStore(fixture.identity.projectId, { admitted: fixture.identity });
         equal((await reopened.read(created.planId)).body, "# Edited\n");
-        const validation = await withLocalPlanWorkflow(
+        const validation = await checkoutPlanAccess.withWorkflow(
             fixture.root,
             created.name,
             () => readPlanDocuments(created.planId, "validation.md"),
@@ -485,7 +484,7 @@ test("a checkout reader and picker keep the Project that admitted the Plan", asy
             await rejects(() => other.history.list(foreign.planId), /different Project/);
         });
         await rejects(
-            () => selectPlanAccess(second.root, saved.name, saved.planId, owner.projectId),
+            () => checkoutPlanAccess.select(second.root, saved.name, saved.planId, owner.projectId),
             /another Project/,
         );
     } finally {
@@ -515,6 +514,20 @@ test("a prose save rechecks its checkout when another Project has the same Plan"
             );
         });
         deepEqual(await readBoth(), before);
+
+        const linked = join(first.root, "linked");
+        execFileSync("git", ["worktree", "add", "-b", "linked", linked], { cwd: first.root, stdio: "pipe" });
+        const linkedOwner = await projects.checkout.admit(linked);
+        ok(linkedOwner.kind === "existing");
+        equal(linkedOwner.identity.projectId, first.identity.projectId);
+        equal(linkedOwner.identity.repositoryId, first.identity.repositoryId);
+        await owner.withWorkflow(planId, name, async () => {
+            await savePlanProse(linked, name, "# Right Project\n", before[0].revision);
+        });
+        equal((await owner.read(planId)).body, "# Right Project\n");
+        deepEqual(await other.read(planId), before[1]);
+        await savePlanProse(second.root, name, "# Independent Project\n", before[1].revision);
+        equal((await other.read(planId)).body, "# Independent Project\n");
     } finally {
         await Promise.all([first.cleanup(), second.cleanup()]);
     }

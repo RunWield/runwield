@@ -44,6 +44,7 @@ export {
     SEGMENT_LINEAGE_CUSTOM_TYPE,
 } from "./workflow-context-session.ts";
 export type { SessionSegmentLineageEvidence } from "./workflow-context-session.ts";
+export { readRetainedExecutionAssociation } from "./execution-workflow-session.ts";
 export { appendExecutionWorkflowSnapshot, readExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 export type { ExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 export { createSessionContextProjection, estimateContextTextTokens } from "./session-context-report.ts";

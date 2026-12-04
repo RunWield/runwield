@@ -592,9 +592,9 @@ test("a managed Sequence lookup confirms only a completed decision for the full 
             { reviewCommitted: false },
         );
         const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
-        const { withLocalPlanWorkflow } = await import("./index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const child = documents[1];
-        await withLocalPlanWorkflow(fixture.root, child.planName, () =>
+        await checkoutPlanAccess.withWorkflow(fixture.root, child.planName, () =>
             seedPlanController(fixture.root, { planName: child.planName }, { updatedAt: "2026-12-02T15:00:00Z" }),
         );
         const snapshot = await client.execute({ kind: "sequence-snapshot", planId: parent.planId });
@@ -696,7 +696,8 @@ test("an ordinary managed review approves its unchanged displayed source", async
 test("managed review checks the original retained generation, and can commit after a timestamp update", async () => {
     const { readPlanPackage, updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
     const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
-    const { planReviewDocumentRevision, preparePlanReviewVersion, withLocalPlanWorkflow } = await import("./index.ts");
+    const { planReviewDocumentRevision, preparePlanReviewVersion } = await import("./index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const fixture = await packageFixture();
     try {
         await authorCheckoutPlan(fixture.root, { planName: "proposal", contextMarkdown: "# Reviewed Plan\n" });
@@ -710,7 +711,7 @@ test("managed review checks the original retained generation, and can commit aft
         const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "proposal", before.path);
         const reviewDocumentRevision = planReviewDocumentRevision(displayedVersion);
         ok(reviewDocumentRevision);
-        await withLocalPlanWorkflow(fixture.root, "proposal", () =>
+        await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
             seedPlanController(fixture.root, { planName: "proposal" }, { updatedAt: "2026-11-05T12:00:00Z" }),
         );
         const observed = await readPlanPackage(fixture.identity, { planId });
@@ -773,7 +774,7 @@ test("managed review checks the original retained generation, and can commit aft
 
 test("old managed captures accept only owner-proven bookkeeping generations", async () => {
     const { capturePlanReviewInput } = await import("../shared/testing/plan-query-fixture.ts");
-    const { withLocalPlanWorkflow } = await import("./index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
     const fixture = await packageFixture();
     try {
@@ -799,14 +800,14 @@ test("old managed captures accept only owner-proven bookkeeping generations", as
             const client = connectPreparedStore(new LaptopProjectStoreService(fixture.root));
             if (planName !== "unchanged") {
                 const timestamp = (updatedAt: string) =>
-                    withLocalPlanWorkflow(fixture.root, planName, () =>
+                    checkoutPlanAccess.withWorkflow(fixture.root, planName, () =>
                         seedPlanController(fixture.root, { planName }, { updatedAt }),
                     );
                 await timestamp("2026-11-05T12:00:00Z");
                 const metadataPath = join(dirname(before.path), "plan.wld.json");
                 const previousMetadata = await readFile(metadataPath);
                 if (planName === "substantive") {
-                    await withLocalPlanWorkflow(fixture.root, planName, () =>
+                    await checkoutPlanAccess.withWorkflow(fixture.root, planName, () =>
                         seedPlanController(fixture.root, { planName }, { failureReason: "New controller evidence" }),
                     );
                 }
@@ -1048,7 +1049,7 @@ for (const scenario of [
         const { withProcessGlobalTestLock } = await import("../testing/process-global-lock.ts");
         const { composedRemoteFixture } = await import("../shared/remote/composed-store-fixture.ts");
         const { seedPlanController } = await import("../shared/testing/plan-state-fixture.ts");
-        const { withLocalPlanWorkflow } = await import("./index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         await withProcessGlobalTestLock(async () => {
             const fixture = await composedRemoteFixture();
             let changedPlan: Awaited<ReturnType<typeof loadPlan>> = null;
@@ -1070,7 +1071,7 @@ for (const scenario of [
                                 scenario.update === "controller timestamp only"
                                     ? { updatedAt: "2026-11-05T12:00:00Z" }
                                     : { failureReason: "New Core evidence." };
-                            await withLocalPlanWorkflow(fixture.root, "repeatable", () =>
+                            await checkoutPlanAccess.withWorkflow(fixture.root, "repeatable", () =>
                                 seedPlanController(fixture.root, { planName: "repeatable" }, updates),
                             );
                             changedPlan = await loadPlan(fixture.root, "repeatable");
@@ -1825,8 +1826,8 @@ async function connectOwner(owner: HomeProjectOwner) {
 test("family QA retries recover the child effect and finish the exact parent artifact", async () => {
     const fixture = await packageFixture();
     try {
-        const { saveChildFeaturePlans, withLocalPlanWorkflow, reservePlanExecution, readPlanResource } =
-            await import("./index.ts");
+        const { saveChildFeaturePlans, reservePlanExecution, readPlanResource } = await import("./index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { recordPlanEvent } = await import("../shared/testing/plan-state-fixture.ts");
         await authorCheckoutPlan(fixture.root, {
             planName: "family",
@@ -1857,7 +1858,7 @@ test("family QA retries recover the child effect and finish the exact parent art
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        await withLocalPlanWorkflow(fixture.root, "family/child", () =>
+        await checkoutPlanAccess.withWorkflow(fixture.root, "family/child", () =>
             reservePlanExecution("family/child", { targetBranch: "main" }),
         );
         const parent = (await loadPlan(fixture.root, "family"))!;

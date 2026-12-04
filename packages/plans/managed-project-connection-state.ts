@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { projects, type ProjectId, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
 import { captureManagedCheckoutBinding } from "./managed-project-binding.ts";
+import { PlanAccessMismatchError } from "./store-errors.ts";
 import { operationHash } from "./operation-receipts.ts";
 import {
     readProjectStoreBody,
@@ -108,12 +109,14 @@ export async function managedProjectStoreAccess(cwd: string, admit: boolean) {
         if (!binding) throw new Error("Managed Plan owner admission returned no binding.");
         validateProjectStoreBinding(binding);
         if (configured.binding && !sameProjectStoreBinding(binding, configured.binding))
-            throw new Error("Managed Plan owner changed during admission.");
+            throw new PlanAccessMismatchError("Managed Plan owner changed during admission.");
         configured.binding = binding;
         if (admit) configured.admitted = true;
     }
     const inspection = projects.checkout.inspect(cwd);
-    if (inspection.kind !== "existing" || !matchesManagedOwner(inspection.identity, configured.binding))
-        throw new Error("Managed Plan request belongs to another execution repository.");
+    if (inspection.kind === "invalid") throw inspection.cause ?? new Error(inspection.message);
+    if (inspection.kind !== "existing") throw new Error("Managed Plan checkout is unavailable.");
+    if (!matchesManagedOwner(inspection.identity, configured.binding))
+        throw new PlanAccessMismatchError("Managed Plan request belongs to another execution repository.");
     return { binding: configured.binding, checkout: inspection.identity, request };
 }

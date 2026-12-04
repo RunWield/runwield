@@ -1,6 +1,6 @@
 import process from "node:process";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { assertEquals } from "../../testing/assertions.ts";
@@ -82,7 +82,7 @@ test("Workspace Plan action rejects changed status and worktree evidence with a 
         const action = await makeAction(fixture.projectRoot);
         const before = await loadPlan(fixture.projectRoot, "demo");
         if (!before?.revision) throw new Error("fixture Plan missing revision");
-        await withLocalPlanWorkflow(fixture.projectRoot, "demo", async () => {
+        await checkoutPlanAccess.withWorkflow(fixture.projectRoot, "demo", async () => {
             await recordPlanEvent({
                 cwd: fixture.projectRoot,
                 planName: "demo",

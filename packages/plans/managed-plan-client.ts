@@ -8,7 +8,7 @@ import type { ControllerRecord, ControllerWriteOptions, WorkflowControllerState 
 import { currentManagedRetainedExecution, type RetainedManagedExecution } from "./managed-retained-execution.ts";
 import type { IndividualReviewSource } from "./live-review.ts";
 import type { PackageWorkflowInput, ProjectPlanDocument } from "./store.ts";
-import { PlanNotFoundError } from "./store-errors.ts";
+import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
 import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
 import { executeRetainedManagedMutation, type EpicArtifactRevisionSource } from "./managed-operation.ts";
 import {
@@ -77,8 +77,11 @@ export async function readManagedPlan(cwd: string, reference: string) {
     if (!("plan" in result)) throw new Error("Managed owner returned another query result.");
     const plan = result.plan;
     const selected = currentManagedPlanSelection();
-    if (selected?.planName === reference && plan?.attrs.planId !== selected.planId)
-        throw new Error("The bound Plan identity changed.");
+    if (selected?.planName === reference && plan?.attrs.planId !== selected.planId) {
+        const detail = "The bound Plan identity changed.";
+        if (!plan?.attrs.planId) throw new Error(detail);
+        throw new PlanAccessMismatchError(detail);
+    }
     return plan
         ? {
               ...plan,
@@ -124,7 +127,7 @@ export async function writeManagedRetainedController(
             selected.planName !== identity.planName ||
             (identity.planId && selected.planId !== identity.planId)
         )
-            throw new Error("Retained controller names another Plan.");
+            throw new PlanAccessMismatchError("Retained controller names another Plan.");
         const current = await readManagedRetainedExecution(cwd, selected.planId, selected.attempt.id);
         if (!current) throw new Error("Retained controller is unavailable.");
         await mutateManagedPlan(cwd, {

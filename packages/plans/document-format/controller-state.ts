@@ -39,6 +39,8 @@ export type WorkflowControllerState = {
     /** Document location may outlive execution, e.g. while revising a retired attempt. */
     documentWorktreeId?: string | null;
     executionMode?: "worktree" | "non_git_in_place" | null;
+    /** Identifies a retained in-place run independently of its directory and Plan name. */
+    inPlaceAttemptId?: string | null;
     /** Identifies the retained Plan approval across bookkeeping-only writes. */
     retainedReviewApprovalId?: string;
     /** Proof of the retained checkout input admitted by an accepted review. */
@@ -81,6 +83,7 @@ export const CONTROLLER_STATE_FIELDS = [
     "updatedAt",
     "documentWorktreeId",
     "executionMode",
+    "inPlaceAttemptId",
     "retainedReviewApprovalId",
     "retainedReviewExecution",
     "validationCheckpoint",

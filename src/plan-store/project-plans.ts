@@ -12,7 +12,7 @@ import type {
     PlanAuthoringInput,
 } from "@runwield/plans/store";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { managedPlanStoreActive, managedRetainedExecutionActive } from "@runwield/plans/managed-project-connection";
 import { bindProjectPlanStoreOperations } from "@runwield/plans/project-plan-authoring";
@@ -63,7 +63,7 @@ export function openPlanStoreForCheckout(cwd: string): CoreProjectPlanStore | un
                 const planId = requirePlanId(id);
                 const current = await readActiveProjectPlan(cwd, planId);
                 if (current.name !== name) throw new Error("The bound Plan identity changed.");
-                return await withLocalPlanWorkflow(cwd, name, () => operation(cwd), planId);
+                return await checkoutPlanAccess.withWorkflow(cwd, name, () => operation(cwd), planId);
             }),
     };
 }

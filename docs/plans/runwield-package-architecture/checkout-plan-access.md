@@ -1,56 +1,58 @@
 # Checkout Plan access
 
-**Should RunWield automatically apply an old non-Git completion report when the saved Session cannot identify which execution attempt produced it?**
+Use `checkoutPlanAccess` from `@runwield/plans/checkout-access` to select, enter, resume, and read a Plan from a
+checkout. Plans owns Plan selection, admission, the saved continuation, and revalidation. Projects verifies the
+Project, repository, execution account, and personal owner. The SSH connection authenticates managed access.
+Workflow and Session Runtime store their existing handoff and Session records and pass the opaque handle back to
+Plans.
 
-**Recommendation.** Require matching evidence for automatic recovery. Preserve the Session report and working
-files. If a saved approval receipt or verified execution record proves the report belongs to the same attempt,
-resume that attempt automatically. Otherwise, retain the report as history and leave the current attempt untouched.
-A separately approved attempt can produce its own report and retry validation with fresh evidence through the normal
-workflow. If there is no valid approval, use the normal explicit approval flow before proceeding. This recovery does
-not require redoing implementation and does not replay old completion side effects. New attempts save a stable ID
-with their completion handoff.
+## Saved completion
 
-**Alternative.** Keep automatic completion for reports used in the legacy checkout context. An interrupted
-in-place run can proceed without a fresh action, but a later attempt for the same Plan in that checkout can be
-mistaken for the original and advanced using the wrong report.
+RunWield keeps a saved report and the working files when it cannot prove that the report came from the original
+attempt. An exact execution ID or a retained approval receipt can prove that origin after restart. Workflow opens
+the proven attempt with `resumeSavedAttempt` and checks the identity again before checkpointing. The consumer
+acknowledges the exact claimed event after checkpointing, even when two events contain identical report text. If
+a repair checkpoint or its acknowledgment fails, the consumer releases that claim. Session Runtime can
+settle a report for the dispatched repair's generation before running another Engineer turn, even if a newer report for a different
+repair is pending. A named Quick Fix Plan needs the same proof before Mechanical Validation. A separately
+started ad hoc Quick Fix can consume only its own reports. If the Plan owner cannot be reached, RunWield
+keeps the report pending and explains how to retry verification. Evidence of a different Plan, owner, or
+replacement attempt instead calls for new execution evidence. A later reservation for the same Plan has no
+authority to settle the old report. If linked clones race, Project-level access can follow the durable reservation
+to its verified repository. An admitted Plan workflow keeps its repository. A bare resume
+with only an unverifiable report pending stops for the owner before the Engineer takes a turn. A separately
+approved attempt can finish through a fresh Engineer handoff and new evidence. An explicit current-attempt
+request uses `resumeAttempt`. An undispatched historical handoff with verified preparation can start its first
+Engineer turn. That preparation does not prove the origin of a saved completion report.
+[Workflow attempt access](../../../packages/workflow/attempt.ts) ·
+[Session completion outbox](../../../packages/workflow/completion-outbox.ts)
 
-Older non-Git in-place Sessions can save a completion report without an attempt ID. Explicit retained approvals
-can leave a durable receipt pairing the review operation with its attempt. Ordinary legacy execution may have
-neither that pairing nor a verified worktree or package reservation. The retired transient journal cannot supply
-the missing identity. Current completion replay can select by Plan, allowing the report from one attempt to advance
-another. Verified Git worktrees and package reservations have evidence for ordinary same-attempt recovery.
-[Completion replay](../../../packages/workflow/completion-outbox.ts) ·
-[Retained approval receipts](../../../src/plan-store/approval-readiness.ts) ·
-[Execution handoff](../../../src/shared/workflow/execution-segment-handoff.ts)
+Older ordinary non-Git in-place Sessions can carry neither a worktree or package reservation ID nor a retained
+approval receipt. A retired preparation journal cannot tie their saved report to an attempt. Selecting by Plan
+would allow the report to follow a later run in the same directory. An older approved retained run can still
+use its stored approval operation and attempt. Attached retains that approval with the issued action, and Session
+Runtime follows the branch's original association or its matching predecessor-to-execution handoff, including after dispatch. Newly issued retained in-place
+handoffs carry the controller's stable attempt ID in both carriers. Canonical attempts keep their package
+reservation ID, and retained Git executions keep their verified worktree ID. No bulk reset, migration, or cleanup is
+needed. [Retained approval receipts](../../../src/plan-store/approval-readiness.ts) ·
+[Session execution snapshots](../../../packages/session-runtime/execution-workflow-session.ts)
 
-This proposed exception to a behavior-preserving package extraction is visible only when an older completion
-cannot be tied to its original attempt. A fresh lookup for an explicit operation may select the current Plan and
-its valid attempt. Replaying a saved report requires proof that the report belongs to its original attempt. Finding
-the current Plan or reservation again cannot supply that proof. Recovery is per Session and preserves its files and
-report. The proposal calls for no bulk reset, deletion, migration, or synchronization of running hosts.
-
-## Proposed Plans interface
-
-Expose `checkoutPlanAccess` from `@runwield/plans/checkout-access` so Workflow and Session Runtime can select,
-enter, and resume a Plan without interpreting the underlying local or managed storage state. Plans owns selection,
-admission, saved continuation checks, and reads. Projects verifies the Project, repository, execution account,
-and personal owner. The SSH connection authenticates managed access. Hosts supply the checkout and operation and
-keep their existing handoff and Session records. [Current Project workflow access](../../../packages/plans/project-workflow-access.ts)
+## Plans interface
 
 ### Selection and admission
 
-| Operation                                                     | Proposed contract                                                                                                                                                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `select(cwd, reference, expectedPlanId?, expectedProjectId?)` | Returns an opaque `PlanAccess` for a local or managed Plan. Checks the expected Project before lookup and uses an explicit Plan ID as the lookup identity. An unregistered local checkout reports how to import a Plan.                |
-| `capture()`                                                   | Returns the current admission, if any.                                                                                                                                                                                                 |
-| `hasCanonicalAccess()`                                        | Reports whether the admission uses canonical package publication. A retained managed checkout may have an admission and still use its original publication source.                                                                     |
-| `withWorkflow(cwd, name, run, planId?)`                       | Runs within the selected workflow. An explicit ID requires the canonical owner and binds the name. Nested local calls reuse the admission when Plan and repository match. An implicit legacy call may run under its existing checkout. |
-| `withAccess(cwd, access, run, planName?)`                     | Re-enters the saved admission after verifying its current owner, identity, and revision. A stale revision, mismatched identity, or archived Plan stops entry.                                                                          |
-| `requiresWorkflow(cwd)`                                       | Reports whether the local canonical checkout still needs admission.                                                                                                                                                                    |
+| Operation                                                     | Contract                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `select(cwd, reference, expectedPlanId?, expectedProjectId?)` | Returns an opaque `PlanAccess` for a local or managed Plan. Checks the expected Project before lookup and uses an explicit Plan ID as the lookup identity. An unregistered local checkout reports how to import a Plan.                                                                                                       |
+| `capture()`                                                   | Returns the current admission, if any.                                                                                                                                                                                                                                                                                        |
+| `hasCanonicalAccess()`                                        | Reports whether the admission uses canonical package publication. A retained managed checkout may have an admission and still use its original publication source.                                                                                                                                                            |
+| `withWorkflow(cwd, name, run, planId?)`                       | Runs within the selected workflow. An explicit ID requires the canonical owner and binds the name. Nested local calls keep the admitted Project, repository, and personal owner, including across linked worktrees. An independent call can admit its own owner. An implicit legacy call may run under its existing checkout. |
+| `withAccess(cwd, access, run, planName?)`                     | Re-enters the saved admission after verifying its current owner, identity, and revision. A stale revision, mismatched identity, or archived Plan stops entry.                                                                                                                                                                 |
+| `requiresWorkflow(cwd)`                                       | Reports whether the local canonical checkout still needs admission.                                                                                                                                                                                                                                                           |
 
 ### Execution and recovery
 
-| Operation                                               | Proposed contract                                                                                                                                                           |
+| Operation                                               | Contract                                                                                                                                                                    |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `readExecutionAttemptId(cwd, planId)`                   | Passively reads the current reservation ID, if any, without taking a workflow admission. Used for current lookup, never as a substitute for the identity of a saved report. |
 | `captureExecutionContext(planName)`                     | Captures the admitted reservation and its frozen inputs together as `PlanExecutionContext`.                                                                                 |
@@ -59,16 +61,17 @@ keep their existing handoff and Session records. [Current Project workflow acces
 
 ### Reads and document discovery
 
-| Operation                                     | Proposed contract                                                                                                                                                                                                                   |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `withReadScope(cwd, run)`                     | Reads from the validated Project source. An empty Project stays unregistered.                                                                                                                                                       |
-| `captureReadContext({ preserveSelection }?)`  | Returns a function for later reads. It can refresh the selection within the same Project, repository, and owner, including another worktree of the repository. With `preserveSelection: false`, it binds only the matching Project. |
-| `readAdmittedDocument(cwd, access, planName)` | Reads the document for the saved identity and revision without entering or recovering execution. A local admission carries the package metadata revision. Frozen inputs use their reserved document generations.                    |
-| `discoverDocumentRoot(cwd, reference)`        | Returns a `PlanDocumentTarget`, or `undefined` when the host needs its legacy lookup. The checkout command can use the result to ask for directory consent.                                                                         |
+| Operation                                                                            | Contract                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `withReadScope(cwd, run)`                                                            | Reads from the validated Project source. An empty Project stays unregistered.                                                                                                                                                       |
+| `captureReadContext({ preserveSelection }?)`                                         | Returns a function for later reads. It can refresh the selection within the same Project, repository, and owner, including another worktree of the repository. With `preserveSelection: false`, it binds only the matching Project. |
+| `readAdmittedDocument(cwd, access, planName)`                                        | Reads the document for the saved identity and revision without entering or recovering execution. A local admission carries the package metadata revision. Frozen inputs use their reserved document generations.                    |
+| `readRetainedInPlaceDocument(cwd, projectRoot, planName, planId, expectedRevision?)` | Reads an unfinished retained in-place Plan in its verified repository before execution has a saved attempt. Requires matching identity and any saved revision and refuses a newly bound or replaced attempt.                        |
+| `discoverDocumentRoot(cwd, reference)`                                               | Returns a `PlanDocumentTarget`, or `undefined` when the host needs its legacy lookup. The checkout command can use the result to ask for directory consent.                                                                         |
 
 ### Exported types
 
-| Type or property                               | Proposed contract                                                                                                                                                   |
+| Type or property                               | Contract                                                                                                                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PlanAccess`                                   | Opaque handle with the existing serialized shape, including admissions saved before managed adoption. Callers store and pass it back without inspecting its fields. |
 | `PlanExecutionContext.packageSelection`        | The saved `PlanAccess`.                                                                                                                                             |
@@ -84,8 +87,12 @@ authority to the package. After managed adoption, a saved local admission can re
 attempt. A fresh connection checks the saved Project, repository, execution account, and personal owner before
 reading or refreshing the attempt. An attempt that has been cleaned up, abandoned, replaced, or found inconsistent
 cannot enter. A saved admission can still support a read of its original document revision when the Session has
-neither an attempt ID nor frozen inputs.
+neither an attempt ID nor frozen inputs. Attached uses the retained approval operation to match existing Code
+Review progress for older in-place records. A different approval cannot supply that progress.
 
-The proposal keeps pathname import and callers that already hold an explicit local package binding behind a
-restricted host entry. Workflow preparation and collaboration can use its local selector once the host has routed
-managed access. [Current host Plan binding](../../../packages/plans/project-store-binding.ts)
+The pathname import adapter can wrap its observed local binding through the restricted `checkout-access-host`
+entry. Workflow preparation and collaboration use its local selector once the host has routed managed access.
+The checkout command uses the discovery result for directory consent. Other host location and Work Record adapters
+retain their restricted low-level calls where they already hold an explicit package binding.
+[Access implementation](../../../packages/plans/checkout-workflow-access.ts) · [Host adapter](../../../packages/plans/checkout-access-host.ts) ·
+[Storage and recovery](../../../packages/plans/project-workflow-access.ts)

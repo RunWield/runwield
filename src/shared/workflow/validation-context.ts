@@ -1,7 +1,5 @@
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
-
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * @module shared/workflow/validation-context
@@ -42,8 +40,8 @@ export async function resolvePhaseContext(
     args: ValidationLoopArgs,
 ): Promise<{ kind: "ok"; context: PhaseContext } | { kind: "blocked"; result: ValidationPhaseResult }> {
     const projectRoot = getProjectRoot(args);
-    if (requiresPlanWorkflow(projectRoot))
-        return await withLocalPlanWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
+    if (checkoutPlanAccess.requiresWorkflow(projectRoot))
+        return await checkoutPlanAccess.withWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
     const activeWorkflow = args.session.getActiveWorkflow();
     const resolution = await resolveValidationExecutionContext({
         projectRoot,

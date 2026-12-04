@@ -18,10 +18,10 @@ import {
 
 import {
     planDocumentsForCheckout,
-    hasCanonicalPlanAccess,
     applyObservedPlanEventAndRead,
     observeCheckoutPlan,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import {
@@ -139,7 +139,7 @@ export async function handleEpicPlan({
         }
     }
 
-    const canonical = savedChildren !== undefined || hasCanonicalPlanAccess();
+    const canonical = savedChildren !== undefined || checkoutPlanAccess.hasCanonicalAccess();
     const legacyBranch = canonical ? "" : await readLegacyEpicBranch(projectRoot, plan.planName, plan.attrs);
     const familyChildren =
         savedChildren ??

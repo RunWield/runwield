@@ -1,5 +1,5 @@
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
@@ -17,7 +17,7 @@ import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
 /** Prepare the authoritative Plan document immediately before a workflow session starts. */
 export async function prepareSessionPlanningWorktree(projectRoot: string, planName: string, expectedRevision?: string) {
-    if (hasCanonicalPlanAccess()) return await preparePlanWorkflow(projectRoot, planName);
+    if (checkoutPlanAccess.hasCanonicalAccess()) return await preparePlanWorkflow(projectRoot, planName);
     await preparePlanWorkflow(projectRoot, planName);
     const registryRoot = projects.checkout.primaryRoot(projectRoot);
     const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);

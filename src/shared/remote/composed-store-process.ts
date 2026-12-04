@@ -689,10 +689,10 @@ try {
         selectedPublicationCopies,
         importPlans,
         savePlanProse,
-        withLocalPlanWorkflow,
         stageValidationPassedInExecutionWorktree,
         settlePackagePublication,
     } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
         await import("@runwield/plans/published-sources");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
@@ -923,7 +923,7 @@ try {
             const planName = "artifact-family/child";
             await recordPlanEvent({ cwd: input.cwd, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: input.cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-            await withLocalPlanWorkflow(input.cwd, planName, () =>
+            await checkoutPlanAccess.withWorkflow(input.cwd, planName, () =>
                 reservePlanExecution(planName, { targetBranch: "main" }),
             );
         }
@@ -1248,7 +1248,7 @@ try {
         console.log(JSON.stringify({ planId: repeated.plan.attrs.planId }));
     } else if (command === "managed-resume") {
         ok(input.attemptId);
-        await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
             const attempt = await publication.attempt(input.attemptId!).load();
             ok(attempt);
             ok((await publication.resume(attempt).cleanup()).complete);
@@ -1309,7 +1309,7 @@ try {
             const { setExactProjectCustomSetting } = await import("../settings.ts");
             setExactProjectCustomSetting("plans", { deliveryCopies: false }, input.cwd);
             setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, input.cwd);
-            const execution = await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
+            const execution = await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
                 await recordPlanEvent({
                     cwd: input.cwd,
                     planName: "family/first",
@@ -1347,11 +1347,11 @@ try {
                     });
                 return execution;
             });
-            const later = await withLocalPlanWorkflow(input.cwd, "family/second", () =>
+            const later = await checkoutPlanAccess.withWorkflow(input.cwd, "family/second", () =>
                 prepareSessionPlanningWorktree(input.cwd, "family/second"),
             );
             ok(later.plan?.markdown.includes(managed ? "Laptop sibling sentinel" : "Remote personal decoy"));
-            await withLocalPlanWorkflow(input.cwd, "family/first", async () => {
+            await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
                 await selectedPublicationCopies.freezePolicy("family/first", execution.worktreeId!, {
                     plans: false,
                     workRecords: false,

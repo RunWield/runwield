@@ -171,49 +171,50 @@ async function executeManagedFixture() {
     try {
         const {
             openPlanStoreForCheckout,
-            withLocalPlanWorkflow,
             reservePlanExecution,
             readPlanResource,
             savePlanDocument,
             savePlanProse,
             savePlanDefinition,
         } = await import("../../plan-store/index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const { loadPlan, listPlans } = await import("../testing/plan-query-fixture.ts");
         const before = await listPlans(input.cwd);
         if (before.length) throw new Error("Passive catalog must remain empty before authoring.");
         const canonicalStore = openPlanStoreForCheckout(input.cwd);
         ok(canonicalStore);
-        const { selectPlanAccess, resumePlanAttempt, capturePlanAccess, withPlanAccess } =
-            await import("../../plan-store/index.ts");
-        const savedRetainedAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
+
+        const savedRetainedAccess: import("@runwield/plans/checkout-access").PlanAccess = JSON.parse(
             JSON.stringify(
-                await withLocalPlanWorkflow(input.cwd, "retained", () => Promise.resolve(capturePlanAccess())),
-            ),
-        );
-        const savedAbandonedAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
-            JSON.stringify(
-                await withLocalPlanWorkflow(input.cwd, "abandoned-original", () =>
-                    Promise.resolve(capturePlanAccess()),
+                await checkoutPlanAccess.withWorkflow(input.cwd, "retained", () =>
+                    Promise.resolve(checkoutPlanAccess.capture()),
                 ),
             ),
         );
-        const staleRetainedAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
+        const savedAbandonedAccess: import("@runwield/plans/checkout-access").PlanAccess = JSON.parse(
+            JSON.stringify(
+                await checkoutPlanAccess.withWorkflow(input.cwd, "abandoned-original", () =>
+                    Promise.resolve(checkoutPlanAccess.capture()),
+                ),
+            ),
+        );
+        const staleRetainedAccess: import("@runwield/plans/checkout-access").PlanAccess = JSON.parse(
             JSON.stringify({ ...savedRetainedAccess, revision: "stale" }),
         );
         await rejects(
-            withPlanAccess(input.cwd, staleRetainedAccess, () =>
+            checkoutPlanAccess.withAccess(input.cwd, staleRetainedAccess, () =>
                 Promise.reject(new Error("Entered a stale selection.")),
             ),
             /Managed Plan admission changed/,
         );
-        equal(capturePlanAccess(), undefined);
+        equal(checkoutPlanAccess.capture(), undefined);
         const inspectedIdentity = projects.checkout.inspect(input.cwd);
         if (inspectedIdentity.kind !== "existing") throw new Error("Original execution identity is unavailable.");
-        const historicalAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
+        const historicalAccess: import("@runwield/plans/checkout-access").PlanAccess = JSON.parse(
             JSON.stringify({ identity: inspectedIdentity.identity, planId: retainedPlanId, expectedRevision: 1 }),
         );
-        await resumePlanAttempt(
+        await checkoutPlanAccess.resumeAttempt(
             input.cwd,
             historicalAccess,
             retainedAttempt.id,
@@ -224,13 +225,13 @@ async function executeManagedFixture() {
                 )
                     throw new Error("Saved pre-cutover admission lost its original controller.");
                 await rejects(canonicalStore.list(), /Managed Plan owner is unavailable/);
-                deepEqual(JSON.parse(JSON.stringify(capturePlanAccess())), savedRetainedAccess);
+                deepEqual(JSON.parse(JSON.stringify(checkoutPlanAccess.capture())), savedRetainedAccess);
             },
             "retained",
         );
-        equal(capturePlanAccess(), undefined);
+        equal(checkoutPlanAccess.capture(), undefined);
         equal((await canonicalStore.list()).resources.length, 0);
-        await withLocalPlanWorkflow(input.cwd, "abandoned-original", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "abandoned-original", async () => {
             const { detachPlanExecution } = await import("../../plan-store/index.ts");
             let refused = false;
             try {
@@ -246,15 +247,15 @@ async function executeManagedFixture() {
         });
         let abandonedResumeRejected = false;
         try {
-            await selectPlanAccess(input.cwd, abandonedPlanId);
+            await checkoutPlanAccess.select(input.cwd, abandonedPlanId);
         } catch {
             abandonedResumeRejected = true;
         }
         if (!abandonedResumeRejected) throw new Error("Deliberately abandoned original attempt remained resumable.");
-        const retainedAccess = await selectPlanAccess(input.cwd, retainedPlanId);
+        const retainedAccess = await checkoutPlanAccess.select(input.cwd, retainedPlanId);
         if (!retainedAccess) throw new Error("Retained execution admission is unavailable.");
         let retainedRecordId = "";
-        await resumePlanAttempt(
+        await checkoutPlanAccess.resumeAttempt(
             input.cwd,
             savedRetainedAccess,
             retainedAttempt.id,
@@ -504,7 +505,9 @@ async function executeManagedFixture() {
         const { findPlanEvidenceById, readPlanResourceCatalog, resolvePlan } =
             await import("../testing/plan-query-fixture.ts");
         const detail = await loadPlanDetail(input.cwd, plan.attrs.planId);
-        const presented = await withLocalPlanWorkflow(input.cwd, "public-tool", () => readPlanReviewPresentation());
+        const presented = await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", () =>
+            readPlanReviewPresentation(),
+        );
         if (
             detail.resource.planId !== plan.attrs.planId ||
             !detail.bodyEditing ||
@@ -552,7 +555,7 @@ async function executeManagedFixture() {
             },
         });
         if (!reviewed.approved) throw new Error("Public browser review did not approve the Plan.");
-        const attemptId = await withLocalPlanWorkflow(input.cwd, "public-tool", () =>
+        const attemptId = await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", () =>
             reservePlanExecution("public-tool", { targetBranch: "main" }),
         );
         const ready = await loadPlan(input.cwd, "public-tool");
@@ -600,7 +603,7 @@ async function executeManagedFixture() {
         }
         if (!nonGitCompletionRejected || (await loadPlan(input.cwd, "public-tool"))?.attrs.status !== "reviewed")
             throw new Error("Git execution completed without matching publication proof.");
-        await withLocalPlanWorkflow(input.cwd, "public-tool", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "public-tool", async () => {
             const { openPublication } = await import("@runwield/workflow/publication-runtime");
             const deliveries = openPublication(input.cwd);
             const { selectedPublicationCopies, settlePackagePublication } = await import("../../plan-store/index.ts");
@@ -968,7 +971,7 @@ async function executeManagedFixture() {
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        await withLocalPlanWorkflow(input.cwd, "managed-epic/slice", () =>
+        await checkoutPlanAccess.withWorkflow(input.cwd, "managed-epic/slice", () =>
             reservePlanExecution("managed-epic/slice", { targetBranch: "epic/managed" }),
         );
         const competingQa = await Promise.all([
@@ -1155,7 +1158,7 @@ async function executeManagedFixture() {
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        const recoveryAttempt = await withLocalPlanWorkflow(input.cwd, "recovery", () =>
+        const recoveryAttempt = await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
         const recoveryWorkflow = await openCheckoutWorkflow({
@@ -1191,13 +1194,15 @@ async function executeManagedFixture() {
         }
         if (!nonGitRefused) throw new Error("A Git attempt was changed to non-Git execution.");
         const { recreateManagedFixturePlan } = await import("./managed-recreate-fixture.ts");
-        const { capturePlanExecutionContext } = await import("../../plan-store/index.ts");
+
         const { findById } = await import("@runwield/project-runtime/test-fixtures");
         const original = await findById(input.cwd, recoveryAttempt);
         if (!original) throw new Error("Original recreation attempt is unavailable.");
         const recreated = await recreateManagedFixturePlan(input.cwd, "recovery", "confirm");
         const nextAttempt = (
-            await withLocalPlanWorkflow(input.cwd, "recovery", () => capturePlanExecutionContext("recovery"))
+            await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
+                checkoutPlanAccess.captureExecutionContext("recovery"),
+            )
         )?.packageAttemptId;
         const next = nextAttempt && (await findById(input.cwd, nextAttempt));
         if (
@@ -1232,8 +1237,11 @@ async function executeManagedFixture() {
         const recoveredReview = await loadPlan(input.cwd, "recovery");
         if (
             recoveredReview?.attrs.status !== "draft" ||
-            (await withLocalPlanWorkflow(input.cwd, "recovery", () => capturePlanExecutionContext("recovery")))
-                ?.packageAttemptId !== next.id
+            (
+                await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
+                    checkoutPlanAccess.captureExecutionContext("recovery"),
+                )
+            )?.packageAttemptId !== next.id
         )
             throw new Error("Review reopening lost the recreated execution.");
         let refusedActiveDetach = false;
@@ -1258,7 +1266,7 @@ async function executeManagedFixture() {
             event: "readiness_passed",
             currentStatus: "approved",
         });
-        let replacement = await withLocalPlanWorkflow(input.cwd, "recovery", () =>
+        let replacement = await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
         if (replacement === next.id) throw new Error("Proven abandonment did not release the recreated attempt.");
@@ -1269,7 +1277,7 @@ async function executeManagedFixture() {
         if ((await loadPlan(input.cwd, "recovery"))?.attrs.status !== "ready_for_work")
             throw new Error("Managed reset did not retain its recovery lifecycle.");
         const resetAttempt = replacement;
-        replacement = await withLocalPlanWorkflow(input.cwd, "recovery", () =>
+        replacement = await checkoutPlanAccess.withWorkflow(input.cwd, "recovery", () =>
             reservePlanExecution("recovery", { targetBranch: "main" }),
         );
         if (replacement === resetAttempt) throw new Error("Managed reset retained the abandoned reservation.");
@@ -1354,7 +1362,7 @@ async function executeManagedFixture() {
         const replacementImport = await importPlans(input.cwd, "docs/plans/abandoned-original.md");
         if (!replacementImport.planIds.includes(abandonedPlanId))
             throw new Error("Explicit import changed the abandoned Plan identity.");
-        await withLocalPlanWorkflow(input.cwd, "abandoned-original", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "abandoned-original", async () => {
             await recordPlanEvent({
                 cwd: input.cwd,
                 planName: "abandoned-original",
@@ -1376,11 +1384,11 @@ async function executeManagedFixture() {
         });
         let originalResumeRejected = false;
         let originalResumed = false;
-        const abandonedHistoricalAccess: import("../../plan-store/index.ts").PlanAccess = JSON.parse(
+        const abandonedHistoricalAccess: import("@runwield/plans/checkout-access").PlanAccess = JSON.parse(
             JSON.stringify({ identity: inspectedIdentity.identity, planId: abandonedPlanId, expectedRevision: 1 }),
         );
         try {
-            await resumePlanAttempt(
+            await checkoutPlanAccess.resumeAttempt(
                 input.cwd,
                 abandonedHistoricalAccess,
                 seededAttempts.abandoned.id,
@@ -1413,7 +1421,7 @@ async function executeManagedFixture() {
         const completedImport = await importPlans(input.cwd, completedSource);
         if (!completedImport.planIds.includes(retainedPlanId))
             throw new Error("Explicit import changed the published Plan identity.");
-        await withLocalPlanWorkflow(input.cwd, "retained", async () => {
+        await checkoutPlanAccess.withWorkflow(input.cwd, "retained", async () => {
             await recordPlanEvent({ cwd: input.cwd, planName: "retained", event: "review_reopened" });
             for (const [event, currentStatus] of [
                 ["review_approved", "draft"],
@@ -1433,7 +1441,7 @@ async function executeManagedFixture() {
             let rejected = false;
             let resumed = false;
             try {
-                await resumePlanAttempt(
+                await checkoutPlanAccess.resumeAttempt(
                     input.cwd,
                     savedAccess,
                     oldAttemptId,

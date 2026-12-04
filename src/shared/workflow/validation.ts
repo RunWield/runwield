@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
-import { capturePlanAccess } from "../../plan-store/index.ts";
-import { resumePlanAttempt } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 /**
  * @module shared/workflow/validation
  * Workflow Validation public entry point.
@@ -181,9 +181,9 @@ export async function continueWorkflowValidation(
     args: ContinueWorkflowValidationArgs,
 ): Promise<WorkflowValidationResult> {
     const active = args.hostedSession.getActiveExecutionWorkflow();
-    if (active?.packageSelection && !capturePlanAccess()) {
+    if (active?.packageSelection && !checkoutPlanAccess.capture()) {
         const selection = active.packageSelection;
-        return await resumePlanAttempt(
+        return await checkoutPlanAccess.resumeAttempt(
             args.hostedSession.cwd,
             selection,
             active.packageAttemptId || active.worktreeId,

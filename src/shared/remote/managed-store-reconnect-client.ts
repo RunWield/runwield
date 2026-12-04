@@ -1,5 +1,12 @@
 /** A reconnect starts a fresh remote process and reuses only the admitted personal owner. */
 import { equal, ok, rejects } from "node:assert/strict";
+import {
+    checkoutPlanAccess,
+    PlanAccessMismatchError,
+    type PlanAccess,
+    type PlanExecutionContext,
+} from "@runwield/plans/checkout-access";
+import type { ProjectStoreBinding } from "@runwield/plans/project-store-wire";
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
@@ -8,21 +15,100 @@ import { processLines } from "./remote-runtime-lines.ts";
 import { activateRemoteProjectOwner } from "./managed-project-owner.ts";
 import type { RemoteInteractiveConfig } from "./entry.ts";
 const lines = processLines(stdinStream());
-const input: Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
-    planId: string;
-    expectedPath: string;
-} = JSON.parse((await lines.read()).value || "{}");
+const input:
+    | (Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
+          planId: string;
+          expectedPath: string;
+      })
+    | (Pick<RemoteInteractiveConfig, "cwd" | "resources" | "connection"> & {
+          savedAttempt: PlanExecutionContext;
+          expectedPlanName: string;
+      }) = JSON.parse((await lines.read()).value || "{}");
 await lines.cancel();
 const clear = await activateRemoteProjectOwner(input);
+async function verifySavedAttempt(probe: Extract<typeof input, { savedAttempt: PlanExecutionContext }>) {
+    const { planDocumentsForCheckout, readFrozenPlanExecutionDocuments } = await import("../../plan-store/index.ts");
+    const { savedAttempt, expectedPlanName, cwd } = probe;
+    const before = await planDocumentsForCheckout(cwd).load(expectedPlanName);
+    ok(before);
+    await rejects(
+        checkoutPlanAccess.withAccess(
+            cwd,
+            savedAttempt.packageSelection,
+            () => Promise.reject(new Error("A stale admission entered its callback.")),
+            expectedPlanName,
+        ),
+        /Managed Plan admission changed/,
+    );
+    await checkoutPlanAccess.resumeAttempt(
+        cwd,
+        savedAttempt.packageSelection,
+        savedAttempt.packageAttemptId,
+        async () => {
+            equal(
+                (await readFrozenPlanExecutionDocuments(expectedPlanName, savedAttempt.packageInput))?.approvedMarkdown,
+                "# In-place result\n",
+            );
+        },
+        expectedPlanName,
+    );
+    await rejects(
+        checkoutPlanAccess.resumeAttempt(
+            cwd,
+            savedAttempt.packageSelection,
+            savedAttempt.packageAttemptId,
+            () => Promise.reject(new Error("A mismatched Plan name entered its callback.")),
+            `${expectedPlanName}-other`,
+        ),
+        (error) => error instanceof PlanAccessMismatchError && /names another Plan/.test(error.message),
+    );
+    // Exercise the saved wire format while holding the real Project, repository and reservation fixed.
+    const savedAdmission: { kind: string; binding: ProjectStoreBinding } = JSON.parse(
+        JSON.stringify(savedAttempt.packageSelection),
+    );
+    equal(savedAdmission.kind, "managed-plan");
+    const wrongOwner = savedAdmission.binding.ownerId.startsWith("a") ? "b".repeat(64) : "a".repeat(64);
+    const otherOwner: PlanAccess = JSON.parse(
+        JSON.stringify({
+            ...savedAdmission,
+            binding: { ...savedAdmission.binding, ownerId: wrongOwner },
+        }),
+    );
+    let entered = false;
+    await rejects(
+        checkoutPlanAccess.resumeAttempt(
+            cwd,
+            otherOwner,
+            savedAttempt.packageAttemptId,
+            () => {
+                entered = true;
+                return Promise.resolve();
+            },
+            expectedPlanName,
+        ),
+        (error) => error instanceof PlanAccessMismatchError && /different owner/.test(error.message),
+    );
+    equal(entered, false);
+    equal((await planDocumentsForCheckout(cwd).load(expectedPlanName))?.revision, before.revision);
+}
+
 try {
-    const { planDocumentsForCheckout, openProjectPlanLifecycle, withLocalPlanWorkflow, readPlanResource } =
+    if ("savedAttempt" in input) await verifySavedAttempt(input);
+    else await verifyReconnectedStore(input);
+} finally {
+    clear();
+}
+
+async function verifyReconnectedStore(probe: Extract<typeof input, { planId: string }>) {
+    const input = probe;
+    const { planDocumentsForCheckout, openProjectPlanLifecycle, readPlanResource } =
         await import("../../plan-store/index.ts");
     const { openProjectPlanStore } = await import("@runwield/plans/store");
     const { archiveSavedPlan, restoreSavedPlan } = await import("../testing/plan-query-fixture.ts");
     const plan = await planDocumentsForCheckout(input.cwd).load(input.planId);
     if (!plan || plan.path !== input.expectedPath || !plan.path.startsWith(input.resources.globalRoot))
         throw new Error("Reconnect changed canonical ownership.");
-    await withLocalPlanWorkflow(input.cwd, input.planId, async () => {
+    await checkoutPlanAccess.withWorkflow(input.cwd, input.planId, async () => {
         const document = await readPlanResource(input.cwd, { planId: input.planId, planName: "import-source" });
         if (!document.body.includes("Preserve source bytes."))
             throw new Error("Reconnect lost canonical imported bytes.");
@@ -87,6 +173,4 @@ try {
     clear();
     await rejects(() => store.read(planId), /managed|owner|authority/i);
     await rejects(() => lifecycle.restore(created.planId, restored.revision), /managed|owner|authority/i);
-} finally {
-    clear();
 }

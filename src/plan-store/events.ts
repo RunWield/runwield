@@ -24,8 +24,8 @@ import {
     type PlanEventDetails,
     type ProjectPlanLifecycleResult,
 } from "@runwield/plans/lifecycle";
-import { selectPlanAccess, withPlanAccess, type PlanAccess } from "./handles.ts";
-import { withLocalPlanWorkflow } from "./access.ts";
+import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
+
 import {
     selectedPackage,
     commitPackageWorkflowMetadata,
@@ -409,7 +409,7 @@ async function recordPlanEventCommit(
     }
     const retained = hasRetainedCheckoutSource(cwd);
     if (expectedPlanId && !retained && !packageSelection && !currentPackageSelection())
-        return await withLocalPlanWorkflow(
+        return await checkoutPlanAccess.withWorkflow(
             cwd,
             planName,
             () =>
@@ -427,9 +427,10 @@ async function recordPlanEventCommit(
                 ),
             expectedPlanId,
         );
-    if (!packageSelection && !currentPackageSelection()) packageSelection = await selectPlanAccess(cwd, planName);
+    if (!packageSelection && !currentPackageSelection())
+        packageSelection = await checkoutPlanAccess.select(cwd, planName);
     if (packageSelection)
-        return await withPlanAccess(
+        return await checkoutPlanAccess.withAccess(
             cwd,
             packageSelection,
             () =>

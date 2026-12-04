@@ -5,7 +5,7 @@ import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { PlanActionName } from "../../../shared/workflow/plan-actions.ts";
 import { loadPlanDetail as readPlanDetail } from "../../../plan-store/index.ts";
-import { capturePlanReadContext } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * Server-only Plan adapter for the read-only Workspace.
@@ -551,7 +551,9 @@ export function serializePlanError<ErrorValue>(error: ErrorValue): SerializePlan
 }
 
 export async function loadPlanSummaries(cwd: string) {
-    const resources = await capturePlanReadContext()(cwd, () => planDocumentsForCheckout(cwd).resources());
+    const resources = await checkoutPlanAccess.captureReadContext()(cwd, () =>
+        planDocumentsForCheckout(cwd).resources(),
+    );
     return summarizePlanResources(resources);
 }
 
@@ -574,7 +576,7 @@ export async function loadPlanDetail(cwd: string, planId: string) {
 }
 
 export async function loadWorkspaceDetail(cwd: string, planId: string, options: WorkspacePlanDetailOptions = {}) {
-    return await capturePlanReadContext()(cwd, () => loadWorkspaceDetailInProject(cwd, planId, options));
+    return await checkoutPlanAccess.captureReadContext()(cwd, () => loadWorkspaceDetailInProject(cwd, planId, options));
 }
 
 export async function loadRegisteredWorkspaceDetail(

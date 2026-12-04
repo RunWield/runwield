@@ -373,7 +373,7 @@ export function readPersistedPendingSegmentContinuation(
 }
 
 export function readPersistedPendingSegmentContinuationEntry(
-    sessionManager: SessionManager | undefined | null,
+    sessionManager: Pick<LineageSessionManager, "getBranch" | "getEntries"> | undefined | null,
 ): PendingSegmentContinuationEntry | null {
     try {
         const entries = getSessionEntries(sessionManager);

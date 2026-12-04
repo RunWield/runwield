@@ -128,6 +128,7 @@ export async function finishAcceptedRetainedExecutionStart({
                 const updates = buildPlanEventUpdates("execution_started", "ready_for_work", {
                     triageMeta: plan.attrs,
                     nonGitInPlace: true,
+                    inPlaceAttemptId: attemptId,
                 });
                 if (plan.attrs.updatedAt) updates.updatedAt = plan.attrs.updatedAt;
                 const { revision } = await updateRetainedPlanFrontMatter(documentRoot, planName, updates, plan.attrs, {
@@ -151,6 +152,28 @@ export async function finishAcceptedRetainedExecutionStart({
             throw new AcceptedPlanReviewSupersededError();
         throw error;
     }
+}
+
+/** Establish current in-place authority for a newly requested engineer handoff. */
+export async function establishRetainedInPlaceAttempt(
+    cwd: string,
+    planName: string,
+    planId: string,
+    attemptId: string,
+    expectedRevision: string,
+    expectedControllerRevision: number,
+): Promise<void> {
+    await updateRetainedPlanFrontMatter(
+        cwd,
+        planName,
+        { inPlaceAttemptId: attemptId },
+        {},
+        {
+            expectedPlanId: planId,
+            expectedRevision,
+            expectedControllerRevision,
+        },
+    );
 }
 
 function reviewLifecycleOperationId(digest: string) {

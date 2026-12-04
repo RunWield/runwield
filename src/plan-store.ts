@@ -238,11 +238,11 @@ import {
 } from "@runwield/plans/store-format";
 
 import { saveLocalPlan, saveLocalPulledPlan } from "@runwield/plans/project-plan-authoring";
-import { requiresPlanWorkflow } from "./plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { atomicWriteTextFileIfAbsent, syncDirectory } from "@runwield/resources/fs";
 
-import { missingHomePlan, withLocalPlanWorkflow } from "./plan-store/access.ts";
+import { missingHomePlan } from "./plan-store/access.ts";
 
 import { commitPulledPlanPackage, listPlanPackages, savePlanPackageDocument } from "@runwield/plans/package-storage";
 
@@ -1052,8 +1052,8 @@ export async function updatePlanFrontMatter(
     recoveryAttrs: Partial<PlanFrontMatter> = {},
     options: PlanWriteOptions = {},
 ): Promise<PlanFrontMatterWithCustomFields> {
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, planName, () =>
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
             updatePlanFrontMatter(cwd, planName, updates, recoveryAttrs, options),
         );
     if (currentPackageProject())
@@ -1175,7 +1175,7 @@ export async function updatePlanCollaborationMetadata(
     options: UpdatePlanCollaborationMetadataOptions = {},
 ): Promise<PlanFrontMatterWithCustomFields> {
     if (!currentPackageProject() && inspectLocalHomeStore(cwd).kind === "local")
-        return await withLocalPlanWorkflow(cwd, planName, () =>
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
             updatePlanCollaborationMetadata(cwd, planName, updates, collaborationLockBypass, options),
         );
     const selection = currentPackageProject();
@@ -1296,7 +1296,7 @@ export async function clearPlanCollaborationMetadata(
     options: ClearPlanCollaborationMetadataOptions = {},
 ): Promise<PlanFrontMatter> {
     if (!currentPackageProject() && inspectLocalHomeStore(cwd).kind === "local")
-        return await withLocalPlanWorkflow(cwd, planName, () =>
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () =>
             clearPlanCollaborationMetadata(cwd, planName, collaborationLockBypass, options),
         );
     if (collaborationLockBypass !== COLLABORATION_LOCK_BYPASS.unshare) {
@@ -1425,7 +1425,7 @@ export async function archivePlan(
     options: ArchivePlanOptions = {},
 ): Promise<ArchivePlanResult> {
     if (!currentPackageProject() && (await inspectLocalHomeStore(cwd)).kind === "local")
-        return await withLocalPlanWorkflow(
+        return await checkoutPlanAccess.withWorkflow(
             cwd,
             planNameOrId,
             () => archivePlan(cwd, planNameOrId, options),
@@ -1934,8 +1934,8 @@ export async function ensurePlanIdentity(
     planName: string,
     options: EnsurePlanIdentityLockedOptions = {},
 ): Promise<PlanResource> {
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, planName, () => ensurePlanIdentity(cwd, planName, options));
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => ensurePlanIdentity(cwd, planName, options));
     if (currentPackageProject())
         return await findPlanEvidenceById(cwd, (await selectedPackage(planName)).metadata.planId);
     return await withPlanCatalogLock(cwd, async () => await ensurePlanIdentityLocked(cwd, planName, options));
@@ -1968,8 +1968,8 @@ export async function onboardExternalPlan(
     planName: string,
     options: OnboardExternalPlanOptions = {},
 ): Promise<OnboardExternalPlanResult> {
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, planName, () => onboardExternalPlan(cwd, planName, options));
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => onboardExternalPlan(cwd, planName, options));
     if (currentPackageProject()) return { resource: await ensurePlanIdentity(cwd, planName), onboarded: false };
     const { name } = canonicalizeStoredPlanName(planName);
     const existing = await loadPlan(cwd, name);

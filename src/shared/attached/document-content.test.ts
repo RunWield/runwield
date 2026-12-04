@@ -4,7 +4,8 @@ import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setCustomSetting, getDeliveryCopyPolicy } from "../settings.ts";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
-import { savePlanDocument, withPlanAccess, selectPlanAccess } from "../../plan-store/index.ts";
+import { savePlanDocument } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { restoreWorkRecordDocument } from "../work-records/store.ts";
 import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
 import { EVIDENCE, reachPlanning, planWrittenInput, runOperation, readRecordBytes } from "./attached-test-fixture.ts";
@@ -26,7 +27,8 @@ test("Connect document reads bind canonical Plan pages and Work Records to the c
             documents: { "context.md": prose, "validation.md": "# Checks\n", "manual-qa.md": checklist },
         });
         const { planning } = await reachPlanning(f.root);
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
+        const planAccess = await checkoutPlanAccess.select(f.root, "plan-one");
+        await checkoutPlanAccess.withAccess(f.root, planAccess!, async () => {
             const submitted = await runOperation(
                 "plan_written",
                 f.root,
@@ -141,14 +143,15 @@ test("a restricted external host reads home documents through the actual MCP car
         const { planning } = await reachPlanning(f.root);
         const fixturePath = fileURLToPath(new URL("./document-host-fixture.ts", import.meta.url));
         await create(other.identity);
-        const foreign = await withPlanAccess(
+        const foreign = await checkoutPlanAccess.withAccess(
             other.root,
-            (await selectPlanAccess(other.root, "plan-one"))!,
+            (await checkoutPlanAccess.select(other.root, "plan-one"))!,
             async () => {
                 return await restoreWorkRecordDocument(other.root, recordAttrs(), recordBody);
             },
         );
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
+        const planAccess = await checkoutPlanAccess.select(f.root, "plan-one");
+        await checkoutPlanAccess.withAccess(f.root, planAccess!, async () => {
             const submitted = await runOperation(
                 "plan_written",
                 f.root,

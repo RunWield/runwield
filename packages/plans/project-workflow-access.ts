@@ -53,8 +53,9 @@ export async function withPackageWorkflow<T>(
     selection: PackageWorkflowSelection,
     run: () => Promise<T>,
     planName?: string,
+    recordedAttemptId?: string,
 ): Promise<T> {
-    const { selected, runSelected } = await preparePackageWorkflow(cwd, selection, planName);
+    const { selected, runSelected } = await preparePackageWorkflow(cwd, selection, planName, recordedAttemptId);
     const canonical = (expectedRevision?: number) => runSelected(run, expectedRevision);
     if (projects.home.isOwner(selection.identity)) {
         if (selected.metadata.references.legacyImport && !selected.metadata.workflow?.legacySettlement) {

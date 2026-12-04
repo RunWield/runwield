@@ -183,7 +183,7 @@ test("Workspace rejects a stale tab and approves its refreshed Plan for a live T
 
 test("ordinary Core browser review rejects a concurrent package edit and reloads the admitted input", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { loadPlan } = await import("../../shared/testing/plan-query-fixture.ts");
     const { submitPlanForReview } = await import("../review/plan-review.ts");
     const { savePlanDocument } = await import("../../plan-store/index.ts");
@@ -210,7 +210,7 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
         const ready = new Promise((resolve) => {
             opened = resolve;
         });
-        completion = withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, () =>
+        completion = checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
             submitPlanForReview({
                 cwd: f.root,
                 planName: "one",
@@ -227,7 +227,7 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
             planName: string,
             updates: Parameters<typeof seedPlanController>[2],
         ) =>
-            withPlanAccess(f.root, (await selectPlanAccess(f.root, planId))!, () =>
+            checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, planId))!, () =>
                 seedPlanController(f.root, { planName }, updates),
             );
         await updateController("plan-one", "one", { updatedAt: "2026-11-01T00:00:00.000Z" });
@@ -242,12 +242,12 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
         assert((await repositoryReadme.json()).contents.includes("package fixture"));
         fileUrl.searchParams.set("path", "../../../outside.md");
         equal((await fetch(fileUrl)).status, 403);
-        const first = await withPlanAccess(
+        const first = await checkoutPlanAccess.withAccess(
             f.root,
-            (await selectPlanAccess(f.root, "plan-one"))!,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
             async () => (await loadPlan(f.root, "one"))!,
         );
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, () =>
+        await checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
             savePlanDocument("plan-one", "validation.md", first.revision, "# Changed validation\n"),
         );
         const url = new URL(surface.url);

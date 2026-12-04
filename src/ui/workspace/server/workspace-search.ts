@@ -11,7 +11,8 @@ import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timer
 import { DatabaseSync } from "../../../shared/sqlite.ts";
 import { dirname, join, relative } from "node:path";
 import { getHomeDir } from "../../../constants.ts";
-import { capturePlanReadContext, openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { assertContainedProjectPath, domainLanguagePaths, readSafeProjectMarkdown } from "./project-artifacts.ts";
@@ -455,7 +456,7 @@ async function hydrateCandidate(root, row, store, catalogs) {
 
 /** @param {{ store: import('../../../shared/owner-coordination/index.ts').OwnerCoordinationStore, dbPath?: string, scanIntervalMs?: number }} options */
 export function createWorkspaceSearchService(options) {
-    const packageAccess = capturePlanReadContext({ preserveSelection: false });
+    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const dbPath =
         options.dbPath ||
         (options.store.path === ":memory:"

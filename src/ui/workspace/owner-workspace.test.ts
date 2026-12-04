@@ -3,8 +3,8 @@ import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-    withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 import {
     mkdir as fsMkdir,
@@ -988,7 +988,7 @@ test("owner Workspace reviews a complete Sequence and rejects stale sibling evid
         }
         const project = store.projects.register({ root, displayName: "Sequence project" });
         const service = new WorkspaceSessionContinuationService({ store });
-        const documents = await withLocalPlanWorkflow(root, "sequence", () =>
+        const documents = await checkoutPlanAccess.withWorkflow(root, "sequence", () =>
             prepareSequenceReviewPresentation(root, "sequence"),
         );
         const planReviewVersion = await prepareSequenceReviewVersion(root, "sequence", documents, "sequence-session");

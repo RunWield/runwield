@@ -32,7 +32,7 @@ import type { PackagePublicationReference } from "./publication-copies.ts";
 import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "./retained-checkout.ts";
 import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
 import type { ProjectPlanReadAvailability } from "./store.ts";
-import { PlanNotFoundError } from "./store-errors.ts";
+import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
 import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./workflow-controller.ts";
 
 /** Read attempt identities for the entire requested selection on the current managed connection. */
@@ -70,6 +70,7 @@ export interface WorkflowPlanEvidence {
     attrs?: PlanFrontMatter;
     executionRoot?: string;
     attemptId?: string;
+    localReservationId?: string;
     deliveredInput?: PackagePublicationReference;
     readAvailability?: ProjectPlanReadAvailability;
     retainedAttempt?: WorktreeRegistryEntry;
@@ -82,14 +83,15 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
         if (!evidence) return;
         if (evidence.retainedCheckoutId) {
             const retained = await readManagedRetainedExecution(cwd, planId, evidence.attemptId);
+            if (!retained) throw new Error("The retained execution is unavailable during Workflow inspection.");
             if (
-                retained?.planId !== planId ||
+                retained.planId !== planId ||
                 retained.attempt.id !== evidence.attemptId ||
                 retained.checkoutId !== evidence.retainedCheckoutId ||
                 retained.cleanupComplete ||
                 retained.abandonmentComplete
             )
-                throw new Error("The retained execution changed during Workflow inspection.");
+                throw new PlanAccessMismatchError("The retained execution changed during Workflow inspection.");
             return await readRetainedManagedEvidence(cwd, planId, retained);
         }
 
@@ -98,6 +100,8 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
             throw error;
         });
         if (!plan) return;
+        if (plan.attrs.planId && plan.attrs.planId !== planId)
+            throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");
         const root = projects.checkout.primaryRoot(cwd);
         return {
             name: plan.name,
@@ -133,6 +137,7 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
         readAvailability: loaded.readAvailability,
         executionRoot: projects.home.isOwner(owner) ? undefined : (attempt?.repositoryRoot ?? owner.checkoutRoot),
         attemptId: attempt?.attemptId ?? loaded.attrs.worktreeId ?? undefined,
+        localReservationId: attempt?.attemptId,
         deliveredInput: workflow?.delivery?.source,
     };
 }
@@ -246,15 +251,16 @@ async function readRetainedManagedEvidence(
     retained: RetainedManagedExecution,
 ): Promise<WorkflowPlanEvidence> {
     const checkout = projects.checkout.inspect(cwd);
+    if (checkout.kind === "invalid") throw checkout.cause ?? new Error(checkout.message);
+    if (checkout.kind !== "existing") throw new Error("Retained workflow execution checkout is unavailable.");
     if (
-        checkout.kind !== "existing" ||
         checkout.identity.projectId !== retained.projectId ||
         checkout.identity.repositoryId !== retained.repositoryId ||
         checkout.identity.personalOwner.kind !== "managed-remote" ||
         checkout.identity.personalOwner.identity !== retained.personalOwner ||
         checkout.identity.checkoutId !== retained.checkoutId
     )
-        throw new Error("Retained workflow belongs to a different execution checkout.");
+        throw new PlanAccessMismatchError("Retained workflow belongs to a different execution checkout.");
     const { attempt, planName } = retained;
     if (
         retained.planId !== planId ||
@@ -263,9 +269,10 @@ async function readRetainedManagedEvidence(
         retained.controller.planId !== planId ||
         retained.controller.planName !== planName
     )
-        throw new Error("Retained workflow evidence belongs to a different Plan.");
+        throw new PlanAccessMismatchError("Retained workflow evidence belongs to a different Plan.");
     const plan = await withRetainedCheckoutSource(checkout.identity, () => loadCheckoutPlan(attempt.path, planName));
-    if (plan?.attrs.planId && plan.attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
+    if (plan?.attrs.planId && plan.attrs.planId !== planId)
+        throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");
     return {
         name: planName,
         attrs: plan ? { ...plan.attrs, ...retained.controller.state, planId } : undefined,
@@ -282,7 +289,7 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
     if (entry) {
         const plan = await bindCheckoutPlanRead(entry.path)((source) => loadCheckoutPlan(source, entry.planName));
         if (plan?.attrs.planId && plan.attrs.planId !== planId)
-            throw new Error("Workflow belongs to a different Plan.");
+            throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");
         return {
             name: entry.planName,
             attrs: plan?.attrs,
@@ -305,7 +312,11 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
     }
     const { plan } = await resolveRetainedPlanLocation(cwd, name, { readOnly: true });
     if (!plan || plan.attrs.archivedAt) return;
-    if (plan.attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
+    if (plan.attrs.planId !== planId) {
+        const detail = "Workflow belongs to a different Plan.";
+        if (!plan.attrs.planId) throw new Error(detail);
+        throw new PlanAccessMismatchError(detail);
+    }
     return {
         name,
         attrs: plan.attrs,

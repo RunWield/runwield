@@ -294,7 +294,7 @@ test("concurrent Plan submissions change only the winning Plan", async () => {
 
 test("Connect plan_written uses the explicitly admitted home Plan and preserves identity across fresh calls", async () => {
     const { packageFixture, create } = await import("../testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const f = await packageFixture();
     try {
         await create(f.identity, {
@@ -302,22 +302,29 @@ test("Connect plan_written uses the explicitly admitted home Plan and preserves 
             documents: { "context.md": PLAN_MARKDOWN, "validation.md": "# Validation\n" },
         });
         const { planning } = await reachPlanning(f.root);
-        const result = await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, () =>
-            submit(f.root, {
-                ...planning,
-                executionAgent: "engineer",
-                collaborationRecommendation: "pair",
-            }),
+        const result = await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            () =>
+                submit(f.root, {
+                    ...planning,
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "pair",
+                }),
         );
         assert(result.ok, JSON.stringify(result));
         assertEquals(result.workflow.plan?.planId, "plan-one");
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            const core = (await loadPlan(f.root, "dark-mode-toggle"))!;
-            assertEquals(core.body, PLAN_MARKDOWN);
-            assertEquals(core.attrs.planId, result.workflow.plan?.planId);
-            const stored = await loadPlan(f.root, "dark-mode-toggle");
-            assertEquals(stored?.revision, core.revision);
-        });
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                const core = (await loadPlan(f.root, "dark-mode-toggle"))!;
+                assertEquals(core.body, PLAN_MARKDOWN);
+                assertEquals(core.attrs.planId, result.workflow.plan?.planId);
+                const stored = await loadPlan(f.root, "dark-mode-toggle");
+                assertEquals(stored?.revision, core.revision);
+            },
+        );
         assertEquals(await exists(join(f.root, "docs/plans/dark-mode-toggle.md")), false);
     } finally {
         await f.cleanup();

@@ -433,10 +433,9 @@ Display keeps healthy Plans beside document diagnostics. Direct lookup requires 
 older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
 Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
 
-Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
+Plans owns checkout selection, workflow admission, saved attempt continuation, and request read scope. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
 
-The proposed Plans interface for checkout selection and continuation leaves one decision open about resuming older
-non-Git completion reports. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
+Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
 Plans resolves the frozen delivery evidence used by Workflow, the managed owner, and Work Record retry.
 [Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)

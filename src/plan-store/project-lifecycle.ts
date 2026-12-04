@@ -15,7 +15,7 @@ import type {
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
 import { resolveWorkflowPlanLocation } from "./location.ts";
-import { hasCanonicalPlanAccess, selectPlanAccess, withPlanAccess } from "./handles.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
@@ -154,7 +154,8 @@ async function applyCheckoutPlanEvent(
     requireRevision(observed.revision);
     const planId = plans.identity.parse(observed.planId);
     const apply = async (): Promise<CheckoutPlanEventOutcome> => {
-        const lifecycle = (hasCanonicalPlanAccess() || managedPlanStoreActive()) && openPlanLifecycleForCheckout(cwd);
+        const lifecycle =
+            (checkoutPlanAccess.hasCanonicalAccess() || managedPlanStoreActive()) && openPlanLifecycleForCheckout(cwd);
         if (planId && lifecycle) {
             const committed = await lifecycle.applyEvent(planId, {
                 event,
@@ -178,9 +179,9 @@ async function applyCheckoutPlanEvent(
         }
         return { kind: "retained", attrs: await applyWorkflowPlanEvent(request) };
     };
-    if (hasCanonicalPlanAccess() || managedPlanStoreActive()) return await apply();
-    const access = planId && (await selectPlanAccess(cwd, observed.planName, planId));
-    return access ? await withPlanAccess(cwd, access, apply, observed.planName) : await apply();
+    if (checkoutPlanAccess.hasCanonicalAccess() || managedPlanStoreActive()) return await apply();
+    const access = planId && (await checkoutPlanAccess.select(cwd, observed.planName, planId));
+    return access ? await checkoutPlanAccess.withAccess(cwd, access, apply, observed.planName) : await apply();
 }
 
 function applyBoundReviewEvent(

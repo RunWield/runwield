@@ -1,7 +1,7 @@
 import type { PlanActionEvidence } from "@runwield/workflow/segment-handoff";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "./plan-actions.ts";
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { epicChildOrderProblem } from "./epic-child-order.ts";
 import {
     projectPlanType,
@@ -109,7 +109,7 @@ export async function resolveEpicContinuation({
     let completedAttrs = completedLocation.plan?.attrs;
     let completedDeclaredStatus =
         knownCompletedStatus ||
-        (hasCanonicalPlanAccess()
+        (checkoutPlanAccess.hasCanonicalAccess()
             ? completedAttrs?.status
             : completedLocation.plan
               ? getDeclaredPlanStatus(completedLocation.plan.markdown)
@@ -124,7 +124,7 @@ export async function resolveEpicContinuation({
     const completedTargetBranch =
         typeof completedAttrs.targetBranch === "string" ? completedAttrs.targetBranch.trim() : "";
     if (
-        !hasCanonicalPlanAccess() &&
+        !checkoutPlanAccess.hasCanonicalAccess() &&
         !TERMINAL_CHILD_STATUSES.has(completedDeclaredStatus || "") &&
         parentPlanName &&
         completedTargetBranch &&
@@ -173,7 +173,7 @@ export async function resolveEpicContinuation({
 
     const targetBranch = typeof parent.attrs.targetBranch === "string" ? parent.attrs.targetBranch.trim() : "";
     const family =
-        !hasCanonicalPlanAccess() && targetBranch && (await isGitRepository(cwd))
+        !checkoutPlanAccess.hasCanonicalAccess() && targetBranch && (await isGitRepository(cwd))
             ? await prepareTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)
             : await planDocumentsForCheckout(cwd).children(parentPlanName);
     const siblings = family

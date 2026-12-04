@@ -114,16 +114,6 @@ export async function readManagedExecutionDocuments(planName: string, input: Pac
     if (!("documents" in result)) throw new Error("Managed execution documents are unavailable.");
     return result.documents;
 }
-export async function captureManagedExecution(planName: string) {
-    return await withManagedProjectConnection(async () => {
-        const selected = currentManagedPlanSelection();
-        if (!selected || selected.planName !== planName) throw new Error("Managed execution requires Plan admission.");
-        const execution = await readManagedExecution(managedExecutionRoot(), selected.planId);
-        if (!execution) throw new Error("Managed execution attempt has not been reserved.");
-        return { selection: await selectManagedPlan(managedExecutionRoot(), selected.planId), execution };
-    });
-}
-
 export async function loadManagedWorkflowPlan(reference: string) {
     const plan = await readManagedPlan(managedExecutionRoot(), reference);
     if (!plan) throw new Error("Managed Plan is unavailable.");

@@ -22,8 +22,7 @@ export {
 } from "../plan-store.ts";
 export type { PlanBodyResource, PlanWriteOptions } from "../plan-store.ts";
 export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
-export { withLocalPlanWorkflow } from "./access.ts";
-export { continueMissingPlanExecution } from "./access.ts";
+
 export { planDocumentReference } from "./access.ts";
 export { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "./checkout-workflow-reference.ts";
 export { recoverSealedPlanFormatting } from "./formatting-recovery.ts";
@@ -41,8 +40,7 @@ export {
     prepareExecutionPlanFile,
     restoreExecutionPlanFromBaseline,
 } from "../shared/workflow/execution-plan-file.ts";
-export { requiresPlanWorkflow } from "./access.ts";
-export { capturePackageWorkflowAccess as capturePlanReadContext } from "./workflows.ts";
+
 export {
     resolveWorkflowPlanLocation,
     needsSessionPlanningWorktree,
@@ -72,8 +70,6 @@ export {
     type ValidationPassedStagingResult,
 } from "./events.ts";
 
-export { capturePlanExecutionContext, readPlanExecutionAttemptId, type PlanExecutionContext } from "./workflows.ts";
-
 export { assertAuthorizedPlanPath, assertReadablePlanResource, readPlanReviewPresentation } from "./resources.ts";
 
 export { withPlanExecutionAdmission, preparePlanValidationInput } from "./workflows.ts";
@@ -84,16 +80,8 @@ export {
     resumePlanPublicationCleanup,
     type LoadPlanResolution,
     type PublicationCleanupNotice,
-    type PlanDocumentTarget,
 } from "./resolution.ts";
-export {
-    capturePlanAccess,
-    hasCanonicalPlanAccess,
-    selectPlanAccess,
-    withPlanAccess,
-    resumePlanAttempt,
-    type PlanAccess,
-} from "./handles.ts";
+
 export type { TransitionResult } from "./transitions.ts";
 
 export { loadReviewPlanDocument, isCurrentPlan, planControllerRoot } from "./resources.ts";
@@ -108,7 +96,7 @@ export {
 
 export { renderPlanReviewMarkdown } from "./resources.ts";
 export { readPlanResource, type PlanDocumentIdentity } from "./documents.ts";
-export { withPlanReadScope } from "./access.ts";
+
 export { loadPlanDetail } from "./resources.ts";
 
 export { runPlansDoctor } from "./doctor.ts";
@@ -278,6 +266,7 @@ export {
     acceptedSequenceApprovalIsCurrent,
     finishAcceptedIndividualPlanReadiness,
     finishAcceptedRetainedExecutionStart,
+    establishRetainedInPlaceAttempt,
     retainedApprovalControllerEvidence,
     retainedApprovedExecutionStillCurrent,
 } from "./approval-readiness.ts";

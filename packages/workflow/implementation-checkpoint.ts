@@ -1,11 +1,10 @@
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { WorkflowTaskCompletionHost } from "./events.ts";
 import { withPlanImplementationCompletion } from "../../src/plan-store/index.ts";
-import { capturePlanAccess, capturePlanExecutionContext, hasCanonicalPlanAccess } from "../../src/plan-store/index.ts";
-import { resumePlanAttempt } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { planDocumentsForCheckout } from "../../src/plan-store/index.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "./completion-outbox.ts";
 import {
     openHostCheckoutWorktrees,
     readCheckoutWorktree,
@@ -19,7 +18,7 @@ import type { OutcomeSession } from "./host-contract.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { runImplementationCheckpointTransition } from "../../src/plan-store/index.ts";
 
-/** Identify the managed session and acknowledge its reports when implementation settles. */
+/** Identify the managed Session that owns implementation. */
 export interface ImplementationCompletionHost extends WorkflowTaskCompletionHost {
     getManagedMetadata(): OutcomeSession | null;
 }
@@ -62,9 +61,9 @@ export async function finalizePlanImplementation(
                 executionContext.triageMeta.planId !== expectedPlanId))
     )
         throw new Error("Completion report belongs to a different Plan.");
-    if (executionContext?.packageSelection && !capturePlanAccess()) {
+    if (executionContext?.packageSelection && !checkoutPlanAccess.capture()) {
         const selection = executionContext.packageSelection;
-        return await resumePlanAttempt(
+        return await checkoutPlanAccess.resumeAttempt(
             projectRoot,
             selection,
             executionContext.packageAttemptId || executionContext.worktreeId,
@@ -74,6 +73,8 @@ export async function finalizePlanImplementation(
     if (!executionContext) {
         throw new Error(`Cannot complete ${planName}: durable execution context is missing.`);
     }
+    if (!executionContext.worktreeId && !executionContext.packageAttemptId && !executionContext.inPlaceAttemptId)
+        throw new Error("The saved report cannot be matched to its original execution.");
     const planCwd =
         executionContext.executionMode === "worktree" && executionContext.executionCwd
             ? executionContext.executionCwd
@@ -81,7 +82,7 @@ export async function finalizePlanImplementation(
     return await withPlanImplementationCompletion(
         planCwd,
         planName,
-        executionContext.worktreeId,
+        executionContext.worktreeId ?? executionContext.inPlaceAttemptId,
         executionContext.packageInput,
         () => finalizeLockedImplementation(options),
     );
@@ -103,8 +104,8 @@ async function finalizeLockedImplementation({
     }
 
     const boundPlanId = expectedPlanId || executionContext.triageMeta.planId;
-    if (executionContext.packageAttemptId && hasCanonicalPlanAccess()) {
-        const retained = await capturePlanExecutionContext(planName);
+    if (executionContext.packageAttemptId && checkoutPlanAccess.hasCanonicalAccess()) {
+        const retained = await checkoutPlanAccess.captureExecutionContext(planName);
         if (retained?.packageAttemptId !== executionContext.packageAttemptId)
             throw new Error("The recorded execution attempt changed.");
     }
@@ -167,6 +168,14 @@ async function finalizeLockedImplementation({
             }, expected ${planId}.`,
         );
     }
+    if (
+        executionContext.inPlaceAttemptId &&
+        (checkoutPlanAccess.hasCanonicalAccess() ||
+            currentPlan.attrs.executionMode !== "non_git_in_place" ||
+            (currentPlan.attrs.inPlaceAttemptId ?? currentPlan.attrs.retainedReviewExecution?.attemptId) !==
+                executionContext.inPlaceAttemptId)
+    )
+        throw new Error("The recorded execution attempt changed.");
     const planStatus = currentPlan?.attrs?.status;
     // Attached binds completion to the issued document. Check under the same
     // ordered locks as restoration, lifecycle writes, checkpoint, and registry settlement.
@@ -194,7 +203,6 @@ async function finalizeLockedImplementation({
         (planStatus !== "implemented" &&
             (isInValidation(planStatus) || planStatus === "verified" || planStatus === "user_verified"))
     ) {
-        acknowledgeImplementationCompletion(hostedSession);
         return savedReceipt;
     }
     if (planStatus && !["in_progress", "ready_for_work", "implemented"].includes(planStatus)) {
@@ -286,7 +294,6 @@ async function finalizeLockedImplementation({
     if (transition.status !== "committed") {
         throw new Error(transition.message || `Implementation checkpoint did not commit for ${planName}.`);
     }
-    acknowledgeImplementationCompletion(hostedSession);
     const transitionValue = transition.value as { value?: PlanImplementationResult };
     const implementationCommit = transitionValue?.value?.implementationCommit;
     await recordWorkflowOutcome(projectRoot, {
@@ -300,10 +307,4 @@ async function finalizeLockedImplementation({
         session: hostedSession?.getManagedMetadata(),
     });
     return implementationCommit ? { implementationCommit } : {};
-}
-
-function acknowledgeImplementationCompletion(hostedSession: ImplementationCompletionHost | undefined) {
-    if (!hostedSession) return;
-    const completion = claimPendingTaskCompletion(hostedSession, hostedSession.getRootAgentSession());
-    if (completion) acknowledgeTaskCompletion(hostedSession, completion);
 }

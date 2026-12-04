@@ -23,8 +23,8 @@ import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
-    withLocalPlanWorkflow,
 } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     planReviewDocumentRevision,
@@ -143,7 +143,7 @@ test("a transported review decision uses the sender's source and admitted Projec
         equal((await foreign.applyEvent(plan.planId, decision)).cancellationReason, "stale_plan_review");
         const foreignStore = openProjectPlanStore(other.identity.projectId, { admitted: other.identity });
         equal((await foreignStore.read(plan.planId)).attrs.status, "draft");
-        await withLocalPlanWorkflow(fixture.root, plan.name, () =>
+        await checkoutPlanAccess.withWorkflow(fixture.root, plan.name, () =>
             seedPlanController(fixture.root, { planName: plan.name }, { failureReason: "New Core evidence." }),
         );
         const controllerUpdated = await store.read(plan.planId);
@@ -248,7 +248,7 @@ test("a Sequence review survives member timestamps and JSON bookkeeping and keep
         ok(legacyRevision && legacyRevision !== documentRevision);
 
         for (const plan of [parent, child]) {
-            await withLocalPlanWorkflow(fixture.root, plan.name, () =>
+            await checkoutPlanAccess.withWorkflow(fixture.root, plan.name, () =>
                 seedPlanController(fixture.root, { planName: plan.name }, { updatedAt: "2026-12-02T15:00:00Z" }),
             );
         }
@@ -326,7 +326,7 @@ test("a Sequence review only applies entered edits after refreshing changed work
         const version = await prepareSequenceReviewVersion(fixture.root, parent.name, shown);
         const oldRevision = planReviewDocumentRevision(version);
         ok(oldRevision);
-        await withLocalPlanWorkflow(fixture.root, child.name, () =>
+        await checkoutPlanAccess.withWorkflow(fixture.root, child.name, () =>
             seedPlanController(
                 fixture.root,
                 { planName: child.name },
@@ -438,7 +438,7 @@ for (const changed of ["timestamp", "workflow policy"] as const) {
             const shown = planReviewDocumentRevision(restored);
             ok(shown);
 
-            await withLocalPlanWorkflow(fixture.root, plan.name, () =>
+            await checkoutPlanAccess.withWorkflow(fixture.root, plan.name, () =>
                 seedPlanController(fixture.root, { planName: plan.name }, { updatedAt: "2026-11-01T00:00:00.000Z" }),
             );
             const afterTimestamp = await store.read(plan.planId);
@@ -651,7 +651,7 @@ for (const wire of ["current", "legacy"] as const) {
             const original = await restore();
             ok(original);
             for (const name of [parent.name, plan.name]) {
-                await withLocalPlanWorkflow(fixture.root, name, () =>
+                await checkoutPlanAccess.withWorkflow(fixture.root, name, () =>
                     seedPlanController(fixture.root, { planName: name }, { updatedAt: "2026-11-01T00:00:00.000Z" }),
                 );
             }

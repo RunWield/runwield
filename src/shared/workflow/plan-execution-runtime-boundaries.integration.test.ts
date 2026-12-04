@@ -1,6 +1,6 @@
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -123,7 +123,7 @@ async function saveExecutablePlan(
         ...attrs,
         status: "draft",
     });
-    await withLocalPlanWorkflow(projectRoot, planName, async () => {
+    await checkoutPlanAccess.withWorkflow(projectRoot, planName, async () => {
         await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved", currentStatus: "draft" });
         await recordPlanEvent({ cwd: projectRoot, planName, event: "readiness_passed", currentStatus: "approved" });
     });

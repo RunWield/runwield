@@ -952,7 +952,7 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
 
 test("owner search uses each registered Project's Plan authority and filters by Project ID", async () => {
     const { packageFixture, create, tree } = await import("../../../shared/testing/plan-package-fixture.ts");
-    const { withPlanAccess, selectPlanAccess } = await import("../../../plan-store/index.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordAttrs, recordBody } = await import("../../../shared/work-records/test-fixtures/package-records.ts");
     const f = await packageFixture();
     const other = await packageFixture();
@@ -966,10 +966,14 @@ test("owner search uses each registered Project's Plan authority and filters by 
         const project = store.projects.register({ root: f.root });
         const unrelated = store.projects.register({ root: other.root });
         let record;
-        search = await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            record = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
-            return createWorkspaceSearchService({ store, dbPath: ":memory:" });
-        });
+        search = await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                record = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
+                return createWorkspaceSearchService({ store, dbPath: ":memory:" });
+            },
+        );
         const before = await tree(f.root);
         await search.refresh();
         const found = await search.search({ query: "Canonical evidence", projectId: project.projectId });
@@ -981,10 +985,14 @@ test("owner search uses each registered Project's Plan authority and filters by 
         assertEquals(otherPlans.results.length, 1);
         assertEquals(otherPlans.results[0].projectId, unrelated.projectId);
         assertEquals((await search.search({ query, projectId: project.projectId })).results.length, 0);
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
-            const artifact = await readProjectArtifact(f.root, "work-record", record.attrs.recordId);
-            assertStringIncludes(artifact.markdown, "Canonical evidence");
-        });
+        await checkoutPlanAccess.withAccess(
+            f.root,
+            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
+            async () => {
+                const artifact = await readProjectArtifact(f.root, "work-record", record.attrs.recordId);
+                assertStringIncludes(artifact.markdown, "Canonical evidence");
+            },
+        );
         assertEquals(await tree(f.root), before);
     } finally {
         await search?.close();

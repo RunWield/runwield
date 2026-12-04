@@ -2,7 +2,7 @@ import { plans, type PlanId } from "@runwield/plans";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects, type ProjectId } from "@runwield/projects";
 import { workflowActivityRoots } from "@runwield/plans/workflow-observations";
-import { selectPlanAccess } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { hasNonGitExecutionConsent } from "../../src/shared/non-git-execution-consent.ts";
 import { readWorkflowActivity } from "./activity.ts";
 import type { ExecutionStartOptions } from "../../src/shared/workflow/execution-start.ts";
@@ -77,25 +77,36 @@ export function openHostProjectWorkflows(
                         const { createExecutionStartPorts, startActiveExecutionWorkflow } =
                             await import("../../src/shared/workflow/execution-start.ts");
                         options.hostedSession?.getManagedOperationCapability?.()?.assertLive();
-                        const selection = await selectPlanAccess(
+                        const selection = await checkoutPlanAccess.select(
                             checkout.cwd,
                             source.location.planName,
                             planId,
                             projectId,
                         );
-                        const state = await startActiveExecutionWorkflow({
-                            packageSelection: selection,
-                            hostedSession: options.hostedSession,
-                            expectedRevision: options.expectedRevision,
-                            reviewOperationId: options.reviewOperationId,
-                            expectedControllerEvidence: options.expectedControllerEvidence,
-                            collaborationStyle: options.collaborationStyle,
-                            collaborationRecommendation: options.collaborationRecommendation,
-                            cwd: checkout.cwd,
-                            planName: source.location.planName,
-                            expectedPlanId: planId,
-                            ports: createExecutionStartPorts(),
-                        });
+                        const start = () =>
+                            startActiveExecutionWorkflow({
+                                packageSelection: selection,
+                                hostedSession: options.hostedSession,
+                                expectedRevision: options.expectedRevision,
+                                reviewOperationId: options.reviewOperationId,
+                                expectedControllerEvidence: options.expectedControllerEvidence,
+                                collaborationStyle: options.collaborationStyle,
+                                collaborationRecommendation: options.collaborationRecommendation,
+                                cwd: checkout.cwd,
+                                planName: source.location.planName,
+                                expectedPlanId: planId,
+                                ports: createExecutionStartPorts(),
+                            });
+                        const state =
+                            source.localReservationId && selection && hasRecordedExecution
+                                ? await checkoutPlanAccess.resumeAttempt(
+                                      checkout.cwd,
+                                      selection,
+                                      source.localReservationId,
+                                      start,
+                                      source.location.planName,
+                                  )
+                                : await start();
                         const { bindAttempt } = await import("./attempt.ts");
                         const retained =
                             source.retainedAttempt && selection
@@ -117,6 +128,14 @@ export function openHostProjectWorkflows(
                             throw new Error("The recorded execution checkout is unavailable to this host.");
                         const { resumeAttempt } = await import("./attempt.ts");
                         return await resumeAttempt(source.location, options, source, project);
+                    }),
+                resumeSavedAttempt: (options) =>
+                    project.run(async (cwd) => {
+                        const source = await readWorkflowSource(cwd, planId);
+                        if (!source?.registryRoot)
+                            throw new Error("The recorded execution checkout is unavailable to this host.");
+                        const { resumeSavedAttempt } = await import("./attempt.ts");
+                        return await resumeSavedAttempt(source.location, options, source, project);
                     }),
                 readProgress: (options) => project.readProgress(planId, options),
             };

@@ -1,11 +1,7 @@
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import {
-    readPlanExecutionAttemptId,
-    readPlanPublicationReference,
-    requiresPlanWorkflow,
-    resolveWorkflowPlanLocation,
-    withLocalPlanWorkflow,
-} from "../../src/plan-store/index.ts";
+import { readPlanPublicationReference, resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { createGitPort } from "../../src/shared/git-port.ts";
 import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -45,8 +41,8 @@ type ContinueHostTurnValidationArgs = {
 };
 
 async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs): Promise<HostTurnValidationResult> {
-    if (requiresPlanWorkflow(args.projectRoot))
-        return await withLocalPlanWorkflow(
+    if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
+        return await checkoutPlanAccess.withWorkflow(
             args.projectRoot,
             args.planName,
             () => continueHostTurnValidation(args),
@@ -279,7 +275,7 @@ export function createHostValidationAttempt(
         if (entry && validationAttemptId && entry.id !== validationAttemptId)
             throw new ValidationHostRejected("The recorded execution attempt changed.");
         if (state.packageAttemptId && expectedPlanId) {
-            const recorded = await readPlanExecutionAttemptId(projectRoot, expectedPlanId);
+            const recorded = await checkoutPlanAccess.readExecutionAttemptId(projectRoot, expectedPlanId);
             if (recorded && recorded !== state.packageAttemptId)
                 throw new ValidationHostRejected("The recorded execution attempt changed.");
         }

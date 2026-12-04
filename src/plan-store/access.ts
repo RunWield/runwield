@@ -1,21 +1,12 @@
-import { inspectLocalHomeStore, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { currentPackageSelection, type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
-import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
-import { projects } from "@runwield/projects";
-import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
-import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
-
-/** Whether this request still needs an admitted Plan workflow, without exposing storage selection. */
-export function requiresPlanWorkflow(cwd: string): boolean {
-    return !currentPackageSelection() && inspectLocalHomeStore(cwd).kind === "local";
-}
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 
 export function missingHomePlan(path: string) {
     return { kind: "not_found" as const, path };
 }
 
 import { join } from "node:path";
-import { listPlanPackages, readPlanPackage } from "@runwield/plans/package-storage";
+import { listPlanPackages } from "@runwield/plans/package-storage";
 import { canonicalizeStoredPlanName } from "@runwield/plans/format";
 import { getStoredPlanPath } from "../plan-store.ts";
 
@@ -38,68 +29,6 @@ export async function planDocumentReference(cwd: string, reference: string): Pro
               name,
               "context.md",
           );
-}
-
-import {
-    lookupLocalPlanWorkflow,
-    readSettledWorkflowCatalog,
-    withPackageWorkflow,
-} from "@runwield/plans/project-workflow-access";
-
-/** Resolve only canonical identity; requested names and paths never discover checkout documents. */
-export async function selectLocalPlanWorkflow(
-    cwd: string,
-    reference: string,
-    byId = false,
-): Promise<PackageWorkflowSelection | undefined> {
-    const store = inspectLocalHomeStore(cwd);
-    if (store.kind === "managed-remote" || store.kind === "retained-checkout") return undefined;
-    if (store.kind === "empty") throw new Error("No saved Plans. Use wld plans import <file-or-folder> first.");
-    return await readSettledWorkflowCatalog(store.identity, () =>
-        lookupLocalPlanWorkflow(store.identity, reference, byId),
-    );
-}
-
-export async function withLocalPlanWorkflow<T>(
-    cwd: string,
-    name: string,
-    run: () => Promise<T>,
-    planId?: string,
-): Promise<T> {
-    if (managedPlanStoreActive()) {
-        return await withManagedProjectConnection(async () => {
-            const selection = await selectManagedPlan(cwd, planId ?? name, planId !== undefined);
-            if (planId !== undefined && selection.planName !== name)
-                throw new Error("Plan selection does not match the requested Plan name.");
-            return await withManagedPlan(cwd, selection, run);
-        });
-    }
-    const selection = await selectLocalPlanWorkflow(cwd, planId ?? name, planId !== undefined);
-    if (planId !== undefined && !selection) throw new Error("Plan workflow requires its canonical owner.");
-    const current = currentPackageSelection();
-    if (selection?.planId === current?.planId && (planId === undefined || current?.expectedName === name))
-        return await run();
-    return selection
-        ? await withPackageWorkflow(cwd, selection, run, planId === undefined ? undefined : name)
-        : await run();
-}
-
-/** Resume a missing retained checkout only through the imported attempt's recorded owner. */
-export async function continueMissingPlanExecution(
-    cwd: string,
-    reference: string,
-    run: () => Promise<void>,
-): Promise<boolean> {
-    const owner = inspectLocalHomeStore(cwd);
-    if (owner.kind !== "local") return false;
-    const selection = await selectLocalPlanWorkflow(cwd, reference);
-    const plan = await readPlanPackage(owner.identity, { planId: selection!.planId });
-    if (plan.kind !== "loaded") throw new Error(plan.message);
-    return await planPublicationRecovery.withMissingImportedExecution(
-        projects.home.requireCheckout(owner.identity),
-        plan,
-        run,
-    );
 }
 
 import { resolve } from "node:path";
@@ -146,11 +75,10 @@ export async function importLocalPlanReference(cwd: string, reference: string) {
     if (!plan) throw new Error(`No canonical Plan named ${reference}. Import external Markdown explicitly.`);
     return {
         name: plan.metadata.name,
-        selection: { identity: store.identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision },
+        access: retainLocalPlanAccess({
+            identity: store.identity,
+            planId: plan.metadata.planId,
+            expectedRevision: plan.metadata.revision,
+        }),
     };
-}
-
-/** Passive request context. Empty Projects remain empty and require no registration. */
-export async function withPlanReadScope<T>(cwd: string, run: () => Promise<T>): Promise<T> {
-    return await readLocalHomeStore(cwd, run, run);
 }

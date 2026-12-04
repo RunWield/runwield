@@ -8,8 +8,8 @@ import {
     prepareSequenceReviewVersion,
     refreshPlanReviewVersion,
     validatePlanReviewSequence,
-    withLocalPlanWorkflow,
 } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { PlanReviewApproval, PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { type LoadedReviewImage, loadReviewFeedbackImages } from "@runwield/plans/review-images";
 import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/lifecycle";
@@ -104,7 +104,9 @@ interface SubmitPlanForReviewOptions {
  * Submit a plan for interactive review via the browser review surface.
  */
 export async function submitPlanForReview(options: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
-    return await withLocalPlanWorkflow(options.cwd, options.planName, () => submitPlanForReviewInScope(options));
+    return await checkoutPlanAccess.withWorkflow(options.cwd, options.planName, () =>
+        submitPlanForReviewInScope(options),
+    );
 }
 async function submitPlanForReviewInScope({
     cwd,

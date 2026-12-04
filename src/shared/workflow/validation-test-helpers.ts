@@ -209,11 +209,11 @@ export async function makeValidationProjectRoot(
     });
     await ensurePlanIdentity(root, planName);
     if (attrs.classification !== "PROJECT") {
-        const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { rememberNonGitExecutionConsent } = await import("../non-git-execution-consent.ts");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         await rememberNonGitExecutionConsent("featurePlan", root);
-        await withLocalPlanWorkflow(root, planName, async () => {
+        await checkoutPlanAccess.withWorkflow(root, planName, async () => {
             await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
             const ready = await loadPlan(root, planName);

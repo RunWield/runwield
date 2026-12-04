@@ -1,5 +1,6 @@
 import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
-import { selectPlanAccess } from "../../plan-store/index.ts";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { savePlanBodyById } from "../../plan-store/index.ts";
@@ -46,7 +47,7 @@ test("explicit package admission reads home bytes despite a poisoned repository 
             "---\nplanId: counterfeit\nstatus: verified\n---\nWrong source\n",
         );
         const selection = { identity: f.identity, planId: p.metadata.planId, expectedRevision: p.metadata.revision };
-        const result = await preparePlanWorkflow(f.root, "one", selection);
+        const result = await preparePlanWorkflow(f.root, "one", retainLocalPlanAccess(selection));
         equal(result.plan?.path, join(p.path, "context.md"));
         equal(result.plan?.attrs.planId, p.metadata.planId);
         equal(result.plan?.attrs.status, "draft");
@@ -128,11 +129,19 @@ test("a stale explicit package selection cannot fall back to checkout authority"
     try {
         await create(f.identity);
         await rejects(
-            preparePlanWorkflow(f.root, "one", { identity: f.identity, planId: "plan-one", expectedRevision: 9 }),
+            preparePlanWorkflow(
+                f.root,
+                "one",
+                retainLocalPlanAccess({ identity: f.identity, planId: "plan-one", expectedRevision: 9 }),
+            ),
             /changed/,
         );
         await rejects(
-            preparePlanWorkflow(f.root, "one", { identity: f.identity, planId: "missing", expectedRevision: 1 }),
+            preparePlanWorkflow(
+                f.root,
+                "one",
+                retainLocalPlanAccess({ identity: f.identity, planId: "missing", expectedRevision: 1 }),
+            ),
             /missing/,
         );
     } finally {
@@ -463,9 +472,10 @@ test("internal load/actions and ordinary body save keep selected package authori
         const p = await create(f.identity);
         await create(f.identity, { planId: "second", name: "second" });
         const selection = { identity: f.identity, planId: p.metadata.planId, expectedRevision: 1 };
-        await rejects(preparePlanWorkflow(f.root, "second", selection), /does not match/);
+        await rejects(preparePlanWorkflow(f.root, "second", retainLocalPlanAccess(selection)), /does not match/);
         equal(
-            (await resolvePlanWithPrimaryRecovery(f.root, "one", await selectPlanAccess(f.root, "one"))).plan.path,
+            (await resolvePlanWithPrimaryRecovery(f.root, "one", await checkoutPlanAccess.select(f.root, "one"))).plan
+                .path,
             join(p.path, "context.md"),
         );
         await withPackageWorkflow(f.root, selection, async () => {

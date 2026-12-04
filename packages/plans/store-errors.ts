@@ -1,3 +1,6 @@
+/** Current evidence contradicts the saved Plan, repository, attempt, or personal owner. */
+export class PlanAccessMismatchError extends Error {}
+
 export class PlanLockTimeoutError extends Error {
     constructor(lockPath: string) {
         super(`Timed out waiting for the Plan lock at ${lockPath}.`);

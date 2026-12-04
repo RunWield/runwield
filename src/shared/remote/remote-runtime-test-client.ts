@@ -888,18 +888,28 @@ async function runCommands() {
                 if (command.attachReview) attachReviewInput();
                 report("load", true);
             } else {
-                const result = await runtime.promptUserTurn(sessionId, {
-                    initialRequest: command.text || "Read and write the remote project.",
-                    agentName: "remote-runtime",
-                    initialImages: command.image
-                        ? [
-                              {
-                                  base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-                                  mimeType: "image/png",
-                              },
-                          ]
-                        : [],
+                workflowSystemStatuses = [];
+                const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                    if (event.type === RuntimeEventTypes.SYSTEM_STATUS)
+                        workflowSystemStatuses.push({
+                            message: event.message,
+                            isAgentTransitioning: host.requireSession(sessionId).isAgentTransitioning(),
+                        });
                 });
+                const result = await runtime
+                    .promptUserTurn(sessionId, {
+                        initialRequest: command.text || "Read and write the remote project.",
+                        agentName: command.agentName || "remote-runtime",
+                        initialImages: command.image
+                            ? [
+                                  {
+                                      base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                                      mimeType: "image/png",
+                                  },
+                              ]
+                            : [],
+                    })
+                    .finally(unsubscribe);
                 report("turn", result.ok, result.error);
             }
         } catch (error) {

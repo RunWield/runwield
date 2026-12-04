@@ -23,7 +23,8 @@ import {
     type PlanImportResult,
 } from "@runwield/plans/package-storage";
 import { git } from "./shared/git-test-fixture.ts";
-import { resolveWorkflowPlanLocation, withLocalPlanWorkflow } from "./plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "./plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 async function family(root: string) {
     const selection = join(root, "docs/plans");
@@ -205,7 +206,7 @@ test("workflow location preserves an admitted name when another Plan takes it", 
     try {
         const original = await create(f.identity);
         const { name, planId, revision } = original.metadata;
-        await withLocalPlanWorkflow(
+        await checkoutPlanAccess.withWorkflow(
             f.root,
             name,
             async () => {
@@ -312,7 +313,7 @@ test("workflow location and admission leave an interrupted import pending", asyn
         const before = await tree(home);
         await rejects(resolveWorkflowPlanLocation(f.root, "a", { readOnly: true }), /import batch is pending recovery/);
         await rejects(
-            withLocalPlanWorkflow(f.root, "a", async () => {}),
+            checkoutPlanAccess.withWorkflow(f.root, "a", async () => {}),
             /import batch is pending recovery/,
         );
         deepEqual(await tree(home), before);

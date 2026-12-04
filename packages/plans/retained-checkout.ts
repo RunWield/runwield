@@ -2,6 +2,7 @@ import { projects, type ProjectIdentity } from "@runwield/projects";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { PlanAccessMismatchError } from "./store-errors.ts";
 
 interface RetainedOriginalDocument {
     planId: string;
@@ -32,13 +33,14 @@ export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | 
     const source = currentRetainedCheckoutSource();
     if (!source) return undefined;
     const inspected = projects.checkout.inspect(cwd);
+    if (inspected.kind === "invalid") throw inspected.cause ?? new Error(inspected.message);
+    if (inspected.kind !== "existing") throw new Error("Retained checkout source is unavailable.");
     if (
-        inspected.kind !== "existing" ||
         inspected.identity.projectId !== source.projectId ||
         inspected.identity.repositoryId !== source.repositoryId ||
         inspected.identity.personalOwner.identity !== source.personalOwner.identity
     )
-        throw new Error("Retained checkout source belongs to another Project or repository.");
+        throw new PlanAccessMismatchError("Retained checkout source belongs to another Project or repository.");
     return source;
 }
 export function hasRetainedCheckoutSource(cwd: string): boolean {

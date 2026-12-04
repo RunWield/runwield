@@ -463,7 +463,9 @@ package or `.wld/internal/` fallback.
 **Acceptance: Managed disconnect and reconnect.** A passive read keeps registration and runtime unchanged. If the
 host disconnects during a read, the original store handle rejects that read and later requests. Opening the Project
 store after reconnect resolves its canonical laptop owner. A write that committed before its response was lost
-can recover the same outcome under its retained operation ID.
+can recover the same outcome under its retained operation ID. A saved execution can resume after reconnect when
+the personal owner, Project, repository, and attempt still match. A different owner or repository leaves both
+stores untouched.
 
 **Acceptance: Author a Plan over SSH.** A create request carries the proposed Plan and a retry ID. The personal
 Plan store assigns the Plan ID and returns that same ID if the request is replayed after a lost response. A revision
@@ -1031,6 +1033,20 @@ siblings active. Listings show held work separately from active and finished wor
 ### Execution, validation, and recovery
 
 **Local home-store continuity:** Selected actions revalidate Project, repository, personal owner, Plan ID and revision. An imported unfinished attempt continues its recorded execution owner and checkpoint. Only proven publication with completed cleanup or deliberate abandonment records settlement; later canonical work no longer depends on the old checkout document. Changed or missing evidence cannot start a replacement attempt.
+
+**Resuming a saved execution.** Workflow checks that a saved implementation report belongs to its original
+attempt before checkpointing or acknowledging it. An exact saved attempt or a matching retained approval
+receipt can prove that origin after restart. A newer execution cannot inherit a historical report. When recorded
+evidence cannot establish the origin, RunWield keeps the report and files and does not complete the Plan or run
+validation from that report. With only an unverifiable report pending, a bare resume stops for the owner before
+the Engineer takes a turn. A named Quick Fix Plan follows this rule before Mechanical Validation even when a
+Session has already restored the workflow. A separate ad hoc Quick Fix cannot consume the named Plan's report.
+If the Plan owner is temporarily unavailable, RunWield keeps the report and explains how to retry. If the
+report's origin cannot be verified, the owner can open the current Plan and resume with newly issued execution
+evidence. If a semantic repair report could not be checkpointed, a retry looks for the report for
+that exact repair before asking the Engineer to run again. New retained in-place handoffs carry an attempt ID in the controller and in the issued Session or Attached state.
+A Session with only a Plan admission can still read the admitted document during compaction while its owner and
+revision match.
 
 **Reading an imported Plan during a run.** Given an unfinished run whose Plan was imported, reading its ID shows
 the latest edits in the original checkout. If that checkout is missing, a verified local Git snapshot can supply the

@@ -32,7 +32,8 @@ import {
     snapshotManagedSequence,
 } from "@runwield/plans/managed-plan-review";
 import type { SequenceReviewResult } from "@runwield/plans/operation-receipts";
-import { ensurePlanIdentity, requiresPlanWorkflow, withLocalPlanWorkflow } from "./index.ts";
+import { ensurePlanIdentity } from "./index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { join, relative } from "node:path";
 import { savePlanDefinition } from "./definition.ts";
@@ -82,8 +83,8 @@ export async function prepareSequenceReview(
     inputs?: SequenceChildInput[],
 ): Promise<SequenceReviewDocument[]> {
     if (managedPlanStoreActive()) return await prepareManagedSequence(cwd, planName, inputs);
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, planName, () => prepareSequenceReview(cwd, planName, inputs));
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => prepareSequenceReview(cwd, planName, inputs));
     const members = await sequenceMembers(cwd, planName);
     if (inputs) {
         if (inputs.length !== members.length - 1) throw new Error("Submit every child of the Sequence exactly once.");
@@ -123,8 +124,8 @@ export async function prepareSequenceReview(
 
 export async function snapshotSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
     if (managedPlanStoreActive()) return await snapshotManagedSequence(cwd, planName);
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, planName, () => snapshotSequenceReview(cwd, planName));
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => snapshotSequenceReview(cwd, planName));
     if (currentPackageSelection()) return await snapshotPackageSequenceReview(cwd, planName);
     return await snapshotRetainedSequenceReview(cwd, planName, retainedSequenceEvidence(cwd));
 }
@@ -164,8 +165,8 @@ export async function legacySequenceReviewStillMatches(
     current: SequenceReviewDocument[],
 ): Promise<boolean> {
     if (!previous.length || current.length !== previous.length) return false;
-    if (!managedPlanStoreActive() && requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, previous[0].planName, () =>
+    if (!managedPlanStoreActive() && checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, previous[0].planName, () =>
             legacySequenceReviewStillMatches(cwd, previous, current),
         );
     try {
@@ -204,8 +205,8 @@ export async function validateSequenceReviewDecision(
     documents: SequenceReviewDocument[],
     decision: SequenceReviewDecision,
 ): Promise<void> {
-    if (requiresPlanWorkflow(cwd))
-        return await withLocalPlanWorkflow(cwd, documents[0].planName, () =>
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, documents[0].planName, () =>
             validateSequenceReviewDecision(cwd, documents, decision),
         );
     if (currentPackageSelection()) return await validatePackageSequenceReviewDecision(cwd, documents, decision);
@@ -241,8 +242,10 @@ export async function applySequenceReviewDecision(options: ApplySequenceReviewOp
             return publishSequenceHandoff(result, hostedSession, toolCallId);
         });
     }
-    if (documents[0] && requiresPlanWorkflow(cwd)) {
-        return await withLocalPlanWorkflow(cwd, documents[0].planName, () => applySequenceReviewDecision(options));
+    if (documents[0] && checkoutPlanAccess.requiresWorkflow(cwd)) {
+        return await checkoutPlanAccess.withWorkflow(cwd, documents[0].planName, () =>
+            applySequenceReviewDecision(options),
+        );
     }
     const { review, commit } = currentPackageSelection()
         ? await commitPackageSequenceReview(request)

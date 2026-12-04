@@ -1,7 +1,7 @@
 import { openCheckoutWorkflow } from "../checkout-workflow.ts";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
 import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
-import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../execution-start.ts";
 
 import { runtimeSourceArgs } from "../../../testing/runtime-source-args.ts";
@@ -37,6 +37,7 @@ import {
     type ValidationHostResume,
 } from "@runwield/workflow/host-contract";
 import { runHostValidation } from "./run-host-validation.ts";
+import { recordedExecutionAttemptId } from "@runwield/workflow/state";
 import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { getWorkflowMetricsFilePath } from "../metrics.ts";
 
@@ -110,7 +111,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             await git(root, ["commit", "-m", "verification settings"]);
         }
         if (options.nonGit) await rememberNonGitExecutionConsent("featurePlan", root);
-        await withLocalPlanWorkflow(root, "p", async () => {
+        return await checkoutPlanAccess.withWorkflow(root, "p", async () => {
             await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
             const ready = await loadPlan(root, "p");
@@ -124,6 +125,8 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             });
             assert(execution.executionCwd && (options.nonGit || execution.worktreeId), JSON.stringify(execution));
             cwd = await fsRealpath(execution.executionCwd);
+            const issuedPlan = await loadPlan(cwd, "p");
+            assertExists(issuedPlan);
             id = execution.worktreeId || "in-place";
             if (!options.planOnly)
                 await fsWriteFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
@@ -131,7 +134,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                 await (
                     await openCheckoutWorkflow({ cwd: root, planName: "p" })
                 ).resumeAttempt({
-                    attemptId: execution?.packageAttemptId || execution?.worktreeId,
+                    attemptId: recordedExecutionAttemptId(execution),
                 })
             ).acceptCompletion({ executionReport: attrs.executionReport ?? undefined });
             const implemented = await loadPlan(root, "p");
@@ -158,10 +161,10 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                     expectedRevision: implemented.revision,
                 },
             );
+            return { execution, issuedPlan };
         });
     };
-    if (options.retained) await withRetainedPlanFixture(root, prepare);
-    else await prepare();
+    const { execution, issuedPlan } = options.retained ? await withRetainedPlanFixture(root, prepare) : await prepare();
     if (options.nonGit) {
         await fsWriteFile(join(cwd, "verify.sh"), "#!/bin/sh\nprintf ci\\n >> ci-count\ntest -f marker\n");
     }
@@ -183,6 +186,8 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
         parent,
         bin,
         modelMarker,
+        execution,
+        issuedPlan,
         async turn(resume?: ValidationHostResume) {
             return await runHostValidation({ projectRoot: root, planName: "p", resume });
         },
@@ -219,7 +224,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             return plan;
         },
         async checkpointBytes() {
-            return await withLocalPlanWorkflow(root, "p", async () =>
+            return await checkoutPlanAccess.withWorkflow(root, "p", async () =>
                 JSON.stringify(await packageController(await selectedPackage("p"))),
             );
         },

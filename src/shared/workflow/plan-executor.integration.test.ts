@@ -19,6 +19,7 @@ import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@run
 import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "./plan-actions.ts";
 import { executePlan } from "./plan-executor.ts";
+import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import {
     openPlanLifecycleForCheckout,
     openPlanStoreForCheckout,
@@ -415,30 +416,41 @@ for (const { change, expectedStatus, replacePlan } of [
 }
 
 test("executePlan runs preparation, Engineer, checkpoint, lifecycle, and registry machinery together", async () => {
-    await withRuntimeCommandFixture("plan-executor-complete-", async ({ projectRoot, setModelMessages }) => {
+    await withRuntimeCommandFixture("plan-executor-complete-", async ({ projectRoot, setModelResponseFactories }) => {
         await initializeGitProject(projectRoot);
         await saveExecutablePlan(projectRoot, "feature");
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("write", {
-                    path: "implemented.txt",
-                    content: "implemented in execution worktree\n",
-                }),
-            ),
-            fauxAssistantMessage(
-                fauxToolCall("task_completed", {
-                    message: "- Implemented the fixture.\n- Verified the fixture.",
-                }),
-            ),
+        const transcriptDir = join(projectRoot, "sessions");
+        const sessionManager = SessionManager.create(projectRoot, transcriptDir);
+        const hostedSession = new HostedSession({ id: "plan-executor-receipt", cwd: projectRoot });
+        hostedSession.setRootSessionManager(sessionManager);
+        const report = "- Implemented the fixture.\n- Verified the fixture.";
+        let otherCompletionId: string | null = null;
+        setModelResponseFactories([
+            () =>
+                fauxAssistantMessage(
+                    fauxToolCall("write", {
+                        path: "implemented.txt",
+                        content: "implemented in execution worktree\n",
+                    }),
+                ),
+            () => {
+                otherCompletionId = recordAcceptedTaskCompletion({
+                    hostedSession,
+                    toolCallId: "other-completion",
+                    agentName: "plan-engineer",
+                    report,
+                    timestampMs: Date.now(),
+                });
+                return fauxAssistantMessage(fauxToolCall("task_completed", { message: report }));
+            },
         ]);
-        const fixture = createSessionFixture(projectRoot);
 
         try {
             const result = await executePlan({
                 planName: "feature",
                 triageMeta: { classification: "PLANNED_CHANGE" },
-                sessionManager: fixture.sessionManager,
-                hostedSession: fixture.hostedSession,
+                sessionManager: sessionManager,
+                hostedSession: hostedSession,
                 routerMessage: "Implement the fixture Plan.",
             });
 
@@ -458,12 +470,27 @@ test("executePlan runs preparation, Engineer, checkpoint, lifecycle, and registr
             );
             const persisted = await loadPlan(result.executionContext.executionCwd, "feature");
             assertEquals(persisted?.attrs.status, "implemented");
-            assertEquals(persisted?.attrs.executionReport, "- Implemented the fixture.\n- Verified the fixture.");
+            assertEquals(persisted?.attrs.executionReport, report);
             const registryEntries = await listWorktreeRegistryEntries(projectRoot);
             assertEquals(registryEntries.length, 1);
             assertEquals(registryEntries[0].status, "completed");
+
+            const path = sessionManager.getSessionFile();
+            assert(path);
+            assert(otherCompletionId);
+            const reopened = new HostedSession({ id: "plan-executor-reopened", cwd: projectRoot });
+            reopened.setRootSessionManager(SessionManager.open(path, transcriptDir, projectRoot));
+            try {
+                const pending = listPendingTaskCompletions(reopened);
+                assertEquals(
+                    pending.map(({ completionId, report }) => ({ completionId, report })),
+                    [{ completionId: otherCompletionId, report }],
+                );
+            } finally {
+                reopened.dispose();
+            }
         } finally {
-            fixture.hostedSession.dispose();
+            hostedSession.dispose();
         }
     });
 });

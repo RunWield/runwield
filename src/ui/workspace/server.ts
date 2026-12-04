@@ -16,7 +16,7 @@ import type { CodeReviewStatus } from "../review/review-launcher.ts";
 import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectParams } from "./routes/owner-api.ts";
 import { readPlanReviewPresentation, planControllerRoot } from "../../plan-store/index.ts";
 
-import { capturePlanReadContext } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readPlanDocumentLink } from "../../plan-store/index.ts";
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "../../shared/http-server.ts";
@@ -325,7 +325,7 @@ export function createRemoteWorkspaceApp(options: RemoteWorkspaceAppOptions = { 
 
 export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     const admissionRoot = planControllerRoot("") || undefined;
-    const packageAccess = capturePlanReadContext({ preserveSelection: false });
+    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const app = createWorkspaceRouter<OwnerWorkspaceRouterState>();
     const store = options.store;
     setAstroOwnerWorkspaceStore(store);
@@ -537,7 +537,7 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
 }
 
 function createLocalWorkspaceApp({ cwd, token, skipTokenCheck = false, mnemotecaPort }: LocalWorkspaceAppOptions) {
-    const packageAccess = capturePlanReadContext({ preserveSelection: false });
+    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     return {
         handler() {
             return async (request: Request) => {
@@ -687,7 +687,7 @@ function linkedDocumentKind(path: string) {
 }
 
 export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) {
-    const packageAccess = capturePlanReadContext();
+    const packageAccess = checkoutPlanAccess.captureReadContext();
     const { cwd = getCwd(), token, reviewPayload, reviewType, reviewConversation } = options;
     let planRefreshRequests = 0;
     let publishedPlanRefresh = 0;

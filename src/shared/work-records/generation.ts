@@ -5,7 +5,7 @@ import { workRecordFiles, currentWorkRecordOwner } from "@runwield/plans/work-re
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { createHash } from "node:crypto";
 import { recordPlanWorkRecord, ensureArchivedPlanIdentity } from "../../plan-store/index.ts";
-import { capturePlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 /**
  * @module shared/work-records/generation
  * Generate canonical internal Work Records from completed Plans.
@@ -306,7 +306,7 @@ export async function discoverWorkRecordSources(cwd: string): Promise<WorkRecord
         sources.push(buildActiveWorkRecordSource(entry.name, loaded));
     }
     // Repository archives retain their legacy owner; admitted retries use package sources only.
-    if (capturePlanAccess()) return sources;
+    if (checkoutPlanAccess.capture()) return sources;
     for (const entry of await planDocumentsForCheckout(cwd).archives()) {
         const loaded = await planDocumentsForCheckout(cwd).archived(entry.name);
         if (!loaded) continue;
@@ -780,7 +780,7 @@ export async function runWorkRecordBackfill(
 
     const outcomes: WorkRecordGenerationOutcome[] = [];
     for (const source of preview.eligible) {
-        if (capturePlanAccess() && source.sourceKind === "active") {
+        if (checkoutPlanAccess.capture() && source.sourceKind === "active") {
             const { retryWorkRecordForPlan } = await import("./auto-generation.ts");
             const result = await retryWorkRecordForPlan({ cwd, planName: source.name, ...options });
             outcomes.push({

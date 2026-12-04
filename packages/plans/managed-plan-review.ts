@@ -26,7 +26,7 @@ import {
     type SharedPlanReviewActionResult,
 } from "./operation-receipts.ts";
 import { ProjectStoreRequestRefusedError, sameProjectStoreBinding } from "./project-store-wire.ts";
-import { ProjectStorePreconditionError } from "./store-errors.ts";
+import { PlanAccessMismatchError, ProjectStorePreconditionError } from "./store-errors.ts";
 
 /** Resolve the admitted owner, Plan ID and current revision for a managed reference. */
 export async function selectManagedPlan(cwd: string, reference: string, byId = false): Promise<ManagedPlanSelection> {
@@ -50,6 +50,8 @@ export async function selectManagedPlan(cwd: string, reference: string, byId = f
         const plan = byId ? await readManagedActivePlanById(cwd, reference) : await readManagedPlan(cwd, reference);
         if (!plan?.attrs.planId || !plan.revision)
             throw new Error("No canonical Plan or unfinished retained execution matches the requested reference.");
+        if (byId && plan.attrs.planId !== reference)
+            throw new PlanAccessMismatchError("Managed Plan identity changed during selection.");
         const catalog = await listManagedPlans(cwd);
         const entry = catalog.find((item) => item.attrs.planId === plan.attrs.planId);
         if (!entry) throw new Error("Managed Plan identity changed during selection.");
@@ -70,8 +72,15 @@ export async function withManagedPlan<T>(
 ): Promise<T> {
     return await withManagedProjectConnection(async () => {
         const current = await selectManagedPlan(cwd, selection.planId, true);
-        if (!sameProjectStoreBinding(current.binding, selection.binding) || current.revision !== selection.revision)
-            throw new Error("Managed Plan admission changed; reload the current Plan.");
+        const admissionChanged = "Managed Plan admission changed; reload the current Plan.";
+        if (
+            !sameProjectStoreBinding(current.binding, selection.binding) ||
+            current.planId !== selection.planId ||
+            current.planName !== selection.planName ||
+            current.retainedAttemptId !== selection.retainedAttemptId
+        )
+            throw new PlanAccessMismatchError(admissionChanged);
+        if (current.revision !== selection.revision) throw new Error(admissionChanged);
         const retained = current.retainedAttemptId
             ? await readManagedRetainedExecution(cwd, current.planId, current.retainedAttemptId)
             : undefined;

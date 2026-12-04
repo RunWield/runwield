@@ -23,7 +23,8 @@ export async function resolveCheckoutWorkflowReference({
     admitted,
 }: CheckoutWorkflowReference) {
     let planId = plans.identity.parse(requestedPlanId);
-    if (requestedPlanId !== undefined && planId !== requestedPlanId) throw new Error("Invalid workflow Plan ID.");
+    if (requestedPlanId !== undefined && planId !== requestedPlanId)
+        throw new PlanAccessMismatchError("Invalid workflow Plan ID.");
     const bound =
         admitted ?? currentPackageProject() ?? projects.home.current() ?? validatedRetainedCheckoutSource(cwd);
     if (projectId && bound && projectId !== bound.projectId)
@@ -31,7 +32,9 @@ export async function resolveCheckoutWorkflowReference({
     let identity = bound;
     if (!identity) {
         const checkout = projects.checkout.inspect(cwd);
-        if (checkout.kind === "invalid" && !projectId) throw new Error(checkout.message);
+        if (checkout.kind === "invalid" && !projectId) throw checkout.cause ?? new Error(checkout.message);
+        if (checkout.kind === "existing" && projectId && checkout.identity.projectId !== projectId)
+            throw new PlanAccessMismatchError("The Workflow belongs to a different Project.");
         if (checkout.kind === "existing" && (!projectId || checkout.identity.projectId === projectId))
             identity = checkout.identity;
     }

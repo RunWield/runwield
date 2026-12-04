@@ -7,7 +7,8 @@ import {
     type ValidationCheckpoint,
     type ValidationHostIdentity,
 } from "@runwield/plans/controller-state";
-import { readPlanExecutionAttemptId, resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
+import { resolveWorkflowPlanLocation } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import {
     readLegacyActiveCheckoutWorktree,
     readCheckoutWorktreeForPlan,
@@ -39,6 +40,8 @@ export interface WorkflowValidationProgress {
 export interface ReadWorkflowProgressOptions {
     /** Refuse progress unless it still belongs to this exact saved attempt. */
     attemptId?: string;
+    /** Match the original retained in-place approval when old handoffs omitted the ID. */
+    retainedReviewOperationId?: string;
     /** Check the current Git publication authority and read the delivered Work Record. */
     confirmDelivery?: boolean;
 }
@@ -53,9 +56,19 @@ export class WorkflowAttemptChangedError extends Error {
 function assertProgressAttempt(
     options: ReadWorkflowProgressOptions | undefined,
     progress: WorkflowProgress | undefined,
+    attrs?: PlanFrontMatter,
 ): void {
     if (options?.attemptId !== undefined && progress?.attemptId !== options.attemptId)
         throw new WorkflowAttemptChangedError();
+    if (options?.retainedReviewOperationId !== undefined) {
+        const proof = attrs?.retainedReviewExecution;
+        if (
+            attrs?.executionMode !== "non_git_in_place" ||
+            proof?.reviewOperationId !== options.retainedReviewOperationId ||
+            progress?.attemptId !== proof.attemptId
+        )
+            throw new WorkflowAttemptChangedError();
+    }
 }
 
 /** Summarizes a Plan's attempt, outstanding host work, and evidence of publication. */
@@ -107,10 +120,11 @@ export async function readWorkflowProgress(
         : await readLegacyActiveCheckoutWorktree(source.registryRoot, planName);
     const activity = registry && projectWorkflowActivity(registry, attrs.planId);
     const recordedAttemptId =
-        activity?.attemptId ?? (attrs.planId ? await readPlanExecutionAttemptId(cwd, attrs.planId) : undefined);
+        activity?.attemptId ??
+        (attrs.planId ? await checkoutPlanAccess.readExecutionAttemptId(cwd, attrs.planId) : undefined);
     const deliveredAttemptId = deliveredWorkflowAttemptId(attrs);
     const progress = projectProgress(attrs, activity ?? undefined, recordedAttemptId, deliveredAttemptId);
-    assertProgressAttempt(options, progress);
+    assertProgressAttempt(options, progress, attrs);
     if (options?.confirmDelivery && !registry && progress.publication === "confirmed")
         progress.confirmedDelivery = await readSettledHostPublication(source.registryRoot, planName, attrs);
     return progress;
@@ -132,7 +146,7 @@ export async function readProjectWorkflowProgress(
         source.attemptId,
         deliveredWorkflowAttemptId(source.attrs, source.deliveredAttemptId),
     );
-    assertProgressAttempt(options, progress);
+    assertProgressAttempt(options, progress, source.attrs);
     if (options?.confirmDelivery && !registry && source.registryRoot && progress.publication === "confirmed")
         progress.confirmedDelivery = await readSettledHostPublication(
             source.registryRoot,
@@ -153,6 +167,8 @@ function projectProgress(
         activity?.attemptId ??
         recordedAttemptId ??
         deliveredAttemptId ??
+        attrs.inPlaceAttemptId ??
+        attrs.retainedReviewExecution?.attemptId ??
         (attrs.executionMode === "non_git_in_place" ? "in-place" : undefined);
     const currentCheckpoint = attrs.validationCheckpoint;
     // Older and current in-place runs use the supervisor's "in-place" checkpoint ID.

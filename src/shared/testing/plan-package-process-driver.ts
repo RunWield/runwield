@@ -671,10 +671,10 @@ try {
                 break;
             }
             case "activated-workflow-location": {
-                const { resolveWorkflowPlanLocation, withLocalPlanWorkflow } =
-                    await import("../../plan-store/index.ts");
+                const { resolveWorkflowPlanLocation } = await import("../../plan-store/index.ts");
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
                 const name = request.name!;
-                result = await withLocalPlanWorkflow(request.identity.checkoutRoot, name, async () => {
+                result = await checkoutPlanAccess.withWorkflow(request.identity.checkoutRoot, name, async () => {
                     console.log("scope-admitted");
                     await waitForBarrier();
                     observeImportReader = true;
@@ -686,10 +686,10 @@ try {
                 break;
             }
             case "workflow-admission": {
-                const { withLocalPlanWorkflow } = await import("../../plan-store/index.ts");
+                const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
                 const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
                 const name = request.name!;
-                result = await withLocalPlanWorkflow(request.identity.checkoutRoot, name, () =>
+                result = await checkoutPlanAccess.withWorkflow(request.identity.checkoutRoot, name, () =>
                     loadPackageWorkflowPlan(name),
                 );
                 break;

@@ -5,7 +5,7 @@ import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
-import { acknowledgeTaskCompletion, claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointMatchesWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -71,7 +71,6 @@ export async function runEngineerWithPlan(
         : null;
     const completed = Boolean(acceptedCompletion);
     const completionReport = acceptedCompletion?.report || undefined;
-    if (acceptedCompletion) acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
     if (!completed && !pairCheckpoint) {
         emitSystemStatus(
             hostedSession,
@@ -88,6 +87,7 @@ export async function runEngineerWithPlan(
         ...(pairCheckpoint ? { checkpointPending: true, checkpointId: pairCheckpoint.report.checkpointId } : {}),
         ...(pauseReason ? { paused: true, pauseReason } : {}),
         ...(completionReport ? { completionReport } : {}),
+        ...(acceptedCompletion ? { completionClaim: acceptedCompletion } : {}),
     };
 }
 
@@ -169,7 +169,6 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
         : null;
     const completed = Boolean(acceptedCompletion);
     const completionReport = acceptedCompletion?.report || undefined;
-    if (acceptedCompletion) acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
     if (!completed && !pairCheckpoint) {
         emitSystemStatus(
             hostedSession,
@@ -185,5 +184,6 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
         ...(pairCheckpoint ? { checkpointPending: true, checkpointId: pairCheckpoint.report.checkpointId } : {}),
         ...(pauseReason ? { paused: true, pauseReason } : {}),
         ...(completionReport ? { completionReport } : {}),
+        ...(acceptedCompletion ? { completionClaim: acceptedCompletion } : {}),
     };
 }

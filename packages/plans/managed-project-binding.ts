@@ -1,11 +1,14 @@
 import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
+import { PlanAccessMismatchError } from "./store-errors.ts";
 
 /** Capture the configured checkout's authority and recheck it for each managed operation. */
 export function captureManagedCheckoutBinding(cwd: string, projectId: ProjectId, admitted?: ProjectStoreIdentity) {
     const inspect = () => {
         const checkout = projects.checkout.inspect(cwd);
-        if (checkout.kind !== "existing" || checkout.identity.projectId !== projectId)
-            throw new Error("Managed Plan access belongs to a different Project.");
+        if (checkout.kind === "invalid") throw checkout.cause ?? new Error(checkout.message);
+        if (checkout.kind !== "existing") throw new Error("Managed Plan checkout is unavailable.");
+        if (checkout.identity.projectId !== projectId)
+            throw new PlanAccessMismatchError("Managed Plan access belongs to a different Project.");
         return checkout.identity;
     };
     const initial = inspect();
@@ -19,7 +22,9 @@ export function captureManagedCheckoutBinding(cwd: string, projectId: ProjectId,
             initial.personalOwner.identity !== admitted.personalOwner.identity ||
             initial.executionAccountHome !== admitted.executionAccountHome
         )
-            throw new Error("Managed Plan access requires its configured Project repository and account.");
+            throw new PlanAccessMismatchError(
+                "Managed Plan access requires its configured Project repository and account.",
+            );
         return admitted.checkoutRoot;
     };
     verifyAdmission();
@@ -32,7 +37,7 @@ export function captureManagedCheckoutBinding(cwd: string, projectId: ProjectId,
             current.personalOwner.identity !== initial.personalOwner.identity ||
             current.executionAccountHome !== initial.executionAccountHome
         )
-            throw new Error("Managed Plan Project authority changed.");
+            throw new PlanAccessMismatchError("Managed Plan Project authority changed.");
         return verifyAdmission();
     };
 }

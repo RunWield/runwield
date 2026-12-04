@@ -3,9 +3,9 @@ import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { appendFile, readFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
@@ -29,6 +29,11 @@ import {
 } from "./remote-runtime-test-fixture.ts";
 import { readWorkflowResult } from "./remote-runtime-workflows-fixture.ts";
 
+import { join } from "node:path";
+import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
+import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
+import { setCustomSetting } from "../settings.ts";
+
 const savedExecutionFeedback = "Keep the approved offline behavior.";
 
 // Seed the checkout contract still owned by the managed remote runtime.
@@ -41,6 +46,7 @@ async function seedLaptopRecords(
     id: string,
     purpose: "planning" | "execution" = "planning",
     tutorialPlanId: string | null = "laptop-only-plan",
+    executionClassification: "QUICK_FIX" | "PLANNED_CHANGE" = "QUICK_FIX",
 ) {
     const operation = await f.control.begin(id);
     const owner = getRemoteSessionOwner(operation);
@@ -86,7 +92,7 @@ async function seedLaptopRecords(
             triageMeta: {
                 planId: "laptop-only-plan",
                 status: "implemented",
-                classification: "QUICK_FIX",
+                classification: executionClassification,
                 complexity: "LOW",
             },
         };
@@ -370,50 +376,160 @@ test("project-scoped lookup preserves non-planning reasons and verifies current 
     });
 });
 
-test("remote reconnect restores laptop execution and tutorial context without replay or workflow effects", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
-        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
-        const client = await f.start();
-        await client.read();
-        await client.send({ kind: "turn", text: "Create laptop-owned history." });
-        const ready = await client.read();
-        assert(ready.savedId);
-        await seedLaptopRecords(f, ready.savedId, "execution");
-        const before = (await f.control.list(ready.savedId))[0].contents!;
-        await client.close();
-        const resumed = await f.start();
-        await resumed.read();
-        await resumed.send({ kind: "load", sessionId: ready.savedId });
-        const loaded = await resumed.read();
-        assertEquals(loaded.ok, true, loaded.error);
-        assertEquals(loaded.activeWorkflow?.planName, "laptop-only");
-        assertEquals(loaded.activeWorkflow?.executionMode, "non_git_in_place");
-        assertEquals(loaded.workflowContext?.status, "implemented");
-        assertEquals(loaded.tutorialContext?.shownExplanationIds, ["laptop-saved"]);
-        assertEquals(
-            (await f.control.list(ready.savedId))[0].contents,
-            before,
-            "Reconnect must not rewrite saved continuation evidence",
-        );
-        assertEquals(f.modelRequests.length, 1);
+for (const classification of ["QUICK_FIX", "PLANNED_CHANGE"] as const) {
+    test(`remote reconnect restores laptop ${classification} execution and tutorial context and dispatches an untouched handoff`, async () => {
+        await withRetainedRemoteRuntimeFixture(async (f) => {
+            f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
+            const client = await f.start();
+            await client.read();
+            await client.send({ kind: "turn", text: "Create laptop-owned history." });
+            const ready = await client.read();
+            assert(ready.savedId);
+            await seedLaptopRecords(f, ready.savedId, "execution", "laptop-only-plan", classification);
+            const before = (await f.control.list(ready.savedId))[0].contents!;
+            await client.close();
+            const resumed = await f.start();
+            await resumed.read();
+            await resumed.send({ kind: "load", sessionId: ready.savedId });
+            const loaded = await resumed.read();
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.activeWorkflow?.planName, "laptop-only");
+            assertEquals(loaded.activeWorkflow?.executionMode, "non_git_in_place");
+            assertEquals(loaded.workflowContext?.status, "implemented");
+            assertEquals(loaded.tutorialContext?.shownExplanationIds, ["laptop-saved"]);
+            assertEquals(
+                (await f.control.list(ready.savedId))[0].contents,
+                before,
+                "Reconnect must not rewrite saved continuation evidence",
+            );
+            assertEquals(f.modelRequests.length, 1);
 
-        await resumed.send({ kind: "workflow-execute", planName: "laptop-only" });
-        const execution = await readWorkflowResult(resumed);
-        assertEquals(execution.result?.executionComplete, false, JSON.stringify(execution));
-        assertEquals(execution.result?.error, undefined);
-        assertEquals(f.modelRequests.length, 2);
-        const after = (await f.control.list(ready.savedId))[0].contents!;
-        const dispatches = parseRemoteSessionTranscript(after).filter(
-            (entry) =>
-                entry.type === "message" &&
-                entry.message.role === "user" &&
-                JSON.stringify(entry.message.content).includes(savedExecutionFeedback),
-        );
-        assertEquals(dispatches.length, 1);
-        await resumed.close();
-        await assertRemoteStorageAbsent(f);
+            await resumed.send({ kind: "workflow-execute", planName: "laptop-only" });
+            const execution = await readWorkflowResult(resumed);
+            assertEquals(execution.result?.executionComplete, false, JSON.stringify(execution));
+            assertEquals(execution.result?.error, undefined);
+            assertEquals(f.modelRequests.length, 2);
+            const after = (await f.control.list(ready.savedId))[0].contents!;
+            const dispatches = parseRemoteSessionTranscript(after).filter(
+                (entry) =>
+                    entry.type === "message" &&
+                    entry.message.role === "user" &&
+                    JSON.stringify(entry.message.content).includes(savedExecutionFeedback),
+            );
+            assertEquals(dispatches.length, 1);
+            await resumed.close();
+            await assertRemoteStorageAbsent(f);
+        });
     });
-});
+}
+for (const proof of ["missing", "mismatch", "exact"] as const) {
+    test(`remote resume of a named QUICK_FIX checks the saved completion with ${proof} attempt proof`, async () => {
+        await withRetainedRemoteRuntimeFixture(async (f) => {
+            const planName = "quick-fix";
+            const planId = crypto.randomUUID();
+            await withRetainedPlanFixture(f.remoteProject, async () => {
+                await saveOwnedPlan(f.remoteProject, planName, "# Named Quick Fix\n", {
+                    planId,
+                    classification: "QUICK_FIX",
+                });
+                await approvePlanForExecution(f.remoteProject, planName);
+            });
+            const validationLog = join(f.remoteProject, "validation-runs.txt");
+            const validationScript = join(f.remoteProject, "validation.sh");
+            await writeFile(validationScript, `printf 'ran\\n' >> "${validationLog}"\n`);
+            await setCustomSetting("verification_command", `sh "${validationScript}"`, "project", f.remoteProject);
+            f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Current conversation.")));
+            const original = await f.start();
+            await original.read();
+            await original.send({ kind: "turn", text: "Create saved history." });
+            const { savedId } = await original.read();
+            assert(savedId);
+            await original.send({ kind: "workflow-execute", planName });
+            const execution = await readWorkflowResult(original);
+            assertEquals(execution.result?.error, undefined, JSON.stringify(execution));
+            const activeWorkflow = execution.activeWorkflow;
+            assert(activeWorkflow?.worktreeId, JSON.stringify(execution));
+            await original.close();
+
+            const operation = await f.control.begin(savedId);
+            const owner = getRemoteSessionOwner(operation);
+            let sequence = 0;
+            const hydrated = owner.handle({ operation, sequence: sequence++, kind: "hydrate", contents: "" });
+            const manager = SessionManager.inMemory(
+                f.remoteProject,
+                undefined,
+                parseRemoteSessionTranscript(hydrated.contents),
+            );
+            const previous = manager.getEntries().length;
+            const restoredWorkflow =
+                proof === "missing" ? { ...activeWorkflow, worktreeId: undefined } : activeWorkflow;
+            appendExecutionWorkflowSnapshot(manager, restoredWorkflow);
+            const completionId = crypto.randomUUID();
+            manager.appendCustomEntry(TASK_COMPLETION_CUSTOM_TYPE, {
+                version: 1,
+                state: "accepted",
+                completionId,
+                owner: "root",
+                agentName: "engineer",
+                timestampMs: Date.now(),
+                report: "Saved Quick Fix completion.",
+                workflow:
+                    proof === "mismatch" ? { ...restoredWorkflow, worktreeId: crypto.randomUUID() } : restoredWorkflow,
+            });
+            for (const entry of manager.getEntries().slice(previous)) {
+                owner.handle({
+                    operation,
+                    sequence: sequence++,
+                    kind: "append",
+                    contents: JSON.stringify(entry) + "\n",
+                });
+            }
+            await f.control.checkpoint(operation);
+
+            const resumed = await f.start();
+            await resumed.read();
+            await resumed.send({ kind: "load", sessionId: savedId });
+            const loaded = await resumed.read();
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.activeWorkflow?.planName, planName);
+            assertEquals(loaded.activeWorkflow?.triageMeta.classification, "QUICK_FIX");
+            const modelCalls = f.modelRequests.length;
+            const qaPrompts: boolean[] = [];
+            f.setModelResponseFactory((context) => {
+                qaPrompts.push(JSON.stringify(context.messages.at(-1)).includes("Call manual_qa_completed"));
+                return fauxAssistantMessage(
+                    fauxToolCall("manual_qa_completed", {
+                        checklistMarkdown: "Confirm the Quick Fix.\n- [ ] Check the expected behavior.",
+                    }),
+                );
+            });
+            await resumed.send({ kind: "turn", text: "resume", agentName: "engineer" });
+            const result = await resumed.read();
+            assertEquals(result.ok, true, JSON.stringify(result));
+            assertEquals(f.modelRequests.length - modelCalls, proof === "exact" ? 1 : 0);
+            assertEquals(qaPrompts, proof === "exact" ? [true] : []);
+            assertEquals(
+                result.workflowSystemStatuses?.some(({ message }) =>
+                    message.includes("cannot be matched to its original execution"),
+                ),
+                proof !== "exact",
+            );
+            const transcript = (await f.control.list(savedId))[0].contents!;
+            assert(transcript.includes(completionId));
+            assertEquals(
+                transcript.includes(`"state":"consumed","completionId":"${completionId}"`),
+                proof === "exact",
+                JSON.stringify({ loaded: loaded.activeWorkflow, result }),
+            );
+            assertEquals(
+                await readFile(join(f.remoteProject, "validation-runs.txt"), "utf8").catch(() => null),
+                proof === "exact" ? "ran\n" : null,
+            );
+            await resumed.close();
+            await assertRemoteStorageAbsent(f);
+        });
+    });
+}
 
 test("remote reconnect reconciles confirmed legacy completion from remote Plan evidence without rewriting it", async () => {
     await withRetainedRemoteRuntimeFixture(async (f) => {

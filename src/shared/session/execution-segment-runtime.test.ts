@@ -1,5 +1,5 @@
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -189,29 +189,33 @@ test("committed execution continuation reloads in one successor and writes one s
                     affectedPaths: ["implemented.txt"],
                     executionAgent: "engineer",
                 });
-                const active = await withLocalPlanWorkflow(fixture.projectRoot, "execution-resume", async () => {
-                    await recordPlanEvent({
-                        cwd: fixture.projectRoot,
-                        planName: "execution-resume",
-                        event: "review_approved",
-                        currentStatus: "draft",
-                    });
-                    await recordPlanEvent({
-                        cwd: fixture.projectRoot,
-                        planName: "execution-resume",
-                        event: "readiness_passed",
-                        currentStatus: "approved",
-                    });
-                    const ready = await loadPlan(fixture.projectRoot, "execution-resume");
-                    if (!ready) throw new Error("Ready Plan missing");
-                    return await startActiveExecutionWorkflow({
-                        cwd: fixture.projectRoot,
-                        planName: "execution-resume",
-                        currentStatus: "ready_for_work",
-                        triageMeta: ready.attrs,
-                        ports: createExecutionStartPorts(),
-                    });
-                });
+                const active = await checkoutPlanAccess.withWorkflow(
+                    fixture.projectRoot,
+                    "execution-resume",
+                    async () => {
+                        await recordPlanEvent({
+                            cwd: fixture.projectRoot,
+                            planName: "execution-resume",
+                            event: "review_approved",
+                            currentStatus: "draft",
+                        });
+                        await recordPlanEvent({
+                            cwd: fixture.projectRoot,
+                            planName: "execution-resume",
+                            event: "readiness_passed",
+                            currentStatus: "approved",
+                        });
+                        const ready = await loadPlan(fixture.projectRoot, "execution-resume");
+                        if (!ready) throw new Error("Ready Plan missing");
+                        return await startActiveExecutionWorkflow({
+                            cwd: fixture.projectRoot,
+                            planName: "execution-resume",
+                            currentStatus: "ready_for_work",
+                            triageMeta: ready.attrs,
+                            ports: createExecutionStartPorts(),
+                        });
+                    },
+                );
                 const plan = await loadPlan(fixture.projectRoot, "execution-resume");
                 if (!plan) throw new Error("Expected saved Plan");
                 const evidence = await loadPlanActionEvidence(fixture.projectRoot, "plan-execution-resume");

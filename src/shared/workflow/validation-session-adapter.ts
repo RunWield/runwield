@@ -475,6 +475,9 @@ async function acceptedRepairOutcome(
             report: payload.message,
             session: hostedSession.getManagedMetadata(),
             owner: { pid: process.pid, hostname: getLockHostname() },
+        }).catch((error) => {
+            workflowEvents(hostedSession).release(event);
+            throw error;
         });
     }
     workflowEvents(hostedSession).settle(event);
