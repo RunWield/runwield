@@ -779,6 +779,14 @@ const remoteBootstrapCallers = new Set([
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";
 const publicSurface = "src/plan-store/index.ts";
+const movedCheckoutDocumentMembers = new Set([
+    "PlanBodyResource",
+    "listSelectablePlanDocuments",
+    "planDocumentReference",
+    "planDocumentsForCheckout",
+    "readPlanMenuDocument",
+    "resolveSiblingChildPlanDependencies",
+]);
 const lifecycleDrivers = new Set([
     packageStorage,
     "packages/plans/live-review.ts",
@@ -1037,6 +1045,25 @@ function isAllowedNamedTypeImport(specifier: ts.Node, allowed: readonly string[]
     );
 }
 
+function importsMovedCheckoutDocumentMember(specifier: ts.Node): boolean {
+    const statement = specifier.parent;
+    if (ts.isLiteralTypeNode(statement) && ts.isImportTypeNode(statement.parent)) {
+        const { qualifier } = statement.parent;
+        return Boolean(qualifier && ts.isIdentifier(qualifier) && movedCheckoutDocumentMembers.has(qualifier.text));
+    }
+    const bindings =
+        ts.isImportDeclaration(statement) || ts.isJSDocImportTag(statement)
+            ? statement.importClause?.namedBindings
+            : ts.isExportDeclaration(statement)
+              ? statement.exportClause
+              : undefined;
+    return Boolean(
+        bindings &&
+        (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)) &&
+        bindings.elements.some((member) => movedCheckoutDocumentMembers.has((member.propertyName ?? member.name).text)),
+    );
+}
+
 function isManagedStateFacadeAccess(file: string, specifier: ts.Node): boolean {
     if (file === managedConnectionDriver && isAllowedNamedImport(specifier, ["managedPersonalStoreActive"]))
         return true;
@@ -1241,6 +1268,14 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        if (target === publicSurface && importsMovedCheckoutDocumentMember(node)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "This checkout document member moved to @runwield/plans/checkout-plan-documents.",
+            });
+            return;
+        }
         const ownerTypes = ownerTypeImports[file]?.[target];
         const allowedOwnerType = ownerTypes !== undefined && isAllowedNamedTypeImport(node, ownerTypes);
         if (
