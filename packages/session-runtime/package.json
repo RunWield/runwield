@@ -20,6 +20,7 @@
         "./persistence/testing": "./persistence/testing.ts",
         "./remote": "./remote.ts",
         "./remote/host": "./remote-session-records.ts",
+        "./remote/save": "./remote/save.ts",
         "./request-attempts": "./request-attempts.ts",
         "./services": "./services.ts",
         "./transcript": "./transcript.ts"

@@ -1,10 +1,7 @@
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
-import {
-    parseRemoteSessionTranscript,
-    serializeSessionManagerTranscript,
-} from "@runwield/session-runtime/persistence/jsonl";
-import type { RemoteSessionConnection } from "@runwield/session-runtime/remote";
-import type { RemoteSessionSaveBridge } from "../remote/session-save-bridge.ts";
+import { parseRemoteSessionTranscript, serializeSessionManagerTranscript } from "../persistence/session-jsonl.ts";
+import type { RemoteSessionConnection } from "./protocol.ts";
+import { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
 
 const remoteSessionBridges = new WeakMap<SessionManager, RemoteSessionSaveBridge>();
 
@@ -20,7 +17,6 @@ export async function createRemoteRootSessionManager(
     cwd: string,
     connection: RemoteSessionConnection,
 ): Promise<SessionManager> {
-    const { RemoteSessionSaveBridge } = await import("../remote/session-save-bridge.ts");
     const bridge = new RemoteSessionSaveBridge(connection);
     try {
         const { CURRENT_SESSION_VERSION, SessionManager } = await import("@earendil-works/pi-coding-agent");

@@ -240,7 +240,7 @@ export async function compileBun(
                 entry,
                 join(ROOT, "src/utils/image-resize-worker.ts"),
                 join(ROOT, "src/extensions/codemode/worker.ts"),
-                join(ROOT, "src/shared/remote/session-save-worker.ts"),
+                join(ROOT, "packages/session-runtime/remote/session-save-worker.ts"),
                 join(ROOT, "src/shared/workflow/metrics-exporter-worker.ts"),
             ],
             root: ROOT,

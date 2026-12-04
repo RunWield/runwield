@@ -5,8 +5,11 @@ import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import process from "node:process";
 /** Real remote subprocess used by the focused Session transport tests. */
-import type { RemoteSessionSaveBridge, SessionWorkerRequest } from "./session-save-bridge.ts";
-import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "../session/remote-root-session.ts";
+import {
+    createRemoteRootSessionManager,
+    getRemoteSessionSaveBridge,
+    type RemoteSessionSaveBridge,
+} from "@runwield/session-runtime/remote/save";
 import { createRootSessionManager, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -113,7 +116,11 @@ let saveWorker: Worker | undefined;
 // Measure the real bridge at its Worker boundary, without replacing persistence.
 const workerClass = globalThis.Worker;
 const load = Atomics.load;
-let pendingSample: { request: SessionWorkerRequest; start: number } | undefined;
+interface SampledWorkerRequest {
+    payload: string;
+    result: SharedArrayBuffer;
+}
+let pendingSample: { request: SampledWorkerRequest; start: number } | undefined;
 if (input.mode === "worker-fault") {
     globalThis.Worker = class extends workerClass {
         constructor(url: string | URL, options?: WorkerOptions) {
@@ -124,7 +131,7 @@ if (input.mode === "worker-fault") {
 }
 if (input.measure) {
     globalThis.Worker = class extends workerClass {
-        override postMessage(request: SessionWorkerRequest) {
+        override postMessage(request: SampledWorkerRequest) {
             pendingSample = { request, start: performance.now() };
             // Model a stalled Worker, so the main-thread deadline must wake the caller itself.
             if (input.holdWorkerAppend && JSON.parse(request.payload).kind === "append") return;

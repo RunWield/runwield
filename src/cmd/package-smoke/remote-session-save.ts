@@ -1,6 +1,6 @@
 /** Exercise synchronous remote persistence inside the production executable, not a source launcher. */
 import { readFileSync } from "node:fs";
-import { RemoteSessionSaveBridge } from "../../shared/remote/session-save-bridge.ts";
+import { RemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import type { RemoteSessionConnection } from "@runwield/session-runtime/remote";
 
 interface SaveCheckInput {

@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { convertToTsx, ExtractedScriptType } from "@astrojs/astro2tsx";
+import { convertToTsx, ExtractedScriptType, type Range as AstroRange } from "@astrojs/astro2tsx";
 import ts from "typescript";
 
 type ExportTarget = string | null | ExportTarget[] | ExportMap;
@@ -46,7 +46,9 @@ interface ModuleReference {
     specifier: string;
     offset: number;
     reexport: boolean;
+    typeOnly?: boolean;
     typeDirective?: ts.FileReference;
+    browser?: boolean;
 }
 
 interface ResolvedImport {
@@ -60,6 +62,8 @@ interface ModuleDependency {
     importer: string;
     target: string;
     line: number;
+    typeOnly?: boolean;
+    browser?: boolean;
 }
 
 // Add each package here once its code and tests can run without importing root src/.
@@ -269,22 +273,117 @@ function localReexports(
             binding = aliases.get(binding)!;
         }
         const specifier = imports.get(binding);
-        return specifier ? [{ specifier, offset: offset + name.getStart(tree), reexport: true }] : [];
+        // The import already contributes the dependency. This reference only checks re-export policy.
+        return specifier ? [{ specifier, offset: offset + name.getStart(tree), reexport: true, typeOnly: true }] : [];
     });
 }
 
-function typescriptModuleReferences(file: string, piece: SourcePiece): ModuleReference[] {
+function isTypeOnlyReference(node: ts.Node): boolean {
+    if (ts.isImportDeclaration(node)) {
+        const clause = node.importClause;
+        const bindings = clause?.namedBindings;
+        return !!(
+            clause?.isTypeOnly ||
+            (!clause?.name &&
+                bindings &&
+                ts.isNamedImports(bindings) &&
+                bindings.elements.length &&
+                bindings.elements.every((binding) => binding.isTypeOnly))
+        );
+    }
+    if (ts.isExportDeclaration(node)) {
+        const clause = node.exportClause;
+        return (
+            node.isTypeOnly ||
+            !!(
+                clause &&
+                ts.isNamedExports(clause) &&
+                clause.elements.length &&
+                clause.elements.every((item) => item.isTypeOnly)
+            )
+        );
+    }
+    return (
+        ts.isImportTypeNode(node) ||
+        ts.isJSDocImportTag(node) ||
+        (ts.isImportEqualsDeclaration(node) && node.isTypeOnly)
+    );
+}
+
+function astroBrowserReferences(tree: ts.SourceFile, body: AstroRange): ModuleReference[] {
+    const hydrated = new Set<string>();
+    const references: ModuleReference[] = [];
+    function visit(node: ts.Node): void {
+        if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.getStart(tree) >= body.start) {
+            const { properties } = node.attributes;
+            if (
+                properties.some(
+                    (attribute) =>
+                        ts.isJsxAttribute(attribute) &&
+                        ts.isJsxNamespacedName(attribute.name) &&
+                        attribute.name.namespace.text === "client",
+                )
+            ) {
+                let binding = node.tagName;
+                while (ts.isPropertyAccessExpression(binding)) binding = binding.expression;
+                if (ts.isIdentifier(binding)) hydrated.add(binding.text);
+            }
+            // Astro resolves a source import when src is the script's sole attribute.
+            if (ts.isIdentifier(node.tagName) && node.tagName.text === "script" && properties.length === 1) {
+                const [attribute] = properties;
+                if (ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "src") {
+                    const value = attribute.initializer;
+                    if (value && ts.isStringLiteral(value)) {
+                        references.push({
+                            specifier: value.text,
+                            offset: value.getStart(tree),
+                            reexport: false,
+                            browser: true,
+                        });
+                    }
+                }
+            }
+        }
+        ts.forEachChild(node, visit);
+    }
+    for (const statement of tree.statements) {
+        if (statement.end > body.start && statement.getStart(tree) < body.end) visit(statement);
+    }
+    for (const statement of tree.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue;
+        const clause = statement.importClause;
+        const bindings = clause?.namedBindings;
+        const names = clause?.name ? [clause.name.text] : [];
+        if (bindings && ts.isNamespaceImport(bindings)) names.push(bindings.name.text);
+        if (bindings && ts.isNamedImports(bindings)) {
+            for (const binding of bindings.elements) if (!binding.isTypeOnly) names.push(binding.name.text);
+        }
+        if (!clause?.isTypeOnly && names.some((name) => hydrated.has(name))) {
+            references.push({
+                specifier: statement.moduleSpecifier.text,
+                offset: statement.moduleSpecifier.getStart(tree),
+                reexport: false,
+                browser: true,
+            });
+        }
+    }
+    return references;
+}
+
+function typescriptModuleReferences(file: string, piece: SourcePiece, astroBody?: AstroRange): ModuleReference[] {
     const tree = ts.createSourceFile(file, piece.text, ts.ScriptTarget.Latest, true);
     const references: ModuleReference[] = [
         ...tree.referencedFiles.map(({ fileName, pos }) => ({
             specifier: physicalImport(fileName, file) === undefined ? `./${fileName}` : fileName,
             offset: piece.offset + pos,
             reexport: false,
+            typeOnly: true,
         })),
         ...tree.typeReferenceDirectives.map((typeDirective) => ({
             specifier: typeDirective.fileName,
             offset: piece.offset + typeDirective.pos,
             reexport: false,
+            typeOnly: true,
             typeDirective,
         })),
     ];
@@ -297,6 +396,7 @@ function typescriptModuleReferences(file: string, piece: SourcePiece): ModuleRef
             references.push({
                 specifier: specifier.text,
                 offset: piece.offset + specifier.getStart(tree),
+                typeOnly: isTypeOnlyReference(node),
                 reexport:
                     ts.isExportDeclaration(node) ||
                     (ts.isImportEqualsDeclaration(node) &&
@@ -309,14 +409,15 @@ function typescriptModuleReferences(file: string, piece: SourcePiece): ModuleRef
         }
     }
     visit(tree);
+    if (astroBody) references.push(...astroBrowserReferences(tree, astroBody));
     return references;
 }
 
 function sourceModuleReferences(file: string, source: string): ModuleReference[] {
     if (file.endsWith(".astro")) {
-        const { code, mappings, scripts } = convertToTsx(source, { filename: file });
-        const references: ModuleReference[] = [];
-        for (const reference of typescriptModuleReferences(`${file}.tsx`, { text: code, offset: 0 })) {
+        const { code, mappings, scripts, body } = convertToTsx(source, { filename: file });
+        const references = new Map<string, ModuleReference>();
+        for (const reference of typescriptModuleReferences(`${file}.tsx`, { text: code, offset: 0 }, body)) {
             const { offset } = reference;
             const mapping = mappings.find(
                 ([virtualStart, virtualLength, , originalLength]) =>
@@ -325,18 +426,22 @@ function sourceModuleReferences(file: string, source: string): ModuleReference[]
             // Astro adds declarations for its generated component. Only mapped imports came from the file.
             if (!mapping) continue;
             const [virtualStart, , originalStart] = mapping;
-            references.push({ ...reference, offset: originalStart + offset - virtualStart });
+            references.set(`${offset}:${reference.specifier}`, {
+                ...reference,
+                offset: originalStart + offset - virtualStart,
+            });
         }
+        const imports = [...references.values()];
         for (const script of scripts) {
             if (script.type === ExtractedScriptType.Json) continue;
-            references.push(
+            imports.push(
                 ...typescriptModuleReferences(`${file}.ts`, {
                     text: script.content,
                     offset: script.position.start,
-                }),
+                }).map((reference) => ({ ...reference, browser: true })),
             );
         }
-        return references;
+        return imports;
     }
     if (file.endsWith(".html")) {
         return [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/dgi)].flatMap((match) => {
@@ -448,6 +553,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const root = await realpath(repoRoot);
     const rootSource = join(root, "src");
     const ownerCoordination = join(rootSource, "shared", "owner-coordination");
+    const workspace = join(rootSource, "ui", "workspace");
+    const workspaceBrowserDirectories = ["browser", "islands", "react", "static"].map((directory) =>
+        join(workspace, directory),
+    );
+    const workspaceReactRenderer = join(workspace, "integrations", "react-client.ts");
+    const workspaceBrowserEntries = new Set<string>();
+    const workspaceNativeImports = new Map<string, PackageDiagnostic[]>();
     const packages: PackageBoundary[] = await Promise.all(
         files
             .filter(
@@ -469,6 +581,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const byName = new Map(packages.map((boundary) => [boundary.name, boundary]));
     const nearestFirst = [...packages].sort((left, right) => right.directory.length - left.directory.length);
     const packageAt = (file: string) => nearestFirst.find((boundary) => contains(boundary.directory, file));
+    const session = byName.get("@runwield/session-runtime");
+    const liveHostFiles = new Set(
+        session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
+    );
+    const remoteSaveFiles = new Set(
+        session &&
+            ["save.ts", "root-session.ts", "session-save-bridge.ts", "session-save-worker.ts"].map((file) =>
+                join(session.directory, "remote", file),
+            ),
+    );
     const fileDependencies = new Map<string, ModuleDependency[]>();
     const configPaths = new Set(
         files.filter((file) => /(?:^|\/)tsconfig\.json$/.test(file)).map((file) => resolve(root, file)),
@@ -549,11 +671,22 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     function lint(source: string, file: string): PackageDiagnostic[] {
         const importer = resolve(root, file);
         const owner = packageAt(importer);
+        const astro = file.endsWith(".astro");
+        if (
+            !isTestFile(file) &&
+            ((astro && contains(workspace, importer)) ||
+                importer === workspaceReactRenderer ||
+                workspaceBrowserDirectories.some((directory) => contains(directory, importer)))
+        ) {
+            workspaceBrowserEntries.add(importer);
+        }
         const references = sourceModuleReferences(file, source);
         const diagnostics: PackageDiagnostic[] = [];
+        const nativeImports: PackageDiagnostic[] = [];
         const edges = new Map<string, ModuleDependency>();
         for (const reference of references.sort((left, right) => left.offset - right.offset)) {
-            const { specifier, reexport, offset } = reference;
+            const { specifier, reexport, offset, typeOnly } = reference;
+            const browser = !astro || reference.browser === true;
             const { named, entries, direct, actual } = resolveImport(reference, importer);
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
@@ -577,18 +710,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     file,
                     line,
                     message: "Session live transport and availability cannot import root src/.",
-                });
-            }
-            if (
-                contains(join(rootSource, "ui", "workspace", "islands"), importer) &&
-                (specifier === "@runwield/session-runtime/live/host" ||
-                    (target?.name === "@runwield/session-runtime" &&
-                        actual === join(target.directory, "live", "host.ts")))
-            ) {
-                diagnostics.push({
-                    file,
-                    line,
-                    message: "Workspace islands use the browser-safe Session live projection and messages entries.",
                 });
             }
             if (
@@ -652,11 +773,59 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 destinations.push(direct);
             }
             if (actual) destinations.push(actual);
+            if (browser && !typeOnly) {
+                const path = specifier.split(/[?#]/)[0];
+                if (
+                    path === "@runwield/session-runtime/live/host" ||
+                    destinations.some((destination) => liveHostFiles.has(destination))
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message:
+                            "Workspace browser code uses the browser-safe Session live projection and messages entries.",
+                    });
+                }
+                if (
+                    path === "@runwield/session-runtime/remote/save" ||
+                    destinations.some((destination) => remoteSaveFiles.has(destination))
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Managed SSH Session saves are available only to native hosts.",
+                    });
+                }
+            }
             for (const destination of destinations) {
-                if (!edges.has(destination)) edges.set(destination, { importer, target: destination, line });
+                const existing = edges.get(destination);
+                if (!existing || (existing.typeOnly && !typeOnly) || (!existing.browser && browser && !typeOnly))
+                    edges.set(destination, { importer, target: destination, line, typeOnly, browser });
             }
         }
+        workspaceNativeImports.set(importer, nativeImports);
         fileDependencies.set(importer, [...edges.values()]);
+        return diagnostics;
+    }
+
+    function checkWorkspaceBrowserImports(): PackageDiagnostic[] {
+        const diagnostics: PackageDiagnostic[] = [];
+        const visited = new Set(workspaceBrowserEntries);
+        for (const importer of visited) {
+            diagnostics.push(...(workspaceNativeImports.get(importer) ?? []));
+            for (const edge of fileDependencies.get(importer) ?? []) {
+                const { target } = edge;
+                if (
+                    edge.browser &&
+                    !edge.typeOnly &&
+                    !liveHostFiles.has(target) &&
+                    !remoteSaveFiles.has(target) &&
+                    fileDependencies.has(target)
+                ) {
+                    visited.add(target);
+                }
+            }
+        }
         return diagnostics;
     }
 
@@ -716,6 +885,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         if (fileDependencies.has(target) && !contains(rootSource, target)) productionFiles.add(target);
                     }
                 }
+                // The SSH wire shares type contracts with the Session export and Workflow format.
+                // Follow executable imports to keep the native worker and bridge independent.
+                const runtimeDependencies = new Map(
+                    [...fileDependencies].map(([file, edges]) => [file, edges.filter((edge) => !edge.typeOnly)]),
+                );
                 return [
                     ...checkRootSourceDependencies(
                         root,
@@ -726,6 +900,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                 file === join(boundary.directory, "persistence.ts") || contains(persistence, file),
                         ),
                         fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(
+                            (file) =>
+                                file === join(boundary.directory, "remote.ts") ||
+                                contains(join(boundary.directory, "remote"), file),
+                        ),
+                        runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(
                         root,
@@ -754,5 +939,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         });
     }
 
-    return { lint, checkIndependence };
+    return {
+        lint,
+        checkIndependence: () => [...checkIndependence(), ...checkWorkspaceBrowserImports()],
+    };
 }

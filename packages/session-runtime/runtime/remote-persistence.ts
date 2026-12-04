@@ -15,15 +15,11 @@ import {
 } from "../remote/protocol.ts";
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import type { HostedSession, ManagedSessionMetadata } from "../host.ts";
-import {
-    createRemoteRootSessionManager,
-    getRemoteSessionSaveBridge,
-} from "../../../src/shared/session/remote-root-session.ts";
+import { createRemoteRootSessionManager, getRemoteSessionSaveBridge, RemoteSessionSaveBridge } from "../remote/save.ts";
 import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import type { RemoteSessionControl } from "../remote/control-client.ts";
-import type { RemoteSessionSaveBridge } from "../../../src/shared/remote/session-save-bridge.ts";
 
 interface RemoteIdentity {
     projectId: string;
@@ -156,7 +152,6 @@ export class RemoteSessionPersistence {
         const operation = await this.control.begin(sessionId);
         let bridge: RemoteSessionSaveBridge | null = null;
         try {
-            const { RemoteSessionSaveBridge } = await import("../../../src/shared/remote/session-save-bridge.ts");
             bridge = new RemoteSessionSaveBridge(this.control.sessionConnection(operation));
             bridge.request("hydrate");
             const records: RemoteSessionRecords = JSON.parse(

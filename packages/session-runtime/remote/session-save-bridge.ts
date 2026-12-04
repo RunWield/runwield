@@ -1,13 +1,8 @@
-import { join } from "node:path";
+import { isStandaloneExecutable } from "bun";
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import { Buffer } from "node:buffer";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
-import { RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
-import {
-    MAX_SESSION_BYTES,
-    serializeSessionTranscript,
-    sessionDigest,
-} from "@runwield/session-runtime/persistence/jsonl";
+import type { ImageAttachment } from "../image-attachment.ts";
+import { MAX_SESSION_BYTES, serializeSessionTranscript, sessionDigest } from "../persistence/session-jsonl.ts";
 import {
     MAX_SESSION_SNAPSHOT_BYTES,
     MAX_PLAN_REVIEW_IMAGE_BASE64,
@@ -19,9 +14,9 @@ import {
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
-    hasRemoteSessionAttachmentFields,
     validateSessionRequest,
-} from "@runwield/session-runtime/remote";
+} from "./protocol.ts";
+import { hasRemoteSessionAttachmentFields } from "./payloads.ts";
 
 export interface SessionWorkerRequest {
     connection: RemoteSessionConnection;
@@ -69,11 +64,12 @@ export class RemoteSessionSaveBridge {
             operation: connection.operation,
             timeoutMs,
         };
-        // Bun flattens module import.meta.url to the executable entry. Workers keep
-        // their repository-relative build paths, so resolve from the shared runtime root.
-        this.#worker = new Worker(join(RUNWIELD_SOURCE_ROOT, "shared/remote/session-save-worker.ts"), {
-            type: "module",
-        });
+        // Bun exposes the executable entry URL inside the bundle. The compiler
+        // embeds the worker at its path relative to the repository root.
+        const workerPath = isStandaloneExecutable
+            ? "./packages/session-runtime/remote/session-save-worker.ts"
+            : "./session-save-worker.ts";
+        this.#worker = new Worker(new URL(workerPath, import.meta.url), { type: "module" });
         this.#worker.onerror = (event) => {
             event.preventDefault();
             Atomics.store(new Int32Array(this.#fault), 0, 1);

@@ -14,7 +14,7 @@ import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { getResolvedVisionFallbackModelSetting } from "../settings.ts";
-import { getRemoteSessionSaveBridge } from "./remote-root-session.ts";
+import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { Buffer } from "node:buffer";
 import {
     checkedPlanReviewImage,
