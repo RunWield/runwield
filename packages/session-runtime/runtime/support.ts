@@ -1,6 +1,6 @@
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
-import { readPersistedModelState } from "../../../src/shared/session/active-agent-session.ts";
+import { readPersistedModelState } from "../session-agent-selection.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";

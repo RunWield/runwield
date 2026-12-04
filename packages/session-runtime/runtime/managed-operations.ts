@@ -13,7 +13,7 @@ import {
     readPersistedManualModelState,
     recordManualModelSelection,
     resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
+} from "../session-agent-selection.ts";
 
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";

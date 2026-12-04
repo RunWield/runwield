@@ -6,6 +6,8 @@ import {
     type NamedInvocationContextData,
     type NamedInvocationImageReference,
     type SessionContextProjection,
+    readPersistedActiveAgentName,
+    recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
 import type {
     PromptTemplateMeta,
@@ -137,7 +139,6 @@ import {
     getSettingsManager,
 } from "../settings.ts";
 import { modelSupportsImageInput, prepareImagesForModel, resolveVisionFallbackModel } from "./image-attachments.ts";
-import { readPersistedActiveAgentName, readPersistedModelState, recordActiveAgent } from "./active-agent-session.ts";
 import {
     assertPersonalResourcePath,
     personalAgentsRoot,
@@ -4032,21 +4033,12 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const activeSessionManager = (opts.sessionManager ||
         hostedSession.getRootSessionManager?.() ||
         session.sessionManager) as SessionManager | undefined;
-    // Pi writes the initial model, but does not write model changes when a
-    // replacement root shares an existing transcript. Always save the selected
-    // model, including preset reloads of the same Agent. Hydration selects the
-    // saved model, so rebuilding an unchanged root adds no duplicate entry.
-    if (activeSessionManager && resolvedModel) {
-        const persistedModel = readPersistedModelState(activeSessionManager);
-        if (
-            !persistedModel ||
-            persistedModel.provider !== resolvedModel.provider ||
-            persistedModel.model !== resolvedModel.id
-        ) {
-            activeSessionManager.appendModelChange(resolvedModel.provider, resolvedModel.id);
-        }
-    }
-    recordActiveAgent(activeSessionManager, opts.agentName, agentDef.displayName);
+    recordRootAgentSelection(
+        activeSessionManager,
+        opts.agentName,
+        agentDef.displayName,
+        resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
+    );
     rootSessionMetadata.set(rootSession, {
         agentDef,
         subAgentDefinition: opts.subAgentDefinition,

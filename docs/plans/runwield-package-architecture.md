@@ -54,6 +54,12 @@ files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript 
 direct production module references to root `src/`. Session Runtime had 248 plus one JSDoc type reference.
 Those counts include type-only imports. Pi-AI and ACP each had six direct references from package tests.
 
+At the December 3, 2026 checkpoint `78d9e07c7`, Git tracked 1,936 files under `src/`, including 882 TypeScript test
+files, and no files under `apps/`. Workflow had 47 direct production references to root `src/`. Session Runtime had
+153 direct production references and 30 test references. The largest remaining groups included `src/shared/session/`
+(57 Runtime references), `src/shared/workflow/` (48 Runtime and 18 Workflow references), and `src/plan-store/`
+(14 Runtime and 17 Workflow references).
+
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
 traces imports and type references from their source and tests to root `src/` and checks production package
@@ -63,11 +69,13 @@ transport, and wires local search. [Boundary check](../../scripts/check-package-
 [Plan Store opener](../../packages/plans/store.ts) · [Remote model test](../../packages/pi-ai/remote-model-composition.test.ts)
 
 Workflow still uses host validation, publication, and recovery code under `src/shared/workflow/`. Session
-Runtime still uses the file store, Pi session construction, and managed integrations under `src/`. ACP now has
+Runtime owns the [native file store](../../packages/session-runtime/persistence.ts). Pi session construction
+and remote managed integrations still depend on code under `src/`. ACP now has
 zero direct source or test references to root `src/`. Its remaining indirect references run through Session Runtime.
 Move the remaining dependencies to their owners before extending the independence check to Workflow, Session Runtime,
 and ACP. [Workflow host binding](../../packages/workflow/project-host.ts) ·
-[Session Runtime](../../packages/session-runtime/hosted-session.ts) · [ACP connections](#acp-connections)
+[Session Runtime](../../packages/session-runtime/hosted-session.ts) ·
+[Native Session selection contract](../architecture.md#persisted-agent-and-model-selection) · [ACP connections](#acp-connections)
 
 The Langfuse exporter and its protocol tests now participate in the independence check. Installation, journal,
 Claude CLI, and Workspace integration tests run from their application owners. The manifest-declared entry and wire

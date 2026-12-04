@@ -57,3 +57,9 @@ export type {
     SessionContextProjection,
     SessionContextReport,
 } from "./session-context-report.ts";
+export {
+    readPersistedActiveAgentName,
+    readPersistedManualModelState,
+    recordRootAgentSelection,
+    recordManualModelSelection,
+} from "./session-agent-selection.ts";

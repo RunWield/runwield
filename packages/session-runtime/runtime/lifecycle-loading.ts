@@ -7,7 +7,7 @@ import {
     readPersistedManualModelState,
     readPersistedModelState,
     resolveResumeAgentName,
-} from "../../../src/shared/session/active-agent-session.ts";
+} from "../session-agent-selection.ts";
 import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import {
     classifyRootSessionLocator,

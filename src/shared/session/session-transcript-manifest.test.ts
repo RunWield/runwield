@@ -10,36 +10,17 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
-import type { PersistedActiveAgentState } from "./active-agent-session.ts";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
-import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
+import {
+    captureTranscriptEvidence,
+    projectAggregateTranscript,
+    type TranscriptRecord,
+} from "@runwield/session-runtime/transcript";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
-interface FixtureTranscriptMessage {
-    role: "user" | "assistant";
-    content: string;
-}
-
-interface FixtureMessageEntry {
-    type: "message";
-    id: string;
-    timestamp: string;
-    message: FixtureTranscriptMessage;
-}
-
-interface FixtureActiveAgentEntry {
-    type: "custom";
-    id: string;
-    customType: string;
-    data: PersistedActiveAgentState;
-}
-
-type FixtureBodyEntry = FixtureMessageEntry | FixtureActiveAgentEntry;
-
-async function writeTranscript(cwd: string, piSessionId: string, timestamp: string, bodyEntries: FixtureBodyEntry[]) {
+async function writeTranscript(cwd: string, piSessionId: string, timestamp: string, bodyEntries: TranscriptRecord[]) {
     const sessionDir = getRunWieldSessionDir(cwd);
     await fsMkdir(sessionDir, { recursive: true });
     const path = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
@@ -49,10 +30,10 @@ async function writeTranscript(cwd: string, piSessionId: string, timestamp: stri
 }
 
 async function createTwoSegmentFixture(
-    firstBodyEntries: FixtureBodyEntry[] | null = null,
-    secondBodyEntries: FixtureBodyEntry[] | null = null,
+    firstBodyEntries: TranscriptRecord[] | null = null,
+    secondBodyEntries: TranscriptRecord[] | null = null,
 ) {
-    const firstEntries: FixtureBodyEntry[] = firstBodyEntries || [
+    const firstEntries: TranscriptRecord[] = firstBodyEntries || [
         {
             type: "message",
             id: "duplicate",
@@ -60,7 +41,7 @@ async function createTwoSegmentFixture(
             message: { role: "user", content: "first" },
         },
     ];
-    const secondEntries: FixtureBodyEntry[] = secondBodyEntries || [
+    const secondEntries: TranscriptRecord[] = secondBodyEntries || [
         {
             type: "message",
             id: "duplicate",

@@ -15,7 +15,7 @@ import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
 } from "../../../src/shared/session/prompt-template-settings.ts";
-import { recordManualModelSelection } from "../../../src/shared/session/active-agent-session.ts";
+import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { RuntimeInteractionTypes } from "../interactions.ts";
 
