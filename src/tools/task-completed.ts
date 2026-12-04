@@ -19,7 +19,7 @@ import {
     recordPairCheckpointReport,
     restorePairExecutionState,
 } from "@runwield/session-runtime/pair-checkpoints";
-import { emitTaskCompletedMessage } from "../shared/session/workflow-messages.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 
 import {
@@ -280,7 +280,7 @@ export function createTaskCompletedTool({
             if (isInitialPairCompletionCheckpoint(activeWorkflow)) {
                 clearPairCheckpoint(targetHostedSession, "task_completion_accepted", timestampMs);
             }
-            emitTaskCompletedMessage(targetHostedSession, agentName, report, _toolCallId);
+            sessionValidationFeedback.presentTaskCompletion(targetHostedSession, agentName, report, _toolCallId);
             await recordWorkflowMetric(
                 {
                     category: "execution",

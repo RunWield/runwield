@@ -9,6 +9,8 @@ import { buildPlanConversationRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
 import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
 import { emitSystemStatus } from "../event-publication.ts";
+import { createReviewDiffTool } from "../review-diff-tool.ts";
+import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../validation-progress.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
 import { hasRecordedRequestDispatch } from "../request-attempts.ts";
@@ -1197,7 +1199,6 @@ ${outcome.feedback || ""}`,
                 const { validationHostEvidence } = await import("@runwield/workflow/validation-host-evidence");
                 const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
                 const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
-                const { createReviewDiffTool } = await import("../../../src/shared/workflow/review-diff-tool.ts");
                 const diffText =
                     workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace
                         ? continuation.repair.diffText
@@ -1238,8 +1239,6 @@ ${outcome.feedback || ""}`,
                 acceptedCompletion = claimRepairCompletion();
             }
             if (!acceptedCompletion) {
-                const { emitRunWieldSystemStatus, getCurrentValidationProgress } =
-                    await import("../../../src/shared/workflow/validation-progress.ts");
                 const progress = getCurrentValidationProgress(session);
                 if (progress) {
                     emitRunWieldSystemStatus(

@@ -1,14 +1,14 @@
 /**
- * @module shared/workflow/validation-progress
+ * @module session-runtime/validation-progress
  * The Workflow Validation progress record and the status line that carries it.
  *
  * Progress is attached to every status message rather than emitted separately, so
  * the UI never has to correlate two streams to know which cycle a line belongs to.
  */
 
-import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import type { TransitionResult } from "../../plan-store/index.ts";
+import { emitSystemStatus } from "./event-publication.ts";
+import type { RuntimeSystemStatusEvent, RuntimeValidationProgress } from "./events.ts";
+import type { HostedSession } from "./hosted-session.ts";
 
 /**
  * The last progress seen for a session, so a plain status line still carries it.
@@ -17,39 +17,6 @@ import type { TransitionResult } from "../../plan-store/index.ts";
  * keep a finished session alive.
  */
 const CURRENT_VALIDATION_PROGRESS = new WeakMap<HostedSession, RuntimeValidationProgress>();
-
-/**
- * Attach an unrecorded-outcome note to a halt reason.
- *
- * A halt reason is what the user reads and what the Plan's failure reason keeps.
- * If RunWield also failed to write that outcome down, saying only why the work
- * stopped would imply the Plan reflects it.
- */
-export function appendUnsettledNote(reason: string, unsettledNote: string): string {
-    return unsettledNote ? `${reason} ${unsettledNote}` : reason;
-}
-
-/**
- * Explain a transition that could not be recorded, in terms of what it means for
- * the Plan the user is looking at.
- *
- * The distinction that matters: the repository change already happened — the merge
- * really did fail — but the Plan may still read `implemented` with no reason
- * attached. That gap is RunWield's own bookkeeping, so it must be stated plainly
- * with the commands that resolve it, never left as a one-line warning the user is
- * expected to decode.
- */
-export function describeUnsettledTransition(transition: TransitionResult, intent: string): string {
-    const commands = (transition.recoveryActions || [])
-        .map((action) => action.command)
-        .filter((command, index, all) => command && all.indexOf(command) === index);
-    return [
-        `RunWield could not record ${intent}: ${transition.message}`,
-        "The repository change already happened; only RunWield's record of it is behind, so the Plan may still show " +
-            "its previous status until this is resolved.",
-        ...(commands.length > 0 ? [`Resolve it with: ${commands.join("  or  ")}`] : []),
-    ].join(" ");
-}
 
 /**
  * The progress this session is currently showing, if any.
@@ -85,10 +52,11 @@ export function setCurrentValidationProgress(
     }
 }
 
+/** Publish RunWield status and remember an explicit progress update after event validation. */
 export function emitRunWieldSystemStatus(
     hostedSession: HostedSession | undefined,
     text: string,
-    level: "info" | "success" | "warning" | "error" | boolean = "info",
+    level: RuntimeSystemStatusEvent["level"] | boolean = "info",
     validationProgress?: RuntimeValidationProgress,
 ): void {
     const resolvedLevel = level === true ? "error" : level === false ? "info" : level;
@@ -118,24 +86,4 @@ export function emitRunWieldSystemStatus(
             );
         }
     }
-}
-
-export interface CodeReviewAnnotation {
-    file?: string;
-    path?: string;
-    filePath?: string;
-    line?: number;
-    text?: string;
-    comment?: string;
-}
-
-export function formatCodeReviewAnnotations(annotations: CodeReviewAnnotation[]): string {
-    return annotations
-        .map((annotation, index) => {
-            const file = annotation.file || annotation.path || annotation.filePath || "unknown file";
-            const line = typeof annotation.line === "number" ? `:${annotation.line}` : "";
-            const text = annotation.text || annotation.comment || "";
-            return `${index + 1}. ${file}${line}${text ? `\n${text}` : ""}`;
-        })
-        .join("\n\n");
 }

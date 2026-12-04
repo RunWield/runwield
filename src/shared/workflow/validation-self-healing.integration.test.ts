@@ -21,7 +21,7 @@ import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { attachRecorder, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
-import { getCurrentValidationProgress } from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
 test("an interrupted validation clears running progress while retaining a resumable Plan", async () => {
     const projectRoot = await makeValidationProjectRoot("p", {
@@ -40,7 +40,7 @@ test("an interrupted validation clears running progress while retaining a resuma
             workRecordMnemotecaPort: { run: () => Promise.reject(new Error("publication must not run")) },
         });
         assertEquals(result.kind, "paused");
-        const progress = getCurrentValidationProgress(hostedSession);
+        const progress = sessionValidationFeedback.getProgress(hostedSession);
         assertExists(progress);
         assertEquals(progress.outcome, "paused");
         assertEquals(Object.values(progress.checks).includes("running"), false);

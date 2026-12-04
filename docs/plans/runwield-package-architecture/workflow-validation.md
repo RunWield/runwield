@@ -25,7 +25,7 @@ Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Rev
 | `updateValidationProgress(progress, patch)` | Merges partial check verdicts and other supplied fields into a fresh record. A null counter clears it. A missing or null message clears the previous message. |
 | `completeValidationProgress(progress, passed, message)` | Returns a verified or failed terminal record. A pending check becomes skipped. A running check becomes skipped on success or failed on failure. |
 
-The workflow loop and stand-alone mechanical validation use the same functions. Session Runtime carries the record in its event and context fields and validates the event before the host stores or displays it. The live Session can clear its display when work settles. [Progress](../../../packages/workflow/validation-progress.ts) · [Session event validation](../../../packages/session-runtime/events.ts) · [Live progress](../../../src/shared/workflow/validation-progress.ts)
+The workflow loop and stand-alone mechanical validation use the same functions. Session Runtime carries the record in its event and context fields and validates the event before the host stores or displays it. The live Session can clear its display when work settles. [Progress](../../../packages/workflow/validation-progress.ts) · [Session event validation](../../../packages/session-runtime/events.ts) · [Native validation feedback](session-validation-feedback.md)
 
 ## Interactive host operations
 

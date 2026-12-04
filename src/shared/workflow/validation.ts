@@ -21,7 +21,7 @@ import { runValidationAttempt, type ValidationTrigger } from "./validation-super
 
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
-import { getCurrentValidationProgress } from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
@@ -209,7 +209,7 @@ export async function continueWorkflowValidation(
             .open(await validationPlanCwd(projectRoot, args.planName))
             .load(args.planName);
         if (settledPlan) {
-            const progress = getCurrentValidationProgress(args.hostedSession);
+            const progress = sessionValidationFeedback.getProgress(args.hostedSession);
             const active = args.hostedSession.getActiveExecutionWorkflow();
             const triageMeta = settledPlan.attrs as TriageMeta;
             if (active) args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });

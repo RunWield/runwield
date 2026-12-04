@@ -14,7 +14,8 @@ import type {
 } from "@runwield/session-runtime/events";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { ExecutionSession } from "./execution-backend.ts";
-import { SessionHost, type DisposableLike } from "@runwield/session-runtime/host";
+import { HostedSession, SessionHost, type DisposableLike } from "@runwield/session-runtime/host";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 interface QueueFixtureEvent {
     type: "queue_update";
     steering: string[];
@@ -4149,7 +4150,10 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
             id: "qa-checklist",
             timestamp: "2026-07-08T00:00:03.000Z",
             customType: "runwield.manual_qa_checklist",
-            data: { agentName: "Operator", text: "Manual verification steps for fix\n- Check resume." },
+            data: {
+                agentName: " Operator ",
+                text: " Manual verification steps for fix\n- Check resume. ",
+            },
         },
     ];
     const manager = SessionManager.create(runtimeProjectRoot(), getRunWieldSessionDir(runtimeProjectRoot()), {
@@ -4160,6 +4164,15 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
         if (entry.type === "message") manager.appendMessage(entry.message as PersistedFixtureMessage);
         else manager.appendCustomEntry(String(entry.customType), entry.data);
     }
+    const modernChecklistText = "Manual verification steps for fix\n- Check the original tool call ID.";
+    const modernCall = fauxToolCall("manual_qa_completed", { checklistMarkdown: modernChecklistText });
+    const hostedSession = new HostedSession({ id: "persisted-workflow", cwd: runtimeProjectRoot() });
+    hostedSession.setRootSessionManager(manager);
+    sessionValidationFeedback.presentManualQaChecklist(hostedSession, {
+        text: modernChecklistText,
+        toolCallId: modernCall.id,
+    });
+    await hostedSession.dispose();
     const sessionPath = manager.getSessionFile();
     if (!sessionPath) throw new Error("fixture transcript was not persisted");
     const runtime = createSessionRuntime();
@@ -4176,10 +4189,15 @@ test("SessionRuntime replays persisted task_completed summaries and manual QA ch
 
     assertEquals(
         workflowMessages.map((event) => event.workflowMessage),
-        ["task_completed", "manual_qa_checklist"],
+        ["task_completed", "manual_qa_checklist", "manual_qa_checklist"],
     );
     assertEquals(workflowMessages[0].delta, "**Task completed.**\n\n- Implemented the fix.");
     assertEquals(workflowMessages[1].delta, "Manual verification steps for fix\n- Check resume.");
+    assertEquals(workflowMessages[1].agentName, "Operator");
+    assertEquals("toolCallId" in workflowMessages[1], false);
+    assertEquals(workflowMessages[2].delta, modernChecklistText);
+    assertEquals(workflowMessages[2].agentName, "Operator");
+    assertEquals(workflowMessages[2].toolCallId, modernCall.id);
 });
 
 test("SessionRuntime close operations dispose sessions by id", async () => {

@@ -4,7 +4,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { parseDiffFiles } from "@runwield/workflow/review";
-import { createReviewDiffTool } from "./review-diff-tool.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import {
     ReviewInspection,
     applyRoundFindings,
@@ -21,8 +21,8 @@ const ROOT = makeToolProjectFixture("review-contract-");
 type CoreToolExecute<Params, Result> = (id: string, params: Params) => Result;
 
 // These core tools do not consume Pi extension context. Keep their real execution and result types.
-function diffTool(...args: Parameters<typeof createReviewDiffTool>) {
-    const tool = createReviewDiffTool(...args);
+function diffTool(...args: Parameters<typeof sessionValidationFeedback.createReviewDiffTool>) {
+    const tool = sessionValidationFeedback.createReviewDiffTool(...args);
     return {
         ...tool,
         execute: tool.execute as CoreToolExecute<Parameters<typeof tool.execute>[1], ReturnType<typeof tool.execute>>,

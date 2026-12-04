@@ -14,10 +14,7 @@ import { normalizeRuntimeUsage } from "./provider-usage.ts";
 import { RuntimeEventTypes } from "./events.ts";
 import { describeRuntimeTool } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
-import {
-    formatTaskCompletedMarkdown,
-    readManualQaChecklistMessage,
-} from "../../src/shared/session/workflow-messages.ts";
+import { formatTaskCompletedMarkdown, readManualQaChecklistMessage } from "./workflow-messages.ts";
 import { isPathInside, readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     namedInvocationCompactText,
@@ -727,7 +724,7 @@ export function createReplayEvents(
             });
             continue;
         }
-        const manualQaChecklist = readManualQaChecklistMessage(value);
+        const manualQaChecklist = readManualQaChecklistMessage(entry);
         if (manualQaChecklist) {
             events.push({
                 ...common,

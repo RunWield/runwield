@@ -37,7 +37,7 @@ import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
 import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
 import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
-import { setCurrentValidationProgress } from "../../src/shared/workflow/validation-progress.ts";
+import { setCurrentValidationProgress } from "./validation-progress.ts";
 import { isAbsolute } from "node:path";
 import { normalizePlanAssociation, PLAN_ASSOCIATION_CUSTOM_TYPE } from "./plan-association.ts";
 import {

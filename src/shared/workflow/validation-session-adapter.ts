@@ -13,11 +13,7 @@ import { runIsolatedAgentSession } from "../session/session.ts";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts";
-import {
-    emitRunWieldSystemStatus,
-    getCurrentValidationProgress,
-    setCurrentValidationProgress,
-} from "./validation-progress.ts";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { clearValidationPosition, rememberValidationPosition } from "./validation-position.ts";
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
 import { runValidationAgentUntilEvent } from "../session/agent-workflow-step.ts";
@@ -27,7 +23,6 @@ import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint, renderOpenItems, type ReviewInspection } from "@runwield/workflow/state";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
-import { createReviewDiffTool } from "./review-diff-tool.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -248,8 +243,11 @@ function buildReviewTools(
 ): ToolDefinition[] {
     const hasRepairScope = review.hasRepairScope ?? (review.requiredScope === "repair" || Boolean(review.repairDiff));
     const diffs = hasRepairScope ? { full: review.fullDiff, repair: review.repairDiff } : { full: review.fullDiff };
-    const options = { hostedSession, inspection: review.inspection, ledger };
-    return [createReviewDiffTool(diffs, options), createReviewCompletedTool(options)];
+    const inspection = { hostedSession, inspection: review.inspection };
+    return [
+        sessionValidationFeedback.createReviewDiffTool(diffs, inspection),
+        createReviewCompletedTool({ ...inspection, ledger }),
+    ];
 }
 
 /**
@@ -567,8 +565,8 @@ export function createValidationSessionPort(
         releaseActiveAgent: () => releaseActiveAgent(hostedSession),
         rememberPosition: (planName, position) => rememberValidationPosition(hostedSession, planName, position),
         clearPosition: (planName) => clearValidationPosition(hostedSession, planName),
-        getCurrentProgress: () => getCurrentValidationProgress(hostedSession),
-        setCurrentProgress: (progress) => setCurrentValidationProgress(hostedSession, progress),
+        getCurrentProgress: () => sessionValidationFeedback.getProgress(hostedSession),
+        setCurrentProgress: (progress) => sessionValidationFeedback.setProgress(hostedSession, progress),
         emitStatus: (message, level, progress) => {
             const capability = hostedSession.getManagedOperationCapability?.();
             if (progress?.deliveryReport && capability) {
@@ -591,7 +589,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            emitRunWieldSystemStatus(hostedSession, message, level, progress);
+            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
