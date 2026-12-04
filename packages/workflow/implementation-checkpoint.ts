@@ -14,7 +14,8 @@ import {
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { applyWorkflowPlanEvent } from "../../src/plan-store/project-lifecycle.ts";
 import { restoreExecutionPlanFromBaseline } from "../../src/plan-store/index.ts";
-import { recordWorkflowOutcome, type OutcomeSession } from "../../src/shared/workflow/outcome-observations.ts";
+import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
+import type { OutcomeSession } from "./host-contract.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { runImplementationCheckpointTransition } from "../../src/plan-store/index.ts";
 

@@ -1,3 +1,4 @@
+import { completeValidationProgress } from "@runwield/workflow/state";
 import type { WorkflowContext } from "@runwield/session-runtime/events";
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 
@@ -49,7 +50,6 @@ export async function reconcileRemoteWorkflow(
         } catch {
             // No permission to infer a result from absent or contradictory evidence.
         }
-        const { completeValidationProgress } = await import("../workflow/validation-progress.ts");
         return {
             ...context,
             status: verified ? "verified" : status,

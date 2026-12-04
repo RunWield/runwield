@@ -708,6 +708,11 @@ Hosted PostgreSQL and the Pi Durable worker remain future adapters. The Project 
 arguments for checkout paths and Plan names. Transport adapters resolve legacy CLI names at their own entry points.
 Across TUI, Desktop, ACP and workers, the checkout used to execute tools can differ from the machine that owns the Plan.
 
+### Validation contract
+
+Workflow owns the phase decisions, progress record and host operations used by validation. Plans owns the saved
+checkpoint and decisions. Session and Attached hosts carry out the requested work. [Workflow validation worksheet](runwield-package-architecture/workflow-validation.md)
+
 ### Review and delivery reports
 
 Workflow owns [execution roles and collaboration](runwield-package-architecture/workflow-execution-roles.md),

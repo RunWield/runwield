@@ -7,8 +7,9 @@ import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { agentRegistry } from "@runwield/agents";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import type { AgentTurnOutcome, ValidationLocalCIResult } from "./validation-ports.ts";
-import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { UserActionPause } from "@runwield/workflow/decisions";
 import {
     getProjectRoot,
     preserveValidationContinuationState,
@@ -16,10 +17,11 @@ import {
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { CI_REPAIR_CYCLES, type UserActionOption } from "./validation-types.ts";
+import { CI_REPAIR_CYCLES } from "@runwield/workflow/decisions";
+import type { UserActionOption } from "@runwield/workflow/decisions";
 import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
-import { ValidationInteractionTypes } from "./validation-ports.ts";
+import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
 import {

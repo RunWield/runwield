@@ -1,3 +1,4 @@
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "../work-records/mnemoteca-port.ts";
 import { savePlanValidationCheckpoint } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -9,7 +10,6 @@ import {
 } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "../session/session.ts";
 import { readRequestAttemptEntries } from "../session/request-dispatch.ts";
-import { type RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts";
 import {
@@ -37,8 +37,8 @@ import {
     type IsolatedAgentSessionOutcome,
     type IsolatedAgentSessionRequest,
     type ValidationReviewData,
-    type ValidationSessionPort,
-} from "./validation-ports.ts";
+} from "@runwield/workflow/host-contract";
+import { type ValidationSessionPort } from "./validation-types.ts";
 import {
     classifyValidationOperationalError,
     type ProviderErrorKind,
@@ -541,7 +541,9 @@ export function createValidationSessionPort(
     {
         semanticReviewPort,
         reviewerInput,
+        workRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     }: {
+        workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
         semanticReviewPort?: SemanticReviewPort;
         reviewerInput?: ReviewerInput;
     } = {},
@@ -584,7 +586,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            emitRunWieldSystemStatus(hostedSession, message, level, progress as RuntimeValidationProgress | undefined);
+            emitRunWieldSystemStatus(hostedSession, message, level, progress);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
@@ -723,19 +725,13 @@ export function createValidationSessionPort(
                 forceRebuild: true,
             });
         },
-        runPostVerificationHandoffs: async ({
-            planName,
-            planContent,
-            projectRoot,
-            mnemotecaPort,
-            pendingPublication,
-        }) => {
+        runPostVerificationHandoffs: async ({ planName, planContent, projectRoot, pendingPublication }) => {
             await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,
                 projectRoot,
-                mnemotecaPort,
+                mnemotecaPort: workRecordMnemotecaPort,
                 pendingPublication,
             });
         },

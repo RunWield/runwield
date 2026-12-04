@@ -16,7 +16,8 @@ import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
-import type { SemanticRoundState, ValidationLoopArgs } from "./validation-types.ts";
+import type { ValidationLoopArgs } from "./validation-types.ts";
+import type { SemanticRoundState } from "@runwield/workflow/state";
 
 const PLAN_NAME = "budget-review";
 const REVIEW_TEXT = "# Budget review\n\nOne file changes in the reviewed commit.\n";

@@ -66,7 +66,7 @@ import type {
     ValidationPhaseResult,
 } from "./validation-types.ts";
 import type { EpicContinuationResolution } from "./epic-continuation.ts";
-import { MAX_AGENT_MERGE_REPAIRS } from "./validation-types.ts";
+import { MAX_AGENT_MERGE_REPAIRS } from "@runwield/workflow/decisions";
 import {
     annotatePublicationStage,
     describeMergePause,
@@ -80,7 +80,8 @@ import {
     type PublicationStage,
 } from "./validation-merge-repair.ts";
 import { recordLifecycleEvent } from "./validation-context.ts";
-import { completeProgressRecord, emitProgress, emitStatus, updateProgressRecord } from "./validation-emit.ts";
+import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
+import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
 import {
     decideValidationRecovery,
@@ -981,7 +982,6 @@ export async function runPostVerificationHandoffs(
         planName: args.planName,
         planContent: args.planContent,
         projectRoot,
-        mnemotecaPort: args.workRecordMnemotecaPort,
         pendingPublication,
     });
 }
@@ -1058,11 +1058,11 @@ export async function buildVerifiedResult(
             args,
             message,
             workRecordFailed ? "warning" : "success",
-            completeProgressRecord(
+            completeValidationProgress(
                 // This path is reached only after the durable validation gates
                 // and publication proof succeeded. Session display state can
                 // still describe an earlier failed or canceled attempt.
-                updateProgressRecord(current, {
+                updateValidationProgress(current, {
                     deliveryReport,
                     workRecordFailed,
                     workRecordPlanName: args.planName,

@@ -10,11 +10,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { emitSystemStatus, HostedSession } from "@runwield/session-runtime/host";
-import {
-    createValidationProgress,
-    emitRunWieldSystemStatus,
-    getCurrentValidationProgress,
-} from "../../shared/workflow/validation-progress.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../../shared/workflow/validation-progress.ts";
 import { createChatView } from "./chat-view.ts";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

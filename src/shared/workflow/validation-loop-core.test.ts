@@ -37,11 +37,8 @@ import { resolvePhaseContext } from "./validation-context.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
-import {
-    createValidationProgress,
-    getCurrentValidationProgress,
-    setCurrentValidationProgress,
-} from "./validation-progress.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { getCurrentValidationProgress, setCurrentValidationProgress } from "./validation-progress.ts";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import {
     attachRecorder,

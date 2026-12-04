@@ -1,3 +1,4 @@
+import type { ValidationCheckResults } from "@runwield/workflow/state";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes, assertThrows } from "../../testing/assertions.ts";
@@ -5,7 +6,6 @@ import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import {
     type NotificationSurface,
     type RuntimeEventDraft,
-    type RuntimeValidationCheckResults,
     type RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
 import type { ImageContent } from "@earendil-works/pi-ai";
@@ -69,7 +69,7 @@ async function withAdapter(
         }
     });
 }
-const checks: RuntimeValidationCheckResults = {
+const checks: ValidationCheckResults = {
     ci: "passed",
     semanticReview: "passed",
     humanReview: "skipped",

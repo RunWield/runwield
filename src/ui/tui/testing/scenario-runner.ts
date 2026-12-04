@@ -2,7 +2,7 @@ import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { projects } from "@runwield/projects";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { ValidationPhaseName } from "../../../shared/workflow/validation-ports.ts";
+import type { ValidationPhaseName } from "@runwield/workflow/state";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";

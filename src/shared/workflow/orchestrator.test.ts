@@ -1,3 +1,4 @@
+import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -24,7 +25,7 @@ import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@run
 import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, workflowEvents } from "@runwield/workflow/events";
-import type { LocalCIPort, LocalCIResult } from "./validation-local-ci.ts";
+import type { LocalCIPort } from "./validation-local-ci.ts";
 
 interface SessionFixture {
     events: SessionRuntimeEvent[];
@@ -55,7 +56,7 @@ function createSessionFixture(projectRoot: string, interaction?: InteractionHand
     return { events, hostedSession, sessionManager };
 }
 
-function defineLocalCIFixture(results: LocalCIResult[] = []): LocalCIFixture {
+function defineLocalCIFixture(results: ValidationLocalCIResult[] = []): LocalCIFixture {
     const remaining = [...results];
     const calls: string[] = [];
     return {

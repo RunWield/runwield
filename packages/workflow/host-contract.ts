@@ -1,21 +1,28 @@
 export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
-import type { ReviewCompleteParams } from "@runwield/tools";
+import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import { canonicalJson } from "@runwield/resources/canonical-json";
-import type { ReviewDiffScope, ReviewDiffSpan } from "./review-inspection.ts";
+import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
 import type {
     PendingHostDecision,
     PendingHostRecorder,
     PendingHostRepair,
     SettledHostOutcome,
+    ValidationCheckpoint,
     ValidationDecisionIdentity,
     ValidationHostIdentity,
     ValidationHostReportReceipt,
-    ValidationInteractionResponse,
+    InteractionMetadata,
+    ReviewLedger,
+    ValidationInteractionRequest as StoredInteractionRequest,
+    ValidationInteractionResponse as StoredInteractionResponse,
     ValidationRepairIdentity,
     ValidationRecoveryResult,
 } from "@runwield/plans/controller-state";
+
+import type { ValidationPosition, ValidationProgressRecord, ValidationWorkflowState } from "./state.ts";
+import type { ValidationInteractionType } from "./validation-policy.ts";
 
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
     semanticRound: number;
@@ -48,7 +55,7 @@ export type ValidationHostResume =
           coverage: ReviewDiffSpan[];
           failure?: ValidationOperationalFailure;
       }
-    | { kind: "decision"; identity: ValidationDecisionIdentity; answer: ValidationInteractionResponse }
+    | { kind: "decision"; identity: ValidationDecisionIdentity; answer: StoredInteractionResponse }
     | { kind: "task_completed"; identity: ValidationRepairIdentity; report: string }
     | { kind: "recorder"; identity: ValidationHostIdentity; sections: string };
 
@@ -74,21 +81,6 @@ export async function hostReportReceipt(
         hostResponseDigest(JSON.stringify(evidence)),
     ]);
     return { request, reportHash };
-}
-
-/** Recover a Recorder submission's rejection after its carrier loses the acknowledgement. */
-export async function hostRecorderSubmissionError(
-    submitted: Extract<HostValidationReport, { kind: "recorder" }> | undefined,
-    workRecord: VerifiedHostValidationResult["workRecord"],
-): Promise<string | undefined> {
-    if (!submitted) return;
-    const { parseRecorderSections } = await import("../../src/shared/work-records/generation.ts");
-    try {
-        parseRecorderSections(submitted.sections);
-    } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-    }
-    return workRecord?.status === "failed" ? workRecord.error : undefined;
 }
 
 export interface HostValidationOptions {
@@ -162,3 +154,291 @@ export class ValidationHostShutdown extends Error {
         super("The validation host stopped.");
     }
 }
+
+/** The accepted verdict supplied to validation by a review host. */
+export type ValidationReviewOutcome = Omit<ReviewOutcomeDetails, "integrationNotes"> &
+    Partial<Pick<ReviewOutcomeDetails, "integrationNotes">>;
+
+export type ReviewFeedbackImage = { base64: string; mimeType: string };
+
+/** Prompt evidence for a repair requested by Semantic Review or Code Review. */
+export type ReviewFeedbackRepairPacket = {
+    diffText: string;
+    findingsSection: string;
+    repairKind: "semantic" | "human_feedback";
+    reason: string;
+    images?: ReviewFeedbackImage[];
+    activeWorkflow?: Partial<ValidationWorkflowState>;
+};
+
+/** A semantic repair ready to run in the execution Session. */
+export type SemanticRepairHandoff = {
+    semanticRound: number;
+    repairGeneration: string;
+    reviewLedger: ReviewLedger;
+    repairBaselineTree: string;
+    lastRepairReport?: string;
+    diffText: string;
+    findingsSection: string;
+    activeWorkflow: Partial<ValidationWorkflowState>;
+};
+
+/**
+ * Outcome of a completion-gated active Agent repair turn.
+ *
+ * A repair Agent that hits a blocker stops in plain text instead of calling
+ * `task_completed`, so `blockerText` carries that closing text. Without it the
+ * pause would tell the user only that the turn ended, not what stopped it.
+ */
+export type AgentTurnOutcome = {
+    completed: boolean;
+    report: string;
+    blockerText?: string;
+};
+
+/** What the engine asks for when it dispatches an independent completion-gated repair turn. */
+export type IndependentRepairTurnRequest = {
+    kind: "validation" | "publication";
+    agentName: string;
+    userRequest: string;
+    cwd: string;
+};
+
+/** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
+export type ReviewerRoundMode = "discovery" | "verify" | "integration" | "integration_verify";
+
+/** Diff data and observed reads for one round. The inspection also identifies its Session context. */
+export type ValidationReviewData = {
+    fullDiff: string;
+    repairDiff: string;
+    /** A repair can make no changes and still supply a valid empty repair scope. */
+    hasRepairScope?: boolean;
+    requiredScope: ReviewDiffScope;
+    inspection: ReviewInspection;
+};
+
+/** Manual QA artifact destination. The adapter owns the recording tool. */
+export type ValidationManualQaData = {
+    projectRoot: string;
+    epicPlanName: string;
+    childPlanName: string;
+    childHeading: string;
+};
+
+/** Isolated Agent requests carry data, never executable tools or session handles. */
+export type IsolatedAgentSessionRequest =
+    | {
+          kind: "reviewer";
+          agentName: string;
+          userRequest: string;
+          cwd: string;
+          reviewerMode: ReviewerRoundMode;
+          /** Review round within the durable validation generation. */
+          round?: number;
+          review: ValidationReviewData;
+          ledger: ReviewLedger;
+          /** Identity reused for retries of one unfinished review. */
+          controllerRequestId?: string;
+      }
+    | {
+          kind: "feedback_engineer";
+          /** Plain-text replies keep the review open when the candidate is unchanged. */
+          conversationTurn?: boolean;
+          agentName: string;
+          userRequest: string;
+          cwd: string;
+          images?: ReviewFeedbackImage[];
+          review: ValidationReviewData;
+      }
+    | {
+          kind: "manual_qa";
+          agentName: string;
+          userRequest: string;
+          cwd: string;
+          manualQa: ValidationManualQaData;
+      };
+
+/**
+ * Typed outcome of an isolated Agent session.
+ *
+ * The host inspects its Agent results and returns the review, repair, or QA outcome.
+ */
+export type IsolatedAgentSessionOutcome =
+    | {
+          kind: "reviewer";
+          outcome: "completed";
+          reviewOutcome: ValidationReviewOutcome | null;
+          usedDiffTool: boolean;
+          trustedOpaqueMcpReview: boolean;
+      }
+    | {
+          kind: "feedback_engineer";
+          outcome: "completed";
+          taskReport: AgentTurnOutcome;
+      }
+    | {
+          kind: "manual_qa";
+          outcome: "recorded" | "already_present" | "missing_tool_call" | "rejected";
+          relativePath?: string;
+          warning?: string;
+      }
+    | {
+          kind: "reviewer";
+          outcome: "operational_failure";
+          failure: ValidationOperationalFailure;
+      }
+    | {
+          kind: "feedback_engineer";
+          outcome: "operational_failure";
+          failure: ValidationOperationalFailure;
+      }
+    | {
+          kind: "manual_qa";
+          outcome: "operational_failure";
+          failure: ValidationOperationalFailure;
+      };
+
+/** Host identity used to attribute content-free workflow metrics. */
+export interface OutcomeSession {
+    runwieldSessionId: string;
+    currentSegmentId?: string;
+}
+
+/** Checkout and checkpoint facts required to save a host wait. */
+export interface ValidationCheckpointContext {
+    planName: string;
+    validationCheckpoint?: ValidationCheckpoint;
+    session: {
+        readonly cwd: string;
+        getActiveWorkflow(): Pick<ValidationWorkflowState, "executionCwd"> | null;
+    };
+}
+
+/** Request metadata used to identify a replayable validation decision. */
+export interface ValidationInteractionRequestMetadata {
+    presentation?: "code_review_offer";
+    planName?: string;
+    planContent?: string;
+    diffText?: string;
+    targetBranch?: string;
+    targetBaseRef?: string;
+}
+
+type ValidationInteractionOption = Omit<NonNullable<StoredInteractionRequest["options"]>[number], "_meta">;
+
+/** The decision data read by validation. Hosts can add live presentation metadata when composing the port. */
+export type ValidationInteractionRequest<
+    Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
+> = Omit<StoredInteractionRequest<Metadata>, "type" | "options"> & {
+    type: ValidationInteractionType;
+    options?: ValidationInteractionOption[];
+};
+
+/** Review attachments may carry image bytes or a reference to the saved image. */
+type ReviewFeedbackAttachment = ReviewFeedbackImage | { path: string; name: string };
+
+/** Validation reads these decision fields from a live Code Review answer. */
+export interface ValidationInteractionResponseMetadata {
+    approved?: boolean;
+    canceled?: boolean;
+    exit?: boolean;
+    conversationTurn?: boolean;
+    feedback?: string;
+    annotations?: readonly CodeReviewAnnotation[];
+    images?: readonly ReviewFeedbackAttachment[];
+}
+
+/** The fields validation uses to render or record a Code Review comment. */
+export interface CodeReviewAnnotation {
+    file?: string;
+    line?: number;
+    text?: string;
+    body?: string;
+}
+
+export type ValidationInteractionResponse = StoredInteractionResponse<
+    ValidationInteractionResponseMetadata | InteractionMetadata
+>;
+
+/** Post-verification handoffs the engine requests once a Plan is verified. */
+export type PostVerificationHandoffParams = {
+    pendingPublication?: boolean;
+    planName: string;
+    planContent: string;
+    projectRoot: string;
+};
+
+/** Local CI result shape the engine consumes. */
+export type ValidationLocalCIResult =
+    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean }
+    | { kind: "canceled"; output: string }
+    | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
+
+/** The checkout where validation runs the project's CI command. */
+export interface ValidationLocalCIOptions {
+    cwd: string;
+}
+
+/** Execute the CI command and report its outcome. */
+export interface ValidationLocalCIPort<Options extends ValidationLocalCIOptions = ValidationLocalCIOptions> {
+    run(args: Options): Promise<ValidationLocalCIResult>;
+}
+
+/**
+ * Host operations used while driving a validation run. The interactive adapter
+ * binds these to a Session, and the process host advances through saved requests.
+ */
+export type ValidationSessionPort<
+    Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
+> = {
+    /** Refuse new effects after the active operation can no longer save its results. */
+    assertLive(): void;
+    /** The session's working directory. */
+    readonly cwd: string;
+    readonly metricsSession?: OutcomeSession | null;
+    /** The active attempt’s working validation state. */
+    getActiveWorkflow(): ValidationWorkflowState | null;
+    setActiveWorkflow(workflow: ValidationWorkflowState): void;
+    /** Release the selected Agent before RunWield-owned publication work. */
+    releaseActiveAgent(): void;
+    /** Remember the validation phase when status cannot describe the pending repair. */
+    rememberPosition(planName: string, position: ValidationPosition): void;
+    /** Clear legacy process-local display state after a terminal result. */
+    clearPosition(planName: string): void;
+    /** Progress panel + status lines. */
+    getCurrentProgress(): ValidationProgressRecord | undefined;
+    setCurrentProgress(progress: ValidationProgressRecord): void;
+    emitStatus(
+        message: string,
+        level: "info" | "success" | "warning" | "error",
+        progress?: ValidationProgressRecord,
+    ): void;
+    emitAssistantMessage(
+        agentName: string,
+        text: string,
+        options?: {
+            messageKind?: "assistant" | "workflow" | "review_result";
+            workflowMessage?: string;
+            approved?: boolean;
+        },
+    ): void;
+    /** Ask the user for a validation decision. */
+    requestInteraction(request: ValidationInteractionRequest<Metadata>): Promise<ValidationInteractionResponse>;
+    /** Escape-cancel registration for retry waits and other active validation work. */
+    registerActiveInteraction(id: string, abortController: AbortController): void;
+    unregisterActiveInteraction(id: string): void;
+    /** Completion-gated validation repair in a fresh Agent session. */
+    runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
+    /** Continue the most recent focused repair session with its existing context. */
+    continueLastRepairTurn(userRequest: string): Promise<AgentTurnOutcome | null>;
+    /** Isolated Agent sessions: Semantic Reviewer and Reviewer-Feedback Engineer. */
+    runIsolatedAgentSession<K extends IsolatedAgentSessionRequest["kind"]>(
+        request: Extract<IsolatedAgentSessionRequest, { kind: K }>,
+    ): Promise<Extract<IsolatedAgentSessionOutcome, { kind: K }>>;
+    /** Resolve an Agent’s display name for the current Project. */
+    getAgentDisplayName(agentName: string, projectRoot: string): string;
+    /** Terminal publication handoff back to the primary checkout. */
+    handoffVerifiedPublication(projectRoot: string): Promise<void>;
+    /** Carry out handoffs once verification reaches the delivery stage. */
+    runPostVerificationHandoffs(params: PostVerificationHandoffParams): Promise<void>;
+};

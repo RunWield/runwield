@@ -25,7 +25,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ReviewerInput, SemanticReviewPort } from "./validation-session-adapter.ts";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
-import type { ValidationSessionPort } from "./validation-ports.ts";
+import type { ValidationSessionPort } from "./validation-types.ts";
 import type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
 import type { ValidationLoopArgs as EngineValidationLoopArgs } from "./validation-types.ts";
 import type { LocalCIPort } from "./validation-local-ci.ts";
@@ -120,6 +120,7 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
     const session: ValidationSessionPort = createValidationSessionPort(args.hostedSession, {
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
+        workRecordMnemotecaPort: args.workRecordMnemotecaPort,
     });
     return {
         planName: args.planName,

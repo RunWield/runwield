@@ -1,3 +1,4 @@
+import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { ok as assert } from "node:assert/strict";
 import process from "node:process";
 import { test } from "node:test";
@@ -8,7 +9,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { attachRecorder, makeUi, type ValidationUiRecorder } from "./validation-test-helpers.ts";
-import { systemLocalCIPort, type LocalCIPort, type LocalCIResult } from "./validation-local-ci.ts";
+import { systemLocalCIPort, type LocalCIPort } from "./validation-local-ci.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { runLocalCI, runMechanicalValidation } from "./validation.ts";
 
@@ -24,7 +25,7 @@ interface LocalCIFixture {
     port: LocalCIPort;
 }
 
-function defineLocalCIFixture(results: LocalCIResult[]): LocalCIFixture {
+function defineLocalCIFixture(results: ValidationLocalCIResult[]): LocalCIFixture {
     const remaining = [...results];
     const calls: string[] = [];
     return {

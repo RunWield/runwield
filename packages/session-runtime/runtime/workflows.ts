@@ -1,3 +1,4 @@
+import { updateValidationProgress } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../../../src/shared/workflow/plan-review-conversation.ts";
@@ -1187,7 +1188,7 @@ ${outcome.feedback || ""}`,
                 lastRepairReport: report,
             });
             if (!completed) {
-                const { emitRunWieldSystemStatus, getCurrentValidationProgress, updateValidationProgress } =
+                const { emitRunWieldSystemStatus, getCurrentValidationProgress } =
                     await import("../../../src/shared/workflow/validation-progress.ts");
                 const progress = getCurrentValidationProgress(session);
                 if (progress) {

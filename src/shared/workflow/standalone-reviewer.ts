@@ -14,7 +14,7 @@ import { createLedger } from "@runwield/workflow/state";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import type { ValidationReviewOutcome } from "./validation-ports.ts";
+import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 

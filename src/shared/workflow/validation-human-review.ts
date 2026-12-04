@@ -9,8 +9,10 @@ import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow
 import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
 import { agentRegistry } from "@runwield/agents";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
-import { type ValidationInteractionResponse, ValidationInteractionTypes } from "./validation-ports.ts";
-import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwield/workflow/host-contract";
+import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { UserActionPause } from "@runwield/workflow/decisions";
 import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent, recordMetric } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "./validation-emit.ts";
@@ -18,7 +20,7 @@ import { pauseForUserAction, requestInteraction } from "@runwield/workflow/inter
 import { dispatchReviewConversationTurn, dispatchReviewFeedbackRepair } from "./validation-semantic.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
-type HumanReviewAnnotations = Array<{ file?: string; line?: number; text?: string; body?: string }>;
+type HumanReviewAnnotations = CodeReviewAnnotation[];
 
 type HumanReviewSurfaceReady = { url: string };
 

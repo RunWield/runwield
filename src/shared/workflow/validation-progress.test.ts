@@ -4,11 +4,8 @@ import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createSessionRuntimeEvent } from "@runwield/session-runtime/events";
-import {
-    createValidationProgress,
-    emitRunWieldSystemStatus,
-    getCurrentValidationProgress,
-} from "./validation-progress.ts";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "./validation-progress.ts";
 
 test("rejected validation progress is not cached for later status events", () => {
     const hostedSession = new HostedSession({ id: "rejected-validation-progress", cwd: getCwd() });
