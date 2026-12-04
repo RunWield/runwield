@@ -21,7 +21,7 @@ import { runPublicationPhase } from "../workflow/validation-publication.ts";
 import { resolvePhaseContext } from "../workflow/validation-context.ts";
 import type { PhaseContext } from "../workflow/validation-types.ts";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";

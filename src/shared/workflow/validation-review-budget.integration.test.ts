@@ -7,7 +7,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { type TriageMeta, createLedger } from "@runwield/workflow/state";
 import { setCustomSetting } from "../settings.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";

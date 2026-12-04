@@ -11,7 +11,7 @@ import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/hos
 import { listWorkRecords, restoreWorkRecordDocument } from "../work-records/store.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { systemLocalCIPort } from "./validation-local-ci.ts";
 import { runPostVerificationHandoffs } from "./validation-publication.ts";
 import { createEngineValidationArgs } from "./validation.ts";

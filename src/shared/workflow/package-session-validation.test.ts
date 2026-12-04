@@ -15,7 +15,7 @@ import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { runLocalCI } from "./validation-local-ci.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";

@@ -3,6 +3,7 @@
  * Application composition for validation, including execution context, Plan writes,
  * the interactive Code Review conversation, and publication continuation. */
 
+import type { GitPort } from "@runwield/project-runtime/git-port";
 import type { ResolvedValidationContext } from "./execution-context.ts";
 import type {
     SemanticRepairHandoff,
@@ -16,7 +17,6 @@ import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/
 import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
-type GitPort = import("../git-port.ts").GitPort;
 type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 type RecordPlanEventArgs = Parameters<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>[0];
 type RecordPlanEventResult = Awaited<

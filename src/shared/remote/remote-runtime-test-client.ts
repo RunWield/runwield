@@ -47,7 +47,7 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { continueWorkflowValidation } from "../workflow/validation.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
 import { configureRemoteReviewHost } from "../../ui/workspace/server/review-host.ts";

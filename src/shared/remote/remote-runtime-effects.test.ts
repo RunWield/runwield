@@ -219,7 +219,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                 const { createValidationSessionPort } = await import("../workflow/validation-session-adapter.ts");
                 const { resolvePhaseContext } = await import("../workflow/validation-context.ts");
                 const { runPublicationPhase } = await import("../workflow/validation-publication.ts");
-                const { createGitPort } = await import("../git-port.ts");
+                const { createGitPort } = await import("@runwield/project-runtime/git-port");
                 const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
                 const { writeFile } = await import("node:fs/promises");
                 await savePlan(f.remoteProject, "effect-gate", "# Local effect gate\n", {

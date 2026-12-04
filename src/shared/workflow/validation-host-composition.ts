@@ -1,5 +1,5 @@
 import { createAgentRegistry } from "@runwield/agents";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { ValidationHostShutdown, type ValidationHostResume } from "@runwield/workflow/host-contract";
 import type { ValidationProgressRecord, ValidationWorkflowState } from "@runwield/workflow/state";

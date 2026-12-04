@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";

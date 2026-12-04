@@ -18,7 +18,7 @@ import { archivePlan } from "../testing/plan-query-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "../settings.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { preparePublishedWorkRecordSource } from "../../plan-store/index.ts";

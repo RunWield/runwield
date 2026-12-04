@@ -2,7 +2,7 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { assertExists } from "./assertions.ts";
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "./workflow-agent-tools.ts";
 import { continueWorkflowValidation } from "../shared/workflow/validation.ts";
 import { runLocalCI } from "../shared/workflow/validation-local-ci.ts";

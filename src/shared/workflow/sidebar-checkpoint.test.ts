@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";

@@ -14,7 +14,7 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { join } from "node:path";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";

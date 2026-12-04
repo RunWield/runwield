@@ -3,7 +3,7 @@ import { readPublishedDeliverySources } from "@runwield/plans/published-sources"
 import { readPlanPublicationReference } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { createGitPort } from "../../src/shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { completeInPlaceWorkRecord } from "../../src/shared/work-records/in-place-completion.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";

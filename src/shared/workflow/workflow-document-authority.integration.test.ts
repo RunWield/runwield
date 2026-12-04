@@ -9,7 +9,7 @@ import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 

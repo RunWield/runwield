@@ -1,7 +1,7 @@
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getConfiguredAgentTemperature, resolveExecutionThinkingLevel, resolveModel } from "../session/session.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";

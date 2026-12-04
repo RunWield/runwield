@@ -27,7 +27,7 @@ import type { IsolatedAgentSessionOptions } from "./validation-session-adapter.t
 import type { CodeReviewConversation } from "./validation-types.ts";
 import type { ValidationLoopArgs } from "./validation.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { createGitPort } from "../git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
