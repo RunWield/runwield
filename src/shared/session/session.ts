@@ -79,12 +79,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
-import {
-    normalizeToolResult,
-    formatProviderError,
-    formatProviderRetryExhaustion,
-    type TurnImage,
-} from "@runwield/pi-ai/turn";
+import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
 import { getRemoteSessionSaveBridge } from "./remote-root-session.ts";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
@@ -166,11 +161,6 @@ const setSessionName = toolRegistry.get("set_session_name");
 export type SessionRoot = AgentSession | ExecutionSession;
 type ResolvedSessionModel = ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
 type ThinkingModel = Partial<Pick<RunWieldModel, "provider" | "id" | "reasoning" | "executionBackend">>;
-interface SteeringSession
-    extends SessionModelContext, Pick<AgentSession, "model">, Partial<Pick<AgentSession, "steer" | "abort">> {
-    isStreaming?: boolean;
-    clearQueue?(): void | { steering?: readonly string[]; followUp?: readonly string[] };
-}
 interface SessionManagerCarrier {
     sessionManager?: SessionManager;
 }
@@ -605,8 +595,6 @@ export function resolveExecutionThinkingLevel(options: ResolveExecutionThinkingL
     return { resolvedThinkingLevel, thinkingLevelSource };
 }
 
-export type PreparedSteeringImage = TurnImage;
-
 const promptTemplateModelByName: Map<string, string | undefined> = new Map();
 
 /** Resolve prompt template search paths by priority: local > home > bundled. */
@@ -805,137 +793,6 @@ export async function listLoadedAgentMdFiles(cwd?: string): Promise<LoadedAgentI
     }
 
     return results;
-}
-
-/**
- * Stop all currently active agent sessions — root (only while streaming) plus
- * any transient sub-agents. The root AgentSession lives for the entire chat,
- * so its mere existence does NOT mean a run is in flight; gate on isStreaming
- * to avoid reporting "Agent run canceled" when the user presses Esc at idle.
- * true when at least one active session was aborted
- */
-export function abortActiveSession(hostedSession?: HostedSession): boolean {
-    const targetHostedSession = requireHostedSession(hostedSession, "abortActiveSession");
-    let aborted = false;
-    const root = targetHostedSession.getRootAgentSession() as SessionRoot | null;
-    const rootTarget = root && isExecutionSession(root) ? root.session : root;
-    if (rootTarget && rootTarget.isStreaming) {
-        try {
-            rootTarget.abort();
-        } catch (_e) {
-            /* ignore */
-        }
-        aborted = true;
-    }
-    // Clear any stale steering/follow-up messages from the agent's queue
-    if (rootTarget) {
-        try {
-            rootTarget.clearQueue();
-        } catch (_e) {
-            /* ignore */
-        }
-    }
-    for (const subSession of targetHostedSession.getSubAgentSessions()) {
-        const sub = subSession as SteeringSession;
-        try {
-            sub.abort!();
-        } catch (_e) {
-            /* ignore */
-        }
-        aborted = true;
-    }
-    return aborted;
-}
-
-/**
- * Clear pending input from the captured outgoing root. SessionRuntime moves its
- * tracked messages into the active Agent transition before this queue clears.
- */
-export function clearAgentSessionQueueForTransition(rootAgentSession: DisposableLike | SessionRoot | null | undefined) {
-    const root = rootAgentSession as SessionRoot | null | undefined;
-    const target = root && isExecutionSession(root) ? getExecutionSteeringTarget(root) : root;
-    if (!target || typeof target.clearQueue !== "function") return;
-    target.clearQueue();
-}
-
-/** Steer a concrete AgentSession and return the session that accepted the message. */
-export async function steerAgentSessionWithTarget(
-    session: SteeringSession | null | undefined,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<AgentSession | null> {
-    if (!session) return null;
-    if (!session.isStreaming) return null;
-    if (typeof session.steer !== "function") return null;
-    const activeModel = session.model || { input: ["text", "image"] };
-    const projectRoot = session.runWieldProjectRoot;
-    const fallback =
-        images && images.length > 0 && session.model && !modelSupportsImageInput(session.model)
-            ? await resolveVisionFallbackModel(
-                  session.runWieldModelRegistry || session.modelRegistry || getNativeModelRegistry(),
-                  projectRoot!,
-              )
-            : undefined;
-    const prepared = prepareImagesForModel({
-        text: text as string,
-        images,
-        activeModel,
-        fallbackModelRef: fallback?.modelRef,
-    });
-    if (!prepared.ok) throw new Error(prepared.message);
-    return await steerAgentSessionWithPreparedInput(session, prepared.text, prepared.images);
-}
-
-/** Steer a concrete AgentSession after image preparation is complete. */
-export async function steerAgentSessionWithPreparedInput(
-    session: SteeringSession | null | undefined,
-    text: string,
-    images?: PreparedSteeringImage[],
-): Promise<AgentSession | null> {
-    return (await codingAgent.steer(session, { text, images })) ? (session as AgentSession) : null;
-}
-
-/**
- * Steer the root (user-facing) session with a message injected between tool calls.
- * Foreground sub-agent steering uses steerActiveSessionWithTarget instead.
- * true when the root session was steered
- */
-export async function steerRootSession(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<boolean> {
-    return Boolean(await steerRootSessionWithTarget(hostedSession, text, images));
-}
-
-/** Steer the root session and return the AgentSession that accepted the message. */
-export async function steerRootSessionWithTarget(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-    beforeSteer?: (target: AgentSession) => void,
-): Promise<AgentSession | null> {
-    const targetHostedSession = requireHostedSession(hostedSession, "steerRootSessionWithTarget");
-    const root = targetHostedSession.getRootAgentSession() as SessionRoot | null;
-    const target = root && isExecutionSession(root) ? getExecutionSteeringTarget(root) : root;
-    if (target?.isStreaming && beforeSteer) beforeSteer(target as AgentSession);
-    return await steerAgentSessionWithTarget(target as SteeringSession | null, text, images);
-}
-
-/** Steer the current foreground session if it is streaming, otherwise the streaming root session. */
-export async function steerActiveSessionWithTarget(
-    hostedSession: HostedSession | string,
-    text?: string | ImageAttachment[],
-    images?: ImageAttachment[],
-): Promise<AgentSession | null> {
-    const targetHostedSession = requireHostedSession(hostedSession, "steerActiveSessionWithTarget");
-    const activeSession = targetHostedSession.getActiveSteeringTargetSession?.() as SteeringSession | null;
-    if (activeSession?.isStreaming) return await steerAgentSessionWithTarget(activeSession, text, images);
-    return await steerAgentSessionWithTarget(
-        targetHostedSession.getRootAgentSession() as SteeringSession | null,
-        text,
-        images,
-    );
 }
 
 /**

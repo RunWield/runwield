@@ -1,3 +1,4 @@
+import { agentTurnControl, type AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
@@ -32,6 +33,31 @@ type PersistedSessionImage = Awaited<ReturnType<typeof persistImageAttachment>> 
 interface RuntimeImageAgentSession {
     modelRegistry?: ReturnType<typeof getNativeModelRegistry>;
     model?: RuntimeImageModel;
+}
+
+interface SteeringModelContext extends RuntimeImageAgentSession {
+    runWieldProjectRoot?: string;
+    runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
+}
+
+/** Rebuild recalled steering using the original queue source's model and project settings. */
+export async function restoreSteering<T extends AgentTurnTarget & SteeringModelContext>(
+    target: T,
+    text: string,
+    images?: import("../events.ts").ImageAttachment[],
+): Promise<T | null> {
+    if (!target.isStreaming || typeof target.steer !== "function") return null;
+    const activeModel = target.model || { input: ["text", "image"] };
+    const fallback =
+        images?.length && target.model && !modelSupportsImageInput(target.model)
+            ? await resolveVisionFallbackModel(
+                  target.runWieldModelRegistry || target.modelRegistry || getNativeModelRegistry(),
+                  target.runWieldProjectRoot,
+              )
+            : undefined;
+    const prepared = prepareImagesForModel({ text, images, activeModel, fallbackModelRef: fallback?.modelRef });
+    if (!prepared.ok) throw new Error(prepared.message);
+    return await agentTurnControl.steer(target, prepared);
 }
 
 type RuntimeManagedOperationsDependency = Pick<RuntimeManagedOperations, "runManagedOperation">;
