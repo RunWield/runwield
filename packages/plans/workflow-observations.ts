@@ -1,31 +1,68 @@
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
-import type { PlanWorkflowAttempt } from "@runwield/plans/execution";
-import {
-    currentManagedRetainedExecution,
-    type RetainedManagedExecution,
-} from "@runwield/plans/managed-retained-execution";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import type { PlanFrontMatter, PlanId } from "@runwield/plans";
-import { isSequencePlan } from "@runwield/plans/format";
-import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { listPlanPackageHeaders, type PlanPackageMetadata } from "@runwield/plans/package-storage";
-import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
-import type { PackagePublicationReference } from "@runwield/plans/publication-copies";
-import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { PlanNotFoundError, type ProjectPlanReadAvailability } from "@runwield/plans/store";
-import { readRetainedManagedExecutionBatch } from "@runwield/plans/managed-retained-execution-files";
-import { readManagedActivePlanDocument } from "@runwield/plans/managed-plan-client";
-import { inspectManagedWorkflowAttempts } from "./managed.ts";
-import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
-import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
-import { findPlanById, listPlanDocuments } from "./queries.ts";
-import { planDocumentsForCheckout } from "./project-plans.ts";
-import { loadPlan as loadCheckoutPlan } from "../plan-store.ts";
-import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
-import { resolveWorkflowPlanLocation } from "./location.ts";
 import { dirname } from "node:path";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
+import {
+    inspectProjectRuntimeReadAccess,
+    ProjectRuntimeReadPendingError,
+    withProjectRuntimeReadScope,
+} from "@runwield/project-runtime/layout";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import { readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
+import { findExactPlanResourceById, listLocalPlanDocuments, listPlans } from "./active-plan-catalog.ts";
+import { loadPlan as loadCheckoutPlan } from "./checkout-plan-read.ts";
+import type { PlanFrontMatter } from "./document.ts";
+import type { PlanWorkflowAttempt } from "./execution.ts";
+import { PlanPackageError } from "./file-snapshots.ts";
+import { isSequencePlan, type PlanId } from "./format.ts";
+import {
+    readManagedActivePlanDocument,
+    readManagedExecution,
+    readManagedRetainedExecution,
+    managedPlanClient,
+} from "./managed-plan-client.ts";
+import { listManagedPlans } from "./managed-plan-catalog.ts";
+import { managedPlanStoreActive } from "./managed-project-connection.ts";
+import { currentManagedRetainedExecution, type RetainedManagedExecution } from "./managed-retained-execution.ts";
+import { readRetainedManagedExecutionBatch } from "./managed-retained-execution-files.ts";
+import { listPlanPackageHeaders, type PlanPackageMetadata } from "./package-storage.ts";
+import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
+import { bindCheckoutPlanRead } from "./project-plan-read-access.ts";
+import { ProjectStoreRequestRefusedError } from "./project-store-wire.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
+import type { PackagePublicationReference } from "./publication-copies.ts";
+import { validatedRetainedCheckoutSource, withRetainedCheckoutSource } from "./retained-checkout.ts";
+import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
+import type { ProjectPlanReadAvailability } from "./store.ts";
+import { PlanNotFoundError } from "./store-errors.ts";
+import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./workflow-controller.ts";
+
+/** Read attempt identities for the entire requested selection on the current managed connection. */
+async function inspectManagedWorkflowAttempts(cwd: string, planIds: readonly PlanId[]): Promise<PlanWorkflowAttempt[]> {
+    const owner = await managedPlanClient(cwd);
+    if (!owner) return [];
+    try {
+        const result = (await owner.execute({ kind: "read-workflow-attempts", planIds: [...planIds] })).result;
+        if (!("workflowAttempts" in result)) throw new Error("Managed Workflow attempt snapshot is unavailable.");
+        const byId = new Map(result.workflowAttempts.map((attempt) => [attempt.planId, attempt]));
+        return planIds.flatMap((planId) => {
+            const attempt = byId.get(planId);
+            return attempt ? [attempt] : [];
+        });
+    } catch (error) {
+        // Older owners reject the batch command before executing it.
+        if (!(error instanceof ProjectStoreRequestRefusedError) || error.status !== 400) throw error;
+    }
+    const active = new Set((await listManagedPlans(cwd, true)).map((item) => item.attrs.planId));
+    const attempts: PlanWorkflowAttempt[] = [];
+    for (const planId of planIds) {
+        const retained = await readManagedRetainedExecution(cwd, planId);
+        if (retained?.planId === planId && !retained.cleanupComplete && !retained.abandonmentComplete) {
+            attempts.push({ planId, attemptId: retained.attempt.id, retainedCheckoutId: retained.checkoutId });
+        } else if (active.has(planId)) {
+            attempts.push({ planId, attemptId: (await readManagedExecution(cwd, planId, "inspect"))?.attemptId });
+        }
+    }
+    return attempts;
+}
 
 /** The Plan owner’s saved facts for Workflow inspection and recovery. */
 export interface WorkflowPlanEvidence {
@@ -45,7 +82,13 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
         if (!evidence) return;
         if (evidence.retainedCheckoutId) {
             const retained = await readManagedRetainedExecution(cwd, planId, evidence.attemptId);
-            if (retained?.planId !== planId || retained.cleanupComplete || retained.abandonmentComplete)
+            if (
+                retained?.planId !== planId ||
+                retained.attempt.id !== evidence.attemptId ||
+                retained.checkoutId !== evidence.retainedCheckoutId ||
+                retained.cleanupComplete ||
+                retained.abandonmentComplete
+            )
                 throw new Error("The retained execution changed during Workflow inspection.");
             return await readRetainedManagedEvidence(cwd, planId, retained);
         }
@@ -68,7 +111,8 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
 
     const retained = currentManagedRetainedExecution();
     if (retained?.planId === planId) return await readRetainedManagedEvidence(cwd, planId, retained);
-    if (validatedRetainedCheckoutSource(cwd)) return await readRetainedCheckoutEvidence(cwd, planId);
+    if (validatedRetainedCheckoutSource(cwd))
+        return await withProjectRuntimeReadScope(() => readRetainedCheckoutEvidence(cwd, planId));
 
     const owner = currentPackageProject();
     if (!owner) throw new Error("Workflow requires a Project Plan owner.");
@@ -82,7 +126,7 @@ export async function readWorkflowPlanEvidence(cwd: string, planId: PlanId): Pro
     if (!generation || generation.loaded.attrs.archivedAt) return;
     const { loaded, selected } = generation;
     const workflow = selected.metadata.workflow;
-    const attempt = workflow?.attempt;
+    const attempt = ownedReservation(owner, selected.metadata);
     return {
         name: selected.metadata.name,
         attrs: loaded.attrs,
@@ -111,14 +155,7 @@ async function workflowPlanHeaders(owner: ProjectStoreIdentity, planIds: readonl
 
 function ownedReservation(owner: ProjectStoreIdentity, metadata: PlanPackageMetadata) {
     const attempt = metadata.workflow?.attempt;
-    if (
-        attempt &&
-        (attempt.personalOwner !== owner.personalOwner.identity ||
-            !attempt.input.inputs.some(
-                (input) => input.planId === metadata.planId && input.projectId === owner.projectId,
-            ))
-    )
-        throw new Error("Package attempt belongs to another Project or personal owner.");
+    if (attempt) inspectPackageAttemptOwner(owner, metadata.planId, attempt);
     return attempt;
 }
 
@@ -126,16 +163,17 @@ export async function readOwnerWorkflowAttempts(
     owner: ProjectStoreIdentity,
     planIds: readonly PlanId[],
 ): Promise<PlanWorkflowAttempt[]> {
-    if (!planIds.length) return [];
+    const ids = [...new Set(planIds)];
+    if (!ids.length) return [];
     const retained = projects.home.isOwner(owner)
-        ? await readRetainedManagedExecutionBatch(owner, planIds)
+        ? await readRetainedManagedExecutionBatch(owner, ids)
         : new Map<string, RetainedManagedExecution>();
     const plans = await workflowPlanHeaders(
         owner,
-        planIds.filter((planId) => !retained.has(planId)),
+        ids.filter((planId) => !retained.has(planId)),
     );
     const result: PlanWorkflowAttempt[] = [];
-    for (const planId of planIds) {
+    for (const planId of ids) {
         const original = retained.get(planId);
         if (original) {
             result.push({ planId, attemptId: original.attempt.id, retainedCheckoutId: original.checkoutId });
@@ -192,16 +230,6 @@ export async function workflowActivityRoots(
         if (!plan || (plan.archive && !plan.archive.restoredAt)) continue;
         const attempt = ownedReservation(owner, plan);
         const root = attempt?.repositoryRoot ?? owner.checkoutRoot;
-        if (attempt) {
-            const checkout = projects.checkout.inspect(root, { context: owner });
-            if (
-                checkout.kind !== "existing" ||
-                checkout.identity.projectId !== owner.projectId ||
-                checkout.identity.repositoryId !== attempt.repositoryId ||
-                checkout.identity.personalOwner.identity !== attempt.personalOwner
-            )
-                throw new Error("Package attempt repository or personal owner changed.");
-        }
         const source: WorkflowActivitySource = attempt
             ? { kind: "reserved", planId, attemptId: attempt.attemptId }
             : { kind: plan.references.legacyImport ? "retained" : "unreserved", planId };
@@ -222,11 +250,20 @@ async function readRetainedManagedEvidence(
         checkout.kind !== "existing" ||
         checkout.identity.projectId !== retained.projectId ||
         checkout.identity.repositoryId !== retained.repositoryId ||
+        checkout.identity.personalOwner.kind !== "managed-remote" ||
         checkout.identity.personalOwner.identity !== retained.personalOwner ||
         checkout.identity.checkoutId !== retained.checkoutId
     )
         throw new Error("Retained workflow belongs to a different execution checkout.");
     const { attempt, planName } = retained;
+    if (
+        retained.planId !== planId ||
+        attempt.planId !== planId ||
+        attempt.planName !== planName ||
+        retained.controller.planId !== planId ||
+        retained.controller.planName !== planName
+    )
+        throw new Error("Retained workflow evidence belongs to a different Plan.");
     const plan = await withRetainedCheckoutSource(checkout.identity, () => loadCheckoutPlan(attempt.path, planName));
     if (plan?.attrs.planId && plan.attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
     return {
@@ -243,7 +280,7 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
     const executionRoot = projects.checkout.primaryRoot(cwd);
     const entry = await readCheckoutWorktreeForPlan(executionRoot, planId);
     if (entry) {
-        const plan = await planDocumentsForCheckout(entry.path).load(entry.planName);
+        const plan = await bindCheckoutPlanRead(entry.path)((source) => loadCheckoutPlan(source, entry.planName));
         if (plan?.attrs.planId && plan.attrs.planId !== planId)
             throw new Error("Workflow belongs to a different Plan.");
         return {
@@ -254,14 +291,19 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
             attemptId: entry.id,
         };
     }
-    const listed = await findPlanById(cwd, planId).catch((error) => {
+    const listed = await findExactPlanResourceById(cwd, planId).catch((error) => {
         if (error instanceof PlanNotFoundError) return undefined;
         throw error;
     });
-    if (listed && listed.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
     const name = listed?.name ?? (await findRetainedSequenceChild(executionRoot, planId));
-    if (!name) return;
-    const { plan } = await resolveWorkflowPlanLocation(cwd, name, { readOnly: true });
+    if (!name) {
+        const access = await inspectProjectRuntimeReadAccess(cwd);
+        if (access.kind === "pending") throw new ProjectRuntimeReadPendingError();
+        const pending = (await listPlans(cwd)).find((plan) => plan.readAvailability?.kind === "pending");
+        if (pending) throw new Error(pending.readAvailability?.message ?? new ProjectRuntimeReadPendingError().message);
+        return;
+    }
+    const { plan } = await resolveRetainedPlanLocation(cwd, name, { readOnly: true });
     if (!plan || plan.attrs.archivedAt) return;
     if (plan.attrs.planId !== planId) throw new Error("Workflow belongs to a different Plan.");
     return {
@@ -277,11 +319,12 @@ async function readRetainedCheckoutEvidence(cwd: string, planId: PlanId): Promis
 async function findRetainedSequenceChild(executionRoot: string, planId: PlanId): Promise<string | undefined> {
     let name: string | undefined;
     for (const entry of await listControllerDocumentWorktrees(executionRoot)) {
-        if (entry.documentUnavailable) continue;
-        const parent = await planDocumentsForCheckout(entry.path).load(entry.planName);
-        if (!parent || !isSequencePlan(parent.attrs) || (entry.planId && parent.attrs.planId !== entry.planId))
-            continue;
-        for (const child of await listPlanDocuments(entry.path)) {
+        assertControllerDocumentAvailable(entry);
+        const parent = await bindCheckoutPlanRead(entry.path)((source) => loadCheckoutPlan(source, entry.planName));
+        if (!parent || (entry.planId && parent.attrs.planId !== entry.planId))
+            throw new Error(`Registered Plan ${entry.planName} is missing or has a different identity.`);
+        if (!isSequencePlan(parent.attrs)) continue;
+        for (const child of await listLocalPlanDocuments(entry.path)) {
             if (
                 child.attrs.planId !== planId ||
                 child.attrs.parentPlan !== entry.planName ||

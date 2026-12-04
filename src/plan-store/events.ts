@@ -5,8 +5,13 @@ import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
-import { mutateManagedPlan, readManagedActivePlanById, readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { managedCommittedLifecycleResult, readManagedExecution, mutateManagedExecutionCheckpoint } from "./managed.ts";
+import {
+    mutateManagedPlan,
+    readManagedActivePlanById,
+    readManagedExecution,
+    readManagedPlan,
+} from "@runwield/plans/managed-plan-client";
+import { managedCommittedLifecycleResult, mutateManagedExecutionCheckpoint } from "./managed.ts";
 import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
 import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import { packageWorkflowRevision } from "@runwield/plans/package-storage";

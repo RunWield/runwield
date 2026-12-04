@@ -25,6 +25,7 @@ import {
     PLANS_DIR_NAME,
     type PlanId,
 } from "./format.ts";
+import type { PlanFrontMatter } from "./document.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
 import { readManagedResourceCatalog } from "./managed-plan-catalog.ts";
 import { readManagedActivePlanDocument } from "./managed-plan-client.ts";
@@ -35,6 +36,7 @@ import type {
     PlanResource,
     ReadPlanResourceCatalogResult,
 } from "./project-plan-catalog.ts";
+import { listPlanPackageHeaders } from "./package-storage.ts";
 import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 import { PlanNotFoundError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
@@ -62,11 +64,7 @@ export async function readActiveProjectPlan(cwd: string, planId: PlanId): Promis
     if (managedPlanStoreActive()) return await readManagedActivePlanDocument(cwd, planId);
     const identity = currentPackageProject();
     if (identity) return await projectPlanFiles.forOwner(identity).read(planId);
-    const resources = await listPlanResources(cwd);
-    const resource = requireUniquePlanResource(
-        resources.filter((entry) => entry.planId === planId),
-        planId,
-    );
+    const resource = await findExactPlanResourceById(cwd, planId);
     return { ...projectPlanDocumentFields(resource), planId };
 }
 
@@ -92,6 +90,54 @@ async function listPlansInProject(cwd: string): Promise<Array<PlanListEntry>> {
     const owner = currentPackageProject();
     if (owner) return await projectPlanFiles.forOwner(owner).listWorkflowPlans(currentPackageSelection());
     return await listPlansWithTargetChildren(cwd, null);
+}
+
+/** List saved documents for selection without loading execution worktrees or target refs. */
+export async function listLocalPlanDocuments(cwd: string): Promise<PlanListEntry[]> {
+    return await readLocalHomeStore(
+        cwd,
+        () => listPlanDocumentsInProject(cwd),
+        () => [],
+    );
+}
+
+async function listPlanDocumentsInProject(cwd: string): Promise<PlanListEntry[]> {
+    const owner = currentPackageProject();
+    if (owner) {
+        const catalog = await listPlanPackageHeaders(owner);
+        if (catalog.issues.length) throw new Error(catalog.issues[0].message);
+        const names = new Map(catalog.packages.map(({ metadata }) => [metadata.planId, metadata.name]));
+        return catalog.packages
+            .filter(({ metadata }) => !metadata.archive || metadata.archive.restoredAt)
+            .map(({ path, metadata }) => ({
+                name: metadata.name,
+                path: join(path, "context.md"),
+                attrs: {
+                    ...metadata.definition,
+                    ...metadata.controller,
+                    planId: metadata.planId,
+                    createdAt: metadata.createdAt,
+                    parentPlan: metadata.parentPlanId
+                        ? names.get(metadata.parentPlanId) || metadata.parentPlanId
+                        : undefined,
+                    dependencies: metadata.dependencyPlanIds.map((id) => names.get(id) || id),
+                    worktreeId: metadata.workflow?.attempt?.attemptId,
+                } as PlanFrontMatter,
+            }))
+            .sort(comparePlansForList);
+    }
+    const plans: PlanListEntry[] = [];
+    const issues: PlanParseIssue[] = [];
+    try {
+        await collectPlans(join(cwd, PLANS_DIR_NAME), [], plans, issues, true);
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    for (const issue of issues) {
+        if (issue.error instanceof Error) throw issue.error;
+        throw new PlanFileIssueError(issue.path, "malformed", issue.message);
+    }
+    return plans.sort(comparePlansForList);
 }
 
 /**
@@ -421,6 +467,15 @@ function requireUniquePlanResource(matches: PlanResource[], planId: PlanId): Pla
     }
     if (matches.length === 0) throw new PlanNotFoundError(planId);
     return matches[0];
+}
+
+/** Find the saved resource for an exact durable ID. */
+export async function findExactPlanResourceById(cwd: string, planId: PlanId): Promise<PlanResource> {
+    const resources = await listPlanResources(cwd);
+    return requireUniquePlanResource(
+        resources.filter((entry) => entry.planId === planId),
+        planId,
+    );
 }
 
 /** Find an active Plan with legacy support for an unprefixed Sequence ID. */

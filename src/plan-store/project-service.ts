@@ -1,6 +1,7 @@
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import {
     listLocalArchivedPlans,
+    listLocalPlanDocuments,
     readLocalArchivedPlan,
     readPlanResourceCatalog,
 } from "@runwield/plans/project-plan-catalog";
@@ -40,7 +41,7 @@ import { archiveProjectCatalogPlan } from "./archiving.ts";
 import { readPlanRecordingContext } from "./recording.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import { confirmManagedPublication } from "./retained-proof.ts";
-import { loadPlan, listPlanDocuments, listPlans } from "../plan-store.ts";
+import { loadPlan, listPlans } from "../plan-store.ts";
 import {
     getGlobalSecretStoreLocation,
     getProjectSecretStoreLocation,
@@ -415,9 +416,9 @@ export class PreparedProjectStore {
                         ),
                     };
                 }
-                if (command.kind === "list-plan-documents") return { plans: await listPlanDocuments(this.cwd) };
+                if (command.kind === "list-plan-documents") return { plans: await listLocalPlanDocuments(this.cwd) };
                 if (command.kind === "read-workflow-attempts") {
-                    const { readOwnerWorkflowAttempts } = await import("./workflow-evidence.ts");
+                    const { readOwnerWorkflowAttempts } = await import("@runwield/plans/workflow-observations");
                     return { workflowAttempts: await readOwnerWorkflowAttempts(owner, command.planIds) };
                 }
                 if (command.kind === "list-plans") {
@@ -427,7 +428,7 @@ export class PreparedProjectStore {
                     return { plans: catalog };
                 }
                 if (command.kind === "resolve-plan") {
-                    const catalog = await listPlanDocuments(this.cwd);
+                    const catalog = await listLocalPlanDocuments(this.cwd);
                     const selected = catalog.find(
                         (plan) =>
                             plan.name === command.reference ||

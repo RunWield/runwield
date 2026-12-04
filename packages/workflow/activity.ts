@@ -1,5 +1,5 @@
 import type { PlanId } from "@runwield/plans";
-import type { WorkflowActivitySource } from "../../src/plan-store/index.ts";
+import type { WorkflowActivitySource } from "@runwield/plans/workflow-observations";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";

@@ -18,6 +18,7 @@ const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
+const workflowObservations = "packages/plans/workflow-observations.ts";
 const activePlanCatalog = "packages/plans/active-plan-catalog.ts";
 const checkoutPlanRead = "packages/plans/checkout-plan-read.ts";
 const targetPlanRead = "packages/plans/target-plan-read.ts";
@@ -121,6 +122,7 @@ const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const planQueriesAdapter = "src/plan-store/queries.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [checkoutPlanReadAccess]: {
+        [workflowObservations]: ["bindCheckoutPlanRead"],
         [transitionRecovery]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
         [projectPlansAdapter]: ["bindCheckoutPlanRead"],
         "src/plan-store/formatting-recovery.ts": ["readWorkflowPlanStrict"],
@@ -157,7 +159,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "loadTargetPlan",
         ],
         [projectPlanAuthoring]: ["readProjectArchivedPlan"],
-        [planQueriesAdapter]: ["listLocalArchivedPlans", "readLocalArchivedPlan"],
+        [planQueriesAdapter]: ["listLocalArchivedPlans", "listLocalPlanDocuments", "readLocalArchivedPlan"],
         "src/plan-store.ts": [
             "ARCHIVED_DIR_NAME",
             "assertNoDuplicatePlanIds",
@@ -177,6 +179,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
         "src/plan-store/project-service.ts": [
             "listLocalArchivedPlans",
+            "listLocalPlanDocuments",
             "readLocalArchivedPlan",
             "readPlanResourceCatalog",
         ],
@@ -243,6 +246,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/plan-actions.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         "src/plan-store/location.ts": ["requiresTargetCheckout", "resolveRetainedPlanLocation"],
+        [workflowObservations]: ["resolveRetainedPlanLocation"],
         "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
         "src/shared/workflow/planning-worktree-inspection.test.ts": ["readMissingExecutionPlan"],
     },
@@ -277,7 +281,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "activateManagedRuntimeContinuations",
         ],
         "src/plan-store/retention.ts": ["readRetainedManagedExecution"],
-        "src/plan-store/workflow-evidence.ts": ["readRetainedManagedExecutionBatch"],
+        [workflowObservations]: ["readRetainedManagedExecutionBatch"],
         "src/shared/remote/managed-store-adoption.test.ts": ["readRetainedManagedExecution"],
     },
     [managedPlanAuthoring]: {
@@ -285,7 +289,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [managedPlanClient]: {
         [checkoutPlanReadAccess]: ["readManagedPlan"],
-        "src/plan-store/handles.ts": ["readManagedRetainedExecution"],
+        "src/plan-store/handles.ts": ["readManagedExecution", "readManagedRetainedExecution"],
         "src/plan-store/diagnostics.ts": ["readManagedRetainedExecution"],
         "src/plan-store/doctor.ts": ["readManagedRetainedExecution"],
         "packages/plans/managed-plan-review.ts": [
@@ -329,6 +333,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "managedPlanClientAccess",
             "mutateManagedPlan",
             "readManagedActivePlanById",
+            "readManagedExecution",
             "readManagedPlan",
             "readManagedRetentionPreviewText",
         ],
@@ -340,18 +345,32 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [projectPlanArtifacts]: ["mutateManagedPlan", "readManagedActivePlanById"],
         [workflowEpicArtifacts]: ["readManagedPlan"],
         "src/plan-store/continuation.ts": ["readManagedPlan", "readManagedPlanResource"],
-        "src/plan-store/events.ts": ["mutateManagedPlan", "readManagedActivePlanById", "readManagedPlan"],
+        "src/plan-store/events.ts": [
+            "mutateManagedPlan",
+            "readManagedActivePlanById",
+            "readManagedExecution",
+            "readManagedPlan",
+        ],
         "src/plan-store/execution-recovery.ts": ["readManagedPlan"],
-        "src/plan-store/location.ts": ["readManagedPlan"],
+        "src/plan-store/location.ts": ["readManagedExecution", "readManagedPlan"],
+        "src/plan-store/managed-execution-recreate.ts": ["readManagedExecution"],
+        "src/plan-store/publication.ts": ["readManagedExecution"],
+        [planWorkflows]: ["readManagedExecution"],
         "src/plan-store/published-source.ts": ["readManagedPlan"],
         "src/plan-store/resolution.ts": ["readManagedRetainedExecution", "readManagedPlan"],
         "src/plan-store/resources.ts": ["readManagedPlan"],
         "src/plan-store/review-snapshots.ts": ["captureManagedReviewInput", "readManagedPlan"],
         "src/plan-store/lifecycle-review.ts": ["managedReviewSourceStillMatches"],
         "src/plan-store/sequence-review.ts": ["managedReviewSourceStillMatches"],
-        "src/plan-store/workflow-evidence.ts": ["readManagedRetainedExecution", "readManagedActivePlanDocument"],
+        [workflowObservations]: [
+            "managedPlanClient",
+            "readManagedActivePlanDocument",
+            "readManagedExecution",
+            "readManagedRetainedExecution",
+        ],
     },
     [managedPlanCatalog]: {
+        [workflowObservations]: ["listManagedPlans"],
         "packages/plans/managed-plan-review.ts": ["listManagedPlans"],
         [managedPlanAdapter]: ["listManagedPlans", "readManagedArchive"],
         [projectPlanAuthoring]: ["readManagedResourceCatalog"],
@@ -419,7 +438,7 @@ const managedRetainedExecutionImports: Readonly<Record<string, readonly string[]
     "packages/plans/workflow-controller.ts": ["currentManagedRetainedExecution"],
     "src/plan-store/definition.ts": ["currentManagedRetainedExecution"],
     [checkoutPlanReadAccess]: ["currentManagedRetainedExecution"],
-    "src/plan-store/workflow-evidence.ts": ["currentManagedRetainedExecution", "RetainedManagedExecution"],
+    [workflowObservations]: ["currentManagedRetainedExecution", "RetainedManagedExecution"],
 };
 const managedRetainedExecutionTypeConsumers = new Set([
     "packages/workflow/publication-machine.ts",
@@ -446,6 +465,7 @@ const privateMembers = new Set([
     "packages/plans/retained-sequence-journal.ts",
     "packages/plans/checkout-rollback.ts",
     activePlanCatalog,
+    workflowObservations,
     checkoutPlanRead,
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
@@ -1347,6 +1367,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== publicSurface &&
             target !== projectStoreSurface &&
             target !== publicationCopiesSurface &&
+            target !== workflowObservations &&
             target !== pureSurface &&
             target !== transitionRecovery &&
             !(target === managedStoreHost && isManagedHostImport(file, node)) &&

@@ -8,9 +8,8 @@ import {
     managedRetainedExecutionActive,
     withManagedProjectConnection,
 } from "@runwield/plans/managed-project-connection";
-import { readManagedExecution } from "./managed.ts";
 import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
-import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
+import { readManagedExecution, readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
 /** Opaque request continuation. Its JSON representation remains the existing saved admission record. */
 import { selectLocalPlanWorkflow } from "./access.ts";
 import { withRecordedPlanAttempt } from "./workflows.ts";

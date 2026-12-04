@@ -2,6 +2,7 @@ import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "./checkout-workflow.ts";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
+import { readOwnerWorkflowAttempts } from "@runwield/plans/workflow-observations";
 import { openProjectWorkflows } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
@@ -36,6 +37,36 @@ interface ExecutionContinuationOutcome {
     kind: string;
     binding: PackageExecutionContinuation["binding"];
 }
+
+test("Plan owner batches exact identities and surfaces uncertainty about missing results", async () => {
+    const f = await packageFixture();
+    try {
+        const first = await create(f.identity);
+        const second = await create(f.identity, { planId: "plan-two", name: "two" });
+        const firstId = plans.identity.parse(first.metadata.planId);
+        const secondId = plans.identity.parse(second.metadata.planId);
+        const missingId = plans.identity.parse("one");
+        ok(firstId && secondId && missingId);
+
+        const known = await readOwnerWorkflowAttempts(f.identity, [secondId, missingId, firstId, secondId]);
+        deepEqual(
+            known.map(({ planId, attemptId }) => [planId, attemptId]),
+            [
+                [secondId, undefined],
+                [firstId, undefined],
+            ],
+        );
+
+        const metadata = join(second.path, "plan.wld.json");
+        await fs.writeFile(metadata, "{", "utf8");
+        deepEqual(await readOwnerWorkflowAttempts(f.identity, [firstId]), [known[1]]);
+        await rejects(() => readOwnerWorkflowAttempts(f.identity, [missingId]), /Malformed Plan package JSON/);
+        await rejects(() => readOwnerWorkflowAttempts(f.identity, [firstId, missingId]), /Malformed Plan package JSON/);
+        equal(await fs.readFile(metadata, "utf8"), "{");
+    } finally {
+        await f.cleanup();
+    }
+});
 
 test("package execution prepares an isolated code worktree without materializing the Plan", async () => {
     const f = await packageFixture();

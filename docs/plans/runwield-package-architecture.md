@@ -415,6 +415,8 @@ Display keeps healthy Plans beside document diagnostics. Direct lookup requires 
 older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
 Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
 
+Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
+
 The Plans filesystem driver owns catalog and Plan locks, revision checks, immutable workflow inputs, controller
 evidence, and recovery of package writes and operation receipts. For explicit import, the host observes and
 revalidates the checkout or SSH source while Plans holds the locks and commits the resulting import evidence.

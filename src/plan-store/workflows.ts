@@ -1,4 +1,5 @@
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { readManagedExecution } from "@runwield/plans/managed-plan-client";
 import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
@@ -160,10 +161,7 @@ export async function reservePlanExecution(planName: string, request: PlanExecut
 
 /** Read the reservation without entering the workflow, creating locks, or recovering attempts. */
 export async function readPlanExecutionAttemptId(cwd: string, planId: string): Promise<string | undefined> {
-    if (managedPlanStoreActive()) {
-        const { readManagedExecution } = await import("./managed.ts");
-        return (await readManagedExecution(cwd, planId, "inspect"))?.attemptId;
-    }
+    if (managedPlanStoreActive()) return (await readManagedExecution(cwd, planId, "inspect"))?.attemptId;
     const store = inspectLocalHomeStore(cwd);
     if (store.kind !== "local") return undefined;
     const plan = await readPlanPackage(store.identity, { planId });

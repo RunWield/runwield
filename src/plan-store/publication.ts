@@ -11,8 +11,8 @@ import {
     assertManagedPublicationOwner,
     settleManagedInPlace,
     loadManagedWorkflowPlan,
-    readManagedExecution,
 } from "./managed.ts";
+import { readManagedExecution } from "@runwield/plans/managed-plan-client";
 import type { WorkRecordMnemotecaPort } from "../shared/work-records/mnemoteca-port.ts";
 import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../shared/settings.ts";
 import { preparedPackageRecordCopy, settlePreparedPackageRecord } from "../shared/work-records/package-recording.ts";

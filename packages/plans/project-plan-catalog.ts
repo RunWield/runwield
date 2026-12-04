@@ -317,6 +317,7 @@ export {
     assertNoDuplicatePlanIds,
     findPlanById,
     groupExistingPlanIds,
+    listLocalPlanDocuments,
     listPlanResources,
     listPlans,
     listPlansWithTargetChildren,

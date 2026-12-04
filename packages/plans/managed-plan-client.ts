@@ -83,6 +83,14 @@ export async function readManagedPlan(cwd: string, reference: string) {
         : null;
 }
 
+export async function readManagedExecution(cwd: string, planId: string, mode: "admit" | "inspect" = "admit") {
+    const owner = mode === "inspect" ? await managedPlanClient(cwd) : await managedPlanClient(cwd, true);
+    if (!owner) return null;
+    const result = (await owner.execute({ kind: "read-execution", planId })).result;
+    if (!("execution" in result)) throw new Error("Managed execution context is unavailable.");
+    return result.execution;
+}
+
 export async function readManagedRetainedExecution(
     cwd: string,
     reference: string,

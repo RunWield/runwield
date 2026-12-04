@@ -308,10 +308,3 @@ export {
     replayManagedWorktreeRecreation,
     type ManagedRecreateResult,
 } from "./managed-execution-recreate.ts";
-
-export {
-    readWorkflowPlanEvidence,
-    workflowActivityRoots,
-    type WorkflowActivitySource,
-    type WorkflowPlanEvidence,
-} from "./workflow-evidence.ts";
