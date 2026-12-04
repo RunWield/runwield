@@ -1720,8 +1720,9 @@ publication attempt. When the repair Agent's completion is accepted, Git verific
 automatically, whether the Agent staged or committed the resolutions.
 
 **Requirement: Continue in the right place after publication.** After a Plan publishes, follow-up messages go to
-Engineer in the primary checkout, including after a Session restart. When a published child has an active parent Epic
-continuation, the Epic continuation selects the next Agent.
+Engineer in the primary checkout, including after a Session restart. Commands also run in the current primary
+checkout when committed Session history binds the removed execution checkout to the confirmed delivery. When a
+published child has an active parent Epic continuation, the Epic continuation selects the next Agent.
 
 **Requirement: Clean up after confirmed publication.** Cleanup finishes when the target branch still contains the
 published commits, even after later commits and after temporary checkouts are gone. Leftover checkout files are saved
@@ -1758,6 +1759,11 @@ after publication is an explicit user choice.
 - Given publication succeeded and leftover files have lost their Git registration, cleanup saves the whole directory to
   a named folder and reports it.
 - Given a delivered Plan whose worktree is gone, restarting its Session continues follow-ups in the primary checkout.
+- Given a renamed primary checkout and a closed repair Session whose committed handoff or sealed predecessor identifies
+  its delivered execution, restarting the Session runs shell commands in the renamed checkout while preserving the
+  transcript's historical location. The Session keeps that evidence across compaction. If the target no longer
+  contains the delivery or the saved Session cannot identify its execution, it reports that the checkout is
+  unavailable before starting a shell. Restoring the delivery lets the same Session run commands again.
 
 Remote setup repair and connected-only process cleanup follow [Remote connection](#remote-connection).
 Interrupted workflow recovery follows [Workflow completion and automatic recovery](#workflow-completion-and-automatic-recovery),

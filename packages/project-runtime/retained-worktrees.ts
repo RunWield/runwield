@@ -148,6 +148,7 @@ export async function checkoutWorktreeForPublication(
 }
 
 export { recoverDetachedCheckout, type ReattachWorktree } from "./worktree-reattach.ts";
+export { isSameFilesystemPath };
 
 export async function executionWorktreePathExists(path: string): Promise<boolean> {
     try {

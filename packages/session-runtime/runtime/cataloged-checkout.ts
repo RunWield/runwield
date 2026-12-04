@@ -1,12 +1,14 @@
 import { projects, type ProjectSessionStorageBinding } from "@runwield/projects";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { lstat, realpath } from "node:fs/promises";
-import { readAttachedCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { isSameFilesystemPath, readAttachedCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { confirmExecutionDelivery } from "../workflow-context-recovery.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { readPlanAssociations } from "../plan-association.ts";
-import { readVerifiedCurrentTranscript } from "../session-transcript-manifest.ts";
+import { readVerifiedCurrentTranscript, readVerifiedSealedTranscript } from "../session-transcript-manifest.ts";
+import { readPersistedPendingSegmentContinuation } from "../workflow-context-session.ts";
 import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { requireStoredSessionProjectRoot } from "../persistence/file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "../persistence/file-session-store-types.ts";
@@ -47,16 +49,92 @@ async function readCommittedWorkflow(
         evidence.terminalEntryId !== generation.terminalEntryId
     )
         throw new Error("The Session's committed checkout is unavailable.");
-    const { entries } = evidence;
+    return observeCommittedWorkflow(segment, evidence);
+}
+
+function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }: CommittedTranscriptEvidence) {
     const header = entries[0];
     if (header?.type !== "session" || header.id !== segment.piSessionId || header.cwd !== segment.transcriptCwd) {
         throw new Error("The Session's committed checkout is unavailable.");
     }
     const manager = SessionManager.inMemory(header.cwd, undefined, entries);
-    return { ...observeExecutionWorkflow(manager), branch: manager.getBranch() };
+    return {
+        ...observeExecutionWorkflow(manager),
+        branch: manager.getBranch(),
+        continuation: readPersistedPendingSegmentContinuation(manager),
+    };
 }
 
 type CommittedExecution = NonNullable<Awaited<ReturnType<typeof readCommittedWorkflow>>>;
+
+async function recoverReleasedWorkflow(
+    manifest: FileSessionManifest,
+    segment: SessionTranscriptSegment,
+    committed: CommittedExecution | undefined,
+) {
+    if (!committed?.initiallyUnassigned || !isExecutionSegment(segment)) return;
+    const marker = workflowSegmentHandoffs.readRecorded(committed.continuation);
+    const associations = readPlanAssociations(committed.branch).filter(
+        (entry) =>
+            entry.segmentId === segment.segmentId && (entry.purpose === "execution" || entry.purpose === "recovery"),
+    );
+    if (marker) {
+        const workflow = marker.activeWorkflow;
+        const worktree = marker.preparedEvidence.worktree;
+        if (
+            marker.kind === segment.kind &&
+            marker.session.runwieldSessionId === manifest.runwieldSessionId &&
+            worktree.kind === "attempt" &&
+            worktree.id === recordedExecutionAttemptId(workflow) &&
+            (!workflow.worktreeBranch || worktree.branch === workflow.worktreeBranch) &&
+            workflow.executionCwd &&
+            (await isSameFilesystemPath(workflow.executionCwd, segment.transcriptCwd)) &&
+            associations.every(
+                (entry) =>
+                    entry.planId === marker.plan.planId &&
+                    entry.planName === workflow.planName &&
+                    (!entry.reviewAttemptId || entry.reviewAttemptId === worktree.id),
+            )
+        )
+            return { ...workflow, triageMeta: { ...workflow.triageMeta, planId: marker.plan.planId } };
+        return;
+    }
+
+    // Old repair segments could inherit the execution from their sealed predecessor.
+    // Require the exact successor Plan association and both cataloged parent links.
+    const parent = manifest.segments.find((entry) => entry.segmentId === segment.lineageParentSegmentId);
+    if (
+        segment.kind !== "semantic_repair" ||
+        !parent ||
+        !belongsToManifest(manifest, parent) ||
+        parent.piSessionId !== segment.lineageParentPiSessionId ||
+        parent.ordinal + 1 !== segment.ordinal ||
+        (parent.lineageGroupKey ?? parent.segmentId) !== segment.lineageGroupKey ||
+        !associations.length
+    )
+        return;
+    const sealed = await readVerifiedSealedTranscript(parent).catch(() => undefined);
+    if (!sealed) return;
+    const predecessor = observeCommittedWorkflow(parent, sealed);
+    const workflow = predecessor.snapshot?.workflow;
+    const attemptId = recordedExecutionAttemptId(workflow);
+    const planId = associations[0].planId;
+    if (
+        !workflow?.executionCwd ||
+        !(await isSameFilesystemPath(workflow.executionCwd, segment.transcriptCwd)) ||
+        !attemptId ||
+        attemptId !== workflow.worktreeId ||
+        (workflow.triageMeta?.planId && workflow.triageMeta.planId !== planId) ||
+        associations.some(
+            (entry) =>
+                entry.planId !== planId ||
+                entry.planName !== workflow.planName ||
+                (entry.reviewAttemptId && entry.reviewAttemptId !== attemptId),
+        )
+    )
+        return;
+    return { ...workflow, triageMeta: { ...workflow.triageMeta, planId } };
+}
 
 function recoverReleasedPlanId(
     segmentId: string,
@@ -119,15 +197,14 @@ async function publishedExecutionRoot(
     workflow: ActiveExecutionWorkflow | null | undefined,
     committed?: CommittedExecution,
 ): Promise<string | undefined> {
-    const executionCwd = workflow?.executionCwd;
-    if (!workflow || !executionCwd) return;
+    const executionCwd = workflow?.executionCwd ?? segment.transcriptCwd;
     try {
         await lstat(executionCwd);
         return;
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    if (workflow.triageMeta?.planId) {
+    if (workflow?.triageMeta?.planId) {
         if (await confirmExecutionDelivery(projectRoot, manifest.projectId, workflow)) return projectRoot;
         return;
     }
@@ -142,13 +219,12 @@ async function publishedExecutionRoot(
         owner.identity.repositoryId !== transcriptBinding.repositoryId
     )
         return;
-    const planId = recoverReleasedPlanId(
-        segment.segmentId,
-        workflow,
-        committed ?? (await readCommittedWorkflow(manifest, segment)),
-    );
-    if (!planId) return;
-    const identified = { ...workflow, triageMeta: { ...workflow.triageMeta, planId } };
+    const recorded = committed ?? (await readCommittedWorkflow(manifest, segment));
+    const planId = workflow && recoverReleasedPlanId(segment.segmentId, workflow, recorded);
+    const identified = workflow
+        ? planId && { ...workflow, triageMeta: { ...workflow.triageMeta, planId } }
+        : await recoverReleasedWorkflow(manifest, segment, recorded);
+    if (!identified) return;
     if (await confirmExecutionDelivery(projectRoot, owner.identity.projectId, identified, owner.identity))
         return projectRoot;
 }
@@ -166,10 +242,12 @@ export async function releasedSessionProjectRoot(
     const retired = committed?.retiredWorkflow;
     const workflow = current?.executionCwd
         ? current
-        : isExecutionSegment(segment) && retired?.executionCwd === segment.transcriptCwd
+        : isExecutionSegment(segment) &&
+            retired?.executionCwd &&
+            (await isSameFilesystemPath(retired.executionCwd, segment.transcriptCwd))
           ? retired
           : undefined;
-    if (!workflow) return;
+    if (!workflow && !isExecutionSegment(segment)) return;
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
     return await publishedExecutionRoot(
         manifest,
@@ -210,7 +288,11 @@ async function resolveExecutionCheckout(
     try {
         const projectRoot = executionProjectRoot(baseDir, manifest, binding);
         const originalCwd = active?.executionCwd || segment.transcriptCwd;
-        const workflow = active ?? (retired?.executionCwd === originalCwd ? retired : undefined);
+        const workflow =
+            active ??
+            (retired?.executionCwd && (await isSameFilesystemPath(retired.executionCwd, originalCwd))
+                ? retired
+                : undefined);
         const originalBinding = binding?.root === originalCwd ? binding : undefined;
         const cwd = originalBinding ? projects.storage.currentCheckout(originalBinding) : originalCwd;
         if (
