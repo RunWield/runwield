@@ -613,6 +613,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflow = byName.get("@runwield/workflow");
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
+    const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
     const plans = byName.get("@runwield/plans");
     const projectRuntime = byName.get("@runwield/project-runtime");
     const executionEvidenceFiles = new Set([
@@ -866,6 +867,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session command discovery and resource settings are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowPreferences)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow execution preferences are available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => executionEvidenceFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -918,6 +926,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !executionEvidenceFiles.has(target) &&
                     !isNativeCommandFile(target) &&
                     !nativeSettingsFiles.has(target) &&
+                    target !== workflowPreferences &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -1075,9 +1084,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ];
             }
             if (boundary.name === "@runwield/workflow") {
-                const independentEntries = ["plan-actions.ts", "segment-handoff.ts", "validation-host-evidence.ts"].map(
-                    (entry) => join(boundary.directory, entry),
-                );
+                const independentEntries = [
+                    "execution-preferences.ts",
+                    "plan-actions.ts",
+                    "segment-handoff.ts",
+                    "validation-host-evidence.ts",
+                ].map((entry) => join(boundary.directory, entry));
                 return [
                     ...checkRootSourceDependencies(
                         root,

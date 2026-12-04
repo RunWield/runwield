@@ -802,6 +802,33 @@ Older markers that name `engineer` still resume through Plan Engineer.
 [Workflow handoffs](../../packages/workflow/segment-handoff.ts) ·
 [Runtime resume](../../packages/session-runtime/runtime/workflows.ts)
 
+### Execution preferences
+
+Native hosts use `workflowExecutionPreferences` from `@runwield/workflow/execution-preferences`. A worker supplies the
+admitted Project root even when it runs tools in a scratch directory. The entry works for Git operations before a Pi
+session is started. Project settings take precedence over personal settings. Linked Git checkouts use the primary
+checkout's settings. With SSH, Pi-AI reads personal preferences from the authenticated laptop snapshot and saves
+personal updates through the laptop service. Project writes stay in the execution Project.
+
+| Method | Contract |
+| --- | --- |
+| `read(projectRoot)` | Read the stored cleanup preference, standalone Plan auto-merge, and a publication policy for Plan copies, Work Record copies, and automatic Work Record generation. Cleanup, Work Record copies, and automatic generation default to enabled. Auto-merge and Plan copies require explicit `true`. |
+| `hasProjectAutoMergeOverride(projectRoot)` | Tell the settings menu whether changing the personal preference leaves an explicit Project override in effect. |
+| `update(projectRoot, scope, preference)` | Save one typed execution preference. The write preserves sibling settings, including Plan archive and Work Record retention. |
+| `applyPlanImportCopyChoice(projectRoot, answer)` | The Plan importer commits its first-answer marker together with the Plan copy preference in one settings write. Later answers return the original choice. |
+| `hasNonGitConsent(projectRoot, kind)` | Check the selected Project's explicit grant for `featurePlan` or `quickFix`. Each grant is independent. |
+| `rememberNonGitConsent(projectRoot, kind)` | Save an approved grant under that Project only. |
+
+Starting a new standalone Plan selects a landing branch using the current auto-merge preference. A recorded attempt
+retains its landing. Publication freezes its policy with the attempt before preparing Work Records and copies.
+Resuming publication uses the retained policy and payload. A matching historical Plan recording preparation or
+publication manifest already owns those decisions. An older retained Git attempt without a saved policy uses the
+effective automatic recording preference on the execution host, including over SSH. An explicit Work Record retry
+uses the verified delivery and remains available when automatic generation was disabled. The stored cleanup
+preference remains readable and writable. Confirmed publication still settles its recorded checkout cleanup and preserves leftover files.
+Plans owns archive retention and the Plan import’s one-time choice. Workflow commits that answer with its delivery setting in the same Project file, so an interrupted import can recover the choice. Review and validation command
+settings retain their existing owners. [Workflow execution preferences](../../packages/workflow/execution-preferences.ts)
+
 ### Validation contract
 
 Workflow owns the phase decisions, progress record, and host evidence checks used by validation. Plans owns the saved

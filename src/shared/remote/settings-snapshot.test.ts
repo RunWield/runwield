@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences as executionPreferences } from "@runwield/workflow/execution-preferences";
 import { fileURLToPath } from "node:url";
 import { copyFile, readFile, rename } from "node:fs/promises";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
@@ -27,6 +28,7 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
     await withProcessGlobalTestLock(async () => {
         const home = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
         const project = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+        const otherProject = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
         const mounted = join(home, "mount");
         const previous = process.env["HOME"];
         process.env["HOME"] = home;
@@ -206,6 +208,37 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
                 assertEquals(await readFile(laptopPath, "utf8"), malformed);
             }
             await fsWriteFile(laptopPath, validLaptopSettings);
+            await setCustomSetting("plans", { archiveKeepLast: 8 }, "global", project);
+            await executionPreferences.update(project, "project", {
+                key: "autoMergePlansIntoTargetBranch",
+                enabled: false,
+            });
+            await executionPreferences.update(project, "global", {
+                key: "autoMergePlansIntoTargetBranch",
+                enabled: true,
+            });
+            await executionPreferences.update(otherProject, "global", { key: "planDeliveryCopies", enabled: true });
+            assertEquals(executionPreferences.read(project).autoMergePlansIntoTargetBranch, false);
+            assertEquals(executionPreferences.read(otherProject).autoMergePlansIntoTargetBranch, true);
+            assertEquals(executionPreferences.read(project).publication.plans, true);
+            assertEquals(JSON.parse(await readFile(laptopPath, "utf8")).plans, {
+                archiveKeepLast: 8,
+                autoMergeIntoTargetBranch: true,
+                deliveryCopies: true,
+            });
+            assertEquals(JSON.parse(await readFile(mountedPath, "utf8")).plans, undefined);
+            const personalBeforeConsent = await readFile(laptopPath, "utf8");
+            assertEquals(executionPreferences.applyPlanImportCopyChoice(project, false), false);
+            assertEquals(executionPreferences.applyPlanImportCopyChoice(project, true), false);
+            assertEquals(JSON.parse(await readFile(join(project, ".wld", "settings.json"), "utf8")).plans, {
+                autoMergeIntoTargetBranch: false,
+                deliveryCopies: false,
+                importDeliveryCopiesAnswer: false,
+            });
+            executionPreferences.rememberNonGitConsent(project, "quickFix");
+            assertEquals(executionPreferences.hasNonGitConsent(project, "quickFix"), true);
+            assertEquals(executionPreferences.hasNonGitConsent(otherProject, "quickFix"), false);
+            assertEquals(await readFile(laptopPath, "utf8"), personalBeforeConsent);
             // A vanished mount cannot return the held manager's old personal values.
             const writeTheme = manager.setTheme;
             const laptopBeforeDetach = await readFile(laptopPath, "utf8");
@@ -239,6 +272,7 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             await fsChmod(mounted, 0o700).catch(() => {});
             await fsRm(home, { recursive: true });
             await fsRm(project, { recursive: true });
+            await fsRm(otherProject, { recursive: true });
         }
     });
 });

@@ -21,7 +21,7 @@ type DriverConfig = {
     executionBranch: string;
     executionCwd: string;
     crashAfter?: string;
-    operation?: "revalidate" | "validate";
+    operation?: "revalidate" | "validate" | "review-and-publish" | "retry-record";
     packageSelection?: PackageWorkflowSelection;
     retainedCheckoutInput?: boolean;
 };
@@ -46,12 +46,44 @@ const configPath = process.argv.slice(2)[0];
 if (!configPath) throw new Error("publication process driver requires a config path");
 const config = JSON.parse(await fsReadFile(configPath, "utf8")) as DriverConfig;
 const run = async () => {
-    if (config.operation === "validate") {
+    if (config.operation === "retry-record") {
+        const { retryWorkRecordForPlan } = await import("../../work-records/auto-generation.ts");
+        const { createWorkRecordMnemotecaFixture } = await import("../../work-records/test-fixtures/mnemoteca-port.ts");
+        let recorderCalls = 0;
+        const result = await retryWorkRecordForPlan({
+            cwd: config.projectRoot,
+            planName: config.planName,
+            mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            runRecorderStep: () => {
+                recorderCalls++;
+                return Promise.resolve({ title: "Explicit retry", summary: "Recorded from verified delivery." });
+            },
+        });
+        console.log(JSON.stringify({ ...result, recorderCalls }));
+        return;
+    }
+    if (config.operation === "validate" || config.operation === "review-and-publish") {
         const { runHostValidation } = await import("./run-host-validation.ts");
         let result = await runHostValidation({
             projectRoot: config.projectRoot,
             planName: config.planName,
         });
+        if (config.operation === "review-and-publish") {
+            const { coverage, hostRequest } = await import("./validation-host-fixture.ts");
+            const reviewer = hostRequest(result, "reviewer");
+            result = await runHostValidation({
+                projectRoot: config.projectRoot,
+                planName: config.planName,
+                resume: {
+                    kind: "reviewer",
+                    identity: reviewer.identity,
+                    outcome: { approved: true },
+                    coverage: coverage(reviewer),
+                },
+            });
+        }
+        const requestedRecorder = result.kind === "host_request" && result.request.kind === "recorder";
+        if (config.retainedCheckoutInput) console.log(JSON.stringify({ requestedRecorder }));
         if (result.kind === "host_request" && result.request.kind === "recorder") {
             result = await runHostValidation({
                 projectRoot: config.projectRoot,

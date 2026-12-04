@@ -2854,7 +2854,14 @@ export async function readPlanPackagePublication(
     if (
         manifest.planId !== reference.planId ||
         manifest.attemptId !== reference.attemptId ||
-        manifest.inputId !== reference.inputId
+        manifest.inputId !== reference.inputId ||
+        manifest.inputId !==
+            publicationInputId(
+                identity,
+                manifest.planId,
+                manifest.attemptId,
+                manifest.validatedCommit + (manifest.stage ? ":recording" : ""),
+            )
     )
         fail("malformed_metadata", "Retained publication identity changed.");
     await validatePublicationManifest(identity, manifest);
@@ -2899,17 +2906,13 @@ export async function findPlanPackagePublication(
         digest: createHash("sha256").update(bytes).digest("hex"),
     };
     const manifest = await readPlanPackagePublication(identity, reference);
-    if (manifest.validatedCommit !== commit)
+    if (manifest.validatedCommit !== commit || manifest.stage !== stage)
         fail("malformed_metadata", "Retained candidate does not match publication.");
     return reference;
 }
 
-/** Recover recording input published before its Plan reference, without consulting newer documents. */
-export async function findPlanPackageRecordingPreparation(
-    identity: ProjectIdentity,
-    planId: string,
-    attemptId: string,
-): Promise<PackagePublicationReference | null> {
+/** Inspect immutable input for this exact attempt, including a write whose Plan reference was interrupted. */
+export async function* inspectPlanPackagePublications(identity: ProjectIdentity, planId: string, attemptId: string) {
     const paths = layout(identity);
     const root = join(paths.internal, "publications");
     await safe(paths.home, root);
@@ -2917,19 +2920,13 @@ export async function findPlanPackageRecordingPreparation(
         if (error.code === "ENOENT") return [];
         throw error;
     });
-    let found: PackagePublicationReference | null = null;
-    for (const entry of entries) {
+    for (const entry of entries.sort()) {
         if (!entry.endsWith(".json")) continue;
         const bytes = await file(paths.home, join(root, entry));
-        if (!bytes) throw new Error("Retained recording input disappeared during recovery.");
+        if (!bytes) throw new Error("Retained publication input disappeared during recovery.");
         const manifest: PackagePublicationManifest = JSON.parse(decodePackageMarkdown(bytes));
-        if (
-            manifest.stage !== "recording" ||
-            manifest.planId !== planId ||
-            manifest.attemptId !== attemptId ||
-            manifest.repositoryId !== identity.repositoryId
-        )
-            continue;
+        if (manifest.planId !== planId || manifest.attemptId !== attemptId) continue;
+        if (entry !== `${manifest.inputId}.json`) throw new Error("Retained publication file changed identity.");
         const reference: PackagePublicationReference = {
             kind: "package",
             projectId: manifest.projectId,
@@ -2940,12 +2937,8 @@ export async function findPlanPackageRecordingPreparation(
             inputId: manifest.inputId,
             digest: createHash("sha256").update(bytes).digest("hex"),
         };
-        await readPlanPackagePublication(identity, reference);
-        if (found && found.inputId !== reference.inputId)
-            throw new Error("Multiple recording inputs claim this attempt.");
-        found = reference;
+        yield { reference, manifest: await readPlanPackagePublication(identity, reference) };
     }
-    return found;
 }
 
 /** Revision identity shared by local and connection-bound commands. */

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolvePublicationUpstream } from "./git-upstream.ts";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
 import { open } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "no
 
 import { dirname, isAbsolute, join } from "node:path";
 import { assertGitRepository, GitRepositoryRequiredError } from "./git-probe.ts";
+import { isRunWieldOwnedGitPath, isRunWieldGitignoreReconciliation } from "./owned-paths.ts";
 
 /** Stable headers and paths for every locally produced review patch. */
 export const REVIEW_DIFF_FORMAT_ARGS = [
@@ -173,9 +175,103 @@ export async function captureWorktreeTree(cwd: string, forcePaths: string[] = []
     }
 }
 
+/**
+ * A Plan document, as opposed to implementation work.
+ *
+ * Any path under `docs/plans/` counts, not just this Plan's own file: a Plan that only
+ * edits sibling Plan documents has still implemented nothing.
+ */
+export function isPlanDocumentPath(path: string, planName: string): boolean {
+    return path === `docs/plans/${planName}.md` || /^docs\/plans\/.+\.md$/.test(path);
+}
+
+/** Identify reviewed implementation files without validation's own Plan and runtime writes. */
+export function candidateIdentity(diffText: string, planName: string): string {
+    const implementation = diffText
+        .split(/(?=^diff --git )/m)
+        .filter((section) => {
+            const paths = extractDiffPaths(section);
+            return (
+                paths.length === 0 ||
+                paths.some((path) => !isPlanDocumentPath(path, planName) && !isRunWieldOwnedGitPath(path))
+            );
+        })
+        .join("");
+    return createHash("sha256").update(implementation).digest("hex");
+}
+
+export function extractDiffPaths(diffText: string): string[] {
+    const paths: string[] = [];
+    const diffHeaderPattern = /^diff --git ("a\/(?:\\.|[^"])*"|a\/.*?) ("b\/(?:\\.|[^"])*"|b\/.*)$/gm;
+    let match: RegExpExecArray | null;
+    while ((match = diffHeaderPattern.exec(diffText)) !== null) {
+        paths.push(...match.slice(1).map((path) => (path.startsWith('"') ? path.slice(3, -1) : path.slice(2))));
+    }
+    return paths;
+}
+
 export async function diffTrees(cwd: string, baseTree: string, currentTree: string): Promise<string> {
     await assertGitRepository(cwd, "Computing a workflow diff");
     return await runGit(cwd, ["diff", ...REVIEW_DIFF_FORMAT_ARGS, `${baseTree}..${currentTree}`]);
+}
+
+async function gitignoreEntry(cwd: string, tree: string) {
+    const entry = await runGit(cwd, ["ls-tree", "-z", tree, "--", ".gitignore"]);
+    if (!entry) return { mode: undefined, content: "" };
+    const [mode, type, blob] = entry.slice(0, entry.indexOf("\t")).split(" ");
+    if (type !== "blob" || (mode !== "100644" && mode !== "100755") || !blob) return undefined;
+    const result = await captureForegroundProcess("git", { cwd, args: ["cat-file", "blob", blob] });
+    if (!result.success) throw new Error("Could not read the Git ignore file from the candidate tree.");
+    return { mode, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout) };
+}
+
+/** Allow exact Git ignore bookkeeping and exclusion of untracked runtime files. */
+export async function isReviewedWorktreeTree(
+    cwd: string,
+    reviewedTree: string,
+    sealedTree: string,
+    priorHead: string,
+): Promise<boolean> {
+    if (reviewedTree === sealedTree) return true;
+    const diff = await runGit(cwd, [
+        "diff-tree",
+        "--no-renames",
+        "-r",
+        "--name-status",
+        "-z",
+        reviewedTree,
+        sealedTree,
+        "--",
+    ]);
+    const changes = diff.split("\0");
+    const runtimePaths: string[] = [];
+    let changedIgnore = false;
+    for (let i = 0; i < changes.length - 1; i += 2) {
+        const [status, path] = [changes[i], changes[i + 1]];
+        if (path === ".gitignore") changedIgnore = true;
+        else if (path && status === "D" && isRunWieldOwnedGitPath(path)) runtimePaths.push(path);
+        else return false;
+    }
+    if (runtimePaths.length) {
+        const tracked = await runGit(cwd, [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            priorHead,
+            "--",
+            ...runtimePaths,
+        ]);
+        if (tracked) return false;
+    }
+    if (!changedIgnore) return true;
+    const [before, after] = await Promise.all([gitignoreEntry(cwd, reviewedTree), gitignoreEntry(cwd, sealedTree)]);
+    return Boolean(
+        before &&
+        after?.mode === (before.mode ?? "100644") &&
+        isRunWieldGitignoreReconciliation(before.content, after.content),
+    );
 }
 
 export async function getWorkflowDiff(cwd: string, baselineTree: string | undefined): Promise<string> {
@@ -197,6 +293,7 @@ export async function resolveWorktreeReviewBaseTree(
     cwd: string,
     targetBranch: string,
     recordedBaseRef?: string,
+    executionRef = "HEAD",
 ): Promise<string> {
     await assertGitRepository(cwd, "Computing a worktree review diff");
     const branch = String(targetBranch || "").trim();
@@ -237,7 +334,9 @@ export async function resolveWorktreeReviewBaseTree(
     if (!targetCommit) throw new WorktreeReviewTargetError(targetRef);
     let executionCommit;
     try {
-        executionCommit = (await runGit(cwd, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+        executionCommit = (
+            await runGit(cwd, ["rev-parse", "--verify", "--end-of-options", `${executionRef}^{commit}`])
+        ).trim();
     } catch (error) {
         if (error instanceof Error && isMissingRevisionError(error)) {
             throw new WorktreeReviewComparisonError(

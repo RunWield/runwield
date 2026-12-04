@@ -417,14 +417,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                 phase: "delivery",
                 state: "ready",
                 reviewState,
-                candidateIdentity: candidateIdentity(
-                    await getWorktreeReviewDiff(
-                        context.executionCwd,
-                        context.worktreeBaseBranch || "",
-                        context.worktreeBaseRef,
-                    ),
-                    args.planName,
-                ),
+                candidateIdentity: candidateIdentity(diffText, args.planName),
             });
             await recordLifecycleEvent(
                 args,

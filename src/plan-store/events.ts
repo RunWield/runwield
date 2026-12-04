@@ -9,6 +9,8 @@ import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { managedPlanStoreActive, withManagedProjectConnection } from "@runwield/plans/managed-project-connection";
 import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import { projects } from "@runwield/projects";
+import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
+import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
 import {
     mutateManagedExecutionCheckpoint,
     mutateManagedPlan,
@@ -224,8 +226,11 @@ export async function recordManagedExecutionCheckpoint(
     attemptId: string,
     expectedRevision: string,
     checkpoint: ManagedExecutionCheckpoint,
+    launch?: ManagedProjectStoreLaunch,
+    signal?: AbortSignal,
 ): Promise<ProjectPlanLifecycleResult> {
-    if (!projects.home.current()) throw new Error("Managed checkpoint requires its personal owner.");
+    const owner = projects.home.current();
+    if (!owner) throw new Error("Managed checkpoint requires its personal owner.");
     const target = { planId, expectedName: planName };
     return await packageWorkflowLocks([target], async () => {
         const selected = await selectedPackage(target);
@@ -239,6 +244,46 @@ export async function recordManagedExecutionCheckpoint(
         const before = await checkoutPlanDocuments.open(cwd).load(planName);
         if (!before) throw new Error("Plan is unavailable.");
         if (before.revision !== expectedRevision) throw new StalePlanWriteError(expectedRevision, before.revision);
+        if (checkpoint.event === "publication_candidate_staged") {
+            if (
+                !launch ||
+                selected.metadata.workflow.attempt.executionMode === "non_git_in_place" ||
+                before.attrs.status !== "reviewed" ||
+                before.attrs.validationPhase !== "delivery"
+            )
+                throw new Error("Candidate staging requires the reviewed Git attempt and its trusted launcher.");
+            const review = before.attrs.validationCheckpoint;
+            if (review && review.attemptId !== attemptId)
+                throw new Error("The reviewed checkpoint belongs to another execution attempt.");
+            const evidence = await (
+                await import("../shared/remote/project-store-launch.ts")
+            ).proveManagedPublicationCandidate(
+                launch,
+                {
+                    projectId: owner.projectId,
+                    repositoryId: owner.repositoryId,
+                    personalOwner: owner.personalOwner.identity,
+                    planId,
+                    attemptId,
+                    generation: review?.generation ?? "legacy",
+                    targetBranch: effectiveDeliveryBranch(before.attrs),
+                    reviewedIdentity: review?.candidateIdentity,
+                },
+                signal,
+            );
+            if (
+                evidence.executionCommit !== checkpoint.details.validatedCommit ||
+                evidence.targetBranch !== checkpoint.details.targetBranch
+            )
+                throw new Error("The requested candidate or target differs from the reviewed Git checkpoint.");
+            const revision = await checkoutPlanPublication.stageReviewedCandidate(
+                planId,
+                attemptId,
+                expectedRevision,
+                evidence,
+            );
+            return { planId, revision };
+        }
         if (checkpoint.event === "validation_invalidated") {
             await checkoutPlanPublication.restartValidation(cwd, planName, attemptId, planId);
             const after = await checkoutPlanDocuments.open(cwd).load(planName);
@@ -817,7 +862,23 @@ export async function stageValidationPassedInExecutionWorktree({
             throw new Error("Publication staging belongs to another execution attempt.");
         if (executionPlan.attrs.status !== "reviewed")
             throw new Error("Managed Git publication requires its reviewed Plan.");
-        // The managed seal checks this attempt's review evidence; Git settlement records completion.
+        const evidence = details.deliveryEvidence;
+        if (evidence?.mode !== "worktree_merge")
+            throw new Error("Managed Git publication staging requires its candidate commit and target.");
+        await mutateManagedExecutionCheckpoint(
+            executionCwd,
+            {
+                kind: "execution-checkpoint",
+                operationId: crypto.randomUUID(),
+                planId: executionPlan.attrs.planId!,
+                expectedRevision: executionPlan.revision,
+                checkpoint: {
+                    event: "publication_candidate_staged",
+                    details: { validatedCommit: evidence.executionCommit, targetBranch: evidence.targetBranch },
+                },
+            },
+            execution.attemptId,
+        );
         return { attrs: executionPlan.attrs, planPaths: [planPath] };
     }
     const prepared =

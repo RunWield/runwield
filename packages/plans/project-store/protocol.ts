@@ -1,4 +1,9 @@
-import { assertPackagePublicationReference, isPlanId, type PlanId } from "@runwield/plan-storage-format";
+import {
+    assertExecutionPublicationPolicy,
+    assertPackagePublicationReference,
+    isPlanId,
+    type PlanId,
+} from "@runwield/plan-storage-format";
 import { isEpicArtifactName, planArtifactReference } from "../format/artifacts.ts";
 import { normalizePlanServerUrl } from "../format/collaboration.ts";
 import { isPlanMilestone, isPlanMilestoneVersion, type PackageDocuments, type PlanHistory } from "../history.ts";
@@ -53,6 +58,14 @@ function fields(value: ProjectStoreRequest, allowed: string[]) {
     )
         throw new Error("Unsupported request fields.");
 }
+function validatePublicationPolicy(
+    policy: Extract<ProjectStoreCommand, { kind: "freeze-publication-policy" }>["policy"],
+): void {
+    assertExecutionPublicationPolicy(policy);
+    if (Object.keys(policy).sort().join(",") !== "autoGenerateRecords,plans,workRecords")
+        throw new Error("Invalid execution publication policy.");
+}
+
 function validateUnshareOptions(
     options: Extract<ProjectStoreCommand, { kind: "unshare-preview" }>["options"],
     mutation: boolean,
@@ -324,6 +337,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             "validatedCommit",
             "targetBranch",
             ...("preparation" in command ? ["preparation"] : []),
+            ...("publicationPolicy" in command ? ["publicationPolicy"] : []),
         ],
         "freeze-publication-policy": [...common, "attemptId", "policy"],
         "reserve-execution": [...common, "reservation"],
@@ -603,16 +617,12 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         throw new Error("Invalid recovery replacement identity.");
     if (command.kind === "settle-in-place" && !identity(command.attemptId))
         throw new Error("Invalid in-place execution identity.");
-    if (
-        command.kind === "freeze-publication-policy" &&
-        (!identity(command.attemptId) ||
-            !command.policy ||
-            Object.keys(command.policy).sort().join(",") !== "autoGenerateRecords,plans,workRecords" ||
-            [command.policy.plans, command.policy.workRecords, command.policy.autoGenerateRecords].some(
-                (value) => typeof value !== "boolean",
-            ))
-    )
-        throw new Error("Invalid execution publication policy.");
+    if (command.kind === "freeze-publication-policy") {
+        if (!identity(command.attemptId)) throw new Error("Invalid execution publication policy.");
+        validatePublicationPolicy(command.policy);
+    }
+    if (command.kind === "seal-publication" && command.publicationPolicy !== undefined)
+        validatePublicationPolicy(command.publicationPolicy);
     if (
         command.kind === "reserve-execution" &&
         (!command.reservation ||
@@ -634,6 +644,7 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             !command.checkpoint ||
             ![
                 "validation_checkpoint_saved",
+                "publication_candidate_staged",
                 "validation_invalidated",
                 "execution_started",
                 "execution_failed",
@@ -650,6 +661,18 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
             Array.isArray(command.checkpoint.details)
         )
             throw new Error("Invalid execution checkpoint.");
+        if (command.checkpoint.event === "publication_candidate_staged") {
+            const { details } = command.checkpoint;
+            if (
+                Object.keys(command.checkpoint).some((key) => !["event", "details"].includes(key)) ||
+                Object.keys(details).some((key) => !["validatedCommit", "targetBranch"].includes(key)) ||
+                typeof details.validatedCommit !== "string" ||
+                !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(details.validatedCommit) ||
+                typeof details.targetBranch !== "string" ||
+                !details.targetBranch
+            )
+                throw new Error("Invalid publication candidate checkpoint.");
+        }
         const allowed = [
             "failureReason",
             "executionReport",
@@ -664,7 +687,8 @@ export function validateProjectStoreRequest(request: ProjectStoreRequest): void 
         ];
         if (
             Object.keys(command.checkpoint).some((key) => !["event", "details"].includes(key)) ||
-            Object.keys(command.checkpoint.details).some((key) => !allowed.includes(key))
+            (command.checkpoint.event !== "publication_candidate_staged" &&
+                Object.keys(command.checkpoint.details).some((key) => !allowed.includes(key)))
         )
             throw new Error("Unsupported execution checkpoint field.");
     }

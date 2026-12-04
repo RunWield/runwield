@@ -8,7 +8,7 @@ import { withPlanPackageLocks, type PlanImportIssue, type PlanImportOptions } fr
 import { importPlanPackages } from "./import-packages.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { writeJsonAtomically } from "../shared/private-json-file.ts";
-import { setExactProjectCustomSetting } from "../shared/settings.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 export class PlanImportRefusedError extends Error {
@@ -63,11 +63,7 @@ export async function importedPlanCopyChoice(cwd: string, selection: string, ans
             if ("importDeliveryCopiesAnswer" in settings && typeof settings.importDeliveryCopiesAnswer === "boolean")
                 return false;
             if (answer === undefined) return true;
-            setExactProjectCustomSetting(
-                "plans",
-                { ...settings, deliveryCopies: answer, importDeliveryCopiesAnswer: answer },
-                projectRoot,
-            );
+            workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, answer);
             return false;
         } finally {
             lock.close();
@@ -99,12 +95,8 @@ export async function importedPlanCopyChoice(cwd: string, selection: string, ans
             return false;
         }
         if (answer === undefined) return true;
-        setExactProjectCustomSetting(
-            "plans",
-            { ...settings, deliveryCopies: answer, importDeliveryCopiesAnswer: answer },
-            projectRoot,
-        );
-        writeJsonAtomically(choicePath, { version: 1, deliveryCopies: answer });
+        const savedAnswer = workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, answer);
+        writeJsonAtomically(choicePath, { version: 1, deliveryCopies: savedAnswer });
         return false;
     });
 }

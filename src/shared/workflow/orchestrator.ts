@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/orchestrator
@@ -30,7 +31,6 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { switchActiveAgent } from "../session/agent-switching.ts";
 import { runRootTurn } from "../session/session.ts";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
@@ -207,7 +207,7 @@ async function confirmNonGitQuickFixExecution(
         hostedSession.getManagedOperationCapability?.() || null,
     );
     if (response.outcome !== "selected" || response.value !== "proceed") return false;
-    await rememberNonGitExecutionConsent("quickFix", projectRoot);
+    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "quickFix");
     return true;
 }
 
@@ -388,7 +388,7 @@ export async function dispatchPostTriage({
         const gitProbe = await probeGitRepository(projectRoot);
         if (
             !gitProbe.ok &&
-            !hasNonGitExecutionConsent("quickFix", projectRoot) &&
+            !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "quickFix") &&
             !(await confirmNonGitQuickFixExecution(hostedSession, projectRoot))
         ) {
             emitSystemStatus(

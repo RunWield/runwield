@@ -75,6 +75,21 @@ function validate(request: UpdateRequest): void {
         ) {
             throw new Error("Invalid settings update");
         }
+    } else if (update.kind === "patch") {
+        const allowed =
+            update.key === "plans"
+                ? ["autoMergeIntoTargetBranch", "deliveryCopies"]
+                : update.key === "workRecords"
+                  ? ["autoGenerateOnPlanCompletion", "deliveryCopies"]
+                  : [];
+        if (
+            Object.keys(update).sort().join(",") !== "fields,key,kind" ||
+            !record(update.fields) ||
+            Object.keys(update.fields).length === 0 ||
+            !Object.entries(update.fields).every(([key, value]) => allowed.includes(key) && typeof value === "boolean")
+        ) {
+            throw new Error("Invalid settings patch");
+        }
     } else if (update.kind === "model") {
         if (
             Object.keys(update).sort().join(",") !== "kind,model,provider" ||

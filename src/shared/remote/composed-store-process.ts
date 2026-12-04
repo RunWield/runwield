@@ -1466,9 +1466,15 @@ try {
             const { prepareSessionPlanningWorktree } = await import("../workflow/session-planning-worktree.ts");
             const { git } = await import("../git-test-fixture.ts");
             const { publishExecutionWorktreeIsolated } = await import("../isolated-publication.ts");
-            const { setExactProjectCustomSetting } = await import("../settings.ts");
-            setExactProjectCustomSetting("plans", { deliveryCopies: false }, input.cwd);
-            setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, input.cwd);
+            const { workflowExecutionPreferences } = await import("@runwield/workflow/execution-preferences");
+            await workflowExecutionPreferences.update(input.cwd, "project", {
+                key: "planDeliveryCopies",
+                enabled: false,
+            });
+            await workflowExecutionPreferences.update(input.cwd, "project", {
+                key: "workRecordDeliveryCopies",
+                enabled: false,
+            });
             const execution = await checkoutPlanAccess.withWorkflow(input.cwd, "family/first", async () => {
                 await recordPlanEvent({
                     cwd: input.cwd,
@@ -1517,8 +1523,24 @@ try {
                     workRecords: false,
                     autoGenerateRecords: true,
                 });
-                const commit = await git(execution.executionCwd!, ["rev-parse", "HEAD"]);
+                let commit = await git(execution.executionCwd!, ["rev-parse", "HEAD"]);
                 if (managed) {
+                    const { openHostCheckoutWorktrees, requireWorktreePlanId } =
+                        await import("@runwield/project-runtime/retained-worktrees");
+                    const plan = await checkoutPlanDocuments.open(input.cwd).load("family/first");
+                    const candidate = await (
+                        await openHostCheckoutWorktrees(input.cwd)
+                    )
+                        .forAttempt(execution.worktreeId!)
+                        .checkpoint({
+                            phase: "candidate",
+                            planId: requireWorktreePlanId(plan?.attrs.planId),
+                            checkpointId: "legacy",
+                            targetBranch: "main",
+                            mergeTargetRef: await git(input.cwd, ["rev-parse", "main"]),
+                        });
+                    ok(candidate.commit);
+                    commit = candidate.commit;
                     await rejects(
                         stageValidationPassedInExecutionWorktree({
                             projectRoot: input.cwd,

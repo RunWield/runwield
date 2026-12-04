@@ -1238,7 +1238,26 @@ export interface ManagedLifecycleDecision {
     >;
 }
 
-export interface ManagedExecutionCheckpoint {
+export type ManagedExecutionCheckpoint = ManagedLifecycleCheckpoint | ManagedPublicationCandidateCheckpoint;
+
+/** Owner-supplied identity for the trusted execution launcher's Git observation. */
+export interface ManagedPublicationCandidateRequest {
+    projectId: string;
+    repositoryId: string;
+    personalOwner: string;
+    planId: PlanId;
+    attemptId: string;
+    generation: string;
+    targetBranch?: string;
+    reviewedIdentity?: string;
+}
+
+interface ManagedPublicationCandidateCheckpoint {
+    event: "publication_candidate_staged";
+    details: { validatedCommit: string; targetBranch: string };
+}
+
+interface ManagedLifecycleCheckpoint {
     event:
         | "validation_checkpoint_saved"
         | "validation_invalidated"

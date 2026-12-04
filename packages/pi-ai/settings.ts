@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { platform } from "node:process";
-import { SettingsManager } from "@earendil-works/pi-coding-agent";
+import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
 import { parse as parseJsonc, type JsonRecord, type JsonValue } from "@runwield/parsing/jsonc";
 import lockfile from "proper-lockfile";
@@ -250,6 +250,7 @@ export function applyLaptopGlobalSettingsUpdate(update: SettingsUpdate): string 
             throw new SyntaxError("Personal settings must be a JSONC object.");
         }
         if (update.kind === "set") parsed[update.key] = update.value;
+        else if (update.kind === "patch") patchSettingsSection(parsed, update.key, update.fields);
         else if (update.kind === "model") {
             parsed.defaultModel = update.model;
             parsed.defaultProvider = update.provider;
@@ -353,6 +354,13 @@ class RunWieldSettingsStorage {
     }
 }
 
+function makeSettingsManager(storage: RunWieldSettingsStorage): SettingsManager {
+    // Import the engine only when a caller needs Pi's manager. Native custom
+    // settings reads and writes also serve Git-only workflow operations.
+    const { SettingsManager }: typeof import("./settings-manager.ts") = require("./settings-manager.ts");
+    return SettingsManager.fromStorage(storage);
+}
+
 let storageInstance: RunWieldSettingsStorage | null = null;
 
 const projectStorageInstances: Map<string, RunWieldSettingsStorage> = new Map();
@@ -372,7 +380,7 @@ function refreshRemoteSettingsManager(projectRoot: string) {
     if (!remotePersonalResourcesActive()) return;
     const snapshot = readRemoteSettingsSnapshot();
     if (remoteManagerSnapshots.get(projectRoot) === snapshot) return;
-    const manager = SettingsManager.fromStorage(getSettingsStorage(projectRoot));
+    const manager = makeSettingsManager(getSettingsStorage(projectRoot));
     manager.getCacheWarmingMode = () => "off";
     projectSettingsManagers.set(projectRoot, manager);
     remoteManagerSnapshots.set(projectRoot, snapshot);
@@ -381,13 +389,12 @@ function refreshRemoteSettingsManager(projectRoot: string) {
 /** Initializes a settings manager for the requested project root. */
 export function initSettings(projectRoot: string = getCwd()) {
     if (!projectSettingsManagers.has(projectRoot)) {
-        const storage = new RunWieldSettingsStorage(projectRoot);
-        const manager = SettingsManager.fromStorage(storage);
+        const storage = getSettingsStorage(projectRoot);
+        const manager = makeSettingsManager(storage);
         // Pi 0.87 reads cache warming directly from global settings, so its
         // ordinary override API cannot enforce RunWield's no-warming policy.
         // Keep the policy in memory and do not rewrite the user's settings.
         manager.getCacheWarmingMode = () => "off";
-        projectStorageInstances.set(projectRoot, storage);
         projectSettingsManagers.set(projectRoot, manager);
         if (remotePersonalResourcesActive()) {
             remoteManagerSnapshots.set(projectRoot, readRemoteSettingsSnapshot());
@@ -436,7 +443,9 @@ export function getSettingsManager(projectRoot: string = getCwd()): SettingsMana
 }
 
 function getSettingsStorage(projectRoot: string): RunWieldSettingsStorage {
-    if (!projectStorageInstances.has(projectRoot)) initSettings(projectRoot);
+    if (!projectStorageInstances.has(projectRoot)) {
+        projectStorageInstances.set(projectRoot, new RunWieldSettingsStorage(projectRoot));
+    }
     return projectStorageInstances.get(projectRoot)!;
 }
 
@@ -520,19 +529,25 @@ export function getCustomSetting(
     projectRoot: string = getCwd(),
     options: CustomSettingReadOptions = {},
 ): JsonValue | undefined {
-    const storage = getSettingsStorage(projectRoot);
-    let result: JsonValue | undefined = undefined;
+    return readCustomSettings(scope, projectRoot, options)[key];
+}
 
+/** Read a scoped custom settings snapshot without creating a Pi manager. */
+export function readCustomSettings(
+    scope: SettingsScope,
+    projectRoot: string,
+    options: CustomSettingReadOptions = {},
+): JsonRecord {
+    const storage = getSettingsStorage(projectRoot);
+    let result: JsonRecord = {};
     storage.withLock(
         scope,
         (content) => {
             if (content !== undefined) {
                 try {
-                    const parsed = parseJsonc(content) as JsonRecord;
-                    if (options.strict && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
-                        throw new SyntaxError("Settings must be a JSONC object.");
-                    }
-                    result = parsed[key];
+                    const parsed = parseJsonc(content);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) result = parsed;
+                    else if (options.strict) throw new SyntaxError("Settings must be a JSONC object.");
                 } catch (error) {
                     if (options.strict) throw error;
                 }
@@ -585,6 +600,46 @@ export async function setCustomSetting(
     await getSettingsManager(projectRoot).reload();
 }
 
+function patchSettingsSection(settings: CustomSettingsValues, key: string, fields: JsonRecord): void {
+    const prior = settings[key];
+    settings[key] = {
+        ...(prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {}),
+        ...fields,
+    };
+}
+
+function parseWritableSettings(content: string | undefined): JsonRecord {
+    if (content) {
+        try {
+            const parsed = parseJsonc(content);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+        } catch {
+            // Keep the ordinary local settings writer's recovery behavior.
+        }
+    }
+    return {};
+}
+
+/** Apply a native custom setting update without starting a Pi manager. */
+export async function updateCustomSetting(
+    update: Extract<SettingsUpdate, { kind: "set" | "patch" }>,
+    scope: SettingsScope,
+    projectRoot: string,
+): Promise<void> {
+    if (scope === "global" && remotePersonalResourcesActive()) {
+        await updateRemoteGlobalSetting(update);
+    } else {
+        getSettingsStorage(projectRoot).withLock(scope, (content) => {
+            const settings = parseWritableSettings(content);
+            if (update.kind === "patch") patchSettingsSection(settings, update.key, update.fields);
+            else settings[update.key] = update.value;
+            return JSON.stringify(settings, null, 2);
+        });
+    }
+    // Only refresh a manager that the caller already uses.
+    if (projectSettingsManagers.has(projectRoot)) await getSettingsManager(projectRoot).reload();
+}
+
 /**
  * Safely reads a custom key from exactly `<projectRoot>/.wld/settings.json`.
  * This bypasses primary-checkout resolution and parses the on-disk file each time.
@@ -606,23 +661,58 @@ export function getExactProjectCustomSetting(key: string, projectRoot: string): 
  * Output is always normalized JSON (no comments), matching ordinary custom writes.
  */
 export function setExactProjectCustomSetting(key: string, value: JsonValue | undefined, projectRoot: string) {
-    const path = getExactProjectSettingsPath(projectRoot);
+    withProjectSettingsFile(getExactProjectSettingsPath(projectRoot), (path, content) => {
+        const settings: CustomSettingsValues = parseWritableSettings(content);
+        settings[key] = value;
+        writeSettingsContent(path, preserveRunWieldCustomSettingsForWrite(content, JSON.stringify(settings, null, 2)));
+    });
+}
+
+/** Patch fields in the specified checkout's settings under a single file lock. */
+export function patchExactProjectCustomSetting(key: string, fields: JsonRecord, projectRoot: string): void {
+    updateProjectSettingsFileSection(getExactProjectSettingsPath(projectRoot), key, (section) => ({
+        ...section,
+        ...fields,
+    }));
+}
+
+/** Atomically edit a section in the same primary Project settings used for scoped reads. */
+export function updateProjectSettingSection(
+    key: string,
+    projectRoot: string,
+    update: (section: JsonRecord) => JsonRecord,
+): JsonRecord {
+    return updateProjectSettingsFileSection(join(getSettingsDir("project", projectRoot), "settings.json"), key, update);
+}
+
+function updateProjectSettingsFileSection(
+    path: string,
+    key: string,
+    update: (section: JsonRecord) => JsonRecord,
+): JsonRecord {
+    return withProjectSettingsFile(path, (path, content) => {
+        const settings = parseWritableSettings(content);
+        const previous = settings[key];
+        const section = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+        const next = update(section);
+        if (next === previous) return next;
+        settings[key] = next;
+        const destination = realpathSync(path);
+        accessSync(destination, constants.W_OK);
+        replaceTextAtomically(destination, JSON.stringify(settings, null, 2), statSync(destination).mode & 0o777);
+        return next;
+    });
+}
+
+function withProjectSettingsFile<Result>(
+    path: string,
+    use: (path: string, content: string | undefined) => Result,
+): Result {
     ensureSettingsFileForLock(path);
 
     const release = acquireSettingsLockSyncWithRetry(path);
     try {
-        const content = readSettingsContent(path);
-        let parsed: CustomSettingsValues = {};
-        if (content) {
-            try {
-                parsed = parseJsonc(content) as JsonRecord;
-            } catch (_e) {
-                /* ignore */
-            }
-        }
-        parsed[key] = value;
-        const nextContent = preserveRunWieldCustomSettingsForWrite(content, JSON.stringify(parsed, null, 2));
-        writeSettingsContent(path, nextContent);
+        return use(path, readSettingsContent(path));
     } finally {
         release();
     }

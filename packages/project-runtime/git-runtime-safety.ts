@@ -4,7 +4,7 @@ import {
     PROJECT_SECRET_STORE_RELATIVE_PATH,
     RUNWIELD_DIR_NAME,
 } from "./legacy-paths.ts";
-import { isRunWieldOwnedRuntimePath } from "./owned-paths.ts";
+import { isRunWieldOwnedGitPath } from "./owned-paths.ts";
 import { recordedProjectContextPaths } from "./worktree-project-context.ts";
 
 interface CommandResult {
@@ -69,7 +69,7 @@ async function treeRuntimePaths(cwd: string, ref: string): Promise<string[]> {
     if (result.code !== 0) {
         throw new RunWieldRuntimeGitSafetyError(`RunWield could not inspect ${ref} for Project Runtime State.`, []);
     }
-    return parseNulPaths(result.stdout).filter(isRunWieldOwnedRuntimePath).sort();
+    return parseNulPaths(result.stdout).filter(isRunWieldOwnedGitPath).sort();
 }
 
 async function indexRuntimePaths(cwd: string): Promise<string[]> {
@@ -77,7 +77,7 @@ async function indexRuntimePaths(cwd: string): Promise<string[]> {
     // The caller also inspects HEAD: staged deletions are present there, while
     // additions and rename destinations are present in this index listing.
     // A third `diff --cached` cannot add a path outside that union.
-    return [...new Set(parseNulPaths(cached).filter(isRunWieldOwnedRuntimePath))].sort();
+    return [...new Set(parseNulPaths(cached).filter(isRunWieldOwnedGitPath))].sort();
 }
 
 export async function assertNoTrackedOrIndexedRuntimePaths(cwd: string): Promise<void> {
@@ -148,9 +148,9 @@ export async function stageGitChangesExcludingRuntime(cwd: string): Promise<void
     if (contextPaths.length > 0) await runGit(cwd, ["add", "-f", "--", ...contextPaths]);
     const tracked = parseNulPaths(
         await runGit(cwd, ["diff", "--name-only", "-z", "--no-renames", "HEAD", "--"]),
-    ).filter((path) => !isRunWieldOwnedRuntimePath(path));
+    ).filter((path) => !isRunWieldOwnedGitPath(path));
     const untracked = parseNulPaths(await runGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"])).filter(
-        (path) => !isRunWieldOwnedRuntimePath(path),
+        (path) => !isRunWieldOwnedGitPath(path),
     );
     const indexed =
         tracked.length > 0

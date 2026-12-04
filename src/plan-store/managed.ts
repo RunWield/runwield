@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readManagedRecordingContext } from "@runwield/plans/managed-publication";
 import { SharedSpaceGoneError } from "@runwield/plans/plan-server";
 import { isMaintainerLinkTarget, parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
@@ -323,7 +324,13 @@ export async function generateManagedRetainedRecord(
         if (!("retainedRecording" in response)) throw new Error("Owner returned another recording context.");
         const context = response.retainedRecording;
         if (!context) return undefined;
-        if (automatic && context.proof.retainedPublicationPolicy?.autoGenerateRecords === false)
+        if (
+            automatic &&
+            !(
+                context.proof.retainedPublicationPolicy?.autoGenerateRecords ??
+                workflowExecutionPreferences.read(args.cwd).publication.autoGenerateRecords
+            )
+        )
             return { status: "disabled", planName: args.planName, message: "Work Record generation is disabled." };
         if (!context.source)
             return {

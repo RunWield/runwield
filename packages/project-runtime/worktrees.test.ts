@@ -10,6 +10,12 @@ import { defineCommittedGitFixture, defineGitFixture, git } from "../../test-sup
 import { enter, resolveProjectRuntimeLayout } from "./layout.ts";
 import { addEntry, findById, updateEntry } from "./registry-driver.ts";
 import { captureWorktreeProjectContext } from "./worktree-project-context.ts";
+import {
+    candidateIdentity,
+    captureWorktreeTree,
+    getWorktreeReviewDiff,
+    isReviewedWorktreeTree,
+} from "./git-snapshot.ts";
 import { openCheckoutWorktrees } from "./worktrees.ts";
 import type { WorktreeRegistryEntry } from "./registry-inspection.ts";
 import { recoverDetachedCheckout } from "./retained-worktrees.ts";
@@ -228,15 +234,311 @@ test("a recovered validation candidate keeps its original commit and target", as
         await git(root, ["commit", "--allow-empty", "-m", "Move the target"]);
         const repeated = await attempt.checkpoint({
             ...request,
+            targetBranch: "main",
             mergeTargetRef: await git(root, ["rev-parse", "HEAD"]),
         });
         deepEqual(repeated, { ...first, outcome: "already_recorded" });
         equal(await git(entry.path, ["rev-parse", "HEAD"]), first.commit);
         equal(await readFile(path, "utf8"), "Unreviewed edit after the checkpoint.\n");
+
+        const target = await git(root, ["rev-parse", "HEAD"]);
+        const reviewedIdentity = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+        const reReviewed = await attempt.checkpoint({
+            ...request,
+            targetBranch: "main",
+            mergeTargetRef: target,
+            reviewedIdentity,
+        });
+        equal(reReviewed.outcome, "recorded");
+        ok(reReviewed.commit && reReviewed.commit !== first.commit);
+        equal(reReviewed.targetCommit, target);
     } finally {
         await repository.cleanup();
     }
 });
+
+test("re-review in a running generation records a new candidate and preserves the original receipt", async () => {
+    const repository = await openFixture();
+    try {
+        const { identity, root } = repository;
+        const attempt = openCheckoutWorktrees(identity).forAttempt("changed-candidate");
+        const entry = await attempt.prepare({
+            planId,
+            planName: "candidate",
+            targetBranch: "main",
+            purpose: "execution",
+        });
+        const request = {
+            phase: "candidate" as const,
+            planId,
+            checkpointId: "review-generation",
+            targetBranch: "main",
+            mergeTargetRef: entry.baseCommit,
+        };
+        const path = join(entry.path, "README.md");
+        await writeFile(path, "Original reviewed implementation.\n");
+        const ignore = join(entry.path, ".gitignore");
+        await writeFile(ignore, "user-defined.ignore\n");
+        const ownedLog = join(entry.path, ".wld", "debug", "session.log");
+        await mkdir(dirname(ownedLog), { recursive: true });
+        await writeFile(ownedLog, "RunWield log before the managed exclude was applied.\n");
+        const priorHead = await git(entry.path, ["rev-parse", "HEAD"]);
+        const reviewed = await captureWorktreeTree(entry.path);
+        const originalIdentity = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+        equal(
+            await git(entry.path, ["show", `${reviewed}:.wld/debug/session.log`]),
+            "RunWield log before the managed exclude was applied.",
+        );
+        const first = await attempt.checkpoint({ ...request, reviewedIdentity: originalIdentity });
+        ok(first.tree);
+        ok(await isReviewedWorktreeTree(entry.path, reviewed, first.tree, priorHead));
+        await rejects(git(entry.path, ["show", `${first.tree}:.wld/debug/session.log`]));
+        // Passing the reviewed tree as the prior state proves that file was already tracked.
+        equal(await isReviewedWorktreeTree(entry.path, reviewed, first.tree, reviewed), false);
+        const custom = join(entry.path, ".wld", "debug-notes.txt");
+        await writeFile(custom, "User notes.\n");
+        const withUserNotes = await captureWorktreeTree(entry.path);
+        equal(await isReviewedWorktreeTree(entry.path, withUserNotes, first.tree, priorHead), false);
+        await rm(custom);
+        const managed = await readFile(ignore, "utf8");
+        ok(managed.startsWith("user-defined.ignore\n"));
+        await writeFile(ignore, managed + "unreviewed.ignore\n");
+        equal(
+            await isReviewedWorktreeTree(entry.path, reviewed, await captureWorktreeTree(entry.path), priorHead),
+            false,
+        );
+        await writeFile(ignore, managed);
+        await writeFile(path, "New reviewed implementation.\n");
+        await rejects(
+            attempt.checkpoint({ ...request, reviewedIdentity: originalIdentity }),
+            /differs from the approved review/,
+        );
+        equal(await git(entry.path, ["rev-parse", "HEAD"]), first.commit);
+        equal(await readFile(path, "utf8"), "New reviewed implementation.\n");
+        await projects.launch.withContext(identity, async () => {
+            const saved = await findById(root, entry.id);
+            deepEqual(
+                Object.values(saved?.checkpoints ?? {}).map(({ commit }) => commit),
+                [first.commit],
+            );
+        });
+        const nextIdentity = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+        const next = await attempt.checkpoint({ ...request, reviewedIdentity: nextIdentity });
+        equal(next.commit, await git(entry.path, ["rev-parse", "HEAD"]));
+        ok(first.commit && first.commit !== next.commit);
+        await git(root, ["commit", "--allow-empty", "-m", "Move the target"]);
+        await rejects(
+            attempt.checkpoint({ ...request, reviewedIdentity: originalIdentity }),
+            /differs from the approved review/,
+        );
+        const repeated = await attempt.checkpoint({
+            ...request,
+            mergeTargetRef: await git(root, ["rev-parse", "HEAD"]),
+            reviewedIdentity: nextIdentity,
+        });
+        deepEqual(repeated, { ...next, outcome: "already_recorded" });
+        await projects.launch.withContext(identity, async () => {
+            const saved = await findById(root, entry.id);
+            const receipts = Object.values(saved?.checkpoints ?? {});
+            deepEqual(
+                receipts.map(({ commit }) => commit),
+                [first.commit, next.commit],
+            );
+            equal(saved?.checkpoints?.["candidate:review-generation"]?.targetCommit, first.targetCommit);
+        });
+    } finally {
+        await repository.cleanup();
+    }
+});
+
+test("re-review after a rejected Git commit records a distinct candidate in the same generation", async () => {
+    const repository = await openFixture();
+    try {
+        const { identity, root, home } = repository;
+        const attempt = openCheckoutWorktrees(identity).forAttempt("rejected-candidate");
+        const entry = await attempt.prepare({
+            planId,
+            planName: "candidate",
+            targetBranch: "main",
+            purpose: "execution",
+        });
+        const request = {
+            phase: "candidate" as const,
+            planId,
+            checkpointId: "review-generation",
+            targetBranch: "main",
+            mergeTargetRef: entry.baseCommit,
+        };
+        const key = "candidate:review-generation";
+        const checkpoints = () =>
+            projects.launch.withContext(identity, async () => (await findById(root, entry.id))?.checkpoints);
+        const hooks = join(home, "hooks");
+        await mkdir(hooks);
+        await git(root, ["config", "core.hooksPath", hooks]);
+        const preCommit = join(hooks, "pre-commit");
+        await writeFile(preCommit, "#!/bin/sh\nprintf '%s\\n' 'Fixture rejected commit' >&2\nexit 1\n", {
+            mode: 0o700,
+        });
+        const file = join(entry.path, "README.md");
+        await writeFile(file, "Originally approved implementation.\n");
+        const firstReview = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+        await rejects(attempt.checkpoint({ ...request, reviewedIdentity: firstReview }), /Fixture rejected commit/);
+        const first = (await checkpoints())?.[key];
+        ok(first?.reviewBaseTree && first.inputTree);
+        equal(first.commit, undefined);
+        equal(await git(entry.path, ["rev-parse", "HEAD"]), first.before);
+
+        await writeFile(file, "Reviewed implementation after repair.\n");
+        await rejects(attempt.checkpoint({ ...request, reviewedIdentity: firstReview }), /checkout files changed/);
+        deepEqual(await checkpoints(), { [key]: first });
+
+        const nextReview = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+        await rejects(attempt.checkpoint({ ...request, reviewedIdentity: nextReview }), /Fixture rejected commit/);
+        const pending = await checkpoints();
+        deepEqual(pending?.[key], first);
+        const nextKey = Object.keys(pending ?? {}).find((name) => name.startsWith(key + ":"));
+        ok(nextKey);
+        const next = pending?.[nextKey];
+        ok(next?.reviewBaseTree && next.token !== first.token);
+        equal(next.commit, undefined);
+
+        await rm(preCommit);
+        const result = await attempt.checkpoint({ ...request, reviewedIdentity: nextReview });
+        equal(result.outcome, "recorded");
+        ok(result.commit);
+        equal(await git(entry.path, ["show", result.commit + ":README.md"]), "Reviewed implementation after repair.");
+        deepEqual(await checkpoints(), {
+            [key]: first,
+            [nextKey]: { ...next, commit: result.commit, tree: result.tree },
+        });
+    } finally {
+        await repository.cleanup();
+    }
+});
+
+for (const historical of [true, false]) {
+    const registration = historical ? "historical" : "checked";
+    test(`a ${registration} pending candidate can be replaced only after review of Git hook edits`, async () => {
+        const repository = await openFixture();
+        try {
+            const { identity, root, home } = repository;
+            const attempt = openCheckoutWorktrees(identity).forAttempt("historical-pending-candidate");
+            const entry = await attempt.prepare({
+                planId,
+                planName: "candidate",
+                targetBranch: "main",
+                purpose: "execution",
+            });
+            const request = {
+                phase: "candidate" as const,
+                planId,
+                checkpointId: "review-generation",
+                mergeTargetRef: entry.baseCommit,
+            };
+            const key = "candidate:review-generation";
+            const checkpoints = () =>
+                projects.launch.withContext(identity, async () => (await findById(root, entry.id))?.checkpoints);
+            const hooks = join(home, "hooks");
+            await mkdir(hooks);
+            await git(root, ["config", "core.hooksPath", hooks]);
+            const preCommit = join(hooks, "pre-commit");
+            await writeFile(preCommit, "#!/bin/sh\nprintf '%s\\n' 'Fixture rejected commit' >&2\nexit 1\n", {
+                mode: 0o700,
+            });
+            await writeFile(join(entry.path, "README.md"), "Historically pending implementation.\n");
+            const priorReview = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+            const firstRequest = historical
+                ? request
+                : { ...request, targetBranch: "main", reviewedIdentity: priorReview };
+            await rejects(attempt.checkpoint(firstRequest), /Fixture rejected commit/);
+            const original = (await checkpoints())?.[key];
+            ok(original);
+            equal(original.targetCommit, entry.baseCommit);
+            equal(Boolean(original.reviewBaseTree), !historical);
+            equal(original.targetBranch, historical ? undefined : "main");
+
+            await rm(preCommit);
+            await git(root, ["commit", "--allow-empty", "-m", "Move the target"]);
+            const target = await git(root, ["rev-parse", "HEAD"]);
+            const reviewedIdentity = historical
+                ? candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName)
+                : priorReview;
+            await writeFile(
+                preCommit,
+                "#!/bin/sh\nprintf '%s\\n' 'Unreviewed commit-hook edit.' > README.md\ngit add -- README.md\n",
+                { mode: 0o700 },
+            );
+            await rejects(
+                attempt.checkpoint({ ...request, targetBranch: "main", mergeTargetRef: target, reviewedIdentity }),
+                /differs from the approved review/,
+            );
+            const head = await git(entry.path, ["rev-parse", "HEAD"]);
+            equal(await git(entry.path, ["show", head + ":README.md"]), "Unreviewed commit-hook edit.");
+            const checked = (await checkpoints())?.[key];
+            ok(checked?.reviewBaseTree);
+            deepEqual(checked, { ...original, reviewBaseTree: checked.reviewBaseTree, rejectedCommit: head });
+            await rejects(attempt.checkpoint(request), /differs from the approved review/);
+            equal((await attempt.recover()).kind, "unchanged");
+            deepEqual(await checkpoints(), { [key]: checked });
+
+            await rm(preCommit);
+            if (historical) {
+                await mkdir(join(entry.path, "docs", "plans"), { recursive: true });
+                await writeFile(join(entry.path, "docs", "plans", "candidate.md"), "# Reviewed Git hook edit\n");
+            }
+            const retry = { ...request, targetBranch: "main", mergeTargetRef: target };
+            await rejects(attempt.checkpoint(retry), /differs from the approved review/);
+            // Older builds could leave the checked receipt pending after refusing this Git marker.
+            await projects.launch.withContext(identity, async () => {
+                const { rejectedCommit: _rejectedCommit, ...pending } = checked;
+                await updateEntry(root, entry.id, { checkpoints: { [key]: pending } });
+            });
+            if (historical) {
+                equal((await attempt.recover()).kind, "recovered");
+            } else {
+                const path = join(entry.path, "README.md");
+                const userEdit = "New dirty edit without review.\n";
+                await writeFile(path, userEdit);
+                await rejects(attempt.checkpoint(retry), /differs from the approved review/);
+                equal(await git(entry.path, ["rev-parse", "HEAD"]), head);
+                equal(await readFile(path, "utf8"), userEdit);
+                deepEqual(await checkpoints(), { [key]: checked });
+                await writeFile(path, "Unreviewed commit-hook edit.\n");
+            }
+            await rejects(attempt.checkpoint({ ...retry, reviewedIdentity }), /differs from the approved review/);
+            deepEqual(await checkpoints(), { [key]: checked });
+            const freshReview = candidateIdentity(await getWorktreeReviewDiff(entry.path, "main"), entry.planName);
+            ok(freshReview !== reviewedIdentity);
+            const accepted = await attempt.checkpoint({ ...retry, reviewedIdentity: freshReview });
+            equal(accepted.outcome, "recorded");
+            equal(accepted.targetCommit, target);
+            equal(accepted.commit, await git(entry.path, ["rev-parse", "HEAD"]));
+            ok(accepted.commit && accepted.tree);
+            if (!historical) equal(accepted.commit, head);
+            equal(await git(entry.path, ["show", accepted.commit + ":README.md"]), "Unreviewed commit-hook edit.");
+
+            const finished = await checkpoints();
+            deepEqual(finished?.[key], checked);
+            const resumedKey = Object.keys(finished ?? {}).find((name) => name.startsWith(key + ":"));
+            ok(resumedKey);
+            const resumed = finished?.[resumedKey];
+            ok(resumed?.reviewBaseTree && resumed.token !== original.token);
+            equal(resumed.rejectedCommit, undefined);
+            equal(resumed.commit, accepted.commit);
+            equal(resumed.tree, accepted.tree);
+            equal(resumed.targetCommit, target);
+            deepEqual(await attempt.checkpoint({ ...retry, reviewedIdentity: freshReview }), {
+                ...accepted,
+                outcome: "already_recorded",
+            });
+            await rejects(attempt.checkpoint({ ...retry, reviewedIdentity }), /differs from the approved review/);
+            equal((await attempt.recover()).kind, "unchanged");
+            deepEqual(await checkpoints(), finished);
+        } finally {
+            await repository.cleanup();
+        }
+    });
+}
 
 test("recovers Git-proven moved locations while preserving an unexpected replacement directory", async () => {
     const repository = await openFixture();

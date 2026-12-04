@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -26,8 +27,6 @@ import {
     setCustomSetting,
     setDefaultPlanServerUrl,
     setExactProjectCustomSetting,
-    shouldAutoGenerateWorkRecordsOnPlanCompletion,
-    shouldCleanupMergedWorktrees,
 } from "./settings.ts";
 import {
     getCustomSetting,
@@ -323,13 +322,13 @@ settingsTest(
             process.chdir(tempProject);
             __resetSettingsForTests();
 
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: "false" }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), false);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, false);
         } finally {
             process.chdir(originalCwd);
             if (originalHome === undefined) delete process.env["HOME"];
@@ -354,10 +353,10 @@ settingsTest(
             __resetSettingsForTests();
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "global");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), false);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, false);
 
             await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: true }, "project");
-            assertEquals(shouldAutoGenerateWorkRecordsOnPlanCompletion(tempProject), true);
+            assertEquals(workflowExecutionPreferences.read(tempProject).publication.autoGenerateRecords, true);
         } finally {
             process.chdir(originalCwd);
             if (originalHome === undefined) delete process.env["HOME"];
@@ -379,10 +378,10 @@ settingsTest("shouldCleanupMergedWorktrees defaults true and honors false settin
         process.chdir(tempProject);
         __resetSettingsForTests();
 
-        assertEquals(shouldCleanupMergedWorktrees(tempProject), true);
+        assertEquals(workflowExecutionPreferences.read(tempProject).cleanupMergedWorktrees, true);
 
         await setCustomSetting("cleanupMergedWorktrees", false, "project");
-        assertEquals(shouldCleanupMergedWorktrees(tempProject), false);
+        assertEquals(workflowExecutionPreferences.read(tempProject).cleanupMergedWorktrees, false);
     } finally {
         process.chdir(originalCwd);
         if (originalHome === undefined) delete process.env["HOME"];

@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -17,7 +18,6 @@ import { approvePlanForExecution } from "../../shared/testing/ready-plan-fixture
 import { reservePlanExecution, savePlanProse } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { rememberNonGitExecutionConsent } from "../../shared/non-git-execution-consent.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 interface ContextResult {
@@ -292,7 +292,7 @@ test("a revisionless Session withholds a retained Plan that acquired an in-place
         const planId = crypto.randomUUID();
         await seedPlan(session.cwd, planName, "# New reserved Plan body", { planId, classification: "PLANNED_CHANGE" });
         await approvePlanForExecution(session.cwd, planName);
-        await rememberNonGitExecutionConsent("featurePlan", session.cwd);
+        workflowExecutionPreferences.rememberNonGitConsent(session.cwd, "featurePlan");
         const plan = await openCheckoutWorkflow({ cwd: session.cwd, planName, planId });
         const bound = (await plan.startOrResume({ executionCheckout: session.cwd })).state;
         assert(bound.inPlaceAttemptId);

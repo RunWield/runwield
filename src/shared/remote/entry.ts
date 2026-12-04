@@ -1,3 +1,4 @@
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import type { RetainedFamilyIdentity, RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects } from "@runwield/projects";
@@ -256,6 +257,7 @@ export async function runRemotePublicationProof(): Promise<void> {
         recovery?: import("@runwield/plans/execution").ExecutionRecoveryRequest;
         importSource?: import("../../plan-store/index.ts").ManagedImportPreparationRequest;
         nonGit?: import("@runwield/plans/execution").ManagedExecutionIdentity;
+        publicationCandidate?: import("@runwield/plans/lifecycle").ManagedPublicationCandidateRequest;
         retention?: import("@runwield/plans/project-store-wire").ProjectStoreBinding;
         candidateOnly?: boolean;
         requireCleanup?: boolean;
@@ -288,6 +290,21 @@ export async function runRemotePublicationProof(): Promise<void> {
                 throw new Error("Retention probe belongs to another execution repository.");
             const context = await (await import("../../plan-store/index.ts")).readExecutionRetention(input.cwd);
             console.log(JSON.stringify({ binding: input.retention, context }));
+            return;
+        }
+        if (input.publicationCandidate) {
+            const request = input.publicationCandidate;
+            if (
+                input.manifest ||
+                input.execution ||
+                input.recovery ||
+                input.nonGit ||
+                input.importSource ||
+                request.personalOwner !== input.ownerIdentity
+            )
+                throw new Error("Mixed publication candidate proof request.");
+            const evidence = await checkoutPlanPublication.observeReviewedCandidate(input.cwd, request);
+            console.log(JSON.stringify({ request, evidence }));
             return;
         }
         if (input.nonGit) {

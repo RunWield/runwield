@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
@@ -7,7 +8,6 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -295,7 +295,7 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
             );
 
             await approvePlanForExecution(projectRoot, planName);
-            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
             const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
             const attempt = await plan.startOrResume({ executionCheckout: projectRoot, hostedSession: resumed });
             assertExists(attempt.state.packageAttemptId);
@@ -379,7 +379,7 @@ test("verified replacement of an in-place attempt calls for new evidence even wi
             const planId = crypto.randomUUID();
             await savePlan(projectRoot, planName, "# Replacement Plan\n", { planId, classification: "PLANNED_CHANGE" });
             await approvePlanForExecution(projectRoot, planName);
-            await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+            workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
             const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
             const bound = (await plan.startOrResume({ executionCheckout: projectRoot })).state;
             assertExists(bound.inPlaceAttemptId);
@@ -509,7 +509,7 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
         const planId = crypto.randomUUID();
         await savePlan(projectRoot, "quick-fix", "# Named Quick Fix\n", { planId, classification: "QUICK_FIX" });
         const before = await checkoutPlanDocuments.open(projectRoot).load("quick-fix");
-        await rememberNonGitExecutionConsent("quickFix", projectRoot);
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "quickFix");
         await setCustomSetting("verification_command", "echo verified", "project", projectRoot);
         const sessionDirectory = join(projectRoot, "sessions");
         const manager = SessionManager.create(projectRoot, sessionDirectory);

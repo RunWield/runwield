@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { parse as parseJsonc, type JsonValue } from "@runwield/parsing/jsonc";
+import { parse as parseJsonc, type JsonRecord, type JsonValue } from "@runwield/parsing/jsonc";
 import { join } from "node:path";
 import { assertPersonalResourcePathSync, personalGlobalRoot } from "@runwield/resources/personal";
 
@@ -10,6 +10,7 @@ export interface RemoteSettingsConnection {
 
 export type SettingsUpdate =
     | { kind: "set"; key: string; value: JsonValue }
+    | { kind: "patch"; key: "plans" | "workRecords"; fields: JsonRecord }
     | { kind: "model"; model: string; provider: string }
     | { kind: "compaction"; key: "enabled" | "reserveTokens" | "keepRecentTokens"; value: boolean | number };
 

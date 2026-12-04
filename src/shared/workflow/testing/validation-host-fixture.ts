@@ -1,7 +1,7 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
-import { rememberNonGitExecutionConsent } from "../../non-git-execution-consent.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../execution-start.ts";
 
@@ -110,7 +110,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             await git(root, ["add", ".wld/settings.json", ".gitignore"]);
             await git(root, ["commit", "-m", "verification settings"]);
         }
-        if (options.nonGit) await rememberNonGitExecutionConsent("featurePlan", root);
+        if (options.nonGit) workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
         return await checkoutPlanAccess.withWorkflow(root, "p", async () => {
             await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });

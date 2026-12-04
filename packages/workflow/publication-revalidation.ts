@@ -21,6 +21,8 @@ import { isRunWieldOwnedRuntimePath } from "@runwield/project-runtime/owned-path
 import { retirePublicationForRevalidation, updatePublication } from "@runwield/project-runtime/publication-registry";
 import { candidateIdentity } from "./validation-scope.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { isPlanId } from "@runwield/plan-storage-format";
+import { projects } from "@runwield/projects";
 import { resolveReviewTarget } from "./review-target.ts";
 import type { PublicationAttempt } from "./publication-attempt.ts";
 import { reconcileStoredPublication } from "./publication-machine.ts";
@@ -54,6 +56,24 @@ export async function prepareReviewedCandidateRevalidation(projectRoot: string, 
                 planName,
             );
             if (current === checkpoint.candidateIdentity) return false;
+            const owner = projects.checkout.inspect(projectRoot);
+            if (owner.kind === "existing" && isPlanId(entry.planId)) {
+                // Reuse the original tree only when the saved Git checkpoint proves the exact runtime changes.
+                const { projectId, repositoryId, personalOwner } = owner.identity;
+                const proof = await checkoutPlanPublication
+                    .observeReviewedCandidate(projectRoot, {
+                        projectId,
+                        repositoryId,
+                        personalOwner: personalOwner.identity,
+                        planId: entry.planId,
+                        attemptId: entry.id,
+                        generation: checkpoint.generation,
+                        targetBranch: target.branch,
+                        reviewedIdentity: checkpoint.candidateIdentity,
+                    })
+                    .catch(() => null);
+                if (proof) return false;
+            }
             await checkoutPlanPublication.restartValidation(entry.path, planName, entry.id, entry.planId);
             return true;
         })();

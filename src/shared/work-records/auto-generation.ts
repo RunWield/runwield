@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
@@ -23,7 +24,6 @@ import { findWorkRecordById } from "@runwield/plans/work-record-store";
 
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 
-import { shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../settings.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { evaluateWorkRecordSource, generateWorkRecordForSource } from "./generation.ts";
 
@@ -127,11 +127,14 @@ async function generateTargetedWorkRecord(
         automatic,
     );
     if (retained) return retained;
-    const recording = await readPlanRecordingContext(planName, automatic, pendingPublication);
+    const recording = await readPlanRecordingContext(cwd, planName, automatic, pendingPublication);
     const preparation = recording?.preparation;
     if (
         automatic &&
-        !(preparation ? recording!.autoGenerateRecords !== false : shouldAutoGenerateWorkRecordsOnPlanCompletion(cwd))
+        !(
+            recording?.autoGenerateRecords ??
+            (preparation ? true : workflowExecutionPreferences.read(cwd).publication.autoGenerateRecords)
+        )
     ) {
         return withMessage({ status: "disabled", planName, message: "" });
     }

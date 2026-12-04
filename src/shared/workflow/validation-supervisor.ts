@@ -114,7 +114,7 @@ async function ownerIsAlive(checkpoint: ValidationCheckpoint): Promise<boolean> 
     return await isRecordedProcessAlive(checkpoint.ownerPid, checkpoint.updatedAt, checkpoint.ownerIdentity);
 }
 
-async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string> {
+async function validationPlanSource(args: RunValidationAttemptArgs) {
     const projectRoot = args.projectRoot;
     // Validation's execution-context boundary verifies Git and repairs legacy
     // Plan IDs. Select its registered directory here without rejecting those
@@ -122,14 +122,15 @@ async function validationPlanCwd(args: RunValidationAttemptArgs): Promise<string
     const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
     if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
-    if (attempt) return attempt.path;
-    return (await checkoutPlanLocations.resolve(projectRoot, args.planName)).documentRoot;
+    if (attempt) return { cwd: attempt.path, worktreeId: attempt.id, worktreePlanId: attempt.planId };
+    return { cwd: (await checkoutPlanLocations.resolve(projectRoot, args.planName)).documentRoot };
 }
 
 async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimResult> {
     const projectRoot = args.projectRoot;
     await preparePlanController(projectRoot, args.planName);
-    const planCwd = await validationPlanCwd(args);
+    const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
+    const canonical = checkoutPlanAccess.hasCanonicalAccess();
     const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (selected && !selected.attrs.planId) await ensurePlanIdentity(planCwd, args.planName);
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -137,7 +138,8 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
         if (!plan) throw new ValidationStateError("plan_missing");
         if (
             (args.expectedPlanId && plan.attrs.planId !== args.expectedPlanId) ||
-            (args.expectedWorktreeId && plan.attrs.worktreeId !== args.expectedWorktreeId)
+            (canonical && worktreePlanId && plan.attrs.planId !== worktreePlanId) ||
+            (!canonical && args.expectedWorktreeId && plan.attrs.worktreeId !== args.expectedWorktreeId)
         ) {
             throw new ValidationHostRejected("The recorded execution attempt changed.");
         }
@@ -152,7 +154,11 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
             }
             return { kind: "settled_completion", projectRoot };
         }
-        const attemptId = plan.attrs.worktreeId || "in-place";
+        // The managed owner cannot project an execution checkout from its laptop filesystem.
+        const attemptId =
+            plan.attrs.executionMode === "non_git_in_place"
+                ? "in-place"
+                : worktreeId || plan.attrs.worktreeId || "in-place";
         const prior = checkpointRecord(plan.attrs.validationCheckpoint);
         const compatible = validationCheckpointCanResume(
             prior,
@@ -537,7 +543,7 @@ async function continueValidationAttempt(
     try {
         const projectRoot = args.projectRoot;
         if (args.hostResume?.kind === "decision") {
-            const plan = await checkoutPlanDocuments.open(await validationPlanCwd(args)).load(args.planName);
+            const plan = await checkoutPlanDocuments.open((await validationPlanSource(args)).cwd).load(args.planName);
             const pending = plan?.attrs.validationCheckpoint?.pendingHostDecision;
             if (!pending || !sameHostIdentity(pending.identity, args.hostResume.identity)) {
                 return {
@@ -549,7 +555,7 @@ async function continueValidationAttempt(
             }
         }
         if (args.hostResume?.kind === "task_completed") {
-            const cwd = await validationPlanCwd(args);
+            const { cwd } = await validationPlanSource(args);
             const plan = await checkoutPlanDocuments.open(cwd).load(args.planName);
             const checkpoint = plan?.attrs.validationCheckpoint;
             const resume = args.hostResume;

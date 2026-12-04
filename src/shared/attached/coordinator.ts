@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -52,7 +53,6 @@ import { readTextPage } from "@runwield/workflow/review";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { hasNonGitExecutionConsent, rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { createHash } from "node:crypto";
@@ -1502,9 +1502,12 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 if (!["work_tree", "not_git", "git_missing"].includes(git.state)) {
                     throw new Error(git.message || "Git execution is not available.");
                 }
-                if (git.state !== "work_tree" && !hasNonGitExecutionConsent("featurePlan", location.projectRoot)) {
+                if (
+                    git.state !== "work_tree" &&
+                    !workflowExecutionPreferences.hasNonGitConsent(location.projectRoot, "featurePlan")
+                ) {
                     if (current.state === "awaiting_consent" && envelope.payload.consent === "proceed") {
-                        await rememberNonGitExecutionConsent("featurePlan", location.projectRoot);
+                        workflowExecutionPreferences.rememberNonGitConsent(location.projectRoot, "featurePlan");
                     } else {
                         return await accept("start_execution", envelope, current, {
                             state: "awaiting_consent",

@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
@@ -27,7 +28,6 @@ import {
 } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { runValidationAttempt } from "../workflow/validation-supervisor.ts";
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { setExactProjectCustomSetting } from "../settings.ts";
 import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -72,7 +72,7 @@ try {
     } finally {
         planningSession.dispose();
     }
-    await rememberNonGitExecutionConsent("featurePlan", input.cwd);
+    workflowExecutionPreferences.rememberNonGitConsent(input.cwd, "featurePlan");
     setExactProjectCustomSetting("verification_command", "test -f result.txt", input.cwd);
     setExactProjectCustomSetting("codereview", "none", input.cwd);
     await checkoutPlanAccess.withWorkflow(input.cwd, "in-place", async () => {
@@ -210,7 +210,7 @@ try {
         equal(completed?.attrs.deliveryEvidence?.mode, "non_git_in_place");
         ok(!completed?.attrs.validatedCommit);
         ok(!completed?.attrs.validationCheckpoint);
-        const recording = await readPlanRecordingContext("in-place", false);
+        const recording = await readPlanRecordingContext(input.cwd, "in-place", false);
         ok(recording?.publishedReference);
         const published = await readRecordingPublication(input.cwd, "in-place", recording.publishedReference);
         equal(published.validatedCommit, "");

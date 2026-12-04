@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PendingHostDecision } from "@runwield/plans/controller-state";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -19,8 +20,6 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-
-import { hasNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
 import { completionInput, executionInput, readyPlan } from "./execution-test-fixture.ts";
@@ -54,7 +53,7 @@ for (const consent of ["proceed", "decline"] as const) {
                 }),
             );
             assert(answer.result.ok, JSON.stringify(answer.result));
-            assertEquals(hasNonGitExecutionConsent("featurePlan", root), consent === "proceed");
+            assertEquals(workflowExecutionPreferences.hasNonGitConsent(root, "featurePlan"), consent === "proceed");
             const current = await runOperation("status", root, { workflowId: ready.workflowId });
             assert(current.ok);
             assertEquals(current.workflow.pendingConsent, null);

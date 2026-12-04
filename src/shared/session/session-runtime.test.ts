@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type {
     RuntimeBusyChangedEvent,
@@ -91,7 +92,6 @@ import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 
-import { rememberNonGitExecutionConsent } from "../non-git-execution-consent.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost, mcpFixtureServer } from "../mcp/integration-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -2495,7 +2495,7 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
         // Exercise the real persisted-consent path against the fixture HOME. This keeps
         // the test on the non-Git execution branch without replacing workflow machinery
         // or opening an interactive prompt.
-        await rememberNonGitExecutionConsent("featurePlan", cwd);
+        workflowExecutionPreferences.rememberNonGitConsent(cwd, "featurePlan");
         const approvalEvidence = await loadPlanActionEvidence(cwd, "execute-busy-plan-id");
         if (approvalEvidence.kind !== "success") throw new Error(approvalEvidence.message);
         const { sessionId } = await runtime.createSession({ cwd, selectDefaultAgent: true });
@@ -4482,7 +4482,7 @@ test("review conversation rearm carries the committed approval into Plan executi
             collaborationRecommendation: "autonomous",
         });
         await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved", currentStatus: "draft" });
-        await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
         const store = openFileSessionStore();
         const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
         try {
@@ -4652,7 +4652,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             planId,
                         });
                     else await create(identity, { planId, definition });
-                    await rememberNonGitExecutionConsent("featurePlan", projectRoot);
+                    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
                     const fileStore = openFileSessionStore();
                     const openRuntime = () =>
                         createSessionRuntime({

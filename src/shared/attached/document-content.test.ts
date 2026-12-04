@@ -1,8 +1,9 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual as same } from "node:assert/strict";
 import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setCustomSetting, getDeliveryCopyPolicy } from "../settings.ts";
+import { setCustomSetting } from "../settings.ts";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
 import { savePlanDocument } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -17,7 +18,11 @@ test("Connect document reads bind canonical Plan pages and Work Records to the c
     try {
         await setCustomSetting("plans", { deliveryCopies: false }, "project", f.root);
         await setCustomSetting("workRecords", { deliveryCopies: false }, "project", f.root);
-        same(getDeliveryCopyPolicy(f.root), { plans: false, workRecords: false });
+        same(workflowExecutionPreferences.read(f.root).publication, {
+            plans: false,
+            workRecords: false,
+            autoGenerateRecords: true,
+        });
         await makeDirectory(join(f.root, "docs", "plans"), { recursive: true });
         await writeFile(join(f.root, "docs", "plans", "dark-mode-toggle.md"), "# Stale checkout copy\n");
         const checklist = "# Manual QA\r\n\r\n- [ ] Check contrast.\r\n";

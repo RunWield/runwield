@@ -1,3 +1,4 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -213,9 +214,9 @@ export async function makeValidationProjectRoot(
     await ensurePlanIdentity(root, planName);
     if (attrs.classification !== "PROJECT") {
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const { rememberNonGitExecutionConsent } = await import("../non-git-execution-consent.ts");
+
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-        await rememberNonGitExecutionConsent("featurePlan", root);
+        workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
         await checkoutPlanAccess.withWorkflow(root, planName, async () => {
             await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
