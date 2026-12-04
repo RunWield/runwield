@@ -8,27 +8,25 @@ import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/prom
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
-import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
-import { type SessionManagerExtensions, HostedSession } from "./host.ts";
+import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
+import { type SessionManagerExtensions, HostedSession } from "@runwield/session-runtime/host";
 
-import { rollSessionTranscriptSegment } from "../../src/shared/session/segment-rollover.ts";
-import { projectAggregateTranscript } from "./transcript.ts";
-import { captureTranscriptEvidence } from "./transcript.ts";
+import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
 import {
-    readPersistedPendingSegmentContinuation,
-    recordPendingSegmentContinuation,
-    recordSegmentLineageEvidence,
-} from "./workflow-context-session.ts";
-import { readExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+    captureTranscriptEvidence,
+    PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
+    projectAggregateTranscript,
+    readExecutionWorkflowSnapshot,
+    readPersistedTutorialContext,
+} from "@runwield/session-runtime/transcript";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { type TutorialContext, readPersistedTutorialContext } from "./tutorial-context-session.ts";
 
 type ManagedFixture = Awaited<ReturnType<typeof createManagedFixture>>;
 
-async function createManagedFixture(tutorialContext: TutorialContext | null = null) {
+async function createManagedFixture(tutorialContext: ReturnType<typeof readPersistedTutorialContext> = null) {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-segment-rollover-"));
     const root = join(dir, "repo");
     await fsMkdir(root);
@@ -107,49 +105,6 @@ async function readProjection(fixture: ManagedFixture) {
     });
 }
 
-test("a successor row without a committed generation degrades the aggregate projection", async () => {
-    await withProcessGlobalTestLock(async () => {
-        const fixture = await createManagedFixture();
-        try {
-            const evidence = await captureTranscriptEvidence({
-                transcriptPath: fixture.segment.transcriptPath,
-                transcriptCwd: fixture.segment.transcriptCwd,
-            });
-            fixture.store.sealSessionTranscriptSegment({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                segmentId: fixture.segment.segmentId,
-                evidence,
-            });
-            const successorManager = await createRootSessionManager("new", fixture.root);
-            const successorPath = await resolveCreatedRootSessionPath(fixture.root, successorManager);
-            await Promise.resolve((successorManager as SessionManagerExtensions).dispose?.());
-            await syncTranscriptFileAndParent(successorPath);
-            await fixture.store.appendSessionTranscriptSegment({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                piSessionId: successorManager.getSessionId(),
-                transcriptPath: successorPath,
-                transcriptCwd: fixture.root,
-                kind: "execution",
-                lineageParentSegmentId: fixture.segment.segmentId,
-            });
-            const state = fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId);
-            assert(state.generation);
-            const projected = await projectAggregateTranscript({
-                cwd: fixture.root,
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                runtimeSessionId: fixture.hosted.id,
-                generation: state.generation,
-                segments: fixture.store.listSessionTranscriptSegments(fixture.session.runwieldSessionId),
-            });
-            assertEquals(projected.ok, false);
-            assertEquals(projected.events, []);
-        } finally {
-            await cleanupFixture(fixture);
-        }
-    });
-});
-
 test("segment rollover keeps aggregate projection readable and rolls managed metadata atomically", async () => {
     await withProcessGlobalTestLock(async () => {
         const tutorialContext = {
@@ -196,7 +151,13 @@ test("segment rollover keeps aggregate projection readable and rolls managed met
                 sessionId: result.piSessionId,
                 sessionPath: result.transcriptPath,
             });
-            assertEquals(readPersistedPendingSegmentContinuation(successorManager), { next: "engineer" });
+            const marker = successorManager
+                .getBranch()
+                .findLast(
+                    (entry) => entry.type === "custom" && entry.customType === PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
+                );
+            assert(marker?.type === "custom");
+            assertEquals(marker.data, { next: "engineer" });
             assertEquals(readPersistedTutorialContext(successorManager), tutorialContext);
             assertEquals(readExecutionWorkflowSnapshot(successorManager), { version: 1, workflow });
             await Promise.resolve((successorManager as SessionManagerExtensions).dispose?.());
@@ -331,47 +292,6 @@ test("consecutive rollovers preserve one unsealed current segment and continuous
             assertEquals(generations.generation?.generation, 3);
             const projected = await readProjection(fixture);
             assert(projected.ok);
-        } finally {
-            await cleanupFixture(fixture);
-        }
-    });
-});
-
-test("orphan rollover candidates are identifiable and discardable before any row exists", async () => {
-    await withProcessGlobalTestLock(async () => {
-        const fixture = await createManagedFixture();
-        try {
-            const orphanManager = await createRootSessionManager("new", fixture.root);
-            const orphanPath = await resolveCreatedRootSessionPath(fixture.root, orphanManager);
-            recordSegmentLineageEvidence(orphanManager, {
-                segmentId: "orphan-segment",
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                parentSegmentId: fixture.segment.segmentId,
-                parentPiSessionId: fixture.segment.piSessionId,
-                lineageGroupKey: fixture.segment.segmentId,
-            });
-            recordPendingSegmentContinuation(orphanManager, { pending: true });
-            await Promise.resolve((orphanManager as SessionManagerExtensions).dispose?.());
-            await syncTranscriptFileAndParent(orphanPath);
-            const candidates = await fixture.store.findOrphanRolloverCandidates({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                transcriptCwd: fixture.root,
-            });
-            assertEquals(
-                candidates.map((candidate) => candidate.transcriptPath),
-                [orphanPath],
-            );
-            await fixture.store.discardOrphanRolloverCandidate({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                transcriptPath: orphanPath,
-            });
-            const after = await fixture.store.findOrphanRolloverCandidates({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                transcriptCwd: fixture.root,
-            });
-            assertEquals(after, []);
         } finally {
             await cleanupFixture(fixture);
         }

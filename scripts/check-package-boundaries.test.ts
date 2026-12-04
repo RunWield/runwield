@@ -230,6 +230,56 @@ test("checks Langfuse exporter tests through repository test support", async (co
     ]);
 });
 
+test("checks Session Runtime tests and their repository helpers while the native host migration continues", async (context) => {
+    const runtime = "packages/session-runtime";
+    const testFile = `${runtime}/replay.test.ts`;
+    const fixture = "test-support/replay.ts";
+    const localFixture = `${runtime}/fixtures/replay.ts`;
+    const runtimeReader = `${runtime}/native-reader.ts`;
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({ name: "@runwield/session-runtime", exports: "./index.ts" }),
+        [`${runtime}/index.ts`]: 'import "./native-reader.ts";',
+        [runtimeReader]: 'import "../../src/native-host.ts";',
+        [`${runtime}/persistence/store.test.ts`]: 'import "../index.ts";',
+        [testFile]: [
+            'import "./index.ts";',
+            'import "./native-reader.ts";',
+            'import "./fixtures/replay.ts";',
+            'import "../../test-support/replay.ts";',
+            'type Direct = import("../../src/direct.ts").Direct;',
+        ].join("\n"),
+        [fixture]: 'export type { Replay } from "../src/replay.ts";',
+        [localFixture]: 'export type { Record } from "../../../src/record.ts";',
+        "src/direct.ts": "export type Direct = string;",
+        "src/native-host.ts": "export {};",
+        "src/replay.ts": "export type Replay = string;",
+        "src/record.ts": "export type Record = string;",
+    });
+
+    assert.deepEqual(lintRepository(), [
+        {
+            file: runtimeReader,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${runtime}/persistence/store.test.ts -> ${runtime}/index.ts -> ${runtimeReader} -> src/native-host.ts.`,
+        },
+        {
+            file: testFile,
+            line: 5,
+            message: `@runwield/session-runtime depends on root src/: ${testFile} -> src/direct.ts.`,
+        },
+        {
+            file: localFixture,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${testFile} -> ${localFixture} -> src/record.ts.`,
+        },
+        {
+            file: fixture,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${testFile} -> ${fixture} -> src/replay.ts.`,
+        },
+    ]);
+});
+
 test("independence checks start from files owned by the exact package", async (context) => {
     const parent = "packages/project-runtime";
     const nested = `${parent}/internal`;

@@ -1,32 +1,24 @@
 import { Buffer } from "node:buffer";
 import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
-import { seedPlan as saveOwnedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { loadPlanActionEvidence } from "../../src/shared/workflow/plan-actions.ts";
-import {
-    buildExecutionSegmentContinuation,
-    resolvePendingSegmentHandoff,
-} from "../../src/shared/workflow/execution-segment-handoff.ts";
+import { assertEquals } from "../../testing/assertions.ts";
+import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
+import { buildExecutionSegmentContinuation } from "../workflow/execution-segment-handoff.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
-
-// Seed the checkout contract still owned by the managed remote runtime.
-const savePlan: typeof saveOwnedPlan = (root, ...args) =>
-    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
-import { getRemoteSessionOwner } from "../../src/shared/session/file-session-store.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { getRemoteSessionOwner } from "../session/file-session-store.ts";
 import {
-    readPersistedPendingSegmentContinuationEntry,
     recordPendingSegmentContinuation,
     recordNormalizedWorkflowContext,
-} from "./workflow-context-session.ts";
-import { recordTutorialContext } from "./tutorial-context-session.ts";
-import { appendExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+    recordTutorialContext,
+    appendExecutionWorkflowSnapshot,
+} from "@runwield/session-runtime/transcript";
 import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
     assertRemoteStorageAbsent,
@@ -34,7 +26,14 @@ import {
     withRemoteRuntimeFixture,
     withRetainedRemoteRuntimeFixture,
     type RuntimeFixture,
-} from "../../src/shared/remote/remote-runtime-test-fixture.ts";
+} from "./remote-runtime-test-fixture.ts";
+import { readWorkflowResult } from "./remote-runtime-workflows-fixture.ts";
+
+const savedExecutionFeedback = "Keep the approved offline behavior.";
+
+// Seed the checkout contract still owned by the managed remote runtime.
+const savePlan: typeof saveOwnedPlan = (root, ...args) =>
+    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
 
 /** Trusted laptop producer. These records never pass through the remote process or its save Worker. */
 async function seedLaptopRecords(
@@ -108,6 +107,7 @@ async function seedLaptopRecords(
                 approvedRevision: prepared.evidence.revision,
                 approvedStatus: prepared.evidence.status,
                 approvedMarkdown: "# Prepared remote execution\n",
+                approvalFeedback: savedExecutionFeedback,
                 preparedEvidence: prepared.evidence,
                 activeWorkflow,
                 executionOwner: "plan-engineer",
@@ -371,7 +371,7 @@ test("project-scoped lookup preserves non-planning reasons and verifies current 
 });
 
 test("remote reconnect restores laptop execution and tutorial context without replay or workflow effects", async () => {
-    await withRemoteRuntimeFixture(async (f) => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
         const client = await f.start();
         await client.read();
@@ -380,21 +380,6 @@ test("remote reconnect restores laptop execution and tutorial context without re
         assert(ready.savedId);
         await seedLaptopRecords(f, ready.savedId, "execution");
         const before = (await f.control.list(ready.savedId))[0].contents!;
-        const savedManager = SessionManager.inMemory(f.remoteProject, undefined, parseRemoteSessionTranscript(before));
-        const marker = readPersistedPendingSegmentContinuationEntry(savedManager);
-        assert(marker);
-        assertEquals(
-            (
-                await withRetainedPlanFixture(f.remoteProject, () =>
-                    resolvePendingSegmentHandoff({
-                        marker,
-                        projectRoot: f.remoteProject,
-                        runwieldSessionId: ready.savedId!,
-                    }),
-                )
-            ).kind,
-            "pending",
-        );
         await client.close();
         const resumed = await f.start();
         await resumed.read();
@@ -411,6 +396,20 @@ test("remote reconnect restores laptop execution and tutorial context without re
             "Reconnect must not rewrite saved continuation evidence",
         );
         assertEquals(f.modelRequests.length, 1);
+
+        await resumed.send({ kind: "workflow-execute", planName: "laptop-only" });
+        const execution = await readWorkflowResult(resumed);
+        assertEquals(execution.result?.executionComplete, false, JSON.stringify(execution));
+        assertEquals(execution.result?.error, undefined);
+        assertEquals(f.modelRequests.length, 2);
+        const after = (await f.control.list(ready.savedId))[0].contents!;
+        const dispatches = parseRemoteSessionTranscript(after).filter(
+            (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "user" &&
+                JSON.stringify(entry.message.content).includes(savedExecutionFeedback),
+        );
+        assertEquals(dispatches.length, 1);
         await resumed.close();
         await assertRemoteStorageAbsent(f);
     });

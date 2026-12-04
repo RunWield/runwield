@@ -1,6 +1,7 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
-import { buildSessionContextReport, createSessionContextProjection } from "./session-context-report.ts";
+import { createSessionContextProjection } from "@runwield/session-runtime/transcript";
+import { buildSessionContextReport } from "./session-context-report.ts";
 
 function makeProjection() {
     return createSessionContextProjection([

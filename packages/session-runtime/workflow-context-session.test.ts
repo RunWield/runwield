@@ -1,14 +1,16 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { WorkflowContext } from "./events.ts";
+import type { WorkflowContext } from "@runwield/session-runtime/events";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import {
-    deriveWorkflowContextFromExecutionWorkflow,
-    normalizeWorkflowContext,
     normalizeWorkflowPlanName,
     readPersistedWorkflowContext,
     recordNormalizedWorkflowContext,
+} from "@runwield/session-runtime/transcript";
+import {
+    deriveWorkflowContextFromExecutionWorkflow,
+    normalizeWorkflowContext,
     recordWorkflowPlanName,
     recordWorkflowTriageContext,
     WORKFLOW_CONTEXT_CUSTOM_TYPE,

@@ -1,10 +1,9 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
-import { HostedSession } from "./host.ts";
-import { restoreExecutionWorkflow } from "../../src/shared/session/execution-workflow-recovery.ts";
-import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
+import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { HostedSession, recordExecutionWorkflowSnapshot } from "@runwield/session-runtime/host";
+import { restoreExecutionWorkflow } from "./execution-workflow-recovery.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 type SnapshotCase = "active" | "paused" | "stopped" | "cleared";
