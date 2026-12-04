@@ -131,11 +131,6 @@ stack another request on top of it. A Reviewer needs a different job from an Eng
 breaks the approved behavior, rather than finish the implementation. Claude Code Connect gives Claude role instructions
 but does not replace the host’s system prompt.
 
-We measure how these specialized roles perform. In the
-[33-case Reviewer evaluation](docs/evaluation/reviewer-benchmark-results/2026-10-discovery-pairs.md), the production
-Reviewer made 29 expected approve-or-reject decisions. That measures one Reviewer setup, not the effect of the prompt
-alone or a head-to-head result against Claude Code.
-
 ### What RunWield does differently
 
 **1. You review intent, not just diffs.** For anything non-trivial, a Planner agent writes a plan before an Engineer
