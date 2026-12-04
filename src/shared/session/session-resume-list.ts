@@ -3,13 +3,13 @@
  * Builds the bounded, newest-first list used by the interactive resume picker.
  */
 
-import { listCatalogSafeRootSessionLocators } from "./root-session.ts";
+import { listCatalogSafeRootSessionLocators } from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionInfo,
     captureTranscriptEvidence,
     summarizeResumableTranscript,
 } from "@runwield/session-runtime/transcript";
-import type { FileSessionStore } from "./file-session-store-types.ts";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 
 export const RECENT_SESSION_LIMIT = 30;
 const RESUME_READ_CONCURRENCY = 4;

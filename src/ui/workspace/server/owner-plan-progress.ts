@@ -6,7 +6,7 @@ import type { WorkflowProgress } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import { getRunWieldSessionDir } from "../../../shared/session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { validationStageLabel } from "../../../shared/workflow/validation-progress-presentation.ts";

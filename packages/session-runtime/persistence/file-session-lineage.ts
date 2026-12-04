@@ -1,16 +1,16 @@
 /**
- * @module shared/session/file-session-lineage
+ * @module session-runtime/persistence/file-session-lineage
  * Strict transcript lineage parsing and manifest reconstruction.
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { sessionDigest } from "./session-jsonl.ts";
 import {
     normalizeSegmentLineageEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
-    readPlanAssociations,
     SEGMENT_LINEAGE_CUSTOM_TYPE,
-} from "@runwield/session-runtime/transcript";
+} from "./segment-lineage.ts";
+import { readPlanAssociations } from "../plan-association.ts";
 import { FILE_SESSION_STORE_VERSION, isoNow } from "./file-session-storage.ts";
 import type {
     FileSessionManifest,
@@ -45,7 +45,7 @@ function readJsonlPrefix(path: string, currentSegment: boolean) {
     const last = entries.at(-1);
     return {
         byteLength: bytes.byteLength,
-        digestHex: createHash("sha256").update(bytes).digest("hex"),
+        digestHex: sessionDigest(bytes),
         terminalEntryId: last && typeof last === "object" && typeof last.id === "string" ? last.id : null,
         entries,
     };
@@ -164,10 +164,7 @@ export function reconstructManifestFromLineage(
         lineageGroupKey: item.lineage.lineageGroupKey ?? null,
         lineageRecordedAt: timestamp,
         sealedByteLength: ordinal < ordered.length - 1 ? statSync(item.locator.sessionPath).size : null,
-        sealedDigestHex:
-            ordinal < ordered.length - 1
-                ? createHash("sha256").update(readFileSync(item.locator.sessionPath)).digest("hex")
-                : null,
+        sealedDigestHex: ordinal < ordered.length - 1 ? sessionDigest(readFileSync(item.locator.sessionPath)) : null,
         sealedTerminalEntryId: null,
     }));
     return {

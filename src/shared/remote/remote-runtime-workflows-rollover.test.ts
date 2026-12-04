@@ -4,9 +4,10 @@ import { dirname } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { lockPath } from "../session/file-session-storage.ts";
+import { lockPath } from "@runwield/session-files";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
-import { parseRemoteSessionTranscript, REMOTE_SESSION_IDENTITY_ENTRY } from "./session-protocol.ts";
+import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
+import { REMOTE_SESSION_IDENTITY_ENTRY } from "./session-protocol.ts";
 import { assertRemoteStorageAbsent, latch, within, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
 
 for (const kind of ["execution", "semantic_repair"] as const) {

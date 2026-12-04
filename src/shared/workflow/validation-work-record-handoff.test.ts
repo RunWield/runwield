@@ -7,7 +7,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { type RuntimeCommandFixture, withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getRunWieldSessionDir } from "../session/root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { listWorkRecords, restoreWorkRecordDocument } from "../work-records/store.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";

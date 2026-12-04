@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { savePlanReviewImages } from "../../src/shared/session/image-attachments.ts";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import { seedPlan as saveOwnedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -27,7 +27,7 @@ import {
 } from "./workflow-context-session.ts";
 import { recordTutorialContext } from "./tutorial-context-session.ts";
 import { appendExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
-import { parseRemoteSessionTranscript, sessionDigest } from "../../src/shared/remote/session-protocol.ts";
+import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
     assertRemoteStorageAbsent,
     largeReviewPng,

@@ -1,6 +1,6 @@
 import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import type { FileSessionGeneration } from "../../shared/session/file-session-store-types.ts";
+import type { FileSessionGeneration } from "@runwield/session-runtime/persistence";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";

@@ -33,7 +33,7 @@ import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { lockPath, manifestPath } from "../../shared/session/file-session-storage.ts";
+import { lockPath, manifestPath } from "@runwield/session-files";
 import {
     appendTranscriptEntry,
     makeManagedSessionFixture,

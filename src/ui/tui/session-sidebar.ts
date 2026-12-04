@@ -8,7 +8,7 @@ import {
     type SessionSidebarProjection,
     type SessionSidebarTab,
 } from "../../shared/session/session-sidebar.ts";
-import type { SessionArtifactReference } from "../../shared/session/file-session-store-types.ts";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 import type { LiveValidationProgress } from "../../shared/workflow/workflow-presentation.ts";
 import { theme } from "../theme/theme.ts";
 

@@ -19,7 +19,8 @@ import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-mod
 import type { SettingsUpdate } from "./settings-bridge.ts";
 import { readSystemClipboardImage } from "../../ui/tui/clipboard.ts";
 import { validateClipboardImage } from "./clipboard-bridge.ts";
-import { MAX_SESSION_BYTES, type RemoteSessionRequest, validateSessionRequest } from "./session-protocol.ts";
+import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
+import { type RemoteSessionRequest, validateSessionRequest } from "./session-protocol.ts";
 import {
     getRemoteSessionOwner,
     releaseRemoteSessionOperation,

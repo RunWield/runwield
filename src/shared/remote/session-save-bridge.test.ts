@@ -14,12 +14,14 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { join } from "node:path";
 import { deferred, makeControlFixture, within } from "./session-save-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import { savePlanReviewImages } from "../session/image-attachments.ts";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import {
-    MAX_PLAN_REVIEW_IMAGE_PART,
     MAX_SESSION_BYTES,
     parseRemoteSessionTranscript,
     sessionDigest,
+} from "@runwield/session-runtime/persistence/jsonl";
+import {
+    MAX_PLAN_REVIEW_IMAGE_PART,
     type RemotePlanReviewAppend,
     type RemotePlanReviewAttachmentQuery,
     type RemotePlanReviewImagePart,

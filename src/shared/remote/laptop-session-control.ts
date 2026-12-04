@@ -1,30 +1,28 @@
+import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
 import { type ProjectIdentity } from "@runwield/projects";
 import { readCommittedSessionExport } from "../session/session-export.ts";
-import { readCommittedRemoteLineage } from "./committed-session.ts";
-import { join } from "node:path";
-import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
+import {
+    readCommittedRemoteLineage,
+    getRunWieldSessionsBaseDir,
+    bindRemoteSessionProject,
+    createRemoteRootTranscript,
+    ensureRemoteProject,
+    listProjectsFromDisk,
+    readSessionProjectManifests,
+    remoteSessionProjectMatches,
+} from "@runwield/session-runtime/persistence/host";
 import type {
     FileSessionManifest,
     FileSessionProject,
-    FileSessionStore,
     RemoteSessionProjectBinding,
-} from "../session/file-session-store-types.ts";
+} from "@runwield/session-runtime/persistence";
+import type { FileSessionStore } from "../session/file-session-store.ts";
 import { openFileSessionStore, type RemoteSessionOwner } from "../session/file-session-store.ts";
-import { getRunWieldSessionsBaseDir } from "../session/root-session.ts";
-import {
-    ensurePrivateDir,
-    ensureRemoteProject,
-    listManifests,
-    listProjectsFromDisk,
-    remoteSessionProjectMatches,
-    bindRemoteSessionProject,
-    sessionDirForProject,
-    writeTextAtomically,
-} from "../session/file-session-storage.ts";
+
 import { buildProjectedSessionInfo, summarizeResumableTranscript } from "@runwield/session-runtime/transcript";
+import { serializeSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
     REMOTE_SESSION_IDENTITY_ENTRY,
-    sessionDigest,
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
     type RemoteSessionSummary,
@@ -49,7 +47,7 @@ function savedSession(project: FileSessionProject, manifest: FileSessionManifest
     const generation = manifest.generation;
     if (!project.remote || manifest.archivedAt || !generation) return null;
     const { entries, currentContents } = readCommittedRemoteLineage(manifest);
-    const contents = entries.map((entry) => JSON.stringify(entry) + "\n").join("");
+    const contents = serializeSessionTranscript(entries);
     const resumed = summarizeResumableTranscript(entries);
     const info = buildProjectedSessionInfo(entries, {
         sessionId: manifest.runwieldSessionId,
@@ -87,7 +85,7 @@ export function listSavedRemoteSessions(
     for (const project of listProjectsFromDisk(baseDir).filter(
         (project) => project.remote && (!scope || scope.directories.includes(project.sessionDirectory)),
     )) {
-        for (const { manifest } of listManifests(project.sessionDirectory, true, project)) {
+        for (const manifest of readSessionProjectManifests(project)) {
             if (scope?.sessionId && manifest.runwieldSessionId !== scope.sessionId) continue;
             try {
                 const session = savedSession(project, manifest);
@@ -206,10 +204,8 @@ export class LaptopSessionControl {
         for (const project of listProjectsFromDisk(this.#store.path).filter((project) =>
             this.#projectMatches(project),
         )) {
-            const found = listManifests(project.sessionDirectory, true, project).find(
-                ({ manifest }) => manifest.runwieldSessionId === sessionId,
-            );
-            if (found) return { project, ...found };
+            if (readSessionProjectManifests(project).some((manifest) => manifest.runwieldSessionId === sessionId))
+                return project;
         }
         throw new Error("Session does not belong to this remote target");
     }
@@ -219,7 +215,7 @@ export class LaptopSessionControl {
         if (this.#closed) throw new Error("Session connection is closed");
         const store = this.#store;
         if (input.kind === "export") {
-            const { project } = this.#locate(input.sessionId);
+            const project = this.#locate(input.sessionId);
             const manifest = store.readSessionManifest(input.sessionId, project.projectId);
             if (!manifest) throw new Error("Session Manifest is unavailable.");
             return { exported: await readCommittedSessionExport(manifest, input.sessionId) };
@@ -230,7 +226,7 @@ export class LaptopSessionControl {
             // remains a read of published evidence only.
             const projects = listProjectsFromDisk(store.path).filter((project) => this.#projectMatches(project));
             for (const project of projects) {
-                for (const { manifest } of listManifests(project.sessionDirectory, true, project)) {
+                for (const manifest of readSessionProjectManifests(project)) {
                     if (manifest.generation || (input.sessionId && input.sessionId !== manifest.runwieldSessionId)) {
                         continue;
                     }
@@ -315,30 +311,12 @@ export class LaptopSessionControl {
                         );
                     if (!this.#projectMatches(project)) throw new Error("Remote Session Project identity changed.");
                     project = this.#bind(project);
-                    const directory = sessionDirForProject(store.path, project);
-                    if (
-                        listManifests(directory, true).some(
-                            ({ manifest }) => manifest.runwieldSessionId === input.sessionId,
-                        )
-                    ) {
-                        throw new Error("Session already exists");
-                    }
-                    ensurePrivateDir(directory);
-                    const timestamp = new Date().toISOString();
-                    const transcriptPath = join(
-                        directory,
-                        `${timestamp.replace(/[:.]/g, "-")}_${input.sessionId}.jsonl`,
-                    );
-                    writeTextAtomically(
-                        transcriptPath,
-                        JSON.stringify({
-                            type: "session",
-                            version: CURRENT_SESSION_VERSION,
-                            id: input.sessionId,
-                            timestamp,
-                            cwd: this.connection.target.cwd,
-                        }) + "\n",
-                    );
+                    const { transcriptPath, timestamp } = createRemoteRootTranscript(store.path, {
+                        project,
+                        piSessionId: input.sessionId,
+                        headerVersion: CURRENT_SESSION_VERSION,
+                        cwd: this.connection.target.cwd,
+                    });
                     const acquired = await store.ensureSessionCatalogRecordAndAcquire({
                         locator: {
                             projectId: project.projectId,
@@ -359,15 +337,19 @@ export class LaptopSessionControl {
                     store.writeActiveSessionTranscript(
                         proof,
                         initial +
-                            JSON.stringify({
-                                type: "custom",
-                                id: crypto.randomUUID(),
-                                parentId: null,
-                                timestamp,
-                                customType: REMOTE_SESSION_IDENTITY_ENTRY,
-                                data: { projectId: project.projectId, currentSegmentId: acquired.segment.segmentId },
-                            }) +
-                            "\n",
+                            serializeSessionTranscript([
+                                {
+                                    type: "custom",
+                                    id: crypto.randomUUID(),
+                                    parentId: null,
+                                    timestamp,
+                                    customType: REMOTE_SESSION_IDENTITY_ENTRY,
+                                    data: {
+                                        projectId: project.projectId,
+                                        currentSegmentId: acquired.segment.segmentId,
+                                    },
+                                },
+                            ]),
                         sessionDigest(initial),
                     );
                 } catch (error) {
@@ -377,7 +359,7 @@ export class LaptopSessionControl {
                     this.#creating.delete(input.sessionId);
                 }
             } else {
-                const { project } = this.#locate(input.sessionId);
+                const project = this.#locate(input.sessionId);
                 const boundProject = this.#bind(project);
                 const state = store.inspectSessionActivation(input.sessionId);
                 if (state.activation && ["uncertain", "reconcile_required"].includes(state.activation.state)) {

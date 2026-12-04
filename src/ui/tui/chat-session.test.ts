@@ -10,7 +10,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { getRunWieldSessionsBaseDir } from "../../shared/session/root-session.ts";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import {
     getCustomSetting,
     getSettingsManager,
@@ -739,7 +739,7 @@ for (const explicit of [true, false]) {
     test(`multisegment ${explicit ? "explicit resume" : "implicit continue"} checks the current segment root`, async () => {
         await withRuntimeCommandFixture("segment-root-consent-", async ({ homeDir, projectRoot }) => {
             const { openFileSessionStore } = await import("../../shared/session/file-session-store.ts");
-            const { getRunWieldSessionDir } = await import("../../shared/session/root-session.ts");
+            const { getRunWieldSessionDir } = await import("@runwield/session-runtime/persistence/host");
             const { join } = await import("node:path");
             const runtime = createSessionRuntime();
             let id = "";
@@ -806,7 +806,7 @@ for (const explicit of [true, false]) {
 test("implicit continuation catalogs and resumes an uncataloged transcript in an ordinary folder", async () => {
     await withRuntimeCommandFixture("uncataloged-chat-continue-", async ({ projectRoot }) => {
         process.chdir(projectRoot);
-        const { getRunWieldSessionDir } = await import("../../shared/session/root-session.ts");
+        const { getRunWieldSessionDir } = await import("@runwield/session-runtime/persistence/host");
         const dir = getRunWieldSessionDir(projectRoot);
         mkdirSync(dir, { recursive: true });
         const timestamp = new Date().toISOString();

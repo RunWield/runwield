@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { FILE_SESSION_STORE_VERSION, listSessionManifestFiles, manifestPath } from "@runwield/session-files";
-import { portableStorageCases } from "../testing/portable-storage-cases.ts";
+import { portableStorageCases } from "./portable-storage-cases.ts";
 
 for (const testCase of portableStorageCases) test(testCase.name, testCase.run);
 

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getRunWieldSessionDir } from "./root-session.ts";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
 function digestHex(bytes: Uint8Array): Promise<string> {
     const buffer = new ArrayBuffer(bytes.byteLength);

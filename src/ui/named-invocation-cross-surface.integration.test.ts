@@ -9,7 +9,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { listPersistedRootSessions } from "../shared/session/root-session.ts";
+import { listPersistedRootSessions } from "@runwield/session-runtime/persistence/host";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
 import { WorkspaceSessionContinuationService } from "./workspace/server/session-continuation.ts";
 import { Container, TuiMainScreen } from "@earendil-works/pi-tui";

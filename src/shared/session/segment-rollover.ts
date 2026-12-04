@@ -1,4 +1,8 @@
-import { syncTranscriptFileAndParent } from "./file-session-storage.ts";
+import {
+    syncTranscriptFileAndParent,
+    createRootSessionManager,
+    resolveCreatedRootSessionPath,
+} from "@runwield/session-runtime/persistence/host";
 /*
  * @module shared/session/segment-rollover
  * Transactional Session Transcript Segment Rollover orchestration.
@@ -6,8 +10,8 @@ import { syncTranscriptFileAndParent } from "./file-session-storage.ts";
 
 import { REMOTE_SESSION_IDENTITY_ENTRY } from "../remote/session-protocol.ts";
 import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
-import type { FileActivationProof } from "./file-session-store-types.ts";
-import { createRootSessionManager, resolveCreatedRootSessionPath } from "./root-session.ts";
+import type { FileActivationProof, LocalFileSessionStore } from "@runwield/session-runtime/persistence";
+
 import {
     appendExecutionWorkflowSnapshot,
     captureTranscriptEvidence,
@@ -40,7 +44,7 @@ type HostedManagedSession = {
 
 type RollSessionTranscriptSegmentOptions = {
     hostedSession: HostedManagedSession;
-    ownerCoordinationStore: ReturnType<typeof import("./file-session-store.ts").openFileSessionStore>;
+    ownerCoordinationStore: LocalFileSessionStore;
     ownerInstanceId: string;
     ownerProcessKind: "workspace" | "tui" | "acp" | "test";
     kind: RolloverKind;

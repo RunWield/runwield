@@ -1,3 +1,5 @@
+import { findLatestSavedSession } from "../persistence/local-root-session.ts";
+import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import type { ResumedSession, SetInteractionAdapterResult } from "../contract.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
@@ -9,17 +11,16 @@ import {
 import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
 import {
     classifyRootSessionLocator,
-    findLatestSavedSession,
     getRootSessionBranchEntries,
     isPathInside,
     listPersistedRootSessions,
     openPersistedRootSession,
-} from "../../../src/shared/session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import { createSessionRuntimeEvent, RuntimeEventTypes } from "../events.ts";
 import { createReplayEvents as createProjectedReplayEvents } from "../session-transcript-projection.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } from "../interaction-broker.ts";
-import { sessionDirForCheckout } from "../../../src/shared/session/file-session-storage.ts";
+
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 
@@ -481,7 +482,7 @@ export class RuntimeLifecycleLoading {
         interactionId: string,
         submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
         action?: "record" | "release",
-        approvalImages?: import("../../../src/shared/session/file-session-store-types.ts").PlanReviewImages,
+        approvalImages?: import("@runwield/session-runtime/persistence").PlanReviewImages,
     ) {
         const session = this.services.sessionHost.getSession(sessionId);
         return session

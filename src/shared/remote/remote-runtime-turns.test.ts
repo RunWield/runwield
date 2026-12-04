@@ -4,8 +4,9 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
-import { saveImageAttachment, savePlanReviewImages } from "../session/image-attachments.ts";
-import { sessionDigest } from "./session-protocol.ts";
+import { saveImageAttachment } from "@runwield/session-runtime/persistence/host";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
+import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { type SessionEntry } from "@earendil-works/pi-coding-agent";
 import {

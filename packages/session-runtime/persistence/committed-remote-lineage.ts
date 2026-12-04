@@ -1,7 +1,7 @@
 /** Laptop-only committed lineage reader. Never acquires or repairs a writer. */
 import { closeSync, openSync, readSync, fstatSync } from "node:fs";
-import type { FileSessionManifest } from "../session/file-session-store-types.ts";
-import { parseRemoteSessionTranscript, sessionDigest } from "./session-protocol.ts";
+import type { FileSessionManifest } from "./file-session-store-types.ts";
+import { decodeSessionTranscript, parseRemoteSessionTranscript, sessionDigest } from "./session-jsonl.ts";
 
 function savedPrefix(path: string, byteLength: number, digestHex: string, sealed: boolean): string {
     const file = openSync(path, "r");
@@ -18,7 +18,7 @@ function savedPrefix(path: string, byteLength: number, digestHex: string, sealed
         closeSync(file);
     }
     if (sessionDigest(bytes) !== digestHex) throw new Error("Saved Session digest changed");
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return decodeSessionTranscript(bytes);
 }
 
 export function readCommittedRemoteLineage(manifest: FileSessionManifest) {

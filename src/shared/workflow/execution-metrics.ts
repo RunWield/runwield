@@ -8,7 +8,7 @@
  */
 
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { openFileSessionStore } from "../session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
     estimateContextTextTokens,
     planAssociationAtTime,
@@ -1223,7 +1223,7 @@ export class ExecutionMetricsRecorder {
             managed.runwieldSessionId === this.managedSessionId
         ) {
             try {
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     // The Project locator avoids scanning other Session catalogs.
                     const associations = store.listSessionPlanAssociations(

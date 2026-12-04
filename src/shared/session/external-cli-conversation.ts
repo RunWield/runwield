@@ -1,6 +1,6 @@
 import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { getRootSessionBranchEntries } from "./root-session.ts";
+import { getRootSessionBranchEntries } from "@runwield/session-runtime/persistence/host";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
 

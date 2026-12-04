@@ -5,7 +5,7 @@ import type { ProjectRegistry } from "@runwield/projects";
 import type { UsageLink } from "../../../shared/workflow/usage-reporting.ts";
 import { listOwnerProjects, requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import type { OwnerProjectStore } from "./owner-projects.ts";
-import type { FileSessionStore } from "../../../shared/session/file-session-store-types.ts";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import { loadRegisteredWorkspaceDetail } from "./plan-adapter.ts";
 
 interface UsageOwnerStore extends OwnerProjectStore {

@@ -7,7 +7,7 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
-import type { SessionArtifactKind } from "../../src/shared/session/file-session-store-types.ts";
+import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 import type { GuidedReviewPolicy } from "../../src/shared/workflow/guided-review.ts";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { ImageAttachment, RuntimeAssistantTextDeltaEvent } from "./events.ts";

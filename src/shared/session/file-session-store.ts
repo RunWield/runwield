@@ -1,18 +1,24 @@
 import { Buffer } from "node:buffer";
 import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
-import { sessionStoragePath } from "@runwield/session-files";
 import { CURRENT_SESSION_VERSION, migrateSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { FileEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { readPlanReviewSegmentImages, readSessionImageAttachment, saveImageAttachment } from "./image-attachments.ts";
+import {
+    readPlanReviewSegmentImages,
+    readSessionImageAttachment,
+    saveImageAttachment,
+    requireRemoteSessionDirectory,
+    openNativeSessionFileStore,
+    type NativeSessionFileStore,
+} from "@runwield/session-runtime/persistence/host";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { rollSessionTranscriptSegment } from "./segment-rollover.ts";
 import type {
     FileActivationProof,
     ProcessKind,
     TranscriptEvidence,
-} from "./file-session-store-types.ts";
+    OpenFileSessionStoreOptions,
+} from "@runwield/session-runtime/persistence";
 import type {
     RemoteArtifactOptions,
     RemotePlanReview,
@@ -28,33 +34,28 @@ import {
     readPersistedWorkflowContext,
     type PlanAssociation,
 } from "@runwield/session-runtime/transcript";
-import { readStoredProject } from "./file-session-storage.ts";
+
 import type { ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import type { RemoteRolloverOptions, RemoteRolloverReceipt } from "../remote/session-protocol.ts";
 import { projectRemoteSessionRecords } from "../remote/session-records.ts";
 import {
-    inspectRecoverableSessionTranscript,
+    parseRemoteSessionTranscript,
+    sessionDigest,
+    serializeSessionTranscript,
+} from "@runwield/session-runtime/persistence/jsonl";
+import {
     MAX_PLAN_REVIEW_IMAGE_BASE64,
     MAX_PLAN_REVIEW_IMAGE_PART,
     MAX_SESSION_SNAPSHOT_BYTES,
-    parseRemoteSessionTranscript,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
-    sessionDigest,
     validateSessionRequest,
 } from "../remote/session-protocol.ts";
 
-import { type LocalFileSessionStore, openLocalFileSessionStore } from "./file-session-store-local.ts";
-import type { FileSessionStore, OpenFileSessionStoreOptions } from "./file-session-store-types.ts";
-
-export type {
-    CatalogDiagnostic,
-    CatalogedSession,
-    SessionListResult,
-    FileSessionProject,
-    FileSessionStore,
-} from "./file-session-store-types.ts";
-export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
+export interface FileSessionStore extends NativeSessionFileStore {
+    createRemoteSessionOwner(proof: FileActivationProof): RemoteSessionOwner;
+    recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind): void;
+}
 
 interface RemoteOperation {
     owner: RemoteSessionOwner;
@@ -82,7 +83,7 @@ export function releaseRemoteSessionOperation(operation: string): void {
 
 /** Construct the real local store and remote owners together, sharing its native lock context. */
 export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}): FileSessionStore {
-    const local = openLocalFileSessionStore(options);
+    const local = openNativeSessionFileStore(options);
     const closeLocal = local.close;
     const store: FileSessionStore = Object.assign(local, {
         close() {
@@ -98,7 +99,11 @@ export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}):
             return owner;
         },
         recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind) {
-            recoverRemoteSession(store, sessionId, ownerInstanceId, ownerProcessKind);
+            store.recoverNativeSession({
+                runwieldSessionId: sessionId,
+                ownerInstanceId,
+                ownerProcessKind: ownerProcessKind ?? "tui",
+            });
         },
     });
     return Object.freeze(store);
@@ -161,7 +166,7 @@ class RemoteSessionOwner {
         }
         const before = JSON.stringify(supplied);
         migrateSessionEntries(supplied);
-        const migrated = supplied.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+        const migrated = serializeSessionTranscript(supplied);
         const entries = parseRemoteSessionTranscript(migrated);
         if (before !== JSON.stringify(supplied)) {
             this.#proof = store.migrateActiveSessionTranscript(this.#proof, migrated, sessionDigest(this.#contents));
@@ -175,21 +180,10 @@ class RemoteSessionOwner {
     }
 
     inspect(): RemoteSessionResponse {
-        const contents = this.#settled
-            ? readFileSync(this.#transcriptPath, "utf8")
-            : this.#store.readActiveSessionTranscript(this.#proof);
-        const entries = parseRemoteSessionTranscript(contents);
-        const last = entries.at(-1);
-        return {
-            operation: this.operation,
-            sequence: this.#next,
-            contents,
-            evidence: {
-                byteLength: new TextEncoder().encode(contents).length,
-                digestHex: sessionDigest(contents),
-                terminalEntryId: last?.type === "session" ? null : (last?.id ?? null),
-            },
-        };
+        const snapshot = this.#settled
+            ? this.#store.inspectSettledSessionTranscript(this.#proof)
+            : this.#store.inspectActiveSessionTranscript(this.#proof);
+        return { operation: this.operation, sequence: this.#next, ...snapshot };
     }
 
     #planReviewImage(query: RemotePlanReviewAttachmentQuery) {
@@ -305,7 +299,7 @@ class RemoteSessionOwner {
             content.some((block, index) => block.type === "image" && !indexes.has(index))
         )
             throw new Error("Plan review Session entry has unbound images");
-        const expanded = `${JSON.stringify(input.entry)}\n`;
+        const expanded = serializeSessionTranscript([input.entry]);
         if (sessionDigest(expanded) !== input.digest)
             throw new Error("Plan review Session entry bytes did not match the append");
         const result = current + expanded;
@@ -565,10 +559,7 @@ class RemoteSessionOwner {
             workflowContext: readPersistedWorkflowContext(manager),
             tutorialContext: readPersistedTutorialContext(manager),
         };
-        const directory = dirname(sessionStoragePath(this.#transcriptPath, this.#store.path));
-        const project = readStoredProject(this.#store.path, directory);
-        if (!project?.remote || project.projectId !== managed.projectId)
-            throw new Error("Remote Project identity is unavailable");
+        const directory = requireRemoteSessionDirectory(this.#store.path, managed.projectId, this.#transcriptPath);
         const result = await this.rollover({
             ...options,
             successorSessionDir: directory,
@@ -642,45 +633,13 @@ class RemoteSessionOwner {
 
     recoverUncertain(): void {
         if (!this.#settled) throw new Error("Stop the active remote operation before recovery");
-        recoverRemoteSession(
-            this.#store,
-            this.#proof.runwieldSessionId,
-            this.#proof.ownerInstanceId,
-            this.#proof.ownerProcessKind,
-        );
+        this.#store.recoverNativeSession({
+            runwieldSessionId: this.#proof.runwieldSessionId,
+            projectId: this.#proof.projectId,
+            ownerInstanceId: this.#proof.ownerInstanceId,
+            ownerProcessKind: this.#proof.ownerProcessKind,
+        });
     }
-}
-
-/** Recover laptop evidence after a released or abandoned operation, without replaying effects. */
-function recoverRemoteSession(
-    store: LocalFileSessionStore,
-    sessionId: string,
-    ownerInstanceId: string,
-    ownerProcessKind: ProcessKind = "tui",
-): void {
-    const inspected = store.inspectSessionActivation(sessionId);
-    const activation = inspected.activation;
-    if (!activation || !["uncertain", "reconcile_required"].includes(activation.state)) {
-        throw new Error("Session is not awaiting recovery");
-    }
-    const segment = store.getCurrentSessionSegment(sessionId);
-    if (!segment) throw new Error("Session transcript is unavailable");
-    const bytes = readFileSync(segment.transcriptPath);
-    const recovered = inspectRecoverableSessionTranscript(bytes);
-    store.recoverSessionControl({
-        runwieldSessionId: sessionId,
-        projectId: segment.projectId,
-        expectedFence: activation.fence,
-        expectedGeneration: inspected.generation?.generation ?? null,
-        expectedCurrentSegmentId: activation.currentSegmentId,
-        ownerInstanceId: ownerInstanceId,
-        ownerProcessKind: ownerProcessKind,
-        transcriptEvidence: {
-            byteLength: bytes.length,
-            digestHex: sessionDigest(bytes),
-            terminalEntryId: recovered.terminalEntryId,
-        },
-    });
 }
 
 Object.freeze(RemoteSessionOwner.prototype);

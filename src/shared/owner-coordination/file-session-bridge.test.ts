@@ -7,7 +7,7 @@ import {
     createRootSessionManager,
     resolveCreatedRootSessionPath,
     openPersistedRootSession,
-} from "../session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import { listRecentResumableSessions } from "../session/session-resume-list.ts";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "../../ui/workspace/server/owner-projects.ts";

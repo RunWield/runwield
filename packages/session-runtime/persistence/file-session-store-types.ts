@@ -1,12 +1,9 @@
+import type { SessionSegmentLineageEvidence } from "./segment-lineage.ts";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import type {
-    ManifestPlanAssociation,
-    PlanAssociation,
-    SessionSegmentLineageEvidence,
-} from "@runwield/session-runtime/transcript";
+import type { ManifestPlanAssociation, PlanAssociation } from "../plan-association.ts";
 
 /**
- * @module shared/session/file-session-store-types
+ * @module session-runtime/persistence/file-session-store-types
  * Domain contracts for file-authoritative Session storage.
  */
 
@@ -95,17 +92,30 @@ export interface RemoteSessionProjectBinding {
     executionAccountHome: string;
 }
 
+export interface SessionRemoteHost {
+    hostname: string;
+    user: string;
+    port: number;
+    hostKeyFingerprint: string | null;
+}
+
+export interface RemoteSessionProjectTarget {
+    cwd: string;
+    primaryRoot: string | null;
+    gitRoot: string | null;
+}
+
 export interface RemoteProjectLocator {
-    host: import("../remote/target.ts").RemoteHostIdentity;
+    host: SessionRemoteHost;
     root: string;
     /** Retained only from authenticated inspection while this root was authorized. */
     binding?: RemoteSessionProjectBinding;
     /** Display and reconnect command only; not an identity field. */
     targetLabel?: string;
     /** Identities the user confirmed are this project's server. */
-    acceptedHosts?: import("../remote/target.ts").RemoteHostIdentity[];
+    acceptedHosts?: SessionRemoteHost[];
     /** Identities the user said are a different server. */
-    refusedHosts?: import("../remote/target.ts").RemoteHostIdentity[];
+    refusedHosts?: SessionRemoteHost[];
 }
 
 export interface FileSessionProject {
@@ -334,6 +344,11 @@ export interface TranscriptEvidence {
     currentSegmentId?: string | null;
 }
 
+export interface SessionTranscriptSnapshot {
+    contents: string;
+    evidence: TranscriptEvidence;
+}
+
 export interface SegmentSealOptions {
     runwieldSessionId: string;
     segmentId: string;
@@ -427,6 +442,13 @@ export interface SessionRecoveryOptions {
     idFactory?: () => string;
 }
 
+export interface NativeSessionRecoveryOptions {
+    runwieldSessionId: string;
+    projectId?: string;
+    ownerInstanceId: string;
+    ownerProcessKind: ProcessKind;
+}
+
 export interface ReconcileSession {
     runwieldSessionId: string;
     projectId: string;
@@ -454,9 +476,7 @@ export interface RolloverCommitResult extends SessionControlSnapshot {
     successor: SessionTranscriptSegment;
 }
 
-export interface FileSessionStore {
-    createRemoteSessionOwner(proof: FileActivationProof): import("./file-session-store.ts").RemoteSessionOwner;
-    recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind): void;
+export interface LocalFileSessionStore {
     path: string;
     close(): void;
     ensureRuntimeProject(options: EnsureRuntimeProjectOptions): FileSessionProject;
@@ -545,4 +565,11 @@ export interface FileSessionStore {
         options?: ReconcileOptions,
     ): SessionControlSnapshot;
     commitSegmentRolloverAndPublish(proof: FileActivationProof, options: RolloverOptions): RolloverCommitResult;
+}
+
+/** Native host operations on the same bound store and writer context. */
+export interface NativeSessionFileStore extends LocalFileSessionStore {
+    inspectActiveSessionTranscript(proof: FileActivationProof): SessionTranscriptSnapshot;
+    inspectSettledSessionTranscript(proof: FileActivationProof): SessionTranscriptSnapshot;
+    recoverNativeSession(options: NativeSessionRecoveryOptions): SessionControlSnapshot;
 }

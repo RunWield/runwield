@@ -19,11 +19,10 @@ import {
     getSessionImageDir,
     persistImageAttachment,
     prepareImagesForModel,
-    readSessionImageAttachment,
     resolveImageRef,
     resolveVisionFallbackModel,
-    saveImageAttachment,
 } from "./image-attachments.ts";
+import { readSessionImageAttachment, saveImageAttachment } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "../settings.ts";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";

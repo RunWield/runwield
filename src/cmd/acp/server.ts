@@ -6,8 +6,8 @@ import { getCommandDefinition, getSlashCommandDefinitions } from "../registry.ts
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 import { VERSION } from "../../shared/version.js";
 import { startBrowserQuestionServer } from "../../shared/session/browser-question.ts";
-import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
-import type { FileSessionStore } from "../../shared/session/file-session-store-types.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import { requestLocalReviewInteraction } from "../../shared/session/local-review-interactions.ts";
 import { getSelectedDefaultModelAvailability } from "../../shared/session/model-readiness.ts";
 import { applyUserModelSelection, listUserModelOptions } from "../../shared/session/user-selection.ts";
@@ -27,7 +27,7 @@ async function closeLocalResources(runtime: InteractiveSessionRuntime, store: Fi
 
 /** Start ACP with the CLI's local Session Runtime, commands, and Session store. */
 export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAcpServerOptions = {}): AgentConnection {
-    const sessionStore = openFileSessionStore();
+    const sessionStore = openLocalFileSessionStore();
     let runtime: InteractiveSessionRuntime;
     try {
         runtime = createInteractiveSessionRuntime({ sessionStore, ownerProcessKind: "acp" });

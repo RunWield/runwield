@@ -1,5 +1,5 @@
 export { listPromptTemplates, listSkills } from "../../src/shared/session/session.ts";
-export { resolveSessionContinuation } from "./session-continuation.ts";
+export { resolveSessionContinuation } from "./persistence/session-continuation.ts";
 export {
     createSessionRuntime as createInteractiveSessionRuntime,
     deriveManagedSessionContinuationDecision,

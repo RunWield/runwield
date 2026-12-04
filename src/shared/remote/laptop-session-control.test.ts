@@ -13,13 +13,9 @@ import { assertEquals, assertRejects, assertThrows } from "../../testing/asserti
 import { dirname, join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
-import {
-    listManifests,
-    listProjectsFromDisk,
-    lockPath,
-    manifestPath,
-    sessionDirForProject,
-} from "../session/file-session-storage.ts";
+import { listManifests, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
+import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
+import { lockPath, manifestPath } from "@runwield/session-files";
 import { startRemoteControlService } from "./control.ts";
 import { LaptopSessionControl, listSavedRemoteSessions } from "./laptop-session-control.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";

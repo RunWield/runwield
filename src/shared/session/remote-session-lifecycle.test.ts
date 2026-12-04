@@ -3,16 +3,20 @@ import { decodeTextStream } from "../../testing/decode-text-stream.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { test } from "node:test";
+import { Buffer } from "node:buffer";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { assertEquals, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { customEntry, makeSessionFixture, within } from "../remote/session-save-test-fixture.ts";
-import { parseRemoteSessionTranscript, sessionDigest } from "../remote/session-protocol.ts";
+import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { readCommittedRemoteLineage } from "@runwield/session-runtime/persistence/host";
+import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
-import { lockPath, manifestPath, writeJsonAtomically, writeTextAtomically } from "./file-session-storage.ts";
-import { type FileSessionManifest } from "./file-session-store-types.ts";
+import { lockPath, manifestPath } from "@runwield/session-files";
+import { writeJsonAtomically, writeTextAtomically } from "@runwield/resources/fs";
+import { type FileSessionManifest } from "@runwield/session-runtime/persistence";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
@@ -231,7 +235,10 @@ test("remote rollover keeps native lock exclusion and rejects stale old payload 
             assertEquals((await contender(f)).excluded, true);
             assertThrows(() => fresh.handle(f.request("append", 2, customEntry("late", "effect-1"))), Error, "Stale");
             assertEquals(fresh.inspect().contents, successor);
-            assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial + customEntry());
+            const predecessor = f.owner.inspect();
+            assertEquals(predecessor.contents, f.initial + customEntry());
+            assertEquals(predecessor.evidence.digestHex, sessionDigest(predecessor.contents));
+            assertEquals(await fsReadFile(f.transcriptPath, "utf8"), predecessor.contents);
             fresh.markUncertain();
         } finally {
             resumeRollover.resolve();
@@ -431,6 +438,93 @@ for (const tail of ["partial-json", "partial-utf8", "complete-without-newline"] 
         }
     });
 }
+
+test("cataloged byte-order mark remains visible without authorizing recovery or committed history", async () => {
+    const f = await makeSessionFixture();
+    try {
+        const piSessionId = "legacy-bom";
+        const transcriptPath = join(dirname(f.transcriptPath), `2026-01-01T00-00-00-000Z_${piSessionId}.jsonl`);
+        const header = { ...parseRemoteSessionTranscript(f.initial)[0], id: piSessionId };
+        const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(header) + "\n")]);
+        await fsWriteFile(transcriptPath, bytes);
+        const acquired = await f.store.ensureSessionCatalogRecordAndAcquire({
+            locator: {
+                projectId: f.session.projectId,
+                piSessionId,
+                transcriptPath,
+                transcriptCwd: f.cwd,
+                source: "imported",
+            },
+            activation: { ownerInstanceId: "legacy-writer", ownerProcessKind: "test", phase: "preparing" },
+        });
+        const runwieldSessionId = acquired.session.runwieldSessionId;
+        assertEquals(f.store.getSessionById(runwieldSessionId)?.piSessionId, piSessionId);
+        const uncertain = f.store.markSessionUncertain(acquired.proof);
+        const evidence = { byteLength: bytes.byteLength, digestHex: sessionDigest(bytes), terminalEntryId: null };
+        const recovery = {
+            runwieldSessionId,
+            projectId: f.session.projectId,
+            ownerInstanceId: "recover-legacy",
+            ownerProcessKind: "test" as const,
+        };
+
+        assertThrows(() => f.store.recoverNativeSession(recovery), SyntaxError, "byte-order mark");
+        assertThrows(
+            () =>
+                f.store.recoverSessionControl({
+                    ...recovery,
+                    expectedFence: acquired.proof.fence,
+                    expectedGeneration: null,
+                    expectedCurrentSegmentId: acquired.segment.segmentId,
+                    transcriptEvidence: evidence,
+                }),
+            SyntaxError,
+            "byte-order mark",
+        );
+        assertEquals(f.store.inspectSessionActivation(runwieldSessionId), uncertain);
+        assertEquals(await fsReadFile(transcriptPath), bytes);
+
+        // A legacy generation may carry an exact digest for bytes that were incorrectly accepted.
+        const manifest = f.store.readSessionManifest(runwieldSessionId, f.session.projectId);
+        assert(manifest);
+        manifest.generation = {
+            ...evidence,
+            runwieldSessionId,
+            projectId: f.session.projectId,
+            currentSegmentId: acquired.segment.segmentId,
+            fence: acquired.proof.fence,
+            operationId: acquired.proof.operationId,
+            evidenceVersion: 1,
+            digestAlgorithm: "sha256",
+            generation: 0,
+            committedAt: manifest.updatedAt,
+        };
+        assertThrows(() => readCommittedRemoteLineage(manifest), SyntaxError, "byte-order mark");
+        await assertRejects(
+            () => captureTranscriptEvidence({ transcriptPath, transcriptCwd: f.cwd }),
+            SyntaxError,
+            "byte-order mark",
+        );
+        assertEquals(await fsReadFile(transcriptPath), bytes);
+    } finally {
+        await f.close();
+    }
+});
+
+test("uncertain recovery preserves malformed UTF-8 in an unterminated final record", async () => {
+    const f = await makeSessionFixture();
+    try {
+        f.owner.handle(f.request("hydrate", 0));
+        const malformed = Buffer.concat([Buffer.from(f.initial + '{"type":"custom","data":"'), Buffer.from([0xff])]);
+        await fsWriteFile(f.transcriptPath, malformed);
+        f.owner.markUncertain();
+        assertThrows(() => f.owner.recoverUncertain(), TypeError);
+        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).generation, null);
+        assertEquals(await fsReadFile(f.transcriptPath), malformed);
+    } finally {
+        await f.close();
+    }
+});
 
 test("rollover after committed laptop migration uses authoritative proof rather than stale hosted generation", async () => {
     await withProcessGlobalTestLock(async () => {

@@ -78,7 +78,7 @@ import {
     formatProviderRetryExhaustion,
     type TurnImage,
 } from "@runwield/pi-ai/turn";
-import { getRemoteSessionSaveBridge } from "./root-session.ts";
+import { getRemoteSessionSaveBridge } from "./remote-root-session.ts";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import { createSingleEditToolDefinition } from "../../tools/edit.ts";

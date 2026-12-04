@@ -12,7 +12,7 @@ import { loadPlan } from "../../src/shared/testing/plan-query-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
 import { git } from "../../src/shared/git-test-fixture.ts";
-import { openPersistedRootSession } from "../../src/shared/session/root-session.ts";
+import { openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "./events.ts";
 import {
     readPersistedPendingSegmentContinuation,

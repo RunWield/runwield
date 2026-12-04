@@ -14,7 +14,7 @@ import {
     listCatalogSafeRootSessionLocators,
     readCatalogSafeRootSessionLocator,
     type CatalogSafeRootSessionLocator,
-} from "../session/root-session.ts";
+} from "@runwield/session-runtime/persistence/host";
 import {
     normalizeSegmentLineageEvidence,
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
@@ -41,7 +41,7 @@ import type {
     SessionTranscriptSegment,
     SuccessorLocator,
     TranscriptEvidence,
-} from "../session/file-session-store-types.ts";
+} from "@runwield/session-runtime/persistence";
 import type { OwnerCoordinationDatabase } from "./database.ts";
 import type { ProjectRootEvidence } from "@runwield/projects";
 

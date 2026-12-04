@@ -1,3 +1,4 @@
+import { decodeSessionTranscript, sessionDigest } from "./persistence/session-jsonl.ts";
 import { open as fsOpen } from "node:fs/promises";
 import { stat as fsStat } from "node:fs/promises";
 /*
@@ -18,7 +19,7 @@ import {
     formatTaskCompletedMarkdown,
     readManualQaChecklistMessage,
 } from "../../src/shared/session/workflow-messages.ts";
-import { isPathInside, readCatalogSafeRootSessionLocator } from "../../src/shared/session/root-session.ts";
+import { isPathInside, readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     namedInvocationCompactText,
     namedInvocationDisplayText,
@@ -30,7 +31,7 @@ import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
 import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import type { TranscriptEvidence } from "../../src/shared/session/file-session-store-types.ts";
+import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 import type {
     RuntimeAssistantTextDeltaEvent,
     RuntimeAssistantThinkingDeltaEvent,
@@ -767,13 +768,6 @@ export function createReplayEvents(
     return events;
 }
 
-async function sha256Hex(bytes: Uint8Array) {
-    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-    return Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-}
-
 async function readPrefixBytes(path: string, byteLength: number) {
     const file = await fsOpen(path, "r");
     try {
@@ -794,7 +788,7 @@ async function readPrefixBytes(path: string, byteLength: number) {
 }
 
 function parseJsonlPrefix(bytes: Uint8Array): TranscriptEntry[] {
-    const text = new TextDecoder().decode(bytes);
+    const text = decodeSessionTranscript(bytes);
     if (text.length > 0 && !text.endsWith("\n")) {
         throw new Error("Committed transcript prefix must end at a JSONL boundary");
     }
@@ -821,7 +815,7 @@ export async function captureTranscriptEvidence(options: TranscriptCaptureOption
     return {
         byteLength,
         terminalEntryId: terminalEntryId(entries),
-        digestHex: await sha256Hex(bytes),
+        digestHex: sessionDigest(bytes),
         entries,
     };
 }

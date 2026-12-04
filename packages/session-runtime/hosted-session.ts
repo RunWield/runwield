@@ -148,7 +148,7 @@ export type MinimalSessionManagerLike = MinimalSessionManagerShape | (SessionMan
 export interface ActiveInteractionRecord {
     request?: RuntimeInteractionRequest;
     abortController?: AbortController;
-    lastPlanReview?: import("../../src/shared/session/file-session-store-types.ts").LastPlanReviewReference;
+    lastPlanReview?: import("@runwield/session-runtime/persistence").LastPlanReviewReference;
     planReviewSubmissionSource?: PlanReviewSubmissionSource;
     answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
 }

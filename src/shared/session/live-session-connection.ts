@@ -22,7 +22,7 @@ import {
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import type { PlanReviewImages } from "./file-session-store-types.ts";
+import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import {
     restoreLegacyPlanReviewVersion,
@@ -395,7 +395,7 @@ export function subscribeLiveSessionAttention(
 
 /** Wait for the authoritative writer to release its operation before a metadata mutation. */
 export async function waitForSessionActivationSettlement(
-    store: import("./file-session-store-types.ts").FileSessionStore,
+    store: import("@runwield/session-runtime/persistence").LocalFileSessionStore,
     sessionId: string,
 ): Promise<void> {
     const deadline = Date.now() + 30_000;

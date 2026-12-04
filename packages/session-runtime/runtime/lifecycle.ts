@@ -2,16 +2,17 @@ import {
     readLiveSessionConnection,
     waitForSessionActivationSettlement,
 } from "../../../src/shared/session/live-session-connection.ts";
-import { syncTranscriptFileAndParent } from "../../../src/shared/session/file-session-storage.ts";
+import {
+    syncTranscriptFileAndParent,
+    createRootSessionManager,
+    isPathInside,
+    resolveCreatedRootSessionPath,
+} from "@runwield/session-runtime/persistence/host";
 import type { CloseSessionResult, CreatedSession } from "../contract.ts";
 import { projects } from "@runwield/projects";
 import { stat as fsStat } from "node:fs/promises";
 import { AGENTS } from "../../../src/shared/session/agent-registry.ts";
-import {
-    createRootSessionManager,
-    isPathInside,
-    resolveCreatedRootSessionPath,
-} from "../../../src/shared/session/root-session.ts";
+
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence } from "../session-transcript-projection.ts";
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";

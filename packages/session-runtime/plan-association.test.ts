@@ -8,7 +8,7 @@ import {
     planAssociationAtTime,
     type ManifestPlanAssociation,
 } from "./plan-association.ts";
-import type { SessionTranscriptSegment } from "../../src/shared/session/file-session-store-types.ts";
+import type { SessionTranscriptSegment } from "@runwield/session-runtime/persistence";
 
 test("normalizes valid Plan Association evidence", () => {
     assertEquals(

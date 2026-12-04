@@ -1,5 +1,5 @@
 import { sessionTranscriptStoragePath } from "@runwield/session-files";
-import { createHash } from "node:crypto";
+import { sessionDigest } from "./session-jsonl.ts";
 import { readFileSync } from "node:fs";
 import {
     type FileActivationProof,
@@ -9,7 +9,7 @@ import {
     type HeldFileLock,
 } from "./file-session-store-types.ts";
 /**
- * @module shared/session/file-session-activation-state
+ * @module session-runtime/persistence/file-session-activation-state
  * Writer proof, lock ownership, and abandoned-writer recovery state.
  */
 
@@ -94,7 +94,7 @@ export function reconcilePendingTranscriptMigration(manifest: FileSessionManifes
     const segment = manifest.segments.find((item) => item.segmentId === manifest.currentSegmentId);
     if (!segment) throw new Error("Session migration transcript is unavailable");
     const bytes = readFileSync(sessionTranscriptStoragePath(segment.transcriptPath, baseDir));
-    const digest = createHash("sha256").update(bytes).digest("hex");
+    const digest = sessionDigest(bytes);
     if (bytes.length === pending.after.byteLength && digest === pending.after.digestHex) {
         manifest.activation.baselineByteLength = pending.after.byteLength;
         manifest.activation.baselineDigestHex = pending.after.digestHex;
@@ -135,9 +135,7 @@ export function markRecoveryAfterAbandonedWriter(manifest: FileSessionManifest, 
         const bytes = readFileSync(sessionTranscriptStoragePath(current.transcriptPath, baseDir));
         const baselineByteLength = manifest.activation.baselineByteLength;
         const baselineDigestHex = manifest.activation.baselineDigestHex;
-        const unchanged =
-            baselineByteLength === bytes.byteLength &&
-            baselineDigestHex === createHash("sha256").update(bytes).digest("hex");
+        const unchanged = baselineByteLength === bytes.byteLength && baselineDigestHex === sessionDigest(bytes);
         manifest.activation = unchanged
             ? idleActivation(manifest)
             : {
@@ -152,7 +150,7 @@ export function markRecoveryAfterAbandonedWriter(manifest: FileSessionManifest, 
     }
     const bytes = readFileSync(sessionTranscriptStoragePath(current.transcriptPath, baseDir));
     const committedBytes = bytes.subarray(0, manifest.generation.byteLength);
-    const digest = createHash("sha256").update(committedBytes).digest("hex");
+    const digest = sessionDigest(committedBytes);
     if (bytes.byteLength === manifest.generation.byteLength && digest === manifest.generation.digestHex) {
         manifest.activation = idleActivation(manifest);
     } else {
@@ -172,7 +170,7 @@ export function committedTranscriptMatches(manifest: FileSessionManifest, baseDi
     try {
         const bytes = readFileSync(sessionTranscriptStoragePath(current.transcriptPath, baseDir));
         if (bytes.byteLength !== manifest.generation.byteLength) return false;
-        return createHash("sha256").update(bytes).digest("hex") === manifest.generation.digestHex;
+        return sessionDigest(bytes) === manifest.generation.digestHex;
     } catch {
         return false;
     }

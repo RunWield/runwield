@@ -1,8 +1,8 @@
 import { projects } from "@runwield/projects";
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
 import { createInitialSessionManifest } from "./file-session-catalog-manifest.ts";
-import { requireLocalSessionWriter } from "../remote/personal-resources.ts";
-import { openNativeFileLock } from "../native-file-lock.ts";
+import { requireLocalSessionWriter } from "./local-writer.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { readFileSync, statSync } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -12,7 +12,7 @@ import {
     getRunWieldSessionsBaseDir,
     listCatalogSafeRootSessionLocators,
     readCatalogSafeRootSessionLocator,
-} from "./root-session.ts";
+} from "./local-root-session.ts";
 import { readLineage, reconstructManifestFromLineage } from "./file-session-lineage.ts";
 import {
     catalogedSession,
@@ -37,7 +37,7 @@ import {
 } from "./file-session-storage.ts";
 import type {
     CatalogedTranscriptLocator,
-    FileSessionStore,
+    NativeSessionFileStore,
     HeldFileLock,
     LocatedSegmentLineage,
     OpenFileSessionStoreOptions,
@@ -45,14 +45,13 @@ import type {
     SessionTranscriptSegment,
 } from "./file-session-store-types.ts";
 
-export type LocalFileSessionStore = Omit<FileSessionStore, "createRemoteSessionOwner" | "recoverRemoteSession">;
 export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
 
 /**
  * Open the file-authoritative Session store. The store has no database and no
  * Workspace registration side effects.
  */
-export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions = {}): LocalFileSessionStore {
+export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions = {}): NativeSessionFileStore {
     requireLocalSessionWriter();
     const baseDir = projects.launch.accountStoragePath(options.baseDir || getRunWieldSessionsBaseDir());
     const storagePath = (path: string) => sessionStoragePath(path, baseDir);
@@ -275,7 +274,7 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         };
     }
 
-    const store: LocalFileSessionStore = {
+    const store: NativeSessionFileStore = {
         path: baseDir,
         close() {
             for (const [operationId, held] of locks) {

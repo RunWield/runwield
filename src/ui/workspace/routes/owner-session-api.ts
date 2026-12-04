@@ -24,7 +24,7 @@ import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "../server
 import { getSlashCommandDefinition } from "../../../cmd/registry.ts";
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { CatalogDiagnostic } from "../../../shared/session/file-session-store-types.ts";
+import type { CatalogDiagnostic } from "@runwield/session-runtime/persistence";
 import type { RuntimeToolStartEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { recordSlashCommandMetric } from "../../../shared/workflow/command-metrics.ts";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";

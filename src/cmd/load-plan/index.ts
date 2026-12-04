@@ -94,7 +94,7 @@ import {
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
-import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "../../shared/session/plan-session-lookup.ts";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
@@ -236,7 +236,7 @@ export async function runLoadPlanCommand(
         }
         const startupPlanId = typeof startupPlan.attrs.planId === "string" ? startupPlan.attrs.planId : "";
         if (startupPlanId) {
-            const lookupStore = openFileSessionStore();
+            const lookupStore = openLocalFileSessionStore();
             try {
                 const associations = await findPlanAssociatedSessions(lookupStore, {
                     cwd: startupProjectRoot,

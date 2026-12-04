@@ -549,7 +549,7 @@ import process from "node:process";
 import { dirname, join, relative } from "node:path";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { openFileSessionStore } from "../../../shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { ok as assert } from "node:assert/strict";
 import { extractYaml } from "../../../shared/front-matter.ts";
 import { PLAN_RUNTIME_FIELDS, pickControllerState } from "@runwield/plans/controller-state";
@@ -1144,7 +1144,7 @@ async function seedGoldenPriorSession(
     fauxProvider: ReturnType<typeof registerFauxProvider>,
 ) {
     if (!priorSession) return null;
-    const sessionStore = openFileSessionStore();
+    const sessionStore = openLocalFileSessionStore();
     const runtime = createSessionRuntime({ sessionStore, ownerProcessKind: "tui" });
     try {
         fauxProvider.setResponses([
@@ -1251,7 +1251,7 @@ async function seedGoldenPriorSession(
 
 /** @param {ReturnType<typeof registerFauxProvider>} fauxProvider */
 async function seedGoldenCorruptSession(fauxProvider: ReturnType<typeof registerFauxProvider>) {
-    const sessionStore = openFileSessionStore();
+    const sessionStore = openLocalFileSessionStore();
     const runtime = createSessionRuntime({ sessionStore, ownerProcessKind: "tui" });
     try {
         fauxProvider.setResponses([

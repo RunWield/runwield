@@ -1,22 +1,23 @@
-import { type FileSessionStore, openFileSessionStore } from "./file-session-store.ts";
+import type { LocalFileSessionStore } from "./file-session-store-types.ts";
+import { openLocalFileSessionStore } from "./file-session-store-local.ts";
 
 /** Owns only stores created inside SessionRuntime. */
 export class FileSessionStoreOwner {
-    #store: FileSessionStore | null;
+    #store: LocalFileSessionStore | null;
     #ownsStore: boolean;
 
-    constructor(store: FileSessionStore | null, ownsStore = false) {
+    constructor(store: LocalFileSessionStore | null, ownsStore = false) {
         this.#store = store;
         this.#ownsStore = Boolean(store && ownsStore);
     }
 
-    current(): FileSessionStore | null {
+    current(): LocalFileSessionStore | null {
         return this.#store;
     }
 
-    ensure(): FileSessionStore {
+    ensure(): LocalFileSessionStore {
         if (!this.#store) {
-            this.#store = openFileSessionStore();
+            this.#store = openLocalFileSessionStore();
             this.#ownsStore = true;
         }
         return this.#store;

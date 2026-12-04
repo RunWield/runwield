@@ -1,9 +1,5 @@
-import { findLatestSavedSession, getRunWieldSessionsBaseDir } from "../../src/shared/session/root-session.ts";
-import {
-    listManifests,
-    listProjectsFromDisk,
-    sessionDirForProject,
-} from "../../src/shared/session/file-session-storage.ts";
+import { findLatestSavedSession, getRunWieldSessionsBaseDir } from "./local-root-session.ts";
+import { listManifests, listProjectsFromDisk, sessionDirForProject } from "./file-session-storage.ts";
 
 /** Discover the selected transcript segment without opening a writer or repairing storage. */
 export async function resolveSessionContinuation(cwd: string, sessionId?: string) {

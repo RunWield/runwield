@@ -1,9 +1,6 @@
 import type { ManifestPlanAssociation } from "@runwield/session-runtime/transcript";
 /** Adapter-neutral, lossless export of one committed Session. */
-import type {
-    SessionArtifactReference,
-    FileSessionManifest,
-} from "./file-session-store-types.ts";
+import type { SessionArtifactReference, FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import {
     readVerifiedTranscriptSegments,

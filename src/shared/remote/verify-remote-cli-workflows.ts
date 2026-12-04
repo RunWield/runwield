@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { readPinnedBunVersion } from "../../../scripts/check-bun-runtime.ts";
 import { Terminal } from "@xterm/headless";
-import type { FileSessionManifest } from "../session/file-session-store-types.ts";
+import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 
 interface DriverStart {

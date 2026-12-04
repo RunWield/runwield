@@ -4,7 +4,7 @@ import { decidePostExecution } from "@runwield/workflow/decisions";
 import { validatePostExecutionDecision } from "./plan-execution.ts";
 import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import type { LastPlanReviewReference } from "../../shared/session/file-session-store-types.ts";
+import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";

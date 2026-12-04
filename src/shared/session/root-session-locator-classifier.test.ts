@@ -6,8 +6,8 @@ import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } fr
 import { test } from "node:test";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { openFileSessionStore } from "./file-session-store.ts";
-import { classifyRootSessionLocator, getRunWieldSessionDir } from "./root-session.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { classifyRootSessionLocator, getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
 async function makeRoot(name: string): Promise<string> {
     return await realpath(await mkdtemp(join(tmpdir(), `${name}-`)));
@@ -40,7 +40,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
             expected: "session_path_required",
             run: async () => {
                 const root = await makeRoot("classifier-current-root");
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     store.ensureRuntimeProject({ root });
                     return {
@@ -63,7 +63,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
                 const root = await makeRoot("classifier-nested-root");
                 const nested = join(root, "nested");
                 await fsMkdir(nested);
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     store.ensureRuntimeProject({ root });
                     return {
@@ -84,7 +84,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
             expected: "session_not_cataloged",
             run: async () => {
                 const root = await makeRoot("classifier-uncataloged-root");
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     const project = store.ensureRuntimeProject({ root });
                     const sessionPath = await writeTranscript(root, "pi-3");
@@ -109,7 +109,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
             expected: "invalid_transcript_locator",
             run: async () => {
                 const root = await makeRoot("classifier-stale-root");
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     store.ensureRuntimeProject({ root });
                     return {
@@ -131,7 +131,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
             expected: "historical_project_root",
             run: async () => {
                 const root = await makeRoot("classifier-moved-root");
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     store.ensureRuntimeProject({ root });
                     await rm(root, { recursive: true });
@@ -160,7 +160,7 @@ test("classifyRootSessionLocator uses the file catalog and returns safe blocked 
 
 test("classifyRootSessionLocator silently catalogs Projects and legacy transcripts", async () => {
     const root = await makeRoot("classifier-automatic-root");
-    const store = openFileSessionStore();
+    const store = openLocalFileSessionStore();
     try {
         assertEquals(await classifyRootSessionLocator({ cwd: root, ownerCoordinationStore: store }), {
             kind: "uncataloged",
@@ -192,7 +192,7 @@ test("classifyRootSessionLocator blocks only when no Session store was composed"
 test("classifyRootSessionLocator resumes a cataloged repair segment from the Project root", async () => {
     const root = await makeRoot("classifier-repair-root");
     const worktree = await makeRoot("classifier-repair-worktree");
-    const store = openFileSessionStore();
+    const store = openLocalFileSessionStore();
     try {
         const project = store.ensureRuntimeProject({ root });
         const planningPath = await writeTranscript(root, "planning-pi");

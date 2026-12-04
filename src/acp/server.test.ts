@@ -1,4 +1,4 @@
-import type { FileSessionManifest } from "../shared/session/file-session-store-types.ts";
+import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { InterviewResultDetails } from "@runwield/tools";
 import type {
@@ -48,7 +48,7 @@ import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript"
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../shared/settings.ts";
 import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../shared/workflow/metrics.ts";
-import { createRootSessionManager, resolveCreatedRootSessionPath } from "../shared/session/root-session.ts";
+import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
 import { startRunWieldAcpServer } from "../cmd/acp/server.ts";

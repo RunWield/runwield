@@ -8,6 +8,10 @@
         "./events": "./events.ts",
         "./host": "./host.ts",
         "./interactions": "./interactions.ts",
+        "./persistence": "./persistence.ts",
+        "./persistence/host": "./persistence/host.ts",
+        "./persistence/jsonl": "./persistence/session-jsonl.ts",
+        "./persistence/testing": "./persistence/testing.ts",
         "./services": "./services.ts",
         "./transcript": "./transcript.ts"
     },
@@ -20,6 +24,7 @@
         "@runwield/project-runtime": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
+        "@runwield/session-files": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*"
     }
