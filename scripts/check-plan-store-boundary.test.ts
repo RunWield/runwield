@@ -50,7 +50,7 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
         0,
     );
     equal(
-        inspectPlanStoreImports("src/tools/example.ts", 'export * from "../shared/workflow/execution-plan-file.js";')
+        inspectPlanStoreImports("src/tools/example.ts", 'export * from "@runwield/plans/checkout-execution-documents";')
             .length,
         1,
     );
