@@ -14,6 +14,7 @@ import { projects } from "@runwield/projects";
 import { plans, type PlanId } from "@runwield/plans";
 import type { ProjectWorkflows } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { stdinStream } from "../../testing/stdin-stream.ts";
@@ -280,12 +281,10 @@ async function executeManagedFixture() {
                         "Original parent controller."
                 )
                     throw new Error("Related original parent lost its own controller admission.");
-                const { loadCanonicalExecutionPlanSource, ensureExecutionPlanFile } =
-                    await import("../../plan-store/index.ts");
-                const retainedSource = await loadCanonicalExecutionPlanSource(retainedAttempt.path, "retained");
+                const retainedSource = await checkoutExecutionDocuments.inspect(retainedAttempt.path, "retained");
                 if (retainedSource.kind !== "loaded" || retainedSource.attrs.planId !== retainedPlanId)
                     throw new Error("Retained execution source was mistaken for a canonical package.");
-                const retainedFile = await ensureExecutionPlanFile({
+                const retainedFile = await checkoutExecutionDocuments.materialize({
                     executionCwd: retainedAttempt.path,
                     planName: "retained",
                     canonicalSource: retainedSource,

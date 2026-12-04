@@ -12,7 +12,7 @@ import {
 import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { ensureExecutionPlanFile } from "../../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { ensureEpicBranch } from "./epic-branch.ts";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
@@ -49,7 +49,7 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
         const markdown = planDocumentMarkdown(
             mergeFrontMatterText(location.plan.markdown, { planId: planning.plan.attrs.planId }),
         );
-        const result = await ensureExecutionPlanFile({
+        const result = await checkoutExecutionDocuments.materialize({
             executionCwd: planning.entry.path,
             planName,
             canonicalSource: {

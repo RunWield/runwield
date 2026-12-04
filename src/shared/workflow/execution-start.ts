@@ -53,7 +53,7 @@ import {
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
-import { ensureExecutionPlanFile, loadCanonicalExecutionPlanSource } from "../../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import {
     emitCreatedExecutionWorktree,
     emitCreatingExecutionWorktree,
@@ -162,7 +162,7 @@ export interface ExecutionStartPorts {
     findReusableWorktree: typeof findReusableCheckoutWorktree;
     resolveCurrentCheckoutBranch: typeof resolveCurrentCheckoutBranch;
     resolveTargetBranchName: typeof resolveTargetBranchName;
-    loadCanonicalExecutionPlanSource: typeof loadCanonicalExecutionPlanSource;
+    loadCanonicalExecutionPlanSource: typeof checkoutExecutionDocuments.inspect;
     recordWorkflowMetric: typeof recordWorkflowMetric;
     probeGitRepository: typeof probeGitRepository;
     hasNonGitExecutionConsent: typeof hasNonGitExecutionConsent;
@@ -176,7 +176,7 @@ export function createExecutionStartPorts(): ExecutionStartPorts {
         findReusableWorktree: findReusableCheckoutWorktree,
         resolveCurrentCheckoutBranch,
         resolveTargetBranchName,
-        loadCanonicalExecutionPlanSource,
+        loadCanonicalExecutionPlanSource: checkoutExecutionDocuments.inspect,
         recordWorkflowMetric,
         probeGitRepository,
         hasNonGitExecutionConsent,
@@ -195,14 +195,14 @@ async function materializeEpicPlanFamily(projectRoot, executionCwd, planName, pl
     ];
     for (const relatedPlanName of new Set(relatedPlanNames)) {
         if (relatedPlanName === planName) continue;
-        const source = await loadCanonicalExecutionPlanSource(projectRoot, relatedPlanName);
+        const source = await checkoutExecutionDocuments.inspect(projectRoot, relatedPlanName);
         // Reused child worktrees need only carry the family documents they
         // already contain. The parent may still live in its own planning worktree.
         if (existingOnly && source.kind === "absent") continue;
         if (source.kind !== "loaded") {
             throw new Error(`Cannot prepare related Plan ${source.relativePath}: ${source.reason || source.kind}`);
         }
-        const result = await ensureExecutionPlanFile({
+        const result = await checkoutExecutionDocuments.materialize({
             executionCwd,
             planName: relatedPlanName,
             canonicalSource: source,
@@ -405,7 +405,7 @@ async function startActiveExecutionWorkflowInScope({
     const resolveTarget = ports.resolveTargetBranchName;
     const captureTree = captureWorktreeTree;
     const loadCanonicalPlanSource = ports.loadCanonicalExecutionPlanSource;
-    const ensurePlanFile = ensureExecutionPlanFile;
+    const ensurePlanFile = checkoutExecutionDocuments.materialize;
     const recordWorkflowMetricFn = ports.recordWorkflowMetric;
     const probeGit = ports.probeGitRepository;
     const hasConsent = ports.hasNonGitExecutionConsent;
@@ -751,7 +751,7 @@ async function startActiveExecutionWorkflowInScope({
         (authorityStatus === "in_progress" || reusableHasExecutionChanges || reusableHasPreparationCheckpoint);
     const needsPreparationCheckpoint = !continuingReusableWorktree || !reusableHasExecutionChanges;
     const needsExecutionStartedEvent = authorityStatus !== "in_progress";
-    /** @type {Extract<Awaited<ReturnType<typeof loadCanonicalExecutionPlanSource>>, {kind:"loaded"}> | undefined} */
+    /** @type {Extract<Awaited<ReturnType<typeof checkoutExecutionDocuments.inspect>>, {kind:"loaded"}> | undefined} */
     let lockedCanonicalPlanSource;
     // Reconcile cross-worktree planning edits before acquiring the active Plan's
     // transition lock, so simultaneous sibling starts cannot lock each other out.

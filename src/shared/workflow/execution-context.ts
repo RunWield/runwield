@@ -24,7 +24,7 @@ import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMa
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
 import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
-import { prepareExecutionPlanFile } from "../../plan-store/index.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import {
     enterProjectRuntime,
     ProjectRuntimeReadPendingError,
@@ -743,7 +743,7 @@ async function resolveValidationExecutionContextInScope({
         selfHealNotices.push({ kind: "review_range_fixed", planName });
     }
 
-    const planFile = await prepareExecutionPlanFile({
+    const planFile = await checkoutExecutionDocuments.prepare({
         projectRoot,
         executionCwd: canonicalWorktreePath,
         planName,

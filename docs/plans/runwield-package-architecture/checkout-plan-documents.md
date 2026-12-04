@@ -39,6 +39,12 @@ Workspace's body editor imports `PlanBodyResource` from the same Plans entry poi
 - Host file diagnostics and legacy review use `checkoutPlanDocumentFiles` with an explicit path. `read` checks a file and can skip the controller projection. `inspect` also reports pending controller repairs. `readExternal` supplies default fields in the returned Markdown without changing the file. The Plan boundary limits this subpath to the existing trusted path readers and their tests.
 - Workspace and TUI keep presentation, menu state and linked-document authorization at their respective entry points. Named document attachments and uploads use the document operation and transport contracts. Milestone history still uses `store.history` and its existing wire paging. Workflow checkout preparation, remote refresh and interrupted execution recovery still enter through checkout Plan access and the host orchestration that owns those effects.
 
+### Execution documents and implementation reports
+
+`checkoutExecutionDocuments` inspects, materializes, prepares, and restores a Plan in its selected execution checkout. A missing execution document can be restored from the pinned Git baseline. The owner checks the baseline document's Plan ID before restoring it and preserves existing files. A legacy ready Plan without an ID requires proof from the original attempt's registry. A missing-file restore can use matching body bytes to accept a completion report issued against a different document revision only while the full document still matches the bytes the restore wrote. A concurrent creation or edit remains untouched.
+
+`checkoutImplementation.withAttempt` reopens the saved Plan and its original execution, holds the Plan and attempt locks in order, verifies its retained input, and supplies the checked document and registry evidence to Workflow. A revision change blocks the report unless its body still matches the accepted input and the original implementation was already settled or its missing file still matches the exact restored revision. Workflow decides whether to accept or replay the report. The application still dispatches lifecycle and transition events and records their observations. [Execution documents](../../../packages/plans/checkout-execution-documents.ts) · [Implementation scope](../../../packages/plans/checkout-implementation.ts)
+
 ## Writes
 
 Registered applications use the Project Plan store for document edits and the Plan lifecycle for Workflow events.

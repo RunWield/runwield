@@ -1789,7 +1789,10 @@ Shared completion holds the Plan and attempt locks while it checks issued docume
 execution Plan from its recorded baseline, and settles lifecycle, Git checkpoint, journal, and registry effects. A
 recorded `implementation_finished` event alone does not prove that checkpoint settlement finished. Retry completes
 remaining effects without repeating the lifecycle event. Carriers may require the issued Plan revision and body;
-ordinary Session completion does not acquire that extra requirement.
+ordinary Session completion does not acquire that extra requirement. A missing Plan can be restored only when
+the baseline proves the original Plan ID, or when the original attempt’s registry and baseline identify a legacy
+ready Plan. An issued body can authorize a restored Plan with a different revision only while the document still
+matches the exact restored bytes.
 
 **Acceptance scenarios (current shared execution preparation and completion):**
 
@@ -1806,6 +1809,10 @@ ordinary Session completion does not acquire that extra requirement.
   approved source revision and the existing worktree safety checks.
 - Given process loss after `implementation_finished` but before the Git checkpoint or registry settlement, completion
   retry saves the worker changes, settles the journal and registry, and only then accepts implementation.
+- Given an Engineer-deleted execution Plan and an unchanged issued body, a restore can continue completion when the
+  original baseline proves the Plan and the reloaded document matches the exact restored revision. A legacy baseline
+  missing its Plan ID requires the original attempt's registry and a ready Plan. A concurrent creation or metadata
+  edit is preserved and cannot count as the restored revision.
 - Given completion bound to an issued Plan and a body edit while completion waits for the Plan lock, Core rejects the
   stale completion without recording implementation. Baseline restoration and replay after complete Core settlement
   still work when the issued body is unchanged.

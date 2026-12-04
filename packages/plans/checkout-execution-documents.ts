@@ -1,5 +1,6 @@
-import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { loadPackageWorkflowPlan } from "./lifecycle-metadata.ts";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { lstat as fsLstat, mkdir as fsMkdir, readFile as fsReadFile } from "node:fs/promises";
 /**
@@ -7,21 +8,14 @@ import { lstat as fsLstat, mkdir as fsMkdir, readFile as fsReadFile } from "node
  */
 
 import { dirname, join, relative, sep as SEPARATOR } from "node:path";
-import { writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
-import { getStoredPlanPath } from "../../plan-store.ts";
-import {
-    getPlanRevisionForText,
-    mergeFrontMatterText,
-    parsePlanFrontMatter,
-    planDocumentMarkdown,
-} from "@runwield/plans/format";
+import { writePlanMarkdownWithRevision } from "./checkout-plan-writes.ts";
+import { storedCheckoutPlanPath } from "./checkout-plan-read.ts";
+import { getPlanRevisionForText, mergeFrontMatterText, parsePlanFrontMatter, planDocumentMarkdown } from "./format.ts";
 import { atomicWriteTextFileIfAbsent } from "@runwield/resources/fs";
+import { test as hasFrontMatter } from "@runwield/parsing/front-matter";
 
-/**
- * /*
- */
 import type { Stats } from "node:fs";
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanFrontMatter } from "./document.ts";
 
 export interface ReconciledPlanIdentity {
     from: string | undefined;
@@ -41,6 +35,8 @@ export interface ExecutionPlanFileResult {
     relativePath: string;
     path?: string;
     reason?: string;
+    /** Revision of the exact bytes written by an absent-file restore. */
+    restoredRevision?: string;
     /** Set when a diverged execution-copy Plan ID was reconciled to the canonical one. */
     healedPlanId?: ReconciledPlanIdentity;
 }
@@ -82,6 +78,9 @@ export interface PrepareExecutionPlanFileOptions {
     executionAuthoritative?: boolean;
 }
 export interface RestoreExecutionPlanFromBaselineOptions {
+    expectedPlanId: string;
+    /** The original attempt's locator. Plans reads and verifies the registry before accepting legacy bytes. */
+    attempt?: { projectRoot: string; worktreeId: string };
     executionCwd: string;
     planName: string;
     baselineTree: string;
@@ -212,13 +211,13 @@ async function inspectCanonicalParentChain(
     return { ok: true };
 }
 
-export async function loadCanonicalExecutionPlanSource(
+async function loadCanonicalExecutionPlanSource(
     projectRoot: string,
     planName: string,
 ): Promise<CanonicalExecutionPlanSource> {
     if (checkoutPlanAccess.hasCanonicalAccess())
         return { ...(await loadPackageWorkflowPlan(planName)), relativePath: "context.md" };
-    const path = getStoredPlanPath(projectRoot, planName);
+    const path = storedCheckoutPlanPath(projectRoot, planName);
     const relativePath = projectRelativePath(projectRoot, path);
     const parentRelativePath = dirname(relativePath);
     const parentSegments = parentRelativePath === "." ? [] : parentRelativePath.split("/");
@@ -362,18 +361,19 @@ async function verifyParentChain(
     return { ok: true };
 }
 
-export async function ensureExecutionPlanFile({
-    executionCwd,
-    planName,
-    canonicalSource,
-    reconcileFromCanonical = true,
-    replaceFromCanonical = false,
-}: EnsureExecutionPlanFileOptions): Promise<ExecutionPlanFileResult> {
+async function ensureExecutionPlanFile(options: EnsureExecutionPlanFileOptions): Promise<ExecutionPlanFileResult> {
+    const {
+        executionCwd,
+        planName,
+        canonicalSource,
+        reconcileFromCanonical = true,
+        replaceFromCanonical = false,
+    } = options;
     if (checkoutPlanAccess.hasCanonicalAccess()) {
         const source = await loadPackageWorkflowPlan(planName);
         return { kind: "present", path: source.path, relativePath: "context.md" };
     }
-    const targetPath = getStoredPlanPath(executionCwd, planName);
+    const targetPath = storedCheckoutPlanPath(executionCwd, planName);
     const relativePath = projectRelativePath(executionCwd, targetPath);
     const targetDir = dirname(targetPath);
     const parentRelative = dirname(relativePath);
@@ -549,22 +549,19 @@ export async function ensureExecutionPlanFile({
             };
         }
         const recheckedTarget = await lstatOrNull(targetPath);
-        if (recheckedTarget) {
-            const concurrent = await ensureExecutionPlanFile({ executionCwd, planName, canonicalSource });
-            return concurrent.kind === "present" ? { kind: "present", path: targetPath, relativePath } : concurrent;
-        }
+        if (recheckedTarget) return await ensureExecutionPlanFile(options);
         await fsMkdir(targetDir, { recursive: true });
+        const restoredSource = planDocumentMarkdown(canonicalSource.markdown);
         try {
-            await atomicWriteTextFileIfAbsent(targetPath, planDocumentMarkdown(canonicalSource.markdown));
+            await atomicWriteTextFileIfAbsent(targetPath, restoredSource);
         } catch (error) {
             if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-                const concurrent = await ensureExecutionPlanFile({ executionCwd, planName, canonicalSource });
-                return concurrent.kind === "present" ? { kind: "present", path: targetPath, relativePath } : concurrent;
+                return await ensureExecutionPlanFile(options);
             }
             throw error;
         }
         const restoredMarkdown = await fsReadFile(targetPath, "utf8");
-        if (restoredMarkdown !== planDocumentMarkdown(canonicalSource.markdown)) {
+        if (restoredMarkdown !== restoredSource) {
             return {
                 kind: "restore_failed",
                 path: targetPath,
@@ -572,7 +569,12 @@ export async function ensureExecutionPlanFile({
                 reason: `Atomic execution Plan restore verification failed for ${relativePath}.`,
             };
         }
-        return { kind: "restored", path: targetPath, relativePath };
+        return {
+            kind: "restored",
+            path: targetPath,
+            relativePath,
+            restoredRevision: await getPlanRevisionForText(restoredSource),
+        };
     } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         return {
@@ -584,7 +586,7 @@ export async function ensureExecutionPlanFile({
     }
 }
 
-export async function prepareExecutionPlanFile({
+async function prepareExecutionPlanFile({
     projectRoot,
     executionCwd,
     planName,
@@ -611,10 +613,12 @@ export async function prepareExecutionPlanFile({
  * Restore a deleted execution Plan from the immutable pre-implementation tree.
  * Existing files are classified and preserved; only an absent path is restored.
  */
-export async function restoreExecutionPlanFromBaseline({
+async function restoreExecutionPlanFromBaseline({
     executionCwd,
     planName,
     baselineTree,
+    expectedPlanId,
+    attempt,
 }: RestoreExecutionPlanFromBaselineOptions): Promise<ExecutionPlanFileResult> {
     const existing = await loadCanonicalExecutionPlanSource(executionCwd, planName);
     if (existing.kind === "loaded") {
@@ -659,12 +663,35 @@ export async function restoreExecutionPlanFromBaseline({
     const markdown = new TextDecoder().decode(blobResult.stdout);
     try {
         const { attrs } = parsePlanFrontMatter(markdown);
+        const matchesPlanId = isPlanId(expectedPlanId) && attrs.planId === expectedPlanId;
+        const legacyRegistry =
+            attempt &&
+            isPlanId(expectedPlanId) &&
+            !attrs.planId &&
+            hasFrontMatter(markdown) &&
+            attrs.status === "ready_for_work"
+                ? await readCheckoutWorktree(attempt.projectRoot, attempt.worktreeId)
+                : null;
+        const provenLegacyIdentity =
+            legacyRegistry?.planId === expectedPlanId &&
+            legacyRegistry.planName === planName &&
+            legacyRegistry.path === executionCwd &&
+            legacyRegistry.status !== "planning" &&
+            legacyRegistry.status !== "abandoned" &&
+            (legacyRegistry.executionBaselineTree ?? legacyRegistry.baseTree) === baselineTree;
+        if (!matchesPlanId && !provenLegacyIdentity) {
+            return {
+                kind: "restore_failed",
+                relativePath: existing.relativePath,
+                reason: "Execution baseline does not establish the selected Plan identity.",
+            };
+        }
         return await ensureExecutionPlanFile({
             executionCwd,
             planName,
             canonicalSource: {
                 kind: "loaded",
-                path: existing.path || getStoredPlanPath(executionCwd, planName),
+                path: existing.path || storedCheckoutPlanPath(executionCwd, planName),
                 relativePath: existing.relativePath,
                 markdown,
                 attrs,
@@ -679,3 +706,11 @@ export async function restoreExecutionPlanFromBaseline({
         };
     }
 }
+
+/** Inspect, prepare, and recover Plan documents in their selected execution checkout. */
+export const checkoutExecutionDocuments = {
+    inspect: loadCanonicalExecutionPlanSource,
+    materialize: ensureExecutionPlanFile,
+    prepare: prepareExecutionPlanFile,
+    restore: restoreExecutionPlanFromBaseline,
+};

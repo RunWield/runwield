@@ -105,7 +105,7 @@ entering the runtime again.
 ## Private implementation and formats
 
 Apps enter through `index.ts`. During extraction, the host has a few named imports from private modules. Workflow and its tool and command adapters use the checkout-bound lifecycle to finish execution or hand off a committed Sequence. The Session socket carries private review evidence. Workspace uses the Plan receipt reference to recover an interrupted answer. The boundary checker lists the callers and allowed imports for each handoff. Two retained compatibility implementations
-also belong to the owner: `../plan-store.ts` and `../shared/workflow/execution-plan-file.ts`. They are not alternate
+also belong to the owner: `../plan-store.ts` and `../../packages/plans/checkout-execution-documents.ts`. They are not alternate
 public interfaces. Canonical live packages, retained legacy execution documents, explicit import provenance, and Git
 delivery copies are distinct sources inside the module. A missing canonical store never enables checkout fallback.
 Managed remote entry selects the initiating laptop service before workflow consumers load. Ordinary local and
