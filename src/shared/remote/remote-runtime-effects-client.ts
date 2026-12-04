@@ -24,7 +24,7 @@ import { createGitPort } from "../git-port.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { planDocumentsForCheckout } from "../../plan-store/index.ts";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { git } from "../workflow/validation-test-helpers.ts";
 
 interface Input {

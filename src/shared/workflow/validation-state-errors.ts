@@ -1,7 +1,7 @@
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
-import { remoteBackgroundTaskLogDirectory } from "../remote/background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 
 export type ValidationStateProblem = "plan_missing" | "unknown_plan_status";
 

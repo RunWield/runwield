@@ -20,7 +20,6 @@ export {
 } from "./workflow-slicer.ts";
 export { buildEngineerRequest, buildSlicerRequest } from "./workflow-prompts.ts";
 export {
-    extractAssistantOutput,
     readLatestPlanOutcome,
     readLatestReviewOutcome,
     readLatestTaskCompletedOutcome,

@@ -1,8 +1,8 @@
 import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { getHomeDir } from "../../constants.ts";
-import { remotePersonalResourcesActive } from "./personal-resources.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { remotePersonalResourcesActive } from "@runwield/resources/personal";
 
 let directory: string | undefined;
 

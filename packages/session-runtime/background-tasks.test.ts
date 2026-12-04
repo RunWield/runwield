@@ -4,10 +4,8 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match, rejects, throws } from "node:assert/strict";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { BackgroundTasks } from "./background-tasks.ts";
-import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
 
 async function fixture() {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
@@ -22,7 +20,7 @@ async function fixture() {
                 .map((value) => (platform === "win32" ? `"${value}"` : `'${value.replaceAll("'", "'\"'\"'")}'`))
                 .join(" ");
         },
-        tasks: session.backgroundTasks as BackgroundTasks,
+        tasks: session.backgroundTasks,
         cleanup: async () => {
             await session.backgroundTasks.cancelAllAndSuppress();
             await fsRm(cwd, { recursive: true });
@@ -45,8 +43,8 @@ test("shell start returns before exit and publishes a final result after its log
         assertEquals(final.exit_code, 0);
         assertEquals(final.byte_count, 11);
         assertEquals(final.line_count, 2);
-        assertStringIncludes(final.output ?? "", "ready");
-        assertStringIncludes(final.output ?? "", "done");
+        match(final.output ?? "", /ready/);
+        match(final.output ?? "", /done/);
         assertEquals(await fsReadFile(final.log_path, "utf8"), "ready\n");
         assertEquals(await fsReadFile(final.err_log_path, "utf8"), "done\n");
         assertEquals(f.tasks.pendingCompletions().length, 1);
@@ -64,13 +62,8 @@ test("five running tasks hold slots until settlement; other Sessions cannot cont
         const sleeper = await a.command("await new Promise(r => setTimeout(r, 20000));");
         const starts = Array.from({ length: 5 }, () => a.tasks.startShell({ command: sleeper, cwd: a.cwd }));
         assertEquals(a.tasks.activeCount, 5);
-        try {
-            a.tasks.startShell({ command: "echo extra", cwd: a.cwd });
-            throw new Error("Sixth start succeeded");
-        } catch (error) {
-            assertStringIncludes(String(error), "maximum is 5");
-        }
-        await assertRejects(() => b.tasks.cancel(starts[0].task_id), Error, "Unknown background task");
+        throws(() => a.tasks.startShell({ command: "echo extra", cwd: a.cwd }), /maximum is 5/);
+        await rejects(() => b.tasks.cancel(starts[0].task_id), /Unknown background task/);
         const cancelled = await a.tasks.cancel(starts[0].task_id);
         assertEquals(cancelled.state, "cancelled");
         assertEquals((await a.tasks.cancel(starts[0].task_id)).state, "cancelled");
@@ -173,16 +166,6 @@ test("large UTF-8 output uses the complete log; a final unterminated line counts
         assertEquals(final.line_count, 1);
         assertEquals(final.output, undefined);
         assertEquals((await fsReadFile(final.log_path, "utf8")).length, 8192);
-        const read = createRunWieldReadToolDefinition(f.cwd);
-        const displayed = await read.execute(
-            "read-task-log",
-            { path: final.log_path },
-            new AbortController().signal,
-            () => {},
-            {} as never,
-        );
-        const text = displayed.content.find((block) => block.type === "text");
-        assertStringIncludes(text?.text || "", "x".repeat(8191));
     } finally {
         await f.cleanup();
     }

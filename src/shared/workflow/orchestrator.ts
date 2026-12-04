@@ -50,7 +50,8 @@ import {
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 import { buildPostTriageRequest } from "./workflow-prompts.ts";
-import { executePlan, extractAssistantOutput, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "./validation-local-ci.ts";
