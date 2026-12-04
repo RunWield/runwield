@@ -30,7 +30,7 @@ import { PhotonImage } from "@silvia-odwyer/photon-node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
-import { SUBAGENTS, agentRegistry } from "../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { __resetSettingsForTests } from "../shared/settings.ts";
@@ -38,8 +38,7 @@ import { createImage } from "../shared/image-generation.ts";
 import { persistImageAttachment } from "../shared/session/image-attachments.ts";
 import { buildAgentSession, composeClaudeCliBridgedTools } from "../shared/session/session.ts";
 import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "../shared/session/backends/claude-cli/mcp-bridge.ts";
-import { resolveImageGenerationSettings } from "../shared/image-generation-settings.ts";
-import type { ImageGenerationSettings } from "../shared/image-generation-settings.ts";
+import { resolveImageGenerationSettings, type ImageGenerationSettings } from "../shared/image-generation-settings.ts";
 import { resolveDelegatedToolNames } from "./delegate-agent.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==";
@@ -525,7 +524,10 @@ test("Guide and write delegates get configured image tools in Pi and MCP; read d
             },
             ...(await Promise.all(
                 (["write", "read"] as const).map(async (mode) => {
-                    const id = mode === "write" ? SUBAGENTS.DELEGATED : SUBAGENTS.DELEGATED_READ;
+                    const id =
+                        mode === "write"
+                            ? agentRegistry.ids.isolated.DELEGATED
+                            : agentRegistry.ids.isolated.DELEGATED_READ;
                     const definition = await agentRegistry.isolated.load(id);
                     assertEquals(definition.tools.includes("create_image"), mode === "write");
                     return {

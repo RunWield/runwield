@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import { assertExists, assertThrows } from "../../testing/assertions.ts";
 import { checkBashCommand, intersectBashAllowedCommands } from "../bash-command-policy.ts";
-import { SUBAGENTS, agentRegistry } from "./agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 test("read delegates can inspect GitHub and GitLab without forge mutation commands", async () => {
-    const definition = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED_READ);
+    const definition = await agentRegistry.isolated.load(agentRegistry.ids.isolated.DELEGATED_READ);
     for (const command of [
         "gh pr list",
         "gh pr view 123",
@@ -45,7 +45,7 @@ test("read delegates can inspect GitHub and GitLab without forge mutation comman
 });
 
 test("read-delegate forge inspection cannot remove a parent shell restriction", async () => {
-    const definition = await agentRegistry.isolated.load(SUBAGENTS.DELEGATED_READ);
+    const definition = await agentRegistry.isolated.load(agentRegistry.ids.isolated.DELEGATED_READ);
     const effective = intersectBashAllowedCommands(["git status"], definition.bashAllowedCommands);
     assertThrows(() => checkBashCommand("gh pr list", effective));
     assertThrows(() => checkBashCommand("glab mr list", effective));

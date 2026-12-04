@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
@@ -9,11 +10,11 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
-import { seedPlanState } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { presentEpicChildPlan, resolveEpicContinuation } from "./epic-continuation.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
@@ -118,7 +119,7 @@ test("resolveEpicContinuation trusts the delivered child document over a stale c
             order: 2,
             createdAt: "2026-01-01T00:00:00.000Z",
         });
-        const completed = await loadPlan(cwd, "epic/01-done");
+        const completed = await checkoutPlanDocuments.open(cwd).load("epic/01-done");
         if (!completed) throw new Error("Expected completed child Plan.");
         await seedPlanState(
             cwd,
@@ -177,7 +178,7 @@ test("a completed sequence reports no remaining children after its final child",
                 },
             },
         });
-        assertEquals((await loadPlan(cwd, "epic"))?.attrs.status, "verified");
+        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic"))?.attrs.status, "verified");
         const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
         assertEquals(result.kind, "none");
         assertEquals(result.reason, "parent_epic_not_active");

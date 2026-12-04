@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -9,10 +10,9 @@ import { openOwnerCoordinationStore } from "../../shared/owner-coordination/inde
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { renamePlan } from "../../plan-store/index.ts";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import type { SequenceReviewDocument } from "../../plan-store/index.ts";
+import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 
 test("an idle Session reopens the complete saved Sequence and saves approval without a model turn", async () => {
     await withRuntimeCommandFixture("reopen-sequence-", async ({ homeDir, projectRoot, setModelResponseFactory }) => {
@@ -75,7 +75,7 @@ test("an idle Session reopens the complete saved Sequence and saves approval wit
                 notices.join("\n"),
             );
             assertEquals(
-                (await loadPlan(projectRoot, "sequence/child"))?.attrs.status,
+                (await checkoutPlanDocuments.open(projectRoot).load("sequence/child"))?.attrs.status,
                 "ready_for_work",
                 notices.join("\n"),
             );
@@ -106,7 +106,7 @@ test("a saved review does not open a replacement Plan identity", async () => {
                 prompt: "Review target",
                 _meta: { planId: "old-identity", planName: "target", planningAgentName: "planner" },
             });
-            const original = await loadPlan(projectRoot, "target");
+            const original = await checkoutPlanDocuments.open(projectRoot).load("target");
             assert(original);
             await renamePlan(projectRoot, "target", "previous-target", original.revision);
             await seedPlan(projectRoot, "target", "# Replacement", {

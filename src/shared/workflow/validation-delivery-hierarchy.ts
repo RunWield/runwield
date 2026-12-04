@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readFile as fsReadFile } from "node:fs/promises";
 /**
  * @module shared/workflow/validation-delivery-hierarchy
@@ -6,7 +7,7 @@ import { readFile as fsReadFile } from "node:fs/promises";
  */
 
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+
 import type { PlanFrontMatter } from "@runwield/plans";
 
 /** One sibling as captured before a publication, for later comparison. */
@@ -50,13 +51,14 @@ export async function loadDirectDeliveryHierarchySnapshot(
     projectRoot: string,
     planName: string,
 ): Promise<DirectDeliveryHierarchySnapshot> {
-    const plan = await planDocumentsForCheckout(projectRoot).load(planName);
+    const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
     if (!plan) throw new Error(`Plan not found: ${planName}`);
     const parentValue = plan.attrs?.parentPlan;
     const parentPlan = typeof parentValue === "string" && parentValue.trim() ? parentValue : undefined;
     const siblingPlans: SiblingPlanSnapshot[] = [];
     if (parentPlan) {
-        for (const sibling of await planDocumentsForCheckout(projectRoot)
+        for (const sibling of await checkoutPlanDocuments
+            .open(projectRoot)
             .children(parentPlan)
             .catch(() => [])) {
             siblingPlans.push({

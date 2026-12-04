@@ -1,33 +1,21 @@
-import { resolvePersistedExecutionRootConfiguration } from "../../../src/shared/session/execution-workflow-recovery.ts";
+import { executionRoles } from "@runwield/workflow/decisions";
+import { resolvePersistedExecutionRootConfiguration } from "../execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
-import { recordManualModelSelection } from "../../../src/shared/session/active-agent-session.ts";
-import { resolveActiveWorkflowRuntimeAgent } from "../../../src/shared/workflow/execution-agent.ts";
+import { agentRegistry } from "@runwield/agents";
+import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
-import {
-    drainSessionCompactionMetrics,
-    getConfiguredAgentModel,
-    getRootSessionRebuildOptions,
-    runIsolatedAgentSession,
-} from "../../../src/shared/session/session.ts";
+import { drainSessionCompactionMetrics, getRootSessionRebuildOptions } from "../../../src/shared/session/session.ts";
+import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
-import { RuntimeEventTypes } from "../events.ts";
+import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
-import {
-    clearMascotEnabledCache,
-    getSettingsDir,
-    getSettingsManager,
-    setGlobalCompactionSetting,
-} from "../../../src/shared/settings.ts";
-import { getSessionKeyboardHelp } from "../../../src/shared/session/session-help.ts";
-import { resolveMcpConfig } from "../../../src/shared/mcp/config.ts";
+import { clearMascotEnabledCache } from "../../../src/shared/settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import { getSettingsDir, getSettingsManager, setGlobalCompactionSetting } from "@runwield/pi-ai/settings";
+import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { remoteMcpTransportFor } from "../../../src/shared/remote/mcp-bridge.ts";
-import {
-    readCurrentPairCheckpoint,
-    recordPairCheckpointSnapshot,
-} from "../../../src/shared/session/pair-checkpoint-session.ts";
-import { recordExecutionWorkflowSnapshot } from "../../../src/shared/session/execution-workflow-session.ts";
+import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "../pair-checkpoints.ts";
+import { recordExecutionWorkflowSnapshot } from "../execution-workflow-session.ts";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager } from "./support.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
@@ -37,6 +25,26 @@ import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
+
+const KEYBOARD_HELP_ITEMS: readonly Readonly<RuntimeKeyboardHelpItem>[] = [
+    { key: "esc", description: "to interrupt" },
+    { key: "ctrl+c", description: "to clear input" },
+    { key: "ctrl+c twice", description: "to exit" },
+    { key: "ctrl+l", description: "to redraw the terminal" },
+    { key: "shift+tab", description: "to cycle thinking level" },
+    { key: "ctrl+o", description: "to expand/collapse tool groups" },
+    { key: "ctrl+]", description: "to switch Session sidebar tabs" },
+    { key: "alt+]", description: "to open a Session artifact in the Markdown reader" },
+    { key: "ctrl+t", description: "to toggle thinking block visibility" },
+    { key: "ctrl+g", description: "for external editor (not-implemented)" },
+    { key: "ctrl+v", description: "to paste image" },
+    { key: "shift+enter", description: "to insert newline" },
+    { key: "/", description: "for commands" },
+    { key: "!", description: "to run bash" },
+    { key: "!!", description: "to run bash (no context)" },
+];
 
 interface RuntimeMutationResult {
     ok: boolean;
@@ -52,7 +60,7 @@ interface RuntimeMutationResult {
 interface TutorialContextMutationResult {
     ok: boolean;
     error?: string;
-    tutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext | null;
+    tutorialContext?: import("../tutorial-context-session.ts").TutorialContext | null;
 }
 
 interface RuntimeThinkingResult {
@@ -109,13 +117,13 @@ export class RuntimeAgentSettings {
         if (!this.lifecycle.hasPendingProject(sessionId) || hostedSession.getManagedMetadata?.()) {
             return { ok: false, error: "not_unpersisted_new_session" };
         }
-        const agentName = options.agentName || AGENTS.ROUTER;
+        const agentName = options.agentName || primaryAgentIds.ROUTER;
         const displayName = agentRegistry.displayName(agentName, hostedSession.cwd);
         const currentModel = hostedSession.getActiveModelState?.() || { model: "", provider: "" };
-        const configuredModelRef = options.model ?? getConfiguredAgentModel(agentName, hostedSession.cwd) ?? "";
-        const settingsManager = getSettingsManager(hostedSession.cwd);
-        let model = currentModel.model || settingsManager.getDefaultModel?.()?.trim() || "";
-        let provider = currentModel.provider || settingsManager.getDefaultProvider?.()?.trim() || "";
+        const configuredModelRef = options.model ?? modelPreferences.forAgent(hostedSession.cwd, agentName).model ?? "";
+        const defaults = modelPreferences.defaults(hostedSession.cwd);
+        let model = currentModel.model || defaults.model?.trim() || "";
+        let provider = currentModel.provider || defaults.provider?.trim() || "";
         if (configuredModelRef) {
             const parsedModel = parseProviderModel(configuredModelRef);
             if (parsedModel.ok) {
@@ -252,7 +260,7 @@ export class RuntimeAgentSettings {
 
     async updateTutorialContext(
         sessionId: string,
-        update: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContextUpdate,
+        update: import("../tutorial-context-session.ts").TutorialContextUpdate,
     ): Promise<TutorialContextMutationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         const managed = session?.getManagedMetadata?.() || null;
@@ -303,7 +311,9 @@ export class RuntimeAgentSettings {
         if (!session) throw new Error("SessionRuntime.runIsolatedAgent: session not found");
         if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
             const pendingAgent =
-                session.getPendingManagedTurnIntent?.()?.agentName || session.getRootAgentName?.() || AGENTS.ROUTER;
+                session.getPendingManagedTurnIntent?.()?.agentName ||
+                session.getRootAgentName?.() ||
+                primaryAgentIds.ROUTER;
             const activated = await this.activateSessionAgent(session, { agentName: pendingAgent });
             if (!activated?.ok) return activated;
             return await this.runIsolatedAgent(sessionId, options);
@@ -376,11 +386,10 @@ export class RuntimeAgentSettings {
     requestSessionHelp(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, error: "not_found" };
-        const help = getSessionKeyboardHelp();
         this.events.emitSessionEvent(sessionId, {
             type: RuntimeEventTypes.KEYBOARD_HELP,
-            title: help.title,
-            items: help.items,
+            title: "Keyboard shortcuts",
+            items: KEYBOARD_HELP_ITEMS.map((item) => ({ ...item })),
         });
         return { ok: true };
     }
@@ -471,7 +480,7 @@ export class RuntimeAgentSettings {
             promptReadySession.clearUserModelOverride?.();
             promptReadySession.mergePendingManagedTurnIntent?.({ model: "", provider: "" });
             const activeAgentInfo = promptReadySession.getActiveAgentInfo?.() || null;
-            const agentName = activeAgentInfo?.agentName || AGENTS.ROUTER;
+            const agentName = activeAgentInfo?.agentName || primaryAgentIds.ROUTER;
             promptReadySession.resetAgentInfoStack(
                 agentRegistry.displayName(agentName, promptReadySession.cwd),
                 "",
@@ -534,7 +543,7 @@ export class RuntimeAgentSettings {
 
     async refreshMcpTools(
         hostedSession: import("../host.ts").HostedSession,
-        requestServers?: import("../../../src/shared/mcp/config.ts").McpServerDefinition[],
+        requestServers?: McpRequestServer[],
         forceReload = false,
     ) {
         if (requestServers) hostedSession.setMcpRequestServers(requestServers);
@@ -557,7 +566,7 @@ export class RuntimeAgentSettings {
             agentDir: getSettingsDir("global"),
             servers: resolved.servers,
             settingsManager: resolved.servers.length ? getSettingsManager(hostedSession.cwd) : undefined,
-            createTransport: remoteMcpTransportFor(resolved.servers),
+            createTransport: resolved.createTransport,
         });
         for (const item of started.warnings) {
             emitSystemStatus(
@@ -634,9 +643,9 @@ export class RuntimeAgentSettings {
 
     async alignActiveExecutionWorkflowOwner(hostedSession: import("../host.ts").HostedSession) {
         // A focused semantic repair retains its Agent while the execution owner stays durable.
-        if (hostedSession.getRootAgentName?.() === AGENTS.REVIEWER_FEEDBACK_ENGINEER) return;
+        if (hostedSession.getRootAgentName?.() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) return;
         const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-        const executionAgent = resolveActiveWorkflowRuntimeAgent(workflow) || "";
+        const executionAgent = executionRoles.activeRuntimeAgent(workflow) || "";
         if (!executionAgent) return;
         const executionCwd = typeof workflow?.executionCwd === "string" ? workflow.executionCwd : "";
         await this.activateSessionAgent(hostedSession, {
@@ -668,7 +677,7 @@ export class RuntimeAgentSettings {
             mcpIntegration?: McpIntegration;
             toolNames?: string[];
             reloadMcpTools?: boolean;
-            mcpServers?: import("../../../src/shared/mcp/config.ts").McpServerDefinition[];
+            mcpServers?: McpRequestServer[];
         },
     ): Promise<RuntimeMutationResult> {
         const session = this.services.sessionHost.getSession(sessionId);

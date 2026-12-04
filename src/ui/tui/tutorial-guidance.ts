@@ -1,12 +1,12 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
 import { hasPlanDeliveryEvidence } from "../../plan-store/index.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { workRecordsForCheckout } from "../../plan-store/index.ts";
-import { isPlanExecutionRuntimeAgent } from "../../shared/workflow/execution-agent.ts";
-import { type PlanResource as LoadedPlan, planDocumentsForCheckout } from "../../plan-store/index.ts";
 
-import { getCustomSetting } from "../../shared/settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import type { UiAPI } from "./api.ts";
 
 type SessionRuntimeEvent = import("@runwield/session-runtime/events").SessionRuntimeEvent;
@@ -22,7 +22,7 @@ type TutorialExplanation = {
 };
 
 type VerifiedTutorialPlan = {
-    plan: LoadedPlan;
+    planPath: string;
 };
 
 type PresentTutorialEventOptions = {
@@ -59,7 +59,7 @@ export function getTutorialExplanation(event: SessionRuntimeEvent): TutorialExpl
     if (
         event.type === RuntimeEventTypes.AGENT_CHANGED &&
         event.rootHandoff === true &&
-        isPlanExecutionRuntimeAgent(event.agentName)
+        executionRoles.isPlanRuntimeAgent(event.agentName)
     ) {
         return {
             id: "implementation",
@@ -135,13 +135,14 @@ async function readVerifiedTutorialPlan(
 ): Promise<VerifiedTutorialPlan | null> {
     const association = snapshot.planAssociations?.find((entry) => entry.planId === planId);
     if (!association?.planName) return null;
-    const plan = await planDocumentsForCheckout(projectRoot)
+    const plan = await checkoutPlanDocuments
+        .open(projectRoot)
         .evidenceById(planId)
         .catch(() => null);
     if (!plan || plan.planName !== association.planName || plan.attrs.planId !== planId) return null;
     if (plan.attrs.status !== "verified") return null;
     if (!(await hasPlanDeliveryEvidence(projectRoot, association.planName, planId))) return null;
-    return { plan };
+    return { planPath: plan.path };
 }
 
 async function buildRecap(
@@ -151,9 +152,9 @@ async function buildRecap(
     projectRoot: string,
 ): Promise<string> {
     const lines: string[] = [];
-    lines.push(`Plan: ${verifiedPlan.plan.path}`);
+    lines.push(`Plan: ${verifiedPlan.planPath}`);
     try {
-        const records = await workRecordsForCheckout(projectRoot).list();
+        const records = await workRecordCollections.forCheckout(projectRoot).list();
         const workRecord = records.find((record) => record.attrs.provenance?.sourcePlans?.includes(planId));
         if (workRecord) lines.push(`Work Record: ${workRecord.relativePath}`);
     } catch {
@@ -198,7 +199,7 @@ export async function presentTutorialEvent({
 
     const activeAssociatedPlanId = associatedPlanId(snapshot);
     const followsExecution =
-        isPlanExecutionRuntimeAgent(snapshot.activeAgent) &&
+        executionRoles.isPlanRuntimeAgent(snapshot.activeAgent) &&
         (event.type === RuntimeEventTypes.SESSION_REPLACED || event.type === RuntimeEventTypes.AGENT_CHANGED);
     const planId =
         followsExecution && activeAssociatedPlanId ? activeAssociatedPlanId : context.planId || activeAssociatedPlanId;

@@ -1,6 +1,9 @@
 import { projects } from "@runwield/projects";
-import { seedPlanState } from "../testing/plan-state-fixture.ts";
-import { planFixtureEvidenceDirectory } from "../testing/plan-state-fixture.ts";
+import {
+    planFixtureEvidenceDirectory,
+    planFixtureReviewContinuityPath,
+    seedPlanState,
+} from "../testing/plan-state-fixture.ts";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import {
     realpath as fsRealpath,
@@ -17,8 +20,7 @@ import { getHomeDir } from "../../constants.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { getWorkflowMetricsFilePath } from "./metrics.ts";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
-import { createLedger } from "./review-ledger.ts";
+import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { complete, coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { type ValidationHostResume } from "@runwield/workflow/host-contract";
 
@@ -67,8 +69,11 @@ test("fresh network-denied host turns validate real work without a Session or hi
         const layout = resolveProjectRuntimeLayout(fixture.root);
         const identity = projects.checkout.inspect(fixture.root);
         assert(identity.kind === "existing");
+        const planId = plan.attrs.planId;
+        assertExists(planId);
         const controllerEvidenceRoot = await canonicalPath(planFixtureEvidenceDirectory(identity.identity));
         const metadataPath = await canonicalPath(join(dirname(plan.path), "plan.wld.json"));
+        const continuityPath = await canonicalPath(planFixtureReviewContinuityPath(identity.identity, planId));
         const metricsPath = await canonicalPath(getWorkflowMetricsFilePath(fixture.root));
         const metricsFiles = new Set([
             metricsPath,
@@ -104,6 +109,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
                         path.startsWith(canonicalCwd + "/") ||
                         path.startsWith(deliveryEvidenceRoot + "/") ||
                         path === metadataPath ||
+                        path === continuityPath ||
                         path.startsWith(controllerEvidenceRoot + "/") ||
                         (path.startsWith(validationLogsDir + "/") && path.endsWith(".log")) ||
                         metricsFiles.has(path) ||
@@ -228,7 +234,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
         assertEquals(result.kind, "failed");
         assertEquals(await businessState(), stable);
         await fsWriteFile(implementation, original);
-        const { getWorktreeReviewDiff } = await import("./git-snapshot.ts");
+        const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
         assertEquals(await getWorktreeReviewDiff(fixture.cwd, "main"), reviewer.fullDiff);
         const semanticRepair = hostRequest(
             await turn({
@@ -293,13 +299,19 @@ test("fresh network-denied host turns validate real work without a Session or hi
         });
         assertEquals(result.kind, "failed");
         if (result.kind === "failed") assertStringIncludes(result.reason, "incomplete");
-        result = await turn({
-            kind: "reviewer",
+        const report = {
+            kind: "reviewer" as const,
             identity: reviewer.identity,
             outcome: verifyOutcome,
             coverage: coverage(reviewer),
-        });
-        assertEquals(result.kind, "host_request");
+        };
+        result = await turn(report);
+        assert(result.kind === "host_request");
+        const replayed = await turn({ ...report, outcome: { findings: verifyOutcome.findings, approved: true } });
+        assert(replayed.kind === "host_request");
+        assertEquals(replayed.request.identity, result.request.identity);
+        const { kind: conflicting } = await turn({ ...report, outcome: { approved: false } });
+        assertEquals(conflicting, "failed");
         const reviewed = await fixture.plan();
         assertEquals(reviewed.attrs.status, "reviewed");
         assertEquals(reviewed.attrs.validationCheckpoint?.reviewState?.reviewLedger.items[0].status, "fix_confirmed");

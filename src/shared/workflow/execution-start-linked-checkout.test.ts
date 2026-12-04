@@ -1,6 +1,7 @@
-import { seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { existsSync } from "node:fs";
 import { readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,13 +9,12 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { WORKTREE_REGISTRY_FILE } from "@runwield/project-runtime/legacy-paths";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
 import { assertEquals } from "../../testing/assertions.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { inspectWorktreeRegistry } from "../worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 const fixture = defineCommittedGitFixture({ "sentinel.txt": "original\n" });
@@ -42,7 +42,7 @@ test("isolated execution uses the canonical Plan authored from the selected unre
                     affectedPaths: ["sentinel.txt"],
                 },
             );
-            await withLocalPlanWorkflow(linked, "remote-delivery", async () => {
+            await checkoutPlanAccess.withWorkflow(linked, "remote-delivery", async () => {
                 await recordPlanEvent({
                     cwd: linked,
                     planName: "remote-delivery",
@@ -56,7 +56,7 @@ test("isolated execution uses the canonical Plan authored from the selected unre
                     currentStatus: "approved",
                 });
             });
-            const selectedPlan = await loadPlan(linked, "remote-delivery");
+            const selectedPlan = await checkoutPlanDocuments.open(linked).load("remote-delivery");
             assert(selectedPlan);
             assertEquals(existsSync(join(primary, "docs")), false);
             assertEquals((await inspectWorktreeRegistry(linked)).entries, []);
@@ -79,7 +79,7 @@ test("isolated execution uses the canonical Plan authored from the selected unre
             assert(workflow.executionCwd !== linked && workflow.executionCwd !== primary);
             assertEquals(workflow.executionAgent, "engineer");
             assertEquals(workflow.collaborationStyle, "autonomous");
-            const executionPlan = await loadPlan(workflow.executionCwd, "remote-delivery");
+            const executionPlan = await checkoutPlanDocuments.open(workflow.executionCwd).load("remote-delivery");
             assert(executionPlan);
             assertEquals(executionPlan.attrs.planId, selectedPlan.attrs.planId);
             assertEquals(executionPlan.attrs.classification, selectedPlan.attrs.classification);

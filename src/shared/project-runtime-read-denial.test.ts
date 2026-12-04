@@ -15,8 +15,8 @@ const fixture = defineCommittedGitFixture({
     "docs/plans/example.md": "---\nplanId: example-id\nstatus: draft\n---\n# Example\n",
 });
 const retainedCheckoutUrl = import.meta.resolve("@runwield/plans/retained-checkout");
-const storeUrl = new URL("../plan-store.ts", import.meta.url).href;
-const registryUrl = new URL("./worktree-registry.ts", import.meta.url).href;
+const storeUrl = import.meta.resolve("@runwield/plans/checkout-plan-documents");
+const registryUrl = import.meta.resolve("@runwield/project-runtime/test-fixtures");
 const doctorUrl = new URL("../cmd/plans/doctor.ts", import.meta.url).href;
 
 async function tree(root: string): Promise<Record<string, string>> {
@@ -76,12 +76,12 @@ for (const state of ["fresh", "legacy", "ready", "returning-legacy"]) {
                 strictEqual(selected.kind, 'existing');
                 await withRetainedCheckoutSource(selected.identity, async () => {
                 for (let repeat=0; repeat<2; repeat++) {
-                    const resources = await store.listPlanResources(root);
+                    const resources = await store.checkoutPlanDocuments.open(root).resources();
                     strictEqual(resources.length, 1);
                     strictEqual(resources[0].body.trim(), '# Example');
                     strictEqual(resources[0].readAvailability.kind, ${JSON.stringify(state === "legacy" ? "pending" : "ready")});
-                    strictEqual((await store.loadPlanBodyById(root, 'example-id')).body.trim(), '# Example');
-                    strictEqual((await store.listArchivedPlans(root)).length, 0);
+                    strictEqual((await store.checkoutPlanDocuments.open(root).bodyById('example-id')).body.trim(), '# Example');
+                    strictEqual((await store.checkoutPlanDocuments.open(root).archives()).length, 0);
                     await runPlansDoctor(root, false);
                 }
                 });
@@ -128,7 +128,7 @@ test("passive reads do not wait for catalog and registry locks held by another p
     try {
         await enterProjectRuntime(root);
         const driver = `
-            const { withPlanCatalogLock } = await import(${JSON.stringify(storeUrl)});
+            const { withPlanCatalogLock } = await import(${JSON.stringify(import.meta.resolve("@runwield/plans/checkout-locks"))});
             const { withWorktreeRegistryLock } = await import(${JSON.stringify(registryUrl)});
             await withPlanCatalogLock(${JSON.stringify(root)}, () =>
                 withWorktreeRegistryLock(${JSON.stringify(root)}, async () => {
@@ -151,7 +151,7 @@ test("passive reads do not wait for catalog and registry locks held by another p
             cwd: root,
             args: [
                 "--eval",
-                `const { listPlanResources } = await import(${JSON.stringify(storeUrl)}); const { projects } = await import(${JSON.stringify(import.meta.resolve("@runwield/projects"))}); const { withRetainedCheckoutSource } = await import(${JSON.stringify(retainedCheckoutUrl)}); await withRetainedCheckoutSource(projects.checkout.inspect(${JSON.stringify(root)}).identity, async () => console.log((await listPlanResources(${JSON.stringify(root)}))[0].planId));`,
+                `const { checkoutPlanDocuments } = await import(${JSON.stringify(storeUrl)}); const { projects } = await import(${JSON.stringify(import.meta.resolve("@runwield/projects"))}); const { withRetainedCheckoutSource } = await import(${JSON.stringify(retainedCheckoutUrl)}); await withRetainedCheckoutSource(projects.checkout.inspect(${JSON.stringify(root)}).identity, async () => console.log((await checkoutPlanDocuments.open(${JSON.stringify(root)}).resources())[0].planId));`,
             ],
             // The holder releases only after the read returns. Allow for Bun startup on CI.
             timeoutMs: 15_000,

@@ -6,7 +6,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { dirname, join } from "node:path";
 import { makeControlFixture } from "./session-save-test-fixture.ts";
 import { verificationClient, verificationTransport } from "./session-save-verification-fixture.ts";
-import { parseRemoteSessionTranscript } from "./session-protocol.ts";
+import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 
 test("bound real Pi AgentSession saves a complete tool turn, metadata and actual compaction on the laptop", async () => {
     const f = await makeControlFixture();

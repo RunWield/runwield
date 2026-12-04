@@ -1,5 +1,5 @@
 import { lstat as fsLstat, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import {
     PLAN_BACKUPS_DIR_NAME,
     PLAN_LOCKS_DIR_NAME,
@@ -83,23 +83,34 @@ function isLegacyRuntimeTempPath(path: string): boolean {
     );
 }
 
+function isCurrentProjectRuntimeGitPath(path: string): boolean {
+    return path === CURRENT_RUNTIME_ROOT || path.startsWith(`${CURRENT_RUNTIME_ROOT}/`);
+}
+
+function isLegacyProjectRuntimeHazardGitPath(path: string): boolean {
+    if (!path || path === RUNWIELD_DIR_NAME || isCurrentProjectRuntimeGitPath(path)) return false;
+    if (isLegacyRuntimeTempPath(path)) return true;
+    for (const dir of LEGACY_RUNTIME_DIRECTORIES) {
+        if (path === dir || path.startsWith(`${dir}/`)) return true;
+    }
+    return LEGACY_RUNTIME_FILES.some((file) => path === file);
+}
+
+/** Git tree paths use literal names and slash separators, including on Windows. */
+export function isRunWieldOwnedGitPath(path: string): boolean {
+    return isCurrentProjectRuntimeGitPath(path) || isLegacyProjectRuntimeHazardGitPath(path);
+}
+
 export function isCurrentProjectRuntimePath(path: string): boolean {
-    const normalized = normalizeGitPath(path);
-    return normalized === CURRENT_RUNTIME_ROOT || normalized.startsWith(`${CURRENT_RUNTIME_ROOT}/`);
+    return isCurrentProjectRuntimeGitPath(normalizeGitPath(path));
 }
 
 export function isLegacyProjectRuntimeHazardPath(path: string): boolean {
-    const normalized = normalizeGitPath(path);
-    if (!normalized || normalized === RUNWIELD_DIR_NAME || isCurrentProjectRuntimePath(normalized)) return false;
-    if (isLegacyRuntimeTempPath(normalized)) return true;
-    for (const dir of LEGACY_RUNTIME_DIRECTORIES) {
-        if (normalized === dir || normalized.startsWith(`${dir}/`)) return true;
-    }
-    return LEGACY_RUNTIME_FILES.some((file) => normalized === file);
+    return isLegacyProjectRuntimeHazardGitPath(normalizeGitPath(path));
 }
 
 export function isRunWieldOwnedRuntimePath(path: string): boolean {
-    return isCurrentProjectRuntimePath(path) || isLegacyProjectRuntimeHazardPath(path);
+    return isRunWieldOwnedGitPath(normalizeGitPath(path));
 }
 
 export const runwieldOwnedPathspecExclusions = Object.freeze(
@@ -263,6 +274,13 @@ export function isRunWieldOwnedGitignoreChange(before: string, after: string): b
     return reconcileGitignore(before).content === reconcileGitignore(after).content;
 }
 
+/** Match the exact output from reconciling RunWield's own rules, including retained legacy directories. */
+export function isRunWieldGitignoreReconciliation(before: string, after: string): boolean {
+    const rules = new Set(splitLines(after).map(({ text }) => text));
+    const retained = LEGACY_RUNTIME_DIRECTORIES.filter((path) => rules.has(`${path}/`));
+    return reconcileGitignore(before, retained).content === after;
+}
+
 export async function ensureRunWieldOwnedGitignoreBlock(
     projectRoot: string,
 ): Promise<RunWieldGitignoreReconciliationResult> {
@@ -289,4 +307,19 @@ export async function ensureRunWieldOwnedGitignoreBlock(
     const changed = content !== existing;
     if (changed) await fsWriteFile(gitignorePath, content);
     return { warnings, changed };
+}
+
+/** Bound a personal runtime path to its admitted storage root and refuse symlinks. */
+export async function assertManagedRuntimePath(path: string, root: string): Promise<void> {
+    const suffix = relative(root, path);
+    if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith("../"))
+        throw new Error("Runtime transfer leaves its owner.");
+    for (let cursor = path; ; cursor = dirname(cursor)) {
+        const stat = await fsLstat(cursor).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (stat?.isSymbolicLink()) throw new Error("Personal runtime transfer contains a symbolic link.");
+        if (cursor === root) break;
+    }
 }

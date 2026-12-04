@@ -21,6 +21,7 @@ export interface ManagedSessionSyncControllerOptions<TimerHandle = NativeTimerHa
     retryDelayMs?: number;
     isPaused?: () => boolean;
     onError?: (error: unknown) => void;
+    onActiveWriter?: (sessionId: string) => Promise<void>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
@@ -66,7 +67,9 @@ export function createManagedSessionSyncController<TimerHandle>(
         inFlight = true;
         inFlightPromise = (async () => {
             try {
-                await options.runtime.synchronizeManagedSession(sessionId);
+                const synchronized = await options.runtime.synchronizeManagedSession(sessionId);
+                if (!disposed && !paused && synchronized.state?.status === "active_elsewhere")
+                    await options.onActiveWriter?.(sessionId);
                 schedule(pollIntervalMs);
             } catch (error) {
                 options.onError?.(error);

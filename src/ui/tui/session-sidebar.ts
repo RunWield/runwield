@@ -1,3 +1,4 @@
+import type { WorkflowProgressFact } from "@runwield/workflow/state";
 import { isKeyRelease, isKeyRepeat, Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
     buildSessionSidebarProjection,
@@ -7,8 +8,8 @@ import {
     type SessionSidebarProjection,
     type SessionSidebarTab,
 } from "../../shared/session/session-sidebar.ts";
-import type { SessionArtifactReference } from "../../shared/session/file-session-store-types.ts";
-import type { LiveValidationProgress, WorkflowProgressFact } from "../../shared/workflow/workflow-presentation.ts";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
+import type { LiveValidationProgress } from "../../shared/workflow/workflow-presentation.ts";
 import { theme } from "../theme/theme.ts";
 
 export interface TuiSessionSidebarSnapshot {

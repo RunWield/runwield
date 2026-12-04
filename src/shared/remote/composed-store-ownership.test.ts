@@ -1,11 +1,23 @@
 import { test } from "node:test";
-import { equal, ok, rejects } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { readFile, stat, lstat, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { PlanId } from "@runwield/plans";
+import type { ControllerRecord } from "@runwield/plans/controller-state";
+import {
+    ProjectStoreClient,
+    type ProjectStoreBinding,
+    type ProjectStoreRequest,
+} from "@runwield/plans/project-store-wire";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { WorkflowActivity, WorkflowProgress } from "@runwield/workflow";
 import { projects } from "@runwield/projects";
+import { authenticatedProjectStoreRequest } from "./project-store-request.ts";
 import { composedRemoteFixture } from "./composed-store-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { git } from "../git-test-fixture.ts";
+import { read as readPlanPackage } from "../testing/plan-package-fixture.ts";
+import { serveHttp } from "../http-server.ts";
 
 test("managed import and sibling publication retain laptop ownership beside a same-ID manual owner", () =>
     withProcessGlobalTestLock(async () => {
@@ -77,6 +89,189 @@ test("a managed store handle rejects an in-flight read after the host reconnects
             ok(await fixture.run("managed-author"));
             await fixture.run("managed-connection-reopen");
         } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("managed in-place publication scope ignores a matching stale Git registry row", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            await fixture.run("managed-in-place-publication-scope");
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("managed Git publication refuses a missing registry row before running the callback", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            await fixture.run("managed-publication-missing-registry-row");
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+interface ManagedWorkflowSeed {
+    planId: PlanId;
+    attemptId: string;
+    registryPath: string;
+}
+
+test("managed Workflow reads owner-checked reservations and preserves requested activity order", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        try {
+            const first: ManagedWorkflowSeed = JSON.parse(
+                await fixture.run("managed-recovery-seed", undefined, { preferredName: "first" }),
+            );
+            const second: ManagedWorkflowSeed = JSON.parse(
+                await fixture.run("managed-recovery-seed", undefined, { preferredName: "second" }),
+            );
+            const descending = [first, second].sort((a, b) => b.planId.localeCompare(a.planId));
+            const planIds = descending.map((entry) => entry.planId);
+            const binding: ProjectStoreBinding = await (
+                await fetch(`${fixture.endpoint}/project-store/inspect`, { method: "POST", headers: fixture.headers })
+            ).json();
+            const client = new ProjectStoreClient(
+                authenticatedProjectStoreRequest(fixture.endpoint, fixture.input.connection.credential),
+                binding,
+            );
+            const batch = () => client.execute({ kind: "read-workflow-attempts", planIds });
+            const before = await readFile(first.registryPath, "utf8");
+            const observation: { progress: WorkflowProgress; activity: [PlanId, WorkflowActivity][] } = JSON.parse(
+                await fixture.withoutSsh(() =>
+                    fixture.run("managed-workflow-observe", undefined, { planId: first.planId, planIds }),
+                ),
+            );
+            equal(observation.progress.attemptId, first.attemptId);
+            equal(observation.progress.status, "in_progress");
+            deepEqual(
+                observation.activity.map(([planId, value]) => [planId, value.attemptId, value.status]),
+                descending.map(({ planId, attemptId }) => [planId, attemptId, "active"]),
+            );
+            const { result } = await batch();
+            ok("workflowAttempts" in result);
+            deepEqual(
+                result.workflowAttempts,
+                descending.map(({ planId, attemptId }) => ({ planId, attemptId, repositoryRoot: fixture.root })),
+            );
+
+            const owner = projects.home.inspect(binding.projectId, binding.repositoryId);
+            const { metadata, path } = await readPlanPackage(owner, first.planId);
+            const metadataPath = join(path, "plan.wld.json");
+            const attempt = metadata.workflow?.attempt;
+            ok(attempt);
+            equal(attempt.repositoryRoot, fixture.root);
+            equal(attempt.repositoryId, binding.repositoryId);
+            attempt.repositoryId = crypto.randomUUID();
+            const stale = JSON.stringify(metadata);
+            await writeFile(metadataPath, stale);
+            await rejects(batch, /Project store request refused/);
+            await rejects(
+                () => fixture.run("managed-workflow-observe", undefined, { planId: first.planId, planIds }),
+                /Project store request refused/,
+            );
+            equal(await readFile(metadataPath, "utf8"), stale);
+            equal(await readFile(first.registryPath, "utf8"), before);
+        } finally {
+            await fixture.cleanup();
+        }
+    }));
+
+test("managed Workflow rejects a retained reply for a different Plan when its document is absent", () =>
+    withProcessGlobalTestLock(async () => {
+        const fixture = await composedRemoteFixture();
+        let proxy: ReturnType<typeof serveHttp> | undefined;
+        try {
+            const seed: ManagedWorkflowSeed & { original: WorktreeRegistryEntry } = JSON.parse(
+                await fixture.run("managed-recovery-seed"),
+            );
+            const options = { planId: seed.planId };
+            const checkout = projects.checkout.inspect(fixture.root, {
+                context: {
+                    executionAccountHome: fixture.remoteHome,
+                    personalOwner: fixture.input.resources.personalOwner!,
+                },
+            });
+            ok(checkout.kind === "existing");
+            const { checkoutId, personalOwner, projectId, repositoryId } = checkout.identity;
+            let attempt = seed.original;
+            let retainedOwner = personalOwner.identity;
+            const savedController: ControllerRecord = {
+                version: 1,
+                revision: 0,
+                state: {},
+                planId: seed.planId,
+                planName: seed.original.planName,
+            };
+            let controller = savedController;
+            proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+                const path = new URL(request.url).pathname;
+                const body = await request.text();
+                const submitted: ProjectStoreRequest | undefined =
+                    path === "/project-store" ? JSON.parse(body) : undefined;
+                if (submitted?.command.kind === "read-workflow-attempts") {
+                    return Response.json({
+                        binding: submitted.binding,
+                        result: {
+                            workflowAttempts: [
+                                {
+                                    planId: seed.planId,
+                                    attemptId: seed.attemptId,
+                                    retainedCheckoutId: checkoutId,
+                                },
+                            ],
+                        },
+                    });
+                }
+                if (submitted?.command.kind === "read-retained-execution") {
+                    return Response.json({
+                        binding: submitted.binding,
+                        result: {
+                            retainedExecution: {
+                                projectId,
+                                repositoryId,
+                                checkoutId,
+                                personalOwner: retainedOwner,
+                                planId: seed.planId,
+                                planName: seed.original.planName,
+                                attempt,
+                                controller,
+                            },
+                        },
+                    });
+                }
+                return await fetch(`${fixture.endpoint}${path}`, {
+                    method: request.method,
+                    headers: request.headers,
+                    body: body || undefined,
+                });
+            });
+            const before = await readFile(seed.registryPath, "utf8");
+            await rejects(stat(join(seed.original.path, "docs", "plans", `${seed.original.planName}.md`)), {
+                code: "ENOENT",
+            });
+            const port = proxy.addr.port;
+            const observe = () => fixture.run("managed-workflow-observe", port, options);
+            const valid: { progress?: WorkflowProgress } = JSON.parse(await observe());
+            equal(valid.progress, undefined);
+            attempt = { ...seed.original, planId: "foreign-plan" };
+            await rejects(observe, /Retained workflow evidence belongs to a different Plan/);
+            attempt = { ...seed.original, id: "foreign-attempt" };
+            await rejects(observe, /Invalid retained execution reply/);
+            attempt = seed.original;
+            controller = { ...savedController, planId: "foreign-controller-plan" };
+            await rejects(observe, /Retained workflow evidence belongs to a different Plan/);
+            controller = { ...savedController, planName: "foreign-controller-name" };
+            await rejects(observe, /Retained workflow evidence belongs to a different Plan/);
+            controller = savedController;
+            retainedOwner = "foreign-owner";
+            await rejects(observe, /Retained workflow belongs to a different execution checkout/);
+            equal(await readFile(seed.registryPath, "utf8"), before);
+        } finally {
+            await proxy?.shutdown();
             await fixture.cleanup();
         }
     }));

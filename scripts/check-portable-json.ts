@@ -1,5 +1,5 @@
 /** Run the storage contract under Bun or Node; every case owns a disposable directory. */
-import { portableStorageCases } from "../src/shared/testing/portable-storage-cases.ts";
+import { portableStorageCases } from "@runwield/session-runtime/persistence/testing";
 import { privateJsonFileCases, runPrivateJsonFileCase } from "../src/shared/testing/private-json-file-cases.ts";
 
 for (const testCase of privateJsonFileCases) {

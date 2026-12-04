@@ -1,28 +1,20 @@
-import { AGENTS, SUBAGENTS, agentRegistry } from "../session/agent-registry.ts";
-import { getCwd } from "../../constants.ts";
-import { createGitPort } from "../git-port.ts";
+import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
+import { agentRegistry } from "@runwield/agents";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
-import {
-    abortActiveSession,
-    getConfiguredAgentTemperature,
-    resolveExecutionThinkingLevel,
-    resolveModel,
-} from "../session/session.ts";
+import { getReviewerConfiguration, type ReviewerConfigurationOptions } from "./reviewer-configuration.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { createLedger } from "./review-ledger.ts";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { createLedger } from "@runwield/workflow/state";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import type { ValidationReviewOutcome } from "./validation-ports.ts";
+import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
-/** Model selection is resolved against the caller's project, not the review project. */
-export interface ReviewerConfigurationOptions {
-    model?: string;
-    configurationRoot?: string;
-}
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 export interface StandaloneReviewerRequest extends ReviewerConfigurationOptions {
     cwd: string;
@@ -39,48 +31,17 @@ export interface StandaloneReviewerResult {
     nudgeAttempts: number;
 }
 
-/** Resolve the production model and credentials without spending a model turn. */
-export async function getReviewerConfiguration(options: ReviewerConfigurationOptions = {}) {
-    const configurationRoot = options.configurationRoot ?? getCwd();
-    // Production selection performs model and authentication checks without dispatching a model turn.
-    // Resolve against the source project, not the intentionally neutral fixture project.
-    const definition = await agentRegistry.isolated.load(SUBAGENTS.REVIEWER, { reviewerMode: "discovery" });
-    const selected = await resolveModel(
-        options.model,
-        definition,
-        AGENTS.REVIEWER,
-        undefined,
-        undefined,
-        configurationRoot,
-    );
-    const { resolvedThinkingLevel: thinkingLevel } = resolveExecutionThinkingLevel({
-        agentName: AGENTS.REVIEWER,
-        cwd: configurationRoot,
-        agentDef: definition,
-    });
-    const temperature = getConfiguredAgentTemperature(AGENTS.REVIEWER, configurationRoot);
-    return { model: selected.id, provider: selected.provider, thinkingLevel, temperature };
-}
-
 /** Own the Session lifecycle for one standalone production discovery round. */
 export async function runStandaloneReviewerRound(
     options: StandaloneReviewerRequest,
 ): Promise<StandaloneReviewerResult> {
     const selected = await getReviewerConfiguration(options);
     setExactProjectCustomSetting("workflowMetrics", true, options.cwd);
-    // Disable any inherited preset so it cannot replace the captured selection or explicit override.
-    setExactProjectCustomSetting("activeModelPreset", "", options.cwd);
-    setExactProjectCustomSetting(
-        "agents",
-        {
-            reviewer: {
-                model: `${selected.provider}/${selected.model}`,
-                ...(selected.thinkingLevel ? { thinkingLevel: selected.thinkingLevel } : {}),
-                ...(selected.temperature !== undefined ? { temperature: selected.temperature } : {}),
-            },
-        },
-        options.cwd,
-    );
+    modelPreferences.setCheckoutAgent(options.cwd, primaryAgentIds.REVIEWER, {
+        model: `${selected.provider}/${selected.model}`,
+        thinkingLevel: selected.thinkingLevel || undefined,
+        temperature: selected.temperature,
+    });
     const hosted = new HostedSession({ id: `reviewer-benchmark:${crypto.randomUUID()}`, cwd: options.cwd });
     let nudgeAttempts = 0;
     hosted.subscribeRuntimeEvents((event) => {
@@ -99,7 +60,7 @@ export async function runStandaloneReviewerRound(
         triageMeta: {},
         session: createValidationSessionPort(hosted),
         git: createGitPort(),
-        localCI: { run: ({ cwd }) => systemLocalCIPort.run({ hostedSession: hosted, cwd }) },
+        localCI: { run: ({ cwd }) => sessionMechanicalValidation.run({ hostedSession: hosted, cwd }) },
         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     };
     const context: PhaseContext = {
@@ -127,7 +88,7 @@ export async function runStandaloneReviewerRound(
     let cancellation: Promise<void> | undefined;
     const timer = setTimeout(() => {
         timedOut = true;
-        abortActiveSession(hosted);
+        agentTurnControl.abortActive(hosted);
         hosted.cancelActiveInteractions();
         // Disposal also closes the build-to-registration race: a late child cannot start a turn.
         cancellation = hosted.dispose();

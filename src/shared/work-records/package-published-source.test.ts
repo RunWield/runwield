@@ -1,5 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import type { WorkRecordSource } from "@runwield/plans/work-records";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { renamePlan } from "../../plan-store/index.ts";
-import { findPlanById } from "../testing/plan-query-fixture.ts";
+
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -8,13 +12,11 @@ import { publicationFixture } from "../workflow/testing/package-publication-fixt
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { git } from "../git-test-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { openPublication } from "@runwield/workflow/publication-runtime";
-import { readPublishedDeliverySources } from "../../plan-store/index.ts";
-import type { WorkRecordSource } from "./generation.ts";
 
 async function renameCurrentPlan(cwd: string, planId: string, name: string): Promise<void> {
-    const current = await findPlanById(cwd, planId);
+    const current = await checkoutPlanDocuments.open(cwd).byId(planId);
     await renamePlan(cwd, planId, name, current.revision);
 }
 
@@ -26,6 +28,14 @@ for (const family of [undefined, "child", "epic"] as const) {
             equal(stopped.code, 86, stopped.text);
             const attempt = await openPublication(f.root).attempt(f.workflow.worktreeId!).load();
             ok(attempt);
+            await rejects(
+                readPublishedDeliverySources(f.root, { ...attempt, planId: "another-plan" }),
+                /another Plan or attempt/,
+            );
+            await rejects(
+                readPublishedDeliverySources(f.root, { ...attempt, attemptId: "another-attempt" }),
+                /another Plan or attempt/,
+            );
             const pending = await readPublishedDeliverySources(f.root, attempt);
             equal(pending.delivered.attrs.status, "reviewed");
             equal(pending.delivered.pendingPublication, true);

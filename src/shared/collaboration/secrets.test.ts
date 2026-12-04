@@ -24,6 +24,7 @@ import {
     type SecretStoreLocation,
     type SecretStoreDocument,
     assertCompatiblePullSecretRecord,
+    captureUnshareSecretRecords,
     deleteCompatibleSecretRecords,
     deleteSecretRecord,
     ensureProjectSecretStoreIgnored,
@@ -307,10 +308,15 @@ test("deleteCompatibleSecretRecords clears pair and legacy records across stores
             spaceId: "other-space",
         });
 
+        await putSecretRecord(testSecretStore(projectPath), "plan-1:space-1", {
+            ...secretRecord(),
+            serverUrl: "https://other.example",
+        });
         const deleted = await deleteCompatibleSecretRecords(
             [testSecretStore(globalPath), testSecretStore(projectPath)],
             "plan-1",
             "space-1",
+            "https://saved.example",
         );
 
         assertEquals(
@@ -321,9 +327,53 @@ test("deleteCompatibleSecretRecords clears pair and legacy records across stores
         assertEquals(await getSecretRecord(testSecretStore(globalPath), "plan-1:space-1"), undefined);
         assertEquals(await getSecretRecord(testSecretStore(projectPath), "plan-1"), undefined);
         assertEquals(
+            (await getSecretRecord(testSecretStore(projectPath), "plan-1:space-1"))?.serverUrl,
+            "https://other.example",
+        );
+        assertEquals(
             (await getSecretRecord(testSecretStore(projectPath), "plan-1:other-space"))?.spaceId,
             "other-space",
         );
+    } finally {
+        await fsRm(dir, { recursive: true });
+    }
+});
+
+test("unshare keeps a legacy credential that conflicts with the credential used for deletion", async () => {
+    const dir = await fsMkdtemp(join(tmpdir(), "runwield-unshare-legacy-"));
+    try {
+        const currentStore = testSecretStore(join(dir, "current.json"));
+        const oldStore = testSecretStore(join(dir, "old.json"));
+        const saved = { ...secretRecord(), serverUrl: "https://saved.example" };
+        const foreign = { ...secretRecord(), spaceId: undefined, contentKey: "previous-content-key" };
+        await putSecretRecord(currentStore, "plan-1:space-1", saved);
+        await putSecretRecord(oldStore, "plan-1", foreign);
+        const stores = [currentStore, oldStore];
+        const captured = await captureUnshareSecretRecords(stores, "plan-1", "space-1", saved.serverUrl, saved);
+        await deleteCompatibleSecretRecords(stores, "plan-1", "space-1", saved.serverUrl, captured);
+        assertEquals(await getSecretRecord(currentStore, "plan-1:space-1"), undefined);
+        assertEquals((await getSecretRecord(oldStore, "plan-1"))?.contentKey, foreign.contentKey);
+    } finally {
+        await fsRm(dir, { recursive: true });
+    }
+});
+
+test("unshare cleanup keeps a replacement credential written after confirmation", async () => {
+    const dir = await fsMkdtemp(join(tmpdir(), "runwield-unshare-replaced-"));
+    try {
+        const store = testSecretStore(join(dir, "credentials.json"));
+        const binding = { ...secretRecord(), serverUrl: "https://saved.example" };
+        const key = "plan-1:space-1";
+        await putSecretRecord(store, key, binding);
+        const captured = await captureUnshareSecretRecords([store], "plan-1", "space-1", binding.serverUrl, binding);
+        assertEquals(captured.length, 1);
+        const replacement = { ...binding, maintainerCapability: "replacement-maintainer" };
+        await putSecretRecord(store, key, replacement);
+        assertEquals(
+            await deleteCompatibleSecretRecords([store], "plan-1", "space-1", binding.serverUrl, captured),
+            [],
+        );
+        assertEquals((await getSecretRecord(store, key))?.maintainerCapability, replacement.maintainerCapability);
     } finally {
         await fsRm(dir, { recursive: true });
     }
@@ -333,7 +383,12 @@ test("deleteCompatibleSecretRecords tolerates missing stores", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-secrets-unshare-missing-"));
     try {
         assertEquals(
-            await deleteCompatibleSecretRecords([testSecretStore(join(dir, "missing.json"))], "plan-1", "space-1"),
+            await deleteCompatibleSecretRecords(
+                [testSecretStore(join(dir, "missing.json"))],
+                "plan-1",
+                "space-1",
+                "https://saved.example",
+            ),
             [],
         );
     } finally {
@@ -347,7 +402,10 @@ test("deleteCompatibleSecretRecords preserves unrelated legacy space records", a
         const path = join(dir, "store.json");
         await putSecretRecord(testSecretStore(path), "plan-1", { ...secretRecord(), spaceId: "other-space" });
 
-        assertEquals(await deleteCompatibleSecretRecords([testSecretStore(path)], "plan-1", "space-1"), []);
+        assertEquals(
+            await deleteCompatibleSecretRecords([testSecretStore(path)], "plan-1", "space-1", "https://saved.example"),
+            [],
+        );
         assertEquals((await getSecretRecord(testSecretStore(path), "plan-1"))?.spaceId, "other-space");
     } finally {
         await fsRm(dir, { recursive: true });

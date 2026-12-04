@@ -3,6 +3,7 @@
  * Filtering and CLI formatting for canonical Work Records.
  */
 
+import { workRecords } from "@runwield/plans/work-records";
 import { formatPlannedWorkLabel } from "../../constants.ts";
 import type { ProjectWorkRecord } from "@runwield/plans/store";
 
@@ -18,44 +19,14 @@ export function formatWorkRecordScopeLabel(scope: string, workKind?: string): st
     return String(scope || "unknown");
 }
 
-export function isCurrentWorkRecord(record: ProjectWorkRecord): boolean {
-    return record.attrs.status === "approved" && !record.attrs.archivedAt && !record.attrs.supersededBy;
-}
-
 export function filterWorkRecordsForList(
     records: ProjectWorkRecord[],
     options: WorkRecordListOptions = {},
 ): ProjectWorkRecord[] {
-    const filtered = options.includeAll ? records : records.filter(isCurrentWorkRecord);
+    const filtered = options.includeAll ? records : records.filter(workRecords.views.isCurrent);
     return filtered.sort(
         (a, b) => b.attrs.createdAt.localeCompare(a.attrs.createdAt) || a.title.localeCompare(b.title),
     );
-}
-
-export function workRecordNotices(record: ProjectWorkRecord): string[] {
-    const notices: string[] = [];
-    if (record.attrs.completionMode === "closed_without_verification") {
-        notices.push("WARNING: RunWield verification was skipped.");
-    }
-    if (record.attrs.completionMode === "user_verified") {
-        notices.push("NOTICE: verification was attested by the user, not RunWield Workflow Validation.");
-    }
-    if (record.attrs.completionMode === "done_enough") {
-        notices.push("NOTICE: PROJECT Epic was closed as done enough; deferred scope may remain.");
-    }
-    if (record.attrs.status !== "approved") notices.push(`WARNING: status is ${record.attrs.status}.`);
-    if (record.attrs.archivedAt) notices.push(`WARNING: archived at ${record.attrs.archivedAt}.`);
-    if (record.attrs.status === "superseded" || record.attrs.supersededBy) {
-        notices.push(`WARNING: superseded${record.attrs.supersededBy ? ` by ${record.attrs.supersededBy}` : ""}.`);
-    }
-    if (record.attrs.supersessionProposal?.candidates.length) {
-        notices.push(
-            `NOTICE: supersession proposal pending for ${record.attrs.supersessionProposal.candidates
-                .map((candidate) => candidate.recordId)
-                .join(", ")}.`,
-        );
-    }
-    return notices;
 }
 
 export function formatWorkRecordListEntry(record: ProjectWorkRecord, displayPath = record.relativePath): string {
@@ -74,7 +45,7 @@ export function formatWorkRecordListEntry(record: ProjectWorkRecord, displayPath
     if (sourcePlans.length) lines.push(`  sourcePlans: ${sourcePlans.join(", ")}`);
     if (evidence.length) lines.push(`  evidence: ${evidence.map((entry) => entry.path).join(", ")}`);
     lines.push(`  path: ${displayPath}`);
-    for (const notice of workRecordNotices(record)) lines.push(`  ${notice}`);
+    for (const notice of workRecords.views.notices(record)) lines.push(`  ${notice}`);
     return lines.join("\n");
 }
 

@@ -16,9 +16,10 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getExactProjectCustomSetting, setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createSessionRuntimeEvent } from "@runwield/session-runtime/events";
 
@@ -63,7 +64,7 @@ async function makeCiProject(command: string): Promise<{ cwd: string; hostedSess
 test("runLocalCI reports the real exit code and captured output", async () => {
     const { cwd, hostedSession } = await makeCiProject("printf ci-ok; exit 0");
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertEquals(result.exitCode, 0);
@@ -79,7 +80,7 @@ test("runLocalCI returns an operational failure when no validation command is av
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-local-ci-missing-"));
     const hostedSession = new HostedSession({ id: "local-ci-missing-test", cwd });
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         assertEquals(result.kind, "operational_failure");
         if (result.kind !== "operational_failure") throw new Error("CI should report an operational failure.");
         assertEquals(result.failure.code, "local_process/command_missing");
@@ -96,7 +97,7 @@ test("runLocalCI exact-project mode reloads the settings file before each run", 
     const hostedSession = new HostedSession({ id: "local-ci-exact-reload-test", cwd });
     try {
         setExactProjectCustomSetting("verification_command", "printf cache-a", cwd);
-        const first = await runLocalCI({ hostedSession, cwd, settingsPolicy: "exact-project" });
+        const first = await sessionMechanicalValidation.run({ hostedSession, cwd, settingsPolicy: "exact-project" });
         assertEquals(first.kind, "completed");
         if (first.kind !== "completed") throw new Error("CI should complete.");
         assertStringIncludes(first.output, "cache-a");
@@ -105,7 +106,7 @@ test("runLocalCI exact-project mode reloads the settings file before each run", 
         await fsWriteFile(settingsPath, JSON.stringify({ verification_command: "printf cache-b" }, null, 2));
         await fsUtimes(settingsPath, previousStat.atime ?? new Date(0), previousStat.mtime ?? new Date(0));
 
-        const second = await runLocalCI({ hostedSession, cwd, settingsPolicy: "exact-project" });
+        const second = await sessionMechanicalValidation.run({ hostedSession, cwd, settingsPolicy: "exact-project" });
         assertEquals(second.kind, "completed");
         if (second.kind !== "completed") throw new Error("CI should complete.");
         assertStringIncludes(second.output, "cache-b");
@@ -139,7 +140,11 @@ test("runLocalCI exact-project mode uses the linked worktree command and cwd", a
         );
         const hostedSession = new HostedSession({ id: "local-ci-exact-worktree-test", cwd: worktreePath });
 
-        const result = await runLocalCI({ hostedSession, cwd: worktreePath, settingsPolicy: "exact-project" });
+        const result = await sessionMechanicalValidation.run({
+            hostedSession,
+            cwd: worktreePath,
+            settingsPolicy: "exact-project",
+        });
 
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
@@ -167,7 +172,11 @@ test("runLocalCI inherits an uncommitted project command and preserves checkout-
         setExactProjectCustomSetting("codereview", "none", worktreePath);
         const hostedSession = new HostedSession({ id: "local-ci-inherit", cwd: worktreePath });
 
-        const first = await runLocalCI({ hostedSession, cwd: worktreePath, settingsPolicy: "exact-project" });
+        const first = await sessionMechanicalValidation.run({
+            hostedSession,
+            cwd: worktreePath,
+            settingsPolicy: "exact-project",
+        });
         assertEquals(first.kind, "completed");
         if (first.kind !== "completed") throw new Error("Inherited command must run without user input.");
         assertEquals(first.exitCode, 1);
@@ -177,7 +186,7 @@ test("runLocalCI inherits an uncommitted project command and preserves checkout-
 
         setExactProjectCustomSetting("verification_command", "printf repaired", worktreePath);
         const resumedSession = new HostedSession({ id: "local-ci-inherit-resumed", cwd: worktreePath });
-        const second = await runLocalCI({
+        const second = await sessionMechanicalValidation.run({
             hostedSession: resumedSession,
             cwd: worktreePath,
             settingsPolicy: "exact-project",
@@ -197,7 +206,7 @@ test("CI process start failure does not dispatch implementation repair", async (
     const tooLargeForProcessArguments = `printf never-starts ${"x".repeat(3_000_000)}`;
     const { cwd, hostedSession } = await makeCiProject(tooLargeForProcessArguments);
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
 
         assertEquals(result.kind, "operational_failure");
         if (result.kind !== "operational_failure") throw new Error("CI should report an operational failure.");
@@ -213,7 +222,7 @@ test("CI process start failure does not dispatch implementation repair", async (
 test("runLocalCI keeps output bounded and says so when the tail is truncated", async () => {
     const { cwd, hostedSession } = await makeCiProject("yes ci-flood | head -c 1300000");
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertEquals(result.exitCode, 0);
@@ -233,7 +242,7 @@ test(
         const hostedSession = new HostedSession({ id: "local-ci-cancel-test", cwd });
         let descendantPid = 0;
         try {
-            const resultPromise = runLocalCI({ hostedSession, cwd });
+            const resultPromise = sessionMechanicalValidation.run({ hostedSession, cwd });
             while (!descendantPid) {
                 await new Promise((resolve) => setTimeout(resolve, 10));
                 descendantPid =
@@ -279,7 +288,7 @@ test("runLocalCI preserves cancellation while saving a newly answered command", 
         hostedSession.subscribeRuntimeEvents((event) => {
             if (event.type === "interaction_resolved") hostedSession.cancelActiveInteractions();
         });
-        const result = await runLocalCI({ hostedSession, cwd, settingsPolicy: "exact-project" });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd, settingsPolicy: "exact-project" });
         assertEquals(result.kind, "canceled");
         assertEquals(getExactProjectCustomSetting("verification_command", cwd), "touch should-not-run");
         assertEquals(await fsStat(`${cwd}/should-not-run`).catch(() => null), null);
@@ -315,8 +324,9 @@ function assertBoundedTail(output: string): string {
 }
 
 test("runLocalCI saves the first error and all output while delivering only a short tail", async () => {
+    // Keep the truncation fixture on one pipe since the two pipes are read independently.
     const command =
-        "printf 'FIRST-ERROR\\n' >&2; sleep 0.05; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 7";
+        "{ printf 'FIRST-ERROR\\n'; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; } >&2; exit 7";
     const { cwd, hostedSession } = await makeCiProject(command);
     let toolOutput = "";
     hostedSession.setEventSink((draft: Parameters<typeof createSessionRuntimeEvent>[1]) => {
@@ -324,7 +334,7 @@ test("runLocalCI saves the first error and all output while delivering only a sh
         if (event.type === "tool_end") toolOutput = event.output;
     });
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertEquals(result.exitCode, 7);
         const tail = assertBoundedTail(result.output);
@@ -350,15 +360,18 @@ test("runLocalCI saves the first error and all output while delivering only a sh
     }
 });
 
-test("runLocalCI preserves observed stdout and stderr order in the full log", async () => {
-    const command =
-        "printf 'out-1\\n'; sleep 0.05; printf 'err-1\\n' >&2; sleep 0.05; printf 'out-2\\n'; sleep 0.05; printf 'err-2\\n' >&2";
+test("runLocalCI captures every byte from both pipes in the full log and tail", async () => {
+    const command = "printf A; printf 1 >&2; printf B; printf 2 >&2";
     const { cwd, hostedSession } = await makeCiProject(command);
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
-        assertEquals(await fsReadFile(validationLogPath(result.output), "utf8"), "out-1\nerr-1\nout-2\nerr-2\n");
-        assertEquals(result.output.startsWith("out-1\nerr-1\nout-2\nerr-2\n"), true);
+        assertEquals(result.exitCode, 0);
+        const full = await fsReadFile(validationLogPath(result.output), "utf8");
+        assertEquals(full.length, 4);
+        assertEquals(full.replace(/[0-9]/g, ""), "AB");
+        assertEquals(full.replace(/[A-Z]/g, ""), "12");
+        assertEquals(result.output.startsWith(`${full}\n`), true);
     } finally {
         hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
@@ -368,7 +381,7 @@ test("runLocalCI preserves observed stdout and stderr order in the full log", as
 test("runLocalCI bounds a 40 KB line without a newline", async () => {
     const { cwd, hostedSession } = await makeCiProject("printf '%040000d' 0");
     try {
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("CI should complete.");
         assertBoundedTail(result.output);
         assertStringIncludes(result.output, "[RunWield] Output truncated;");
@@ -385,7 +398,7 @@ test("runLocalCI preserves the command result when the full log cannot be saved"
         const layout = resolveProjectRuntimeLayout(cwd).selected;
         await fsMkdir(layout.internalRoot, { recursive: true });
         await fsWriteFile(layout.validationLogsDir, "blocked");
-        const result = await runLocalCI({ hostedSession, cwd });
+        const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("Log failure must not replace the command result.");
         assertEquals(result.exitCode, 9);
         assertStringIncludes(result.output, "real-failure");

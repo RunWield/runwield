@@ -4,7 +4,8 @@ import process from "node:process";
  * Implementation of the theme selection command.
  */
 
-import { getSettingsManager, setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
 import { DEFAULT_THEME_NAME, discoverAndRegisterThemes, getAvailableThemes, setTheme } from "../../ui/theme/theme.ts";
 import { printCommandHelp } from "../help/index.ts";

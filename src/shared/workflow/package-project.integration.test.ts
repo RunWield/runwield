@@ -1,11 +1,15 @@
+import {
+    currentPackageProject,
+    withPackageProject,
+    currentPackageSelection,
+} from "@runwield/plans/project-workflow-scope";
 import { test } from "node:test";
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import { create, packageFixture, tree } from "../testing/plan-package-fixture.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
-import { currentWorkRecordOwner } from "../work-records/owner.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
-import { currentPackageProject, withPackageProject } from "../../plan-store/workflows.ts";
-import { currentPackageSelection, withPackageWorkflow } from "../../plan-store/workflows.ts";
+import { currentWorkRecordOwner } from "@runwield/plans/work-record-files";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 test("Project package access can inspect an empty store without selecting a Plan or writing files", async () => {
     const fixture = await packageFixture();

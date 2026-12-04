@@ -10,7 +10,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
 import { withMetricsExportFixture } from "../../testing/metrics-export-fixture.ts";
-import { getCustomSetting, setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "../settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,

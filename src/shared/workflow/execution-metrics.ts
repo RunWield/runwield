@@ -7,10 +7,13 @@
  * usage reconciliation, context snapshots, and execution settlement.
  */
 
-import { estimateContextTextTokens } from "../session/session-context-report.ts";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { openFileSessionStore } from "../session/file-session-store.ts";
-import { planAssociationAtTime, type AssociationTimeScope } from "../session/plan-association.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import {
+    estimateContextTextTokens,
+    planAssociationAtTime,
+    type AssociationTimeScope,
+} from "@runwield/session-runtime/transcript";
 import {
     classifyToolSubUsage,
     drainWorkflowMetrics,
@@ -19,7 +22,8 @@ import {
     recordWorkflowMetric,
 } from "./metrics.ts";
 
-import { getCustomSetting, getMergedCustomSetting } from "../settings.ts";
+import { getMergedCustomSetting } from "../settings.ts";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import {
     hasWorkflowMetricsEnablementOverride,
     isWorkflowMetricsEnabled,
@@ -148,7 +152,7 @@ export interface ExecutionRecorderOptions {
     provider?: string;
     model?: string;
     backend?: string;
-    dispatchKind?: import("../session/request-dispatch.ts").RequestDispatchKind | "named" | string;
+    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind | "named" | string;
     executionKind?: ExecutionKind;
     mode?: ExecutionMode;
     sourceSurface?: string;
@@ -1220,7 +1224,7 @@ export class ExecutionMetricsRecorder {
             managed.runwieldSessionId === this.managedSessionId
         ) {
             try {
-                const store = openFileSessionStore();
+                const store = openLocalFileSessionStore();
                 try {
                     // The Project locator avoids scanning other Session catalogs.
                     const associations = store.listSessionPlanAssociations(

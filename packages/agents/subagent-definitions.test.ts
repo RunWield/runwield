@@ -1,8 +1,7 @@
 import { test } from "node:test";
-import { createAgentRegistry, type SubAgentDefinitionId } from "@runwield/agents";
+import { agentRegistry, type SubAgentDefinitionId } from "@runwield/agents";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 
-const agentRegistry = createAgentRegistry();
 const { primary: AGENTS, isolated: SUBAGENTS } = agentRegistry.ids;
 const USER_AUTHORITY_MARKER = "After one concern, the discussion is complete. The user decides. Continue the work.";
 

@@ -1,3 +1,4 @@
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module shared/workflow/plan-review-recovery
  * Adapter-neutral recovery helpers for interrupted Plan Review flows.
@@ -10,7 +11,6 @@ import {
     type RuntimeInteractionResponse,
 } from "@runwield/session-runtime/interactions";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { SequenceReviewDecision } from "../../plan-store/index.ts";
 
 export const SESSION_COMPLETE_GUIDANCE =
     "This session is complete. To work on something new, make a new session with `/new` or close `wld`.";
@@ -27,6 +27,7 @@ interface PlanReviewPayload extends Pick<SequenceReviewDecision, "approved" | "d
     images?: ReviewItems;
     annotations?: ReviewItems;
     globalAttachments?: ReviewItems;
+    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
 }
 
 interface PlanReviewResponse extends PlanReviewPayload, Pick<RuntimeInteractionResponse, "_meta"> {
@@ -95,6 +96,7 @@ export function isAnsweredPlanReview(response: PlanReviewResponse | null | undef
     if (response?.outcome === RuntimeInteractionOutcomes.BLOCKED) return false;
     if (response?.outcome === RuntimeInteractionOutcomes.UNSUPPORTED) return false;
     if (payload.remoteReview === true) return true;
+    if (payload.committedPlanReview) return true;
     if (payload.approved === true) return true;
     const documents = payload.sequenceDecision?.documents || payload.documents;
     if (

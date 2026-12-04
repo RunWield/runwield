@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -10,9 +11,7 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { runLoadPlanCommand } from "./index.ts";
 
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
-
-import { addEntry, findById } from "../../shared/worktree-registry.ts";
+import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../../shared/git-test-fixture.ts";
 import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -55,7 +54,7 @@ for (const action of ["hold", "review", "validate"]) {
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
                 });
-                const before = await loadPlan(alternateRoot, "demo");
+                const before = await checkoutPlanDocuments.open(alternateRoot).load("demo");
                 assert(before);
                 await seedPlanState(
                     alternateRoot,
@@ -98,7 +97,7 @@ for (const action of ["hold", "review", "validate"]) {
                     assert(!messages.some((message) => message.includes("could not check for safe fixes")));
                     if (action !== "validate") {
                         assertEquals(
-                            (await loadPlan(alternateRoot, "demo"))?.attrs.status,
+                            (await checkoutPlanDocuments.open(alternateRoot).load("demo"))?.attrs.status,
                             action === "hold" ? "on_hold" : "draft",
                         );
                         assertEquals((await findById(projectRoot, "authority-attempt"))?.status, "active");

@@ -1,10 +1,13 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
+import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { saveChildFeaturePlans, type ChildFeaturePlanDescriptor } from "../../plan-store/index.ts";
-import { loadPlan, listPlans } from "../testing/plan-query-fixture.ts";
+import { saveChildFeaturePlans } from "../../plan-store/index.ts";
+import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
 
 import { packageFixture } from "../testing/plan-package-fixture.ts";
 import { authorPackageChildren } from "../../plan-store/index.ts";
@@ -35,17 +38,19 @@ test("canonical family authoring resolves forward dependencies and commits paren
             true,
         );
         equal(results.length, 2);
-        equal((await loadPlan(fixture.root, "family"))?.attrs.status, "ready_for_work");
-        deepEqual((await loadPlan(fixture.root, "family/first"))?.attrs.dependencies, ["family/second"]);
-        const before = await loadPlan(fixture.root, "family/first");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family"))?.attrs.status, "ready_for_work");
+        deepEqual((await checkoutPlanDocuments.open(fixture.root).load("family/first"))?.attrs.dependencies, [
+            "family/second",
+        ]);
+        const before = await checkoutPlanDocuments.open(fixture.root).load("family/first");
         await rejects(
             saveChildFeaturePlans(fixture.root, "family", [child("First"), child("Third", ["missing"])], {
                 expectedRevisions: { "family/first": before!.revision },
             }),
             /No canonical Plan/,
         );
-        equal((await loadPlan(fixture.root, "family/first"))?.revision, before?.revision);
-        equal(await loadPlan(fixture.root, "family/third"), null);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family/first"))?.revision, before?.revision);
+        equal(await checkoutPlanDocuments.open(fixture.root).load("family/third"), null);
     } finally {
         await fixture.cleanup();
     }
@@ -70,16 +75,16 @@ test("interrupted family generation stays hidden and recovers forward without ov
                 await fs.writeFile(join(path, "plan.wld.json"), JSON.stringify(write.before.metadata, null, 2) + "\n");
             }
         }
-        await rejects(listPlans(fixture.root), /pending|recover/i);
+        await rejects(checkoutPlanDocuments.open(fixture.root).list(), /pending|recover/i);
         const parentPath = join(home, "plans/family/context.md");
         await fs.writeFile(parentPath, "# Outside edit\n");
         await rejects(recoverPlanPackages(fixture.identity), /preserving both generations/);
         equal(await fs.readFile(parentPath, "utf8"), "# Outside edit\n");
         await fs.writeFile(parentPath, "# Family\n");
         await recoverPlanPackages(fixture.identity);
-        equal((await listPlans(fixture.root)).length, 3);
-        equal((await loadPlan(fixture.root, "family"))?.attrs.status, "ready_for_work");
-        equal((await loadPlan(fixture.root, "family/second"))?.markdown, "# Second\n");
+        equal((await checkoutPlanDocuments.open(fixture.root).list()).length, 3);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family"))?.attrs.status, "ready_for_work");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family/second"))?.markdown, "# Second\n");
     } finally {
         await fixture.cleanup();
     }
@@ -90,16 +95,15 @@ test("a new Sequence can author draft children with forward relations without fi
     try {
         await seedPlan(fixture.root, "sequence", "# Sequence\n", { classification: "PROJECT", type: "sequence" });
         await saveChildFeaturePlans(fixture.root, "sequence", [child("First", ["sequence/second"]), child("Second")]);
-        equal((await loadPlan(fixture.root, "sequence"))?.attrs.status, "draft");
-        deepEqual((await loadPlan(fixture.root, "sequence/first"))?.attrs.dependencies, ["sequence/second"]);
-        equal((await loadPlan(fixture.root, "sequence/second"))?.attrs.parentPlan, "sequence");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("sequence"))?.attrs.status, "draft");
+        deepEqual((await checkoutPlanDocuments.open(fixture.root).load("sequence/first"))?.attrs.dependencies, [
+            "sequence/second",
+        ]);
+        equal((await checkoutPlanDocuments.open(fixture.root).load("sequence/second"))?.attrs.parentPlan, "sequence");
     } finally {
         await fixture.cleanup();
     }
 });
-
-import { archivePlan, authorLocalPlan } from "../../plan-store/index.ts";
-import { restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
 
 test("restored Epics and draft children remain active for decomposition, regeneration and dependencies", async () => {
     const fixture = await packageFixture();
@@ -114,9 +118,9 @@ test("restored Epics and draft children remain active for decomposition, regener
             await archivePlan(fixture.root, name, { force: true });
             await restoreArchivedPlan(fixture.root, name);
         }
-        const before = (await loadPlan(fixture.root, "family/first"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("family/first"))!;
         await authorPackageChildren(fixture.root, "family", [], {}, true);
-        equal((await loadPlan(fixture.root, "family"))?.attrs.status, "ready_for_work");
+        equal((await checkoutPlanDocuments.open(fixture.root).load("family"))?.attrs.status, "ready_for_work");
         const updated = await saveChildFeaturePlans(
             fixture.root,
             "family",
@@ -124,7 +128,7 @@ test("restored Epics and draft children remain active for decomposition, regener
             { expectedRevisions: { "family/first": before.revision } },
         );
         equal(updated[0].action, "updated");
-        const after = (await loadPlan(fixture.root, "family/first"))!;
+        const after = (await checkoutPlanDocuments.open(fixture.root).load("family/first"))!;
         equal(after.attrs.planId, before.attrs.planId);
         equal(after.markdown, "# Regenerated\n");
         deepEqual(after.attrs.dependencies, ["family/second"]);
@@ -133,7 +137,7 @@ test("restored Epics and draft children remain active for decomposition, regener
             saveChildFeaturePlans(fixture.root, "family", [child("Third", ["family/second"])]),
             /No canonical Plan/,
         );
-        equal(await loadPlan(fixture.root, "family/third"), null);
+        equal(await checkoutPlanDocuments.open(fixture.root).load("family/third"), null);
     } finally {
         await fixture.cleanup();
     }
@@ -143,9 +147,9 @@ test("prose authoring preserves omitted typed facts and relationships while acce
     const fixture = await packageFixture();
     try {
         for (const name of ["parent", "other", "dependency"]) {
-            await authorLocalPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` });
+            await authorCheckoutPlan(fixture.root, { planName: name, contextMarkdown: `# ${name}\n` });
         }
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Proposal\n",
             validationMarkdown: "Keep checks\n",
@@ -160,15 +164,15 @@ test("prose authoring preserves omitted typed facts and relationships while acce
                 frontend: true,
             },
         });
-        const before = (await loadPlan(fixture.root, "proposal"))!;
+        const before = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(before.attrs.summary, "Typed summary");
-        await authorLocalPlan(fixture.root, {
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Revised prose\n",
             expectedRevision: before.revision,
             definition: { summary: undefined, targetBranch: undefined },
         });
-        const after = (await loadPlan(fixture.root, "proposal"))!;
+        const after = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         for (const key of [
             "classification",
             "type",
@@ -183,7 +187,7 @@ test("prose authoring preserves omitted typed facts and relationships while acce
         }
         equal(after.markdown, "# Revised prose\n");
         await rejects(
-            authorLocalPlan(fixture.root, {
+            authorCheckoutPlan(fixture.root, {
                 planName: "proposal",
                 contextMarkdown: "# Stale\n",
                 expectedRevision: before.revision,
@@ -192,8 +196,8 @@ test("prose authoring preserves omitted typed facts and relationships while acce
             }),
             /changed|stale|revision/i,
         );
-        equal((await loadPlan(fixture.root, "proposal"))?.revision, after.revision);
-        await authorLocalPlan(fixture.root, {
+        equal((await checkoutPlanDocuments.open(fixture.root).load("proposal"))?.revision, after.revision);
+        await authorCheckoutPlan(fixture.root, {
             planName: "proposal",
             contextMarkdown: "# Explicit update\n",
             expectedRevision: after.revision,
@@ -201,7 +205,7 @@ test("prose authoring preserves omitted typed facts and relationships while acce
             dependencies: [],
             definition: { type: "epic", summary: "New summary", targetBranch: "release", order: 0, frontend: false },
         });
-        const changed = (await loadPlan(fixture.root, "proposal"))!;
+        const changed = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(changed.attrs.classification, "PROJECT");
         equal(changed.attrs.type, "epic");
         equal(changed.attrs.summary, "New summary");

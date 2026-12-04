@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { savePlanWithController as savePlan } from "../../shared/testing/plan-controller-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -86,13 +87,13 @@ for (const withSession of [false, true]) {
                 const warning = await action(false);
                 assertEquals(warning.status, 409);
                 assertEquals((await warning.json()).requiresConfirmation, true);
-                assertEquals((await loadPlan(root, "held")).attrs.status, "on_hold");
+                assertEquals((await checkoutPlanDocuments.open(root).load("held")).attrs.status, "on_hold");
                 const stale = await action(true, "stale-revision");
                 assertEquals(stale.status, 409);
-                assertEquals((await loadPlan(root, "held")).attrs.status, "on_hold");
+                assertEquals((await checkoutPlanDocuments.open(root).load("held")).attrs.status, "on_hold");
                 const restored = await action(true);
                 assertEquals(restored.status, 200, await restored.text());
-                assertEquals((await loadPlan(root, "held")).attrs.status, "ready_for_work");
+                assertEquals((await checkoutPlanDocuments.open(root).load("held")).attrs.status, "ready_for_work");
                 const refreshed: FixturePlanProgress = await (
                     await ownerProjectPlanProgressApi({
                         req: new Request("http://workspace.local/progress"),
@@ -189,7 +190,7 @@ test("Workspace opens saved Plan review without a Session, deduplicates concurre
             assertEquals((await open(restarted)).operationId, first.operationId);
             assertEquals((await store.listProjectSessions(project.projectId, { catalog: false })).sessions.length, 1);
             assertEquals(turns, 0);
-            assertEquals((await loadPlan(root, "saved")).attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(root).load("saved")).attrs.status, "ready_for_work");
         } finally {
             await service.runtime.closeAllSessions();
             service.close();

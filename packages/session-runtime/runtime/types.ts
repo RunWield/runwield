@@ -1,6 +1,7 @@
-import type { AgentSession, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { McpServerDefinition } from "../../../src/shared/mcp/config.ts";
-import type { FileSessionStore } from "../../../src/shared/session/file-session-store-types.ts";
+import type { RuntimeAgentSession } from "./support.ts";
+import type { SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { McpRequestServer } from "../mcp/host.ts";
+import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
 import type { MinimalSessionManagerLike } from "../host.ts";
 import type { ImageAttachment, RuntimeQueuedMessage } from "../events.ts";
 import type {
@@ -17,7 +18,7 @@ export type {
     SessionRuntimeEventListener,
     SteerSessionResult,
 } from "../contract.ts";
-import type { NamedInvocationPayload } from "../../../src/shared/session/named-invocation.ts";
+import type { NamedInvocationPayload } from "../named-invocation-record.ts";
 import type { SessionHost } from "../host.ts";
 
 export type OwnerProcessKind = NonNullable<SessionRuntimeOptions["ownerProcessKind"]>;
@@ -25,7 +26,7 @@ export type OwnerProcessKind = NonNullable<SessionRuntimeOptions["ownerProcessKi
 export interface RuntimeSteeringResult {
     taskId: string;
     text: string;
-    target: AgentSession;
+    target: RuntimeAgentSession;
     queueIndex: number | null;
     queueLength: number;
     unsubscribe: () => void;
@@ -34,7 +35,7 @@ export interface RuntimeSteeringResult {
 export interface SessionRuntimeComposition {
     sessionHost: SessionHost;
     sessionStore: FileSessionStore | null;
-    remoteSessionControl?: import("../../../src/shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("../remote/control-client.ts").RemoteSessionControl;
     ownsSessionStore?: boolean;
     ownerProcessKind: OwnerProcessKind;
     ownerInstanceId: string;
@@ -42,7 +43,7 @@ export interface SessionRuntimeComposition {
 
 export interface CreateSessionRuntimeOptions extends SessionRuntimeOptions {
     sessionStore?: FileSessionStore | null;
-    remoteSessionControl?: import("../../../src/shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("../remote/control-client.ts").RemoteSessionControl;
 }
 
 export interface RuntimeContextModel {
@@ -71,7 +72,7 @@ export interface RuntimeContextCapacity {
 /** The default agent leaves the first turn's explicit agent preference unset. */
 export type CreateSessionOptions = PublicCreateSessionOptions &
     ({ selectDefaultAgent?: never } | { selectDefaultAgent: true; agentName?: never }) & {
-        mcpServers?: McpServerDefinition[];
+        mcpServers?: McpRequestServer[];
     };
 
 export interface PromptSessionOptions extends UserPromptOptions {
@@ -89,8 +90,8 @@ export interface PromptSessionOptions extends UserPromptOptions {
     modelOverride?: string;
     preparedModelOverride?: string;
     namedInvocationPayload?: NamedInvocationPayload;
-    promptTemplate?: import("../../../src/shared/session/named-invocation.ts").PromptTemplateInvocation;
-    initialTutorialContext?: import("../../../src/shared/session/tutorial-context-session.ts").TutorialContext;
+    promptTemplate?: import("../native-commands/named-invocation.ts").PromptTemplateInvocation;
+    initialTutorialContext?: import("../tutorial-context-session.ts").TutorialContext;
     planName?: string;
     planContent?: string;
     triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
@@ -108,7 +109,7 @@ export interface PromptSessionResult {
         kind: string;
         name: string;
         expansionDigest: string;
-        profile: import("../../../src/shared/session/named-invocation.ts").NamedInvocationPayload["profile"];
+        profile: NamedInvocationPayload["profile"];
         messageCount: number;
     };
 }
@@ -116,7 +117,7 @@ export interface PromptSessionResult {
 export interface UserPromptResult extends PromptSessionResult, PublicUserPromptResult {}
 
 export interface ResumeSessionOptions extends PublicResumeSessionOptions {
-    mcpServers?: McpServerDefinition[];
+    mcpServers?: McpRequestServer[];
 }
 
 export type RuntimeRootSessionManager = SessionManager & { dispose?(): void };

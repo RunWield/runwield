@@ -3,11 +3,7 @@ import { parseArgs } from "../../shared/cli-args.ts";
 import { redactCollaborationUrl } from "@runwield/plans/plan-server";
 import { sharePlanForReview } from "../../plan-store/index.ts";
 
-export {
-    sharePlanForReview,
-    type SharePlanForReviewOptions,
-    type SharedPlanReviewLink,
-} from "../../plan-store/index.ts";
+export { sharePlanForReview, type SharedPlanReviewLink } from "../../plan-store/index.ts";
 
 type PlansShareArgs =
     | { help: true; projectSecrets: boolean }

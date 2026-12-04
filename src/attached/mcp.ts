@@ -68,7 +68,7 @@ export async function runAttachedMcpServer(
                 name,
                 description:
                     name === "status"
-                        ? "Read compact workflow state by default. Use inspectOnly:true to identify saved work without advancing it or opening review. Otherwise timeoutMs and waitForRevision wait for browser decisions. Fetch role instructions with get_instructions."
+                        ? "Read compact workflow state by default. Use inspectOnly:true to identify saved work without advancing it or opening review. Otherwise timeoutMs and waitForRevision wait for browser decisions or pending Sequence status. Fetch role instructions with get_instructions."
                         : description,
                 inputSchema: {
                     ...inputSchema,
@@ -160,6 +160,7 @@ export async function runAttachedMcpServer(
                 coordinated.ok && "compatibility" in coordinated && coordinated.compatibility
                     ? isBlockingCompatibility(coordinated.compatibility)
                     : false;
+            const waitAction = coordinated.workflow?.nextAction;
             if (
                 operation.name === "status" &&
                 !inspection &&
@@ -170,7 +171,9 @@ export async function runAttachedMcpServer(
                 typeof waitForRevision === "number" &&
                 coordinated.workflow &&
                 coordinated.workflow.revision === waitForRevision &&
-                ["review", "code_review"].includes(coordinated.workflow.nextAction.kind)
+                (waitAction?.kind === "review" ||
+                    waitAction?.kind === "code_review" ||
+                    (waitAction?.kind === "validation_recovery" && waitAction.retryWith === "status"))
             ) {
                 const workflowId = coordinated.workflow.workflowId;
                 const expectedActionId = actionId(coordinated.workflow.nextAction, coordinated.workflow);
@@ -193,6 +196,7 @@ export async function runAttachedMcpServer(
                     coordinated = latest;
                     if (
                         !latest.workflow ||
+                        latest.workflow.nextAction.kind !== waitAction.kind ||
                         latest.workflow.revision !== waitForRevision ||
                         latestActionId !== expectedActionId
                     ) {
@@ -201,7 +205,7 @@ export async function runAttachedMcpServer(
                 }
             }
             const canHost = !closing && !blocked && !inspection;
-            const review =
+            const hostedReview =
                 canHost && coordinated.workflow
                     ? await ensureReviewHosted(
                           projectRoot,
@@ -222,6 +226,7 @@ export async function runAttachedMcpServer(
                           { signal: shutdown.signal },
                       )
                     : null;
+            const review = refreshed?.workflow && refreshed.workflow.nextAction.kind !== "review" ? null : hostedReview;
             const current = coordinated.workflow
                 ? {
                       ...coordinated,

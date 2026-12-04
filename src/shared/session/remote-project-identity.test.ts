@@ -5,12 +5,8 @@ import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { type RemoteHostIdentity, type RemoteTarget } from "../remote/target.ts";
-import {
-    ensureProject,
-    ensureRemoteProject,
-    listProjectsFromDisk,
-    sessionDirForProject,
-} from "./file-session-storage.ts";
+import { ensureProject, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
+import { ensureRemoteProject, listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 
 const host: RemoteHostIdentity = {
     hostname: "first.example",

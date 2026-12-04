@@ -4,7 +4,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { crash } from "./delivery-recovery-test-fixture.ts";
 import { readAttachedAction } from "./coordinator.ts";
 import {

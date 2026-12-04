@@ -2,15 +2,15 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { assertExists } from "./assertions.ts";
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createGitPort } from "../shared/git-port.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "./workflow-agent-tools.ts";
 import { continueWorkflowValidation } from "../shared/workflow/validation.ts";
-import { runLocalCI } from "../shared/workflow/validation-local-ci.ts";
-import { getWorkflowDiff, getWorktreeReviewDiff } from "../shared/workflow/git-snapshot.ts";
-import { parseDiffFiles } from "../shared/workflow/review-diff.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import { type ReviewCompleteParams } from "@runwield/tools";
 import { type HostFixture } from "../shared/workflow/testing/validation-host-fixture.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import {
     type RuntimeInteractionRequest,
     type RuntimeInteractionResponse,
@@ -50,7 +50,7 @@ export async function sessionScript(fixture: HostFixture, script: SessionScript)
             planContent: plan.markdown,
             triageMeta: plan.attrs,
             git: createGitPort(),
-            localCI: { run: runLocalCI },
+            localCI: sessionMechanicalValidation,
             workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
             semanticReviewPort: {
                 async runIsolatedAgentSession(request) {

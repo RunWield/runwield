@@ -4,10 +4,6 @@
  * router triage flow.
  */
 
-import {
-    resolveExecutionOwner as resolveExecutionOwnerImpl,
-    supportsPairExecution as supportsPairExecutionImpl,
-} from "./execution-collaboration.ts";
 import { runPlanningAgent as runPlanningAgentImpl } from "./planning-agent.ts";
 import {
     executePlan as executePlanImpl,
@@ -24,16 +20,12 @@ export {
 } from "./workflow-slicer.ts";
 export { buildEngineerRequest, buildSlicerRequest } from "./workflow-prompts.ts";
 export {
-    extractAssistantOutput,
     readLatestPlanOutcome,
     readLatestReviewOutcome,
     readLatestTaskCompletedOutcome,
     readLatestTaskCompletedReport,
 } from "./workflow-results.ts";
-export { CollaborationStyles, PairCheckpointDecisions, PairPauseReasons } from "./execution-collaboration.ts";
 
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanExecutionPolicy } from "@runwield/plans/format";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
 import type { PlanExecutionResult, ExecutePlanOptions } from "./plan-executor.ts";
@@ -46,8 +38,6 @@ export type PlanOutcomeResult = PlanWrittenEventPayload;
 export type PlanOutcome = PlanOutcomeResult["outcome"];
 export type PreparedPlanSegmentHandoffOptions = Parameters<typeof executePreparedPlanSegmentHandoffImpl>[0];
 
-export type ExecutionOwner = PlanExecutionPolicy["executionAgent"];
-
 /** The facade forwards Runtime's partial inputs to the existing JS-compatible implementation. */
 export interface WorkflowPlanningOptions extends Omit<Partial<RunPlanningAgentOptions>, "triageMeta"> {
     hostedSession: HostedSession;
@@ -57,14 +47,6 @@ export interface WorkflowPlanningOptions extends Omit<Partial<RunPlanningAgentOp
 export interface WorkflowExecutionOptions extends Omit<Partial<ExecutePlanOptions>, "triageMeta"> {
     hostedSession: HostedSession;
     triageMeta?: RuntimeTriageInput;
-}
-
-export function resolveExecutionOwner(meta: Partial<PlanFrontMatter>): ExecutionOwner {
-    return resolveExecutionOwnerImpl(meta) as ExecutionOwner;
-}
-
-export function supportsPairExecution(hostedSession: HostedSession): boolean {
-    return supportsPairExecutionImpl(hostedSession);
 }
 
 /**

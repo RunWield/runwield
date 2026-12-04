@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { parseDiffFiles } from "../workflow/review-diff.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
 import type { AttachedWorkflowView } from "./operations.ts";
 
 let indexRuntime: Promise<void> | undefined;
@@ -16,7 +16,7 @@ export function prepareIndexRuntime(): Promise<void> {
 }
 
 type Fixture = Awaited<ReturnType<typeof attachedValidationFixture>>;
-export async function inspectSemantic(fixture: Fixture, workflow: AttachedWorkflowView) {
+export async function inspectSemantic(fixture: Pick<Fixture, "call">, workflow: AttachedWorkflowView) {
     const action = workflow.nextAction;
     assert(action.kind === "validation" && action.request.kind === "reviewer", JSON.stringify(workflow));
     for (const file of parseDiffFiles(
@@ -34,7 +34,7 @@ export async function inspectSemantic(fixture: Fixture, workflow: AttachedWorkfl
     }
     return { workflow, actionId: action.actionId };
 }
-export async function approveSemantic(fixture: Fixture, workflow: AttachedWorkflowView) {
+export async function approveSemantic(fixture: Pick<Fixture, "call">, workflow: AttachedWorkflowView) {
     const inspected = await inspectSemantic(fixture, workflow);
     const result = await fixture.call("review_complete", inspected.workflow, {
         actionId: inspected.actionId,

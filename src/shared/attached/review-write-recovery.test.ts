@@ -1,8 +1,9 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "./coordinator.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
 import { spawnAttachedCli, submitReview, withProject } from "./attached-test-fixture.ts";
@@ -36,7 +37,7 @@ test("a saved pending checkpoint with committed approval/readiness recovers with
         assert(restored.kind === "not_pending");
         assertEquals(restored.workflow.state, "plan_ready");
         assertEquals(await fsReadFile(opened.basis.planPath, "utf8"), bytes);
-        assertEquals((await loadPlan(root, "dark-mode-toggle"))?.attrs.status, "ready_for_work");
+        assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status, "ready_for_work");
         assertEquals(restored.workflow.review?.outcome, undefined, "Recovery must not invent a browser outcome.");
     });
 });

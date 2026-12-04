@@ -1,13 +1,23 @@
-import { openWorkflow } from "@runwield/workflow";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
-import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
-import { getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { readOwnerWorkflowAttempts } from "@runwield/plans/workflow-observations";
+import { openProjectWorkflows } from "@runwield/workflow";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
+import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
+import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
+import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
-import { openProjectPlanStore, preparePlanWorkflow } from "../../plan-store/index.ts";
-import { createGitPort } from "../git-port.ts";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { executePlanAction, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -19,15 +29,52 @@ import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { create, read, packageFixture, startDriver } from "../testing/plan-package-fixture.ts";
-import { loadPackageWorkflowPlan } from "../../plan-store/workflows.ts";
-import { withPackageWorkflow } from "../../plan-store/workflows.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import type { PackageExecutionContinuation } from "../../plan-store/workflows.ts";
+
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
-import { inspectWorktreeRegistry } from "../worktree-registry.ts";
+import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
+
+interface ExecutionContinuationOutcome {
+    kind: string;
+    binding: PackageExecutionContinuation["binding"];
+}
+
+test("Plan owner batches exact identities and surfaces uncertainty about missing results", async () => {
+    const f = await packageFixture();
+    try {
+        const first = await create(f.identity);
+        const second = await create(f.identity, { planId: "plan-two", name: "two" });
+        const firstId = plans.identity.parse(first.metadata.planId);
+        const secondId = plans.identity.parse(second.metadata.planId);
+        const missingId = plans.identity.parse("one");
+        ok(firstId && secondId && missingId);
+
+        const known = await readOwnerWorkflowAttempts(f.identity, [secondId, missingId, firstId, secondId]);
+        deepEqual(
+            known.map(({ planId, attemptId }) => [planId, attemptId]),
+            [
+                [secondId, undefined],
+                [firstId, undefined],
+            ],
+        );
+
+        const metadata = join(second.path, "plan.wld.json");
+        await fs.writeFile(metadata, "{", "utf8");
+        deepEqual(await readOwnerWorkflowAttempts(f.identity, [firstId]), [known[1]]);
+        await rejects(() => readOwnerWorkflowAttempts(f.identity, [missingId]), /Malformed Plan package JSON/);
+        await rejects(() => readOwnerWorkflowAttempts(f.identity, [firstId, missingId]), /Malformed Plan package JSON/);
+        equal(await fs.readFile(metadata, "utf8"), "{");
+    } finally {
+        await f.cleanup();
+    }
+});
 
 test("package execution prepares an isolated code worktree without materializing the Plan", async () => {
     const f = await packageFixture();
+    const foreign = await packageFixture();
     try {
         const p = await create(f.identity, {
             definition: {
@@ -38,7 +85,7 @@ test("package execution prepares an isolated code worktree without materializing
                 targetBranch: "main",
             },
         });
-        const workflow = await withPackageWorkflow(
+        await withPackageWorkflow(
             f.root,
             { identity: f.identity, planId: p.metadata.planId, expectedRevision: 1 },
             async () => {
@@ -54,16 +101,39 @@ test("package execution prepares an isolated code worktree without materializing
                     event: "readiness_passed",
                     currentStatus: "approved",
                 });
-                const plan = await loadPackageWorkflowPlan("one");
-                return await startActiveExecutionWorkflow({
-                    cwd: f.root,
-                    planName: "one",
-                    triageMeta: plan.attrs,
-                    currentStatus: "ready_for_work",
-                    ports: createExecutionStartPorts(),
-                });
             },
         );
+        const planId = plans.identity.parse(p.metadata.planId);
+        ok(planId);
+        const dbPath = getOwnerCoordinationDatabasePath();
+        await rejects(fs.stat(dbPath), { code: "ENOENT" });
+        await rejects(
+            async () => await openProjectWorkflows(f.identity.projectId).forPlan(planId).readProgress(),
+            /not registered/,
+        );
+        await rejects(fs.stat(dbPath), { code: "ENOENT" });
+        const registry = projects.registrations.open();
+        try {
+            equal(registry.register({ root: f.root }).projectId, f.identity.projectId);
+        } finally {
+            registry.close();
+        }
+        const project = openProjectWorkflows(f.identity.projectId);
+        const selected = project.forPlan(planId);
+        const registryPath = getWorktreeRegistryPath(f.root);
+        const beforeRegistry = await fs.readFile(registryPath, "utf8").catch(() => undefined);
+        equal((await selected.reconcilePreparation()).admission, "ready");
+        equal((await selected.readProgress())?.attemptId, undefined);
+        equal((await project.readActivity([planId])).size, 0);
+        equal(await fs.readFile(registryPath, "utf8").catch(() => undefined), beforeRegistry);
+        await rejects(selected.startOrResume(), /host's admitted checkout/);
+        await rejects(selected.startOrResume({ executionCheckout: foreign.root }), /belonging to this Project/);
+        await rejects(
+            selected.startOrResume({ executionCheckout: f.root, expectedRevision: packageWorkflowRevision(p) }),
+            /Plan revision changed after approval/,
+        );
+        equal((await read(f.identity)).metadata.workflow?.attempt, undefined);
+        const workflow = (await selected.startOrResume({ executionCheckout: f.root })).state;
         ok(workflow.executionCwd && workflow.executionCwd !== f.root);
         equal(workflow.executionMode, "worktree");
         await rejects(fs.access(join(workflow.executionCwd, "docs/plans/one.md")));
@@ -71,7 +141,6 @@ test("package execution prepares an isolated code worktree without materializing
         const entries = (await inspectWorktreeRegistry(f.root)).entries;
         equal(entries.length, 1);
         equal(entries[0].id, (await read(f.identity)).metadata.workflow?.attempt?.attemptId);
-        const registryPath = getWorktreeRegistryPath(f.root);
         const registryBefore = await fs.readFile(registryPath, "utf8");
         const store = openProjectPlanStore(f.identity.projectId, { admitted: f.identity });
         ok(plans.identity.isValid(p.metadata.planId));
@@ -100,6 +169,7 @@ test("package execution prepares an isolated code worktree without materializing
         await git(f.root, ["worktree", "remove", "--force", workflow.executionCwd]);
     } finally {
         await f.cleanup();
+        await foreign.cleanup();
     }
 });
 
@@ -168,6 +238,68 @@ test("first execution prepares the default Epic branch while honoring the saved 
     }
 });
 
+test("selected checkout reads stay with their repository while fresh admission follows the requested clone", async () => {
+    const f = await packageFixture();
+    const remote = `${f.root}-remote.git`;
+    const clone = `${f.root}-clone`;
+    const worktree = `${f.root}-linked`;
+    try {
+        await git(f.root, ["clone", "--bare", f.root, remote]);
+        await git(f.root, ["remote", "add", "origin", remote]);
+        await projects.checkout.admit(f.root);
+        await git(f.root, ["clone", remote, clone]);
+        const pending = projects.checkout.inspect(clone);
+        ok(pending.kind === "pending");
+        const linked = await projects.checkout.admit(clone, {
+            choice: { kind: "link", candidates: pending.candidates, projectId: f.identity.projectId },
+        });
+        ok(linked.kind === "existing" && linked.identity.repositoryId !== f.identity.repositoryId);
+        await git(f.root, ["worktree", "add", "--detach", worktree]);
+        const attached = await projects.checkout.admit(worktree);
+        ok(attached.kind === "existing" && attached.identity.repositoryId === f.identity.repositoryId);
+        await create(f.identity);
+        const cloneAccess = JSON.stringify(await checkoutPlanAccess.select(clone, "one"));
+        ok(cloneAccess);
+
+        await checkoutPlanAccess.withWorkflow(f.root, "one", async () => {
+            const ownerAccess = JSON.stringify(checkoutPlanAccess.capture());
+            ok(ownerAccess && ownerAccess !== cloneAccess);
+            await rejects(
+                checkoutPlanAccess.withWorkflow(clone, "one", () => {
+                    throw new Error("foreign repository entered the admitted workflow");
+                }),
+                /different Project, repository, or personal owner/,
+            );
+            equal(JSON.stringify(checkoutPlanAccess.capture()), ownerAccess);
+
+            const savedRead = checkoutPlanAccess.captureReadContext();
+            await savedRead(worktree, () => {
+                ok(checkoutPlanAccess.capture());
+                return Promise.resolve();
+            });
+            await rejects(
+                savedRead(clone, () => Promise.reject(new Error("foreign repository entered the saved scope"))),
+                PlanAccessMismatchError,
+            );
+
+            const projectRead = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+            await projectRead(clone, async () => {
+                equal(checkoutPlanAccess.capture(), undefined);
+                equal(JSON.stringify(await checkoutPlanAccess.select(clone, "one")), cloneAccess);
+            });
+        });
+        await checkoutPlanAccess.withWorkflow(clone, "one", () => {
+            equal(JSON.stringify(checkoutPlanAccess.capture()), cloneAccess);
+            return Promise.resolve();
+        });
+    } finally {
+        await fs.rm(worktree, { recursive: true, force: true });
+        await fs.rm(clone, { recursive: true, force: true });
+        await fs.rm(remote, { recursive: true, force: true });
+        await f.cleanup();
+    }
+});
+
 test("two linked clones racing execution retain one package attempt and one code worktree", async () => {
     const f = await packageFixture();
     const remote = `${f.root}-remote.git`;
@@ -218,17 +350,27 @@ test("two linked clones racing execution retain one package attempt and one code
                 });
             },
         );
+        const readiness = (await read(f.identity)).metadata.workflow?.readiness;
+        ok(readiness);
         const barrier = join(f.root, "start-barrier");
-        const first = startDriver({ identity: f.identity, command: "execution", barrier });
-        const second = startDriver({ identity: linked.identity, command: "execution", barrier });
-        await Promise.all([first.ready(), second.ready()]);
-        await fs.writeFile(barrier, "go");
+        const request = { command: "race-execution", barrier } as const;
+        const first = startDriver({ ...request, identity: f.identity });
+        const second = startDriver({ ...request, identity: linked.identity });
+        try {
+            await Promise.all([first.ready("reserving-execution"), second.ready("reserving-execution")]);
+            await fs.writeFile(barrier, "go");
+        } catch (error) {
+            first.child.kill();
+            second.child.kill();
+            await Promise.allSettled([first.done, second.done]);
+            throw error;
+        }
         const outcomes = await Promise.all([first.done, second.done]);
         equal(outcomes.filter((result) => result.code === 0).length, 1, JSON.stringify(outcomes));
-        ok(
-            outcomes.some((result) => result.output.includes("PackageExecutionContinuation")),
-            JSON.stringify(outcomes),
-        );
+        const denied = outcomes.find((result) => result.code === 2);
+        ok(denied, JSON.stringify(outcomes));
+        const continuation: ExecutionContinuationOutcome = JSON.parse(denied.output.trimEnd().split("\n").at(-1)!);
+        equal(continuation.kind, "PackageExecutionContinuation", JSON.stringify(outcomes));
         const entries = [
             ...(await inspectWorktreeRegistry(f.root)).entries,
             ...(await inspectWorktreeRegistry(clone)).entries,
@@ -245,15 +387,101 @@ test("two linked clones racing execution retain one package attempt and one code
         );
         const binding = (await read(f.identity)).metadata.workflow?.attempt;
         equal(entries[0].id, binding?.attemptId);
+        deepEqual(binding?.input, readiness);
+        deepEqual(continuation.binding, binding);
         equal(entries[0].planId, p.metadata.planId);
-        await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
         const otherIdentity = binding!.repositoryId === f.identity.repositoryId ? linked.identity : f.identity;
-        const current = await read(f.identity);
-        const prepared = await preparePlanWorkflow(otherIdentity.checkoutRoot, "one", {
-            identity: otherIdentity,
+        const location = await checkoutPlanLocations.inspect(otherIdentity.checkoutRoot, p.metadata.name);
+        equal(location.registryRoot, otherIdentity.checkoutRoot);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), true);
+        const project = openHostProjectWorkflows(otherIdentity.projectId, { admitted: otherIdentity });
+        ok(plans.identity.isValid(p.metadata.planId));
+        const workflow = project.forPlan(p.metadata.planId);
+        const registry = getWorktreeRegistryPath(binding!.repositoryRoot);
+        const before = await fs.readFile(registry, "utf8");
+        const originalEvidence = await loadPlanActionEvidence(binding!.repositoryRoot, p.metadata.planId);
+        const linkedEvidence = await loadPlanActionEvidence(otherIdentity.checkoutRoot, p.metadata.planId);
+        deepEqual(linkedEvidence, originalEvidence);
+        ok(
+            linkedEvidence.kind === "success" && linkedEvidence.evidence.worktree.kind === "attempt",
+            JSON.stringify(linkedEvidence),
+        );
+        equal(linkedEvidence.evidence.worktree.id, entries[0].id);
+        const reservedAttempt = entries[0];
+        const cloneRegistryPath = getWorktreeRegistryPath(otherIdentity.checkoutRoot);
+        const cloneRegistryBefore = await fs.readFile(cloneRegistryPath).catch(() => undefined);
+        equal((await inspectWorktreeRegistry(otherIdentity.checkoutRoot)).entries.length, 0);
+        const metadataPath = join(p.path, "plan.wld.json");
+        const metadataBefore = await fs.readFile(metadataPath);
+        const ambiguousAttempt = { ...reservedAttempt, id: "second-attempt" };
+        const corruptRegistries = [
+            { text: "{", ids: [reservedAttempt.id] },
+            {
+                text: JSON.stringify({ version: 2, entries: [{ ...reservedAttempt, planId: "different-plan" }] }),
+                ids: [reservedAttempt.id],
+            },
+            {
+                text: JSON.stringify({ version: 2, entries: [reservedAttempt, ambiguousAttempt] }),
+                ids: [reservedAttempt.id, ambiguousAttempt.id],
+            },
+        ];
+        try {
+            for (const { text, ids } of corruptRegistries) {
+                await fs.writeFile(registry, text);
+                const result = await loadPlanActionEvidence(otherIdentity.checkoutRoot, p.metadata.planId);
+                ok(result.kind === "recovery_required", JSON.stringify(result));
+                deepEqual([...result.entryIds].sort(), [...ids].sort());
+                equal(await fs.readFile(registry, "utf8"), text);
+                deepEqual(await fs.readFile(cloneRegistryPath).catch(() => undefined), cloneRegistryBefore);
+                deepEqual(await fs.readFile(metadataPath), metadataBefore);
+            }
+        } finally {
+            await fs.writeFile(registry, before);
+        }
+        const mutation = await executePlanAction(otherIdentity.checkoutRoot, {
+            action: "put_on_hold",
             planId: p.metadata.planId,
-            expectedRevision: current.metadata.revision,
+            expectedRevision: linkedEvidence.evidence.revision,
+            expectedStatus: linkedEvidence.evidence.status,
+            expectedWorktree: linkedEvidence.evidence.worktree,
         });
+        equal(mutation.kind, "recovery_required");
+        equal(await fs.readFile(registry, "utf8"), before);
+        equal((await workflow.reconcilePreparation()).admission, "resume");
+        equal((await workflow.readProgress())?.attemptId, entries[0].id);
+        equal((await project.readActivity([p.metadata.planId])).get(p.metadata.planId)?.attemptId, entries[0].id);
+        equal(await fs.readFile(registry, "utf8"), before);
+        const otherAccess = await checkoutPlanAccess.select(otherIdentity.checkoutRoot, "one");
+        ok(otherAccess);
+        await rejects(
+            checkoutPlanAccess.resumeAttempt(otherIdentity.checkoutRoot, otherAccess, entries[0].id, () => {
+                throw new Error("non-owning repository entered the recorded attempt");
+            }),
+            /another repository or personal owner/,
+        );
+        await checkoutPlanAccess.withWorkflow(otherIdentity.checkoutRoot, "one", async () => {
+            await rejects(workflow.resumeAttempt(), /different Project, repository, or personal owner/);
+        });
+        const resumed = await workflow.resumeAttempt();
+        equal(resumed.state.worktreeId, entries[0].id);
+        equal(resumed.state.executionCwd, entries[0].path);
+        await rejects(
+            workflow.resumeAttempt({ attemptId: "some-other-attempt" }),
+            /recorded execution attempt changed/i,
+        );
+        await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
+        equal(location.plan?.attrs.worktreeId, entries[0].id);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), false);
+        const current = await read(f.identity);
+        const prepared = await preparePlanWorkflow(
+            otherIdentity.checkoutRoot,
+            "one",
+            retainLocalPlanAccess({
+                identity: otherIdentity,
+                planId: p.metadata.planId,
+                expectedRevision: current.metadata.revision,
+            }),
+        );
         equal(prepared.plan?.attrs.worktreeId, undefined);
         equal((await read(f.identity)).metadata.workflow?.attempt, undefined);
         equal(await fs.readFile(join(entries[0].path, "README.md"), "utf8"), "latest remote code\n");
@@ -347,7 +575,9 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                     deepEqual((await read(identity)).metadata.workflow!.attempt!.input, input);
                     await rejects(
                         (
-                            await openWorkflow({ cwd: projectRoot, planName: "one" }).resumeAttempt({
+                            await (
+                                await openCheckoutWorkflow({ cwd: projectRoot, planName: "one" })
+                            ).resumeAttempt({
                                 attemptId:
                                     result.executionContext?.packageAttemptId || result.executionContext?.worktreeId,
                             })
@@ -366,7 +596,7 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                                     planContent: "",
                                     triageMeta: {},
                                     git: createGitPort(),
-                                    localCI: systemLocalCIPort,
+                                    localCI: sessionMechanicalValidation,
                                     workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                                 },
                             },
@@ -521,7 +751,9 @@ for (const scenario of ["default-target", "reset-abandoned"] as const) {
                     }
                     await fs.writeFile(join(workflow.executionCwd!, "result.txt"), "implemented\n");
                     await (
-                        await openWorkflow({ cwd: f.root, planName: "one" }).resumeAttempt({
+                        await (
+                            await openCheckoutWorkflow({ cwd: f.root, planName: "one" })
+                        ).resumeAttempt({
                             attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
                         })
                     ).acceptCompletion({});

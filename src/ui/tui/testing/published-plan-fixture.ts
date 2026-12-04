@@ -1,9 +1,12 @@
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import type { PlanFrontMatter } from "@runwield/plans";
+import { workRecords } from "@runwield/plans/work-records";
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { inspectLocalHomeStore } from "../../../plan-store/access.ts";
-import { withLocalPlanWorkflow } from "../../../plan-store/index.ts";
-import { selectedPackage } from "../../../plan-store/workflows.ts";
-import { publicationCopiesForCheckout } from "../../../plan-store/index.ts";
-import { readPublishedDeliverySources } from "../../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
+
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 async function remoteGit(root: string, remote: string, args: string[]) {
@@ -23,7 +26,7 @@ export async function readGoldenPublishedPlan(root: string, name: string, remote
         const markdown = await remoteGit(root, remote, ["show", `${head}:docs/plans/${name}.md`]);
         return { ...parsePlanFrontMatter(markdown), markdown };
     }
-    return await withLocalPlanWorkflow(root, name, async () => {
+    return await checkoutPlanAccess.withWorkflow(root, name, async () => {
         const plan = await selectedPackage(name);
         const receipt = plan.metadata.workflow?.delivery;
         if (!receipt || receipt.mode === "non_git_in_place")
@@ -50,4 +53,23 @@ export async function readGoldenPublishedPlan(root: string, name: string, remote
             attrs: { ...sources.delivered.attrs, validatedCommit: receipt.validatedCommit },
         };
     });
+}
+
+/** Read the exact execution candidate and the Work Record linked by a published Plan. */
+export async function captureGoldenDeliveryEvidence(
+    root: string,
+    remote: string,
+    remoteHead: string,
+    plan: PlanFrontMatter,
+    artifactPath: string,
+) {
+    const recordPath = plan.workRecord?.path;
+    if (!plan.validatedCommit || !recordPath || !artifactPath)
+        throw new Error(`Published Plan ${plan.planId} must identify its validated artifact and Work Record.`);
+    const [validatedArtifact, recordText] = await Promise.all([
+        remoteGit(root, remote, ["show", `${plan.validatedCommit}:${artifactPath}`]),
+        remoteGit(root, remote, ["show", `${remoteHead}:${recordPath}`]),
+    ]);
+    const record = workRecords.documents.parse(recordText, { path: recordPath, relativePath: recordPath });
+    return { validatedArtifact, workRecord: { path: recordPath, attrs: record.attrs } };
 }

@@ -1,11 +1,13 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual as same } from "node:assert/strict";
 import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setCustomSetting, getDeliveryCopyPolicy } from "../settings.ts";
+import { setCustomSetting } from "../settings.ts";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
-import { savePlanDocument, withPlanAccess, selectPlanAccess } from "../../plan-store/index.ts";
-import { restoreWorkRecordDocument } from "../work-records/store.ts";
+import { savePlanDocument } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
 import { EVIDENCE, reachPlanning, planWrittenInput, runOperation, readRecordBytes } from "./attached-test-fixture.ts";
 import type { AttachedJsonObject, AttachedReadOperationName } from "./operations.ts";
@@ -16,7 +18,11 @@ test("Connect document reads bind canonical Plan pages and Work Records to the c
     try {
         await setCustomSetting("plans", { deliveryCopies: false }, "project", f.root);
         await setCustomSetting("workRecords", { deliveryCopies: false }, "project", f.root);
-        same(getDeliveryCopyPolicy(f.root), { plans: false, workRecords: false });
+        same(workflowExecutionPreferences.read(f.root).publication, {
+            plans: false,
+            workRecords: false,
+            autoGenerateRecords: true,
+        });
         await makeDirectory(join(f.root, "docs", "plans"), { recursive: true });
         await writeFile(join(f.root, "docs", "plans", "dark-mode-toggle.md"), "# Stale checkout copy\n");
         const checklist = "# Manual QA\r\n\r\n- [ ] Check contrast.\r\n";
@@ -26,7 +32,8 @@ test("Connect document reads bind canonical Plan pages and Work Records to the c
             documents: { "context.md": prose, "validation.md": "# Checks\n", "manual-qa.md": checklist },
         });
         const { planning } = await reachPlanning(f.root);
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
+        const planAccess = await checkoutPlanAccess.select(f.root, "plan-one");
+        await checkoutPlanAccess.withAccess(f.root, planAccess!, async () => {
             const submitted = await runOperation(
                 "plan_written",
                 f.root,
@@ -141,14 +148,15 @@ test("a restricted external host reads home documents through the actual MCP car
         const { planning } = await reachPlanning(f.root);
         const fixturePath = fileURLToPath(new URL("./document-host-fixture.ts", import.meta.url));
         await create(other.identity);
-        const foreign = await withPlanAccess(
+        const foreign = await checkoutPlanAccess.withAccess(
             other.root,
-            (await selectPlanAccess(other.root, "plan-one"))!,
+            (await checkoutPlanAccess.select(other.root, "plan-one"))!,
             async () => {
                 return await restoreWorkRecordDocument(other.root, recordAttrs(), recordBody);
             },
         );
-        await withPlanAccess(f.root, (await selectPlanAccess(f.root, "plan-one"))!, async () => {
+        const planAccess = await checkoutPlanAccess.select(f.root, "plan-one");
+        await checkoutPlanAccess.withAccess(f.root, planAccess!, async () => {
             const submitted = await runOperation(
                 "plan_written",
                 f.root,
@@ -239,7 +247,7 @@ test("Recorder document reads retain all-status Work Record access without advan
     try {
         await writeFile(join(fixture.cwd, "marker"), "pass");
         const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok);
+        assert(started.ok, started.ok ? "" : JSON.stringify(started.rejection));
         const ready = await approveSemantic(fixture, started.workflow);
         assert(ready.ok && ready.workflow.nextAction.kind === "recorder");
         const archived = await restoreWorkRecordDocument(

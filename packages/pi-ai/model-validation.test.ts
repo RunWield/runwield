@@ -1,4 +1,4 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals } from "node:assert/strict";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";

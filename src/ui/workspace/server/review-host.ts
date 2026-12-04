@@ -1,4 +1,5 @@
 /** One lazy listener for token-scoped reviews and document readers in this process. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { unlinkSync } from "node:fs";
 import { PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "../../../constants.ts";
 import { type HttpHandler, type HttpServer, serveHttp } from "../../../shared/http-server.ts";
@@ -101,7 +102,11 @@ export const reviewHost = {
             );
         }
         const origin = remoteHost?.origin ?? `http://127.0.0.1:${listener.addr.port}`;
-        registrations.set(token, { handler, ...options });
+        // Bun carries the listener's first launch context into requests. Each token owns its own context.
+        registrations.set(token, {
+            handler: AsyncLocalStorage.bind(handler),
+            onError: AsyncLocalStorage.bind(options.onError),
+        });
         let released: Promise<void> | null = null;
         return {
             origin,

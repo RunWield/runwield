@@ -1,4 +1,4 @@
-import { AGENTS } from "../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 
 export type Measurement = number | "unavailable";
 export interface ReviewMeasurements {
@@ -48,7 +48,9 @@ export function readReviewMeasurements(text: string): ReviewMeasurements {
     } catch {
         // An incomplete or unreadable journal cannot establish measurements.
     }
-    const roots = records.filter((record) => record.event === "execution_started" && record.agent === AGENTS.REVIEWER);
+    const roots = records.filter(
+        (record) => record.event === "execution_started" && record.agent === agentRegistry.ids.primary.REVIEWER,
+    );
     const executions = new Set(roots.map((record) => record.executionId));
     for (let previousSize = -1; previousSize !== executions.size;) {
         previousSize = executions.size;

@@ -1,14 +1,16 @@
-import { recordDeliveryEvidence } from "./delivery-evidence.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
  * @module shared/workflow/validation-mechanical
  * Repository CI and the repair loop that returns failures to the execution Agent.
  */
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { AGENTS } from "../session/agent-registry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import type { AgentTurnOutcome, ValidationLocalCIResult } from "./validation-ports.ts";
-import type { PhaseContext, UserActionPause, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import { agentRegistry } from "@runwield/agents";
+
+import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { UserActionPause } from "@runwield/workflow/decisions";
 import {
     getProjectRoot,
     preserveValidationContinuationState,
@@ -16,12 +18,13 @@ import {
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { CI_REPAIR_CYCLES, type UserActionOption } from "./validation-types.ts";
+import { CI_REPAIR_CYCLES } from "@runwield/workflow/decisions";
+import type { UserActionOption } from "@runwield/workflow/decisions";
 import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
-import { ValidationInteractionTypes } from "./validation-ports.ts";
-import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
 import {
     decideValidationRecovery,
     readValidationRetryPolicy,
@@ -30,11 +33,12 @@ import {
 } from "./validation-recovery.ts";
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
-import { candidateIdentity } from "./validation-scope.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
-import { runValidationCommand, saveValidationCommand } from "./validation-local-ci.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
-import { requestHostRepair, saveHostCheckpoint } from "./validation-host-state.ts";
+import { requestHostRepair } from "./validation-host-repair.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const ENGINEER_FOLLOW_UP_OPTIONS: UserActionOption[] = [
     { value: "engineer_follow_up", label: "Engineer follow-up" },
@@ -74,7 +78,7 @@ async function handleMechanicalOperationalFailure(
     await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
     emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
     if (decision.action === "retry" && args.hostTurn) {
-        await saveHostCheckpoint(args, { operationalAttempts: operationalAttempt });
+        await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
         return {
             kind: "done",
             result: {
@@ -129,7 +133,7 @@ async function continueLastRepairSession(
 ) {
     const feedback = await requestEngineerFollowUpFeedback(args, prompt, defaultValue);
     if (feedback === null) return null;
-    const repairPrompt = buildValidationRepairPrompt({
+    const repairPrompt = validationHostEvidence.repair.prompt({
         executionCwd: context.executionCwd,
         repairCwd: context.executionCwd,
         worktreeId: context.worktreeId,
@@ -161,7 +165,7 @@ async function reloadValidationPlanSnapshot(args: ValidationLoopArgs): Promise<V
             : args.executionContext?.executionMode === "worktree" && args.executionContext.executionCwd
               ? args.executionContext.executionCwd
               : projectRoot;
-    const plan = await planDocumentsForCheckout(planCwd).load(args.planName);
+    const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (!plan) {
         const message = buildValidationUserMessage({
             kind: "user_action",
@@ -223,13 +227,13 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
             ciResult = { kind: "completed", exitCode: 1, output: pending.failureReason };
         } else if (args.hostTurn) {
             if (pending) {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: undefined,
                     pendingHostDecision: undefined,
                     hostDecisionChoices: undefined,
                 });
             }
-            let commandResult = await runValidationCommand({
+            let commandResult = await workflowValidationCommand.run({
                 cwd: phase.context.executionCwd,
                 settingsPolicy: "exact-project",
                 signal: args.hostTurn.signal,
@@ -241,8 +245,12 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                     prompt: buildValidationUserMessage({ kind: "validation_command_prompt" }),
                     allowEmpty: false,
                 });
-                await saveValidationCommand(phase.context.executionCwd, String(response.value || ""), "exact-project");
-                commandResult = await runValidationCommand({
+                await workflowValidationCommand.save(
+                    phase.context.executionCwd,
+                    String(response.value || ""),
+                    "exact-project",
+                );
+                commandResult = await workflowValidationCommand.run({
                     cwd: phase.context.executionCwd,
                     settingsPolicy: "exact-project",
                     signal: args.hostTurn.signal,
@@ -297,7 +305,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
             }
             operationalAttempts = 0;
             if (args.hostTurn && args.validationCheckpoint?.operationalAttempts) {
-                await saveHostCheckpoint(args, { operationalAttempts: 0 });
+                await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: 0 });
             }
         }
         if (ciResult.kind === "canceled") {
@@ -337,7 +345,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
         if (ciAttempts >= CI_REPAIR_CYCLES) {
             const pause: UserActionPause = {
                 whatHappened: `The tests for "${args.planName}" are still failing. ${args.session.getAgentDisplayName(
-                    AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+                    primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
                     phase.context.projectRoot,
                 )} tried ${CI_REPAIR_CYCLES} times and could not get them passing.`,
                 doThis: "Pick Engineer follow-up to reopen the last repair session, Retry only after you fixed the tests outside RunWield, or Stop to come back to this later.",
@@ -345,13 +353,13 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                 options: ENGINEER_FOLLOW_UP_OPTIONS,
             };
             if (args.hostTurn && !resumePending) {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: { ciAttempts, failureReason, evidence: ciEvidence },
                 });
             }
             const action = await pauseForUserAction(args, pause);
             if (args.hostTurn && action !== "engineer_follow_up") {
-                await saveHostCheckpoint(args, {
+                await validationHostEvidence.saveCheckpoint(args, {
                     pendingCiDecision: undefined,
                     pendingHostDecision: undefined,
                     hostDecisionChoices: undefined,
@@ -424,7 +432,7 @@ function pauseForEngineerFollowUp(
         args,
         buildValidationUserMessage({
             kind: "engineer_follow_up",
-            agent: args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
+            agent: args.session.getAgentDisplayName(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
         }),
         "warning",
     );
@@ -450,7 +458,7 @@ export async function dispatchCiRepair(
         args,
         buildValidationUserMessage({
             kind: "ci_repair",
-            agent: args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
+            agent: args.session.getAgentDisplayName(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot),
         }),
         "warning",
         { outcome: "running", stage: "engineer_repair", checks: { ci: "failed" } },
@@ -464,8 +472,8 @@ export async function dispatchCiRepair(
     );
     const request = {
         kind: "validation" as const,
-        agentName: AGENTS.REVIEWER_FEEDBACK_ENGINEER,
-        userRequest: buildValidationRepairPrompt({
+        agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+        userRequest: validationHostEvidence.repair.prompt({
             executionCwd: context.executionCwd,
             repairCwd: context.executionCwd,
             worktreeId: context.worktreeId,

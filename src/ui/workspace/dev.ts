@@ -5,7 +5,7 @@ import { getCwd } from "../../constants.ts";
  * Token auth is disabled in dev mode (localhost-only, no exposure risk).
  */
 
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createWorkspaceApp, type LocalWorkspaceAppOptions } from "./server.ts";
 
 export const app = createWorkspaceApp({

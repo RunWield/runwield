@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, strictEqual, rejects, throws, ok } from "node:assert/strict";
@@ -5,26 +7,26 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import process from "node:process";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
-import { getPlanDocumentRoot } from "./plan-store.ts";
-import { parsePlanTextStrict } from "@runwield/plans/format";
+import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import {
-    findPlanById,
-    listPlanResources,
-    listArchivedPlans,
-    loadArchivedPlan,
-    listPlans,
-    loadPlan,
-    loadPlanBodyById,
-} from "./shared/testing/plan-query-fixture.ts";
+    normalizePlanId,
+    parsePlanTextStrict,
+    planArtifactReference,
+    PlanFrontMatterParseError,
+} from "@runwield/plans/format";
+import { PlanNotFoundError } from "@runwield/plans/store";
+import { openPlanStoreForCheckout } from "./plan-store/index.ts";
+
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { defineGitFixture, git } from "./shared/git-test-fixture.ts";
 import {
     enterProjectRuntime,
     resolveProjectRuntimeLayout,
     ProjectRuntimeEntryRefusedError,
+    WORKFLOW_DETAILS_PENDING,
 } from "@runwield/project-runtime/layout";
-import { inspectControllerView, writeControllerState } from "./plan-store/controllers.ts";
-import { loadTargetPlan } from "./shared/workflow/planning-worktree.ts";
+import { inspectControllerView, writeControllerState } from "@runwield/plans/workflow-controller";
+import { findTargetBranchPlan, loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 
 function document(id: string, extra = "", body = "# Plan\n\nRésumé 世界 🧭\n") {
     return `---\n${id ? `planId: ${id}\n` : ""}classification: FEATURE\nstatus: ready_for_work\n${extra}---\n${body}`;
@@ -76,7 +78,11 @@ test("fresh catalog ignores unimported checkout documents and creates no runtime
     try {
         await writeDocument(root, "unadopted", document(""));
         const before = await snapshot(root);
-        const plans = await listPlanResources(root);
+        const reader = checkoutPlanDocuments.open(root);
+        deepStrictEqual(await reader.selectable(), []);
+        strictEqual(await reader.load("ordinary"), null);
+        strictEqual((await reader.strict("ordinary")).kind, "not_found");
+        const plans = await reader.resources();
         const unadopted = plans.find((plan) => plan.name === "unadopted");
         strictEqual("readAvailability" in (unadopted?.attrs || {}), false);
         strictEqual(unadopted, undefined);
@@ -104,13 +110,13 @@ test("pending runtime ignores checkout documents without projecting workflow tru
         await writeFile(join(legacy, "name%3Aordinary.json.lock"), "");
         await writeDocument(root, "ordinary", document("ordinary-id", "executionMode: worktree\nworktreeId: stale\n"));
         const before = await snapshot(root);
-        const plans = await listPlanResources(root);
+        const plans = await checkoutPlanDocuments.open(root).resources();
         const ordinary = plans.find((plan) => plan.name === "ordinary");
         strictEqual(ordinary, undefined);
         deepStrictEqual(plans, []);
-        strictEqual(await loadPlan(root, "ordinary"), null);
-        deepStrictEqual(await listArchivedPlans(root), []);
-        deepStrictEqual(await listPlans(root), []);
+        strictEqual(await checkoutPlanDocuments.open(root).load("ordinary"), null);
+        deepStrictEqual(await checkoutPlanDocuments.open(root).archives(), []);
+        deepStrictEqual(await checkoutPlanDocuments.open(root).list(), []);
         deepStrictEqual(await snapshot(root), before);
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -123,9 +129,9 @@ test("legacy document controller hints are not imported by canonical reads", asy
         await enterProjectRuntime(root);
         await writeDocument(root, "ordinary", document("ordinary-id", "executionReport: legacy report\n"));
         const before = await snapshot(root);
-        const plan = await loadPlan(root, "ordinary");
+        const plan = await checkoutPlanDocuments.open(root).load("ordinary");
         strictEqual(plan, null);
-        deepStrictEqual(await listPlanResources(root), []);
+        deepStrictEqual(await checkoutPlanDocuments.open(root).resources(), []);
         deepStrictEqual(await snapshot(root), before);
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -138,9 +144,9 @@ test("blocked catalog preserves the specific runtime refusal rather than droppin
         await withRetainedPlanFixture(root, async () => {
             const layout = await enterProjectRuntime(root);
             await writeFile(layout.primary.layoutMarkerPath, JSON.stringify({ version: 999 }));
-            await rejects(() => loadPlan(root, "ordinary"), ProjectRuntimeEntryRefusedError);
-            await rejects(() => listPlans(root), ProjectRuntimeEntryRefusedError);
-            await rejects(() => listPlanResources(root), /newer/);
+            await rejects(() => checkoutPlanDocuments.open(root).load("ordinary"), ProjectRuntimeEntryRefusedError);
+            await rejects(() => checkoutPlanDocuments.open(root).list(), ProjectRuntimeEntryRefusedError);
+            await rejects(() => checkoutPlanDocuments.open(root).resources(), /newer/);
         });
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -153,17 +159,107 @@ test("target snapshot identity and body reads use local Git bytes without filesy
         await withRetainedPlanFixture(root, async () => {
             await git(root, ["remote", "add", "origin", `${root}-unavailable.git`]);
             const before = await snapshot(root);
-            const resource = await findPlanById(root, "child-id");
+            const resource = await checkoutPlanDocuments.open(root).byId("child-id");
             const commit = await git(root, ["rev-parse", "target"]);
             strictEqual(resource.path, `${commit}:docs/plans/epic/01-child.md`);
             strictEqual(resource.body.includes("Résumé 世界 🧭"), true);
-            const body = await loadPlanBodyById(root, "child-id");
+            const body = await checkoutPlanDocuments.open(root).bodyById("child-id");
             strictEqual(body.markdown, resource.markdown);
             strictEqual(body.body, resource.body);
             ok(body.bodyHash);
             throws(() => getPlanDocumentRoot(resource.path), /not a writable document/);
             throws(() => getPlanDocumentRoot("HEAD:docs/plans/ordinary.md"), /not a writable document/);
             deepStrictEqual(await snapshot(root), before);
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("retained checkout lookups preserve filename suffixes and literal Plan directory prefixes", async () => {
+    const root = await fixture.checkout();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            for (const [name, planId] of [
+                ["release", "release-id"],
+                ["release.md", "release-md-id"],
+                ["docs/plans/release", "nested-release-id"],
+            ]) {
+                await writeDocument(root, name, document(planId, "", `# ${planId}\n`));
+            }
+            await git(root, ["add", "docs/plans"]);
+            await git(root, ["commit", "-m", "Store distinct Plan filenames"]);
+            await git(root, ["branch", "release-target"]);
+            const before = await snapshot(root);
+            for (const [reference, planId] of [
+                ["release.md", "release-id"],
+                ["release.md.md", "release-md-id"],
+                ["docs/plans/release.md.md", "release-md-id"],
+                ["docs/plans/docs/plans/release.md", "nested-release-id"],
+            ]) {
+                for (const plan of [
+                    await checkoutPlanDocuments.open(root).load(reference),
+                    await findTargetBranchPlan(root, "main", reference),
+                    await findTargetBranchPlan(root, "release-target", reference),
+                ]) {
+                    strictEqual(plan?.attrs.planId, planId);
+                    strictEqual(plan?.body, `# ${planId}\n`);
+                }
+            }
+            deepStrictEqual(await snapshot(root), before);
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("the bound retained store reads target-only Plans and requires their exact legacy ID", async () => {
+    const root = await fixture.checkout();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            await git(root, ["remote", "add", "origin", `${root}-unavailable.git`]);
+            await writeDocument(root, "older", document(""));
+            await writeDocument(root, "first-prefixed", document("01-prefixed-id", "", "# First prefixed\n"));
+            strictEqual((await checkoutPlanDocuments.open(root).byId("prefixed-id")).planId, "01-prefixed-id");
+            await writeDocument(root, "second-prefixed", document("02-prefixed-id", "", "# Second prefixed\n"));
+            const store = openPlanStoreForCheckout(root);
+            ok(store);
+            const childId = normalizePlanId("child-id");
+            const firstId = normalizePlanId("01-prefixed-id");
+            const secondId = normalizePlanId("02-prefixed-id");
+            const alias = normalizePlanId("prefixed-id");
+            ok(childId && firstId && secondId && alias);
+
+            const before = await snapshot(root);
+            const catalog = await store.list();
+            strictEqual(catalog.resources.find(({ name }) => name === "older")?.planId, "");
+            const child = await store.read(childId);
+            strictEqual(child.relativePath, "docs/plans/epic/01-child.md");
+            ok(child.body.includes("Résumé 世界 🧭"));
+            const listed = catalog.resources.find(({ planId }) => planId === childId);
+            strictEqual(listed?.revision, child.revision);
+            strictEqual(listed?.body, child.body);
+            const first = await store.read(firstId);
+            const second = await store.read(secondId);
+            deepStrictEqual([first.planId, first.body], [firstId, "# First prefixed\n"]);
+            deepStrictEqual([second.planId, second.body], [secondId, "# Second prefixed\n"]);
+            await rejects(() => store.read(alias), PlanNotFoundError);
+            await rejects(
+                () => checkoutPlanDocuments.open(root).byId(alias),
+                /Duplicate planId values found for prefixed-id/,
+            );
+            deepStrictEqual(await snapshot(root), before);
+
+            await writeDocument(root, "broken", "---\nplanId: [\n---\n# Broken\n");
+            const withBroken = await snapshot(root);
+            const display = await store.list();
+            ok(display.resources.some(({ planId }) => planId === childId));
+            deepStrictEqual(
+                display.diagnostics.map(({ name, kind }) => [name, kind]),
+                [["broken", "malformed"]],
+            );
+            await rejects(() => store.read(childId), PlanFrontMatterParseError);
+            deepStrictEqual(await snapshot(root), withBroken);
         });
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -207,7 +303,7 @@ test("durable publication receipts still project completion without remote verif
                 },
             );
             const before = await snapshot(root);
-            const plan = await loadPlan(root, "ordinary");
+            const plan = await checkoutPlanDocuments.open(root).load("ordinary");
             strictEqual(plan?.attrs.status, "verified");
             strictEqual(plan?.readAvailability?.kind, "ready");
             deepStrictEqual(await snapshot(root), before);
@@ -223,12 +319,16 @@ test("passive resources keep archive exclusion and reject duplicate identities",
         await withRetainedPlanFixture(root, async () => {
             await writeDocument(root, "archived/old", document("ordinary-id"));
             strictEqual(
-                (await listPlanResources(root)).some((plan) => plan.name === "archived/old"),
+                (await checkoutPlanDocuments.open(root).resources()).some((plan) => plan.name === "archived/old"),
                 false,
             );
             await writeDocument(root, "duplicate", document("ordinary-id"));
             const before = await snapshot(root);
-            await rejects(() => listPlanResources(root), /Duplicate planId/);
+            await rejects(() => checkoutPlanDocuments.open(root).resources(), /Duplicate planId/);
+            const store = openPlanStoreForCheckout(root);
+            const ordinaryId = normalizePlanId("ordinary-id");
+            ok(store && ordinaryId);
+            await rejects(() => store.read(ordinaryId), /Duplicate planId values found/);
             deepStrictEqual(await snapshot(root), before);
         });
     } finally {
@@ -272,7 +372,7 @@ test("legacy validated documents need lifecycle reconciliation instead of read-t
             await git(root, ["add", "."]);
             await git(root, ["commit", "-m", "legacy validated document on target"]);
             const before = await snapshot(root);
-            const plan = await loadPlan(root, "ordinary");
+            const plan = await checkoutPlanDocuments.open(root).load("ordinary");
             strictEqual(plan?.attrs.status, "reviewed");
             strictEqual(plan?.attrs.publicationReceipt, undefined);
             deepStrictEqual(await snapshot(root), before);
@@ -286,7 +386,9 @@ test("pending archived catalogs retain local documents with their read availabil
     const root = await fixture.checkout();
     try {
         await withRetainedPlanFixture(root, async () => {
-            await writeDocument(root, "archived/old", document("old-id", "validationCiAttempts: 2\n"));
+            const id = normalizePlanId("old-id")!;
+            const body = "# Plan\n\nRésumé 世界 🧭\n";
+            await writeDocument(root, "archived/old", document(id, "validationCiAttempts: 2\n", body));
             const legacy = resolveProjectRuntimeLayout(root).primary.controllerPlansDir;
             await mkdir(legacy, { recursive: true });
             await writeFile(
@@ -294,10 +396,24 @@ test("pending archived catalogs retain local documents with their read availabil
                 JSON.stringify({ version: 1, revision: 1, planName: "old", state: {} }),
             );
             const before = await snapshot(root);
-            const archived = await listArchivedPlans(root);
+            const archived = await checkoutPlanDocuments.open(root).archives();
             strictEqual(archived.length, 1);
             strictEqual(archived[0].readAvailability?.kind, "pending");
-            strictEqual((await loadArchivedPlan(root, "old"))?.readAvailability?.kind, "pending");
+            strictEqual((await checkoutPlanDocuments.open(root).archived("old"))?.readAvailability?.kind, "pending");
+            const store = openPlanStoreForCheckout(root)!;
+            const bound = await store.readArchived(id);
+            const { name, planId, relativePath, readAvailability } = bound;
+            deepStrictEqual(
+                { name, planId, relativePath, body: bound.body, readAvailability },
+                {
+                    name: "old",
+                    planId: id,
+                    relativePath: planArtifactReference(id),
+                    body,
+                    readAvailability: { kind: "pending", message: WORKFLOW_DETAILS_PENDING },
+                },
+            );
+            await rejects(store.readArchived(normalizePlanId("missing-id")!), PlanNotFoundError);
             deepStrictEqual(await snapshot(root), before);
         });
     } finally {
@@ -311,7 +427,7 @@ test("missing local target evidence keeps the Epic visible with pending availabi
         await withRetainedPlanFixture(root, async () => {
             await git(root, ["branch", "-D", "target"]);
             const before = await snapshot(root);
-            const plans = await listPlanResources(root);
+            const plans = await checkoutPlanDocuments.open(root).resources();
             const epic = plans.find((plan) => plan.name === "epic");
             ok(epic);
             strictEqual(epic.readAvailability?.kind, "pending");
@@ -330,7 +446,7 @@ for (const conflict of ["live-attempt", "candidate", "target", "delivery-candida
         const root = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const receipt = {
                     validatedCommit: "a".repeat(40),
                     publishedCommit: "b".repeat(40),
@@ -380,7 +496,7 @@ for (const conflict of ["live-attempt", "candidate", "target", "delivery-candida
                     });
                 }
                 const before = await snapshot(root);
-                const plan = await loadPlan(root, "ordinary");
+                const plan = await checkoutPlanDocuments.open(root).load("ordinary");
                 strictEqual(plan?.attrs.status, "ready_for_work");
                 deepStrictEqual(plan?.attrs.publicationReceipt, receipt, "historical receipt must remain saved");
                 deepStrictEqual(await snapshot(root), before);
@@ -397,12 +513,11 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
         const foreign = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
-                const { resolveWorkflowPlanLocation } = await import("./plan-store/index.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const { preparePlanController } = await import("./plan-store/index.ts");
                 const { assertAuthorizedPlanPath } = await import("./ui/workspace/server/project-artifacts.ts");
                 const { symlink } = await import("node:fs/promises");
-                const { RegisteredPlanDocumentUnavailableError } = await import("./plan-store/index.ts");
+                const { RegisteredPlanDocumentUnavailableError } = await import("@runwield/plans/store-errors");
                 await enterProjectRuntime(root);
                 let path = join(root, "unattached");
                 if (invalid === "foreign-repository") path = foreign;
@@ -426,15 +541,15 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
                     updatedAt: "now",
                 });
                 strictEqual(
-                    (await listPlans(root)).some((plan) => plan.name === "ordinary"),
+                    (await checkoutPlanDocuments.open(root).list()).some((plan) => plan.name === "ordinary"),
                     false,
                 );
                 ok(
-                    (await listPlans(root)).some((plan) => plan.name === "epic"),
+                    (await checkoutPlanDocuments.open(root).list()).some((plan) => plan.name === "epic"),
                     "healthy Plans must remain available",
                 );
                 await rejects(
-                    () => resolveWorkflowPlanLocation(root, "ordinary", { readOnly: true }),
+                    () => checkoutPlanLocations.inspect(root, "ordinary"),
                     RegisteredPlanDocumentUnavailableError,
                 );
                 await rejects(() => preparePlanController(root, "ordinary"), RegisteredPlanDocumentUnavailableError);
@@ -471,7 +586,7 @@ test("legacy validated metadata cannot reuse a historical verification timestamp
                     },
                 },
             );
-            strictEqual((await loadPlan(root, "ordinary"))?.attrs.status, "reviewed");
+            strictEqual((await checkoutPlanDocuments.open(root).load("ordinary"))?.attrs.status, "reviewed");
         });
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -492,7 +607,7 @@ test("pending identity repair retains committed controller evidence and revision
             );
             await writeDocument(root, "ordinary", document(""));
             const before = await snapshot(root);
-            const plan = await loadPlan(root, "ordinary");
+            const plan = await checkoutPlanDocuments.open(root).load("ordinary");
             strictEqual(plan?.readAvailability?.kind, "pending");
             strictEqual(plan?.attrs.executionReport, "committed report");
             strictEqual(plan?.controllerRevision, 1);
@@ -508,7 +623,7 @@ for (const proof of ["matching", "candidate", "published", "target"] as const) {
         const root = await fixture.checkout();
         try {
             await withRetainedPlanFixture(root, async () => {
-                const { addEntry } = await import("./shared/worktree-registry.ts");
+                const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
                 const { createPublicationAttempt } = await import("@runwield/workflow/publication");
                 const path = join(root, "execution");
                 await git(root, ["worktree", "add", "-b", "execution", path]);
@@ -553,7 +668,7 @@ for (const proof of ["matching", "candidate", "published", "target"] as const) {
                     },
                 );
                 const before = await snapshot(root);
-                const plan = await loadPlan(root, "ordinary");
+                const plan = await checkoutPlanDocuments.open(root).load("ordinary");
                 const view = await inspectControllerView(root, { planName: "ordinary", planId: "ordinary-id" }, {});
                 strictEqual(view.publicationConfirmed, proof === "matching");
                 if (proof === "matching") strictEqual(plan?.attrs.status, "verified");

@@ -14,7 +14,7 @@ mock.module("node:fs/promises", () => ({
         if (request.interrupt && to.endsWith(".md")) process.exit(86);
     },
 }));
-const { withWorkRecordOwner } = await import("../owner.ts");
+const { withWorkRecordOwner } = await import("@runwield/plans/work-record-files");
 const { importWorkRecords } = await import("../import.ts");
 const { createWorkRecordMnemotecaFixture } = await import("./mnemoteca-port.ts");
 await withWorkRecordOwner(request.identity.checkoutRoot, request.identity, async () => {

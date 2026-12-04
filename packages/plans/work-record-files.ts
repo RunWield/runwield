@@ -1,6 +1,7 @@
 import type { HostRecorderState } from "./validation-checkpoint.ts";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { CreateProjectWorkRecord, ProjectWorkRecords } from "./store.ts";
 import {
@@ -18,6 +19,7 @@ import {
     type WorkRecordFrontMatter,
     type WorkRecordResource,
 } from "./work-records/documents.ts";
+import { validateWorkRecordCreation } from "./work-records/creation-input.ts";
 import { retainedFiles } from "./work-records/retained-files.ts";
 
 export { WorkRecordReadError } from "./work-records/canonical-files.ts";
@@ -51,33 +53,6 @@ export interface OwnedProjectWorkRecords extends ProjectWorkRecords {
     ): Promise<ProjectWorkRecord>;
     /** Read the original creation result from its completed receipt, even after changes to the record. */
     readOperationRecord(operation: WorkRecordCreationOperation): Promise<ProjectWorkRecord | null>;
-}
-
-const creationFields = new Set<keyof CreateProjectWorkRecord>([
-    "body",
-    "status",
-    "scope",
-    "workKind",
-    "origin",
-    "completionMode",
-    "createdAt",
-    "tickets",
-    "supersedes",
-    "supersessionProposal",
-    "provenance",
-]);
-
-export function validateWorkRecordCreation(input: CreateProjectWorkRecord): void {
-    for (const field of Object.keys(input))
-        if (!creationFields.has(field as keyof CreateProjectWorkRecord))
-            throw new Error(`Work Record creation cannot set protected field: ${field}`);
-    if (typeof input.body !== "string" || /^\s*\ufeff?---\s*\r?\n/.test(input.body))
-        throw new Error("Work Record creation requires a Markdown body without front matter.");
-    if (
-        input.createdAt !== undefined &&
-        (typeof input.createdAt !== "string" || Number.isNaN(Date.parse(input.createdAt)))
-    )
-        throw new Error("Work Record creation requires a valid createdAt timestamp.");
 }
 
 function recordingCreation(
@@ -251,8 +226,8 @@ function forOwner(owner: ProjectStoreIdentity) {
         async readRecordingCreation(attemptId: string) {
             return (await retained.readRecordingCreation(attemptId))?.recordId ?? null;
         },
-        restoreRecordingCheckpoint(attemptId: string, checkpoint: HostRecorderState) {
-            return retained.reserveRecordingCreation(attemptId, checkpoint.recordId);
+        reserveRecordingIdentity(attemptId: string, recordId: string) {
+            return retained.reserveRecordingCreation(attemptId, recordId);
         },
         async beginRecordingCreation(attemptId: string) {
             const preparation = await retained.reserveRecordingCreation(attemptId);
@@ -308,6 +283,10 @@ function forCheckout(cwd: string) {
         return retainedFiles(identity, internal);
     }
 
+    function mutate<Result>(run: () => Promise<Result>): Promise<Result> {
+        return checkoutRetainedFiles().mutate(run);
+    }
+
     const workRecords: Pick<ProjectWorkRecords, "list" | "read"> = {
         list: () => listDocuments(canonical),
         async read(recordId) {
@@ -322,8 +301,8 @@ function forCheckout(cwd: string) {
         async readRecordingCreation(attemptId: string) {
             return (await checkoutRetainedFiles().readRecordingCreation(attemptId))?.recordId ?? null;
         },
-        restoreRecordingCheckpoint(attemptId: string, checkpoint: HostRecorderState) {
-            return checkoutRetainedFiles().reserveRecordingCreation(attemptId, checkpoint.recordId);
+        reserveRecordingIdentity(attemptId: string, recordId: string) {
+            return checkoutRetainedFiles().reserveRecordingCreation(attemptId, recordId);
         },
         async beginRecordingCreation(attemptId: string) {
             const retained = checkoutRetainedFiles();
@@ -337,11 +316,77 @@ function forCheckout(cwd: string) {
                 }),
             );
         },
-        restoreRecord: canonical.restoreRecord,
-        replace: canonical.replace,
-        delete: canonical.delete,
+        mutate,
+        restoreRecord: (...args: Parameters<typeof canonical.restoreRecord>) =>
+            mutate(() => canonical.restoreRecord(...args)),
+        replace: (...args: Parameters<typeof canonical.replace>) => mutate(() => canonical.replace(...args)),
+        delete: (current: WorkRecordResource) => mutate(() => canonical.delete(current)),
     };
 }
 
 /** Open Work Record storage or derive a canonical Markdown filename. */
 export const workRecordFiles = { forOwner, forCheckout, fileName: canonicalFileName };
+
+/** Explicit personal Work Record authority; discovery alone never selects it. */
+const owners = new AsyncLocalStorage<ProjectStoreIdentity>();
+
+export function currentWorkRecordOwner(): ProjectStoreIdentity | undefined {
+    return owners.getStore();
+}
+
+export function ownedWorkRecordFiles() {
+    const identity = currentWorkRecordOwner();
+    return identity ? workRecordFiles.forOwner(identity) : undefined;
+}
+
+export function requireOwnedWorkRecordFiles() {
+    const files = ownedWorkRecordFiles();
+    if (!files) throw new Error("Work Records require explicit personal-store admission.");
+    return files;
+}
+
+export function workRecordOwnerLayout() {
+    const identity = currentWorkRecordOwner();
+    if (!identity) return undefined;
+    const layout = workRecordFiles.forOwner(identity).layout;
+    const key = createHash("sha256").update(identity.personalOwner.identity).digest("hex");
+    return {
+        ...layout,
+        identity,
+        database: join(layout.internal, "index.sqlite3"),
+        collection: `${identity.projectId}:${key}:work-records`,
+    };
+}
+
+export async function withWorkRecordOwner<T>(
+    cwd: string,
+    identity: ProjectStoreIdentity,
+    run: () => Promise<T>,
+): Promise<T> {
+    if (projects.home.isOwner(identity)) {
+        projects.home.assertStoreIdentity(identity);
+        return await owners.run(identity, run);
+    }
+    const inspected = projects.checkout.inspect(cwd);
+    if (
+        identity.personalOwner.kind !== "execution-account" ||
+        inspected.kind !== "existing" ||
+        inspected.identity.projectId !== identity.projectId ||
+        inspected.identity.repositoryId !== identity.repositoryId ||
+        inspected.identity.personalOwner.identity !== identity.personalOwner.identity ||
+        inspected.identity.executionAccountHome !== identity.executionAccountHome
+    )
+        throw new Error("Work Record admission does not belong to this Project and personal owner.");
+    return await owners.run(identity, run);
+}
+
+/** All admitted record mutations, including multi-record supersession, share one native lock. */
+export async function withWorkRecordMutation<T>(run: () => Promise<T>): Promise<T> {
+    const files = ownedWorkRecordFiles();
+    return files ? await files.mutate(run) : await run();
+}
+
+/** A registered legacy Project must not inherit another Project's personal authority. */
+export function withoutWorkRecordOwner<T>(run: () => Promise<T>): Promise<T> {
+    return owners.exit(run);
+}

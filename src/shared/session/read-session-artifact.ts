@@ -5,7 +5,7 @@ import {
     readPlanSessionArtifact,
     type RegisteredPlanSessionProject,
 } from "../../plan-store/index.ts";
-import type { SessionArtifactReference } from "./file-session-store-types.ts";
+import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 
 /** Load a registered artifact without following links outside its Project. */
 export async function readSessionArtifact(

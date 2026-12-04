@@ -1,3 +1,5 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -16,9 +18,8 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { addEntry, findById, getWorktreeRegistryPath } from "../worktree-registry.ts";
+import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
@@ -121,6 +122,94 @@ test("resolveValidationExecutionContext preserves an explicit QUICK_FIX worktree
     });
 });
 
+test("validation rejects replacement checkout text before it can select quick fix mode", async () => {
+    const root = await baseRepo.checkout();
+    const parent = await fsMkdtemp(join(tmpdir(), "validation-replacement-"));
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            await seedPlan(root, "p", "# Original Plan", {
+                planId: "stable-p",
+                classification: "PLANNED_CHANGE",
+                status: "implemented",
+            });
+            const runtime = await openHostCheckoutWorktrees(root);
+            const attempt = runtime.forAttempt("original-checkout");
+            const reservation = await attempt.prepare({
+                planId: requireWorktreePlanId("stable-p"),
+                planName: "p",
+                purpose: "execution",
+                targetBranch: "main",
+                worktreeRoot: parent,
+            });
+            await git(root, ["worktree", "remove", "--force", reservation.path]);
+            await git(root, ["worktree", "add", reservation.path, reservation.branch]);
+            const path = join(reservation.path, "docs/plans/p.md");
+            await fsMkdir(dirname(path), { recursive: true });
+            const text =
+                "---\nclassification: QUICK_FIX\nstatus: implemented\nplanId: stable-p\n---\n# Replacement checkout\n";
+            await fsWriteFile(path, text);
+            const before = await git(reservation.path, ["status", "--porcelain"]);
+            const result = await resolveValidationExecutionContext({ projectRoot: root, planName: "p" });
+            assertEquals(result.kind, "blocked");
+            if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
+            assertEquals(await fsReadFile(path, "utf8"), text);
+            assertEquals(await git(reservation.path, ["status", "--porcelain"]), before);
+        });
+    } finally {
+        await fsRm(parent, { recursive: true, force: true });
+        await fsRm(root, { recursive: true, force: true });
+    }
+});
+
+test("validation preserves a moved worktree whose Plan does not prove the recorded attempt", async () => {
+    const projectRoot = await baseRepo.checkout();
+    const parent = await fsMkdtemp(join(tmpdir(), "unproven-worktree-move-"));
+    const original = join(parent, "original");
+    const moved = join(parent, "moved");
+    const branch = "worktree/unproven";
+    try {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "p", "# Implemented Plan\n", {
+                planId: "stable-p",
+                classification: "PLANNED_CHANGE",
+                status: "implemented",
+            });
+            await git(projectRoot, ["worktree", "add", "-b", branch, original, "HEAD"]);
+            const baseCommit = await git(original, ["rev-parse", "HEAD"]);
+            const baseTree = await git(original, ["rev-parse", "HEAD^{tree}"]);
+            const timestamp = new Date().toISOString();
+            await addEntry(projectRoot, {
+                id: "saved-attempt",
+                planId: "stable-p",
+                planName: "p",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+                baseCommit,
+                baseTree,
+                branch,
+                path: original,
+                status: "completed",
+                createdAt: timestamp,
+                updatedAt: timestamp,
+            });
+            await git(projectRoot, ["worktree", "move", original, moved]);
+            const movedPlan = join(moved, "docs/plans/p.md");
+            await fsMkdir(dirname(movedPlan), { recursive: true });
+            await fsWriteFile(movedPlan, "---\nplanId: stable-p\nworktreeId: another-attempt\n---\n# Preserved\n");
+
+            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+
+            assertEquals(result.kind, "blocked");
+            if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
+            assertEquals((await findById(projectRoot, "saved-attempt"))?.path, original);
+            assertStringIncludes(await fsReadFile(movedPlan, "utf8"), "another-attempt");
+        });
+    } finally {
+        await fsRm(parent, { recursive: true, force: true });
+        await fsRm(projectRoot, { recursive: true, force: true });
+    }
+});
+
 test("resolveValidationExecutionContext allows a legacy creation tree to differ from a retry baseline", async () => {
     const projectRoot = await baseRepo.checkout();
     return await withRetainedPlanFixture(projectRoot, async () => {
@@ -210,7 +299,7 @@ test("resolveValidationExecutionContext fixes a stale registry path from Git", a
 
             const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
 
-            assertEquals(result.kind, "ok");
+            assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
             if (result.kind === "ok") assertEquals(result.context.executionCwd, await fsRealpath(actualPath));
             const fixedPath = (await findById(projectRoot, "wt-stale"))?.path;
             assertEquals(fixedPath ? await fsRealpath(fixedPath) : null, await fsRealpath(actualPath));
@@ -269,7 +358,7 @@ test("resolveValidationExecutionContext recovers missing worktree metadata from 
                 }
                 assertEquals(result.persistedLegacyExecutionMode, false);
             }
-            const persistedPlan = await loadPlan(projectRoot, "p");
+            const persistedPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(persistedPlan?.attrs.worktreeId, "wt-1", "loaded views join the registry");
             const document = parsePlanFrontMatter(persistedPlan?.markdown || "").attrs;
             assertEquals(document.worktreeId, undefined);
@@ -281,6 +370,76 @@ test("resolveValidationExecutionContext recovers missing worktree metadata from 
         } finally {
             await fsRm(projectRoot, { recursive: true }).catch(() => {});
             await fsRm(parent, { recursive: true }).catch(() => {});
+        }
+    });
+});
+
+test("pre-registry recovery uses the saved checkout Plan baseline instead of the Session snapshot", async () => {
+    const projectRoot = await baseRepo.checkout();
+    return await withRetainedPlanFixture(projectRoot, async () => {
+        const parent = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
+        try {
+            const executionCwd = join(parent, "execution");
+            const branch = "runwield/worktree/p-retained";
+            const attemptId = "retained-p";
+            const savedBaseline = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
+            await git(projectRoot, ["worktree", "add", "-b", branch, executionCwd]);
+            await enterProjectRuntime(executionCwd);
+            const plans = join(executionCwd, "docs", "plans");
+            await fsMkdir(plans, { recursive: true });
+            const planPath = join(plans, "p.md");
+            const planMarkdown = `---\nplanId: plan-p\nclassification: PLANNED_CHANGE\nworkKind: FEATURE\nstatus: implemented\nexecutionBaselineTree: ${savedBaseline}\n---\n# Plan\n`;
+            await fsWriteFile(planPath, planMarkdown);
+            await fsWriteFile(join(executionCwd, "file.txt"), "First part of implementation.\n");
+            await git(executionCwd, ["add", "file.txt"]);
+            await git(executionCwd, ["commit", "-m", "Partially implement"]);
+            const staleSessionBaseline = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+            await fsWriteFile(join(executionCwd, "second.txt"), "Second part of implementation.\n");
+            const retainedPlan = await checkoutPlanDocuments.open(executionCwd).load("p");
+            const saved = parsePlanFrontMatter(retainedPlan?.markdown || "").attrs;
+            assertEquals(saved.worktreeId, undefined);
+            assertEquals(saved.executionBaselineTree, savedBaseline);
+            assertEquals(await findById(projectRoot, attemptId), null);
+
+            const options = {
+                projectRoot,
+                planName: "p",
+                explicitContext: {
+                    planName: "p",
+                    executionMode: "worktree" as const,
+                    executionCwd,
+                    worktreeId: attemptId,
+                    worktreeBranch: branch,
+                    worktreeBaseBranch: "main",
+                    baselineTree: staleSessionBaseline,
+                },
+            };
+            const conflictingMarkdown = planMarkdown.replace(
+                "---\n",
+                `---\nworktreePath: ${JSON.stringify(join(parent, "different-missing-checkout"))}\n`,
+            );
+            await fsWriteFile(planPath, conflictingMarkdown);
+            const conflict = await resolveValidationExecutionContext(options);
+            assertEquals(conflict.kind, "blocked");
+            if (conflict.kind === "blocked") assertEquals(conflict.reason, "missing_registry_entry");
+            assertEquals(await findById(projectRoot, attemptId), null);
+            assertEquals(await fsReadFile(planPath, "utf8"), conflictingMarkdown);
+
+            await fsWriteFile(planPath, planMarkdown);
+            const result = await resolveValidationExecutionContext(options);
+
+            assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
+            if (result.kind === "ok" && result.context.executionMode === "worktree") {
+                assertEquals(result.context.baselineTree, savedBaseline);
+                assertEquals(
+                    result.selfHealNotices?.some(({ kind }) => kind === "worktree_record_rebuilt"),
+                    true,
+                );
+            }
+            assertEquals((await findById(projectRoot, attemptId))?.executionBaselineTree, savedBaseline);
+        } finally {
+            await fsRm(projectRoot, { recursive: true });
+            await fsRm(parent, { recursive: true });
         }
     });
 });
@@ -426,7 +585,8 @@ test("resolveValidationExecutionContext recovers committed worktree baseline wit
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const canonicalMarkdownBeforeResolution = (await loadPlan(projectRoot, "p"))?.markdown;
+            const canonicalMarkdownBeforeResolution = (await checkoutPlanDocuments.open(projectRoot).load("p"))
+                ?.markdown;
             const result = await resolveValidationExecutionContext({
                 projectRoot,
                 planName: "p",
@@ -447,7 +607,7 @@ test("resolveValidationExecutionContext recovers committed worktree baseline wit
                 await fsReadFile(`${worktreePath}/docs/plans/p.md`, "utf8"),
                 canonicalMarkdownBeforeResolution,
             );
-            const persistedPlan = await loadPlan(projectRoot, "p");
+            const persistedPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(persistedPlan?.attrs.executionMode, "worktree");
             assertEquals(persistedPlan?.attrs.executionBaselineTree, baselineTree);
             assertEquals(parsePlanFrontMatter(persistedPlan?.markdown || "").attrs.executionMode, undefined);
@@ -511,11 +671,11 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
 
             // The execution Plan converges on the durable attempt id. The primary
             // checkout remains byte-for-byte outside the recovery transaction.
-            const healed = await loadPlan(worktreePath, "p");
+            const healed = await checkoutPlanDocuments.open(worktreePath).load("p");
             assertEquals(healed?.attrs.planId, "plan-p");
             const entry = await findById(projectRoot, "wt-1");
             assertEquals(entry?.planId, "plan-p");
-            const canonical = await loadPlan(projectRoot, "p");
+            const canonical = await checkoutPlanDocuments.open(projectRoot).load("p");
             assertEquals(
                 canonical?.attrs.planId,
                 "canonical-plan-id",

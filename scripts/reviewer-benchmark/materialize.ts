@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getWorktreeReviewDiff } from "../../src/shared/workflow/git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { fixtureVariant, readFixturePatch, validateSourceTree } from "./fixtures.ts";
 import type { ReviewerFixture, VariantId } from "./fixtures.ts";
 

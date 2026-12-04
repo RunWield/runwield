@@ -1,5 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { makeValidationCheckpoint } from "../../shared/workflow/validation-checkpoint.ts";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -16,11 +17,11 @@ import { strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import { savePlanWithController as savePlan } from "../../shared/testing/plan-controller-fixture.ts";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { restoreWorkRecordDocument } from "../../shared/work-records/store.ts";
+import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { buildWorkflowPresentation } from "../../shared/workflow/workflow-presentation.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { projects } from "@runwield/projects";
@@ -937,7 +938,10 @@ test("personal remote Workspace v2 Dashboard does not mark READY status ready wh
                 classification: "PLANNED_CHANGE",
                 status: "ready_for_work",
             });
-            assertEquals((await loadPlan(projectRoot, "ready"))?.readAvailability?.kind, "ready");
+            assertEquals(
+                (await checkoutPlanDocuments.open(projectRoot).load("ready"))?.readAvailability?.kind,
+                "ready",
+            );
             await fsWriteFile(resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryPath, "{ broken");
             const payload = await loadOwnerDashboard(store, sessionContinuation);
             const readyItems = payload.dashboard.sections.find((section) => section.key === "ready").items;
@@ -947,7 +951,7 @@ test("personal remote Workspace v2 Dashboard does not mark READY status ready wh
             );
             const needsYou = payload.dashboard.sections.find((section) => section.key === "needs-you").items;
             assertEquals(needsYou.length, 0);
-            await assertRejects(() => loadPlan(projectRoot, "ready"), Error, "JSON Parse error");
+            await assertRejects(() => checkoutPlanDocuments.open(projectRoot).load("ready"), Error, "JSON Parse error");
             assertEquals(payload.projects[0].projectId, registration.projectId);
             assertEquals(
                 payload.projects[0].diagnostics.some((item) => item.source === "registry-reader"),
@@ -983,7 +987,10 @@ test("Plan workflow API refuses a stale committed generation without starting wo
         assertStringIncludes((await response.json()).error, "exact committed generation");
         assertEquals(fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId), before);
         assertEquals(service.operations.size, 0);
-        assertEquals((await loadPlan(fixture.projectRoot, "validate")).attrs.status, "implemented");
+        assertEquals(
+            (await checkoutPlanDocuments.open(fixture.projectRoot).load("validate")).attrs.status,
+            "implemented",
+        );
     } finally {
         service.close();
         await fixture.cleanup();

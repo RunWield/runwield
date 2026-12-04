@@ -6,7 +6,24 @@
     "engines": {
         "bun": "^1.4.0"
     },
-    "workspaces": ["packages/acp", "packages/agents", "packages/bundled-assets", "packages/parsing", "packages/pi-ai", "packages/plans", "packages/plans/storage-format", "packages/project-runtime", "packages/projects", "packages/resources", "packages/session-files", "packages/session-runtime", "packages/tools", "packages/workflow", "packages/workflow/publication-format"],
+    "workspaces": [
+        "packages/acp",
+        "packages/agents",
+        "packages/bundled-assets",
+        "packages/parsing",
+        "packages/pi-ai",
+        "packages/plans",
+        "packages/plans/storage-format",
+        "packages/plans/document-format",
+        "packages/project-runtime",
+        "packages/projects",
+        "packages/resources",
+        "packages/session-files",
+        "packages/session-runtime",
+        "packages/tools",
+        "packages/workflow",
+        "packages/workflow/publication-format"
+    ],
     "trustedDependencies": [],
     "scripts": {
         "install:locked": "bun scripts/check-bun-runtime.ts && bun install --frozen-lockfile --ignore-scripts && cd docs-site && bun install --frozen-lockfile --ignore-scripts",
@@ -93,7 +110,7 @@
         "@earendil-works/pi-tui": "1.6.0",
         "@lezer/common": "1.5.3",
         "@lezer/highlight": "1.2.5",
-        "@modelcontextprotocol/sdk": "1.32.0",
+        "@modelcontextprotocol/sdk": "1.32.2",
         "@runwield/acp": "workspace:*",
         "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
@@ -141,7 +158,7 @@
         "codemirror": "6.0.2",
         "diff": "9.0.0",
         "dockview-react": "8.9.0",
-        "dompurify": "3.4.17",
+        "dompurify": "3.5.0",
         "esbuild": "0.28.2",
         "fuse.js": "7.5.0",
         "happy-dom": "21.0.4",

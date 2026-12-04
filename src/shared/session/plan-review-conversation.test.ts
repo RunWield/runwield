@@ -1,3 +1,4 @@
+import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
@@ -66,7 +67,19 @@ test("Plan review keeps the planning reply after final feedback and grouped Sequ
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     const session = new HostedSession({ id: crypto.randomUUID(), cwd });
     try {
-        await seedPlan(cwd, "plan", "# Review Plan", { planId: "review-id" });
+        await seedPlan(cwd, "plan", "# Review Plan", {
+            planId: "review-id",
+            classification: "PROJECT",
+            type: "sequence",
+            status: "draft",
+        });
+        await seedPlan(cwd, "plan/child", "# Child", {
+            planId: "review-child",
+            classification: "PLANNED_CHANGE",
+            parentPlan: "plan",
+            order: 1,
+            status: "draft",
+        });
         const answers: Array<import("@runwield/session-runtime/interactions").RuntimeInteractionResponse> = [
             { outcome: "selected", _meta: { approved: false, feedback: "Revise the Epic." } },
             { outcome: "accepted", _meta: { approved: false, sequenceDecision: {}, feedback: "Revise the group." } },
@@ -88,16 +101,17 @@ test("Plan review keeps the planning reply after final feedback and grouped Sequ
             _meta: { planId: "review-id", planName: "plan", planningAgentName: "planner" },
         });
         reply("Reply to final feedback");
+        const sequenceDocuments = await prepareSequenceReviewPresentation(cwd, "plan");
         await requestHostedSessionInteraction(session, {
             type: RuntimeInteractionTypes.PLAN_REVIEW,
             prompt: "Review Sequence",
-            _meta: { planId: "review-id", planName: "plan", planningAgentName: "planner", sequenceDocuments: [] },
+            _meta: { planId: "review-id", planName: "plan", planningAgentName: "planner", sequenceDocuments },
         });
         reply("Reply to Sequence feedback");
         await requestHostedSessionInteraction(session, {
             type: RuntimeInteractionTypes.PLAN_REVIEW,
             prompt: "Review Sequence",
-            _meta: { planId: "review-id", planName: "plan", planningAgentName: "planner", sequenceDocuments: [] },
+            _meta: { planId: "review-id", planName: "plan", planningAgentName: "planner", sequenceDocuments },
         });
         reply("Reply to Sequence chat");
         const conversation = session.getPlanReviewConversation({ planId: "review-id", planningAgentName: "planner" });

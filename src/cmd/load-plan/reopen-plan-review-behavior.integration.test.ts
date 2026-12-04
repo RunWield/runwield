@@ -1,5 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { capturePlanReviewInput } from "../../plan-store/index.ts";
+import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
@@ -11,14 +12,13 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { applySharedPlanReviewDecision } from "../../plan-store/index.ts";
+import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import type { SequenceReviewDocument } from "../../plan-store/index.ts";
+import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 
 const image = {
     base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -66,7 +66,7 @@ test("reopened ordinary feedback sends its image to the saved planning Agent in 
                 runtime.setInteractionAdapter(sessionId, {
                     async requestInteraction(request) {
                         if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
-                        const current = await loadPlan(projectRoot, "target");
+                        const current = await checkoutPlanDocuments.open(projectRoot).load("target");
                         assert(current);
                         const result = await applySharedPlanReviewDecision({
                             cwd: projectRoot,
@@ -84,7 +84,7 @@ test("reopened ordinary feedback sends its image to the saved planning Agent in 
                 });
                 const result = await runtime.reopenPlanReview(sessionId);
                 assertEquals(result.kind, "complete", result.message);
-                assertEquals((await loadPlan(projectRoot, "target"))?.attrs.status, "draft");
+                assertEquals((await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status, "draft");
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId, persistentId);
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
                 assert(context, "The planning Agent did not receive the feedback turn");
@@ -122,7 +122,7 @@ test("reopened ordinary approval and run starts the saved Plan", async () => {
                         return { outcome: "selected", value: "proceed" };
                     }
                     if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
-                    const current = await loadPlan(projectRoot, "target");
+                    const current = await checkoutPlanDocuments.open(projectRoot).load("target");
                     assert(current);
                     const result = await applySharedPlanReviewDecision({
                         cwd: projectRoot,
@@ -145,7 +145,7 @@ test("reopened ordinary approval and run starts the saved Plan", async () => {
             });
             const result = await runtime.reopenPlanReview(sessionId);
             assertEquals(result.kind, "complete", result.message);
-            const saved = await loadPlan(projectRoot, "target");
+            const saved = await checkoutPlanDocuments.open(projectRoot).load("target");
             assert(saved);
             assertEquals(saved.attrs.executionMode, "non_git_in_place");
             assert(saved.attrs.status !== "draft", "Approval and run must start the Plan");
@@ -179,7 +179,7 @@ test("reopened PROJECT Epic approval starts decomposition in the same Session", 
                 runtime.setInteractionAdapter(sessionId, {
                     async requestInteraction(request) {
                         if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
-                        const current = await loadPlan(projectRoot, "epic");
+                        const current = await checkoutPlanDocuments.open(projectRoot).load("epic");
                         assert(current);
                         const result = await applySharedPlanReviewDecision({
                             cwd: projectRoot,
@@ -197,7 +197,10 @@ test("reopened PROJECT Epic approval starts decomposition in the same Session", 
                 });
                 const result = await runtime.reopenPlanReview(sessionId);
                 assertEquals(result.kind, "complete", result.message);
-                assertEquals((await loadPlan(projectRoot, "epic"))?.attrs.status, "ready_for_decomposition");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.status,
+                    "ready_for_decomposition",
+                );
                 assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId, persistentId);
                 assertStringIncludes(slicerPrompt, "Slicer");
             } finally {
@@ -275,8 +278,11 @@ test("reopened Sequence combines child feedback and then approves and runs the f
                     reviewed.map((doc) => doc.planName),
                     ["sequence", "sequence/first", "sequence/second"],
                 );
-                assertEquals((await loadPlan(projectRoot, "sequence/second"))?.attrs.status, "ready_for_work");
-                const first = await loadPlan(projectRoot, "sequence/first");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("sequence/second"))?.attrs.status,
+                    "ready_for_work",
+                );
+                const first = await checkoutPlanDocuments.open(projectRoot).load("sequence/first");
                 assert(first);
                 assertEquals(
                     first.attrs.executionMode,

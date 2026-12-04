@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { test } from "node:test";
@@ -6,7 +7,6 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { createScriptedReviewBrowser } from "../review/review-test-fixture.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
@@ -94,7 +94,7 @@ test("TUI Plan review returns feedback and remains usable after a missing Plan",
         const request = {
             type: "plan_review" as const,
             prompt: "Review the Plan",
-            _meta: { cwd, planName: "plan", planPath: (await loadPlan(cwd, "plan"))!.path },
+            _meta: { cwd, planName: "plan", planPath: (await checkoutPlanDocuments.open(cwd).load("plan"))!.path },
         };
         const response = await adapter.requestInteraction(request);
         assertEquals(response.outcome, "selected");

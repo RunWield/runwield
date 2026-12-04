@@ -9,7 +9,7 @@ import {
     type OpenOwnerDatabaseOptions,
     type OwnerCoordinationDatabase,
 } from "@runwield/resources/owner-database";
-import type { DatabaseSync } from "@runwield/resources/sqlite";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 import { inspectProjectDirectoryForHome, requireDirectoryConfirmation } from "./directory.ts";
 import {
     admitRegistrationIdentity,
@@ -605,11 +605,18 @@ function inspectProjectHealth(row: ProjectRow, context: ProjectLaunchContext): P
 }
 
 function requireActiveProjectRoot(
-    database: OwnerCoordinationDatabase,
+    db: DatabaseSync,
     context: ProjectLaunchContext,
     projectId: string,
+    hasCanonicalColumn = true,
 ): string {
-    const row = requireProjectedProject(database.handle, context, projectId);
+    const row = hasCanonicalColumn
+        ? requireProjectedProject(db, context, projectId)
+        : primaryProject(
+              projectRows(db, context).filter((candidate) => canonicalProjectId(candidate) === projectId),
+              projectId,
+          );
+    if (!row) throw new Error(`Project not found: ${projectId}`);
     if (readProjectStatus(row) !== "active") throw new Error(`Project is inactive: ${projectId}`);
     const health = inspectProjectHealth(row, context);
     if (health.status !== "available") throw new Error(`Project root is not available: ${health.status}`);
@@ -681,7 +688,7 @@ function bindRegistry(
         listRootEvidence: (projectId) => usingRegistry(() => listProjectRootEvidence(db, context, projectId)),
         getHealth: (projectId) =>
             usingRegistry(() => inspectProjectHealth(requireProjectedProject(db, context, projectId), context)),
-        requireActiveRoot: (projectId) => usingRegistry(() => requireActiveProjectRoot(database, context, projectId)),
+        requireActiveRoot: (projectId) => usingRegistry(() => requireActiveProjectRoot(db, context, projectId)),
     };
     registryRoots.set(registry, registry.requireActiveRoot);
     return registry;
@@ -730,4 +737,28 @@ export function openProjectOwnerCoordination(options: OpenOwnerDatabaseOptions =
 export function openProjectRegistry(): OpenedProjectRegistry {
     const { database, projects } = openProjectOwnerCoordination();
     return Object.assign(projects, { close: () => database.close() });
+}
+
+/** Read the active registration without creating or migrating the owner database. */
+export function inspectActiveProjectRoot(projectId: ProjectId): string {
+    const context = resolveProjectLaunchContext();
+    const homeProof = captureRegistryHome(context);
+    const path = getOwnerCoordinationDatabasePath({ home: context.executionAccountHome });
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
+        throw new Error(`Project is not registered: ${projectId}`);
+    verifyExecutionAccountHome(homeProof);
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+        verifyExecutionAccountHome(homeProof);
+        const columns = db.prepare("PRAGMA table_info(projects)").all();
+        if (!columns.length) throw new Error(`Project is not registered: ${projectId}`);
+        return requireActiveProjectRoot(
+            db,
+            context,
+            projectId,
+            columns.some(({ name }) => name === "canonical_project_id"),
+        );
+    } finally {
+        db.close();
+    }
 }

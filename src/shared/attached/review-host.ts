@@ -1,13 +1,14 @@
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { capturePlanAccess } from "../../plan-store/index.ts";
+import { planReviewDocumentRevision } from "@runwield/plans/retained-plan-review";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../browser-port.ts";
-import { preparePlanReviewPayload } from "../../ui/review/plan-review.ts";
 import { type ReviewSurface, startCodeReviewSurface, startPlanReviewSurface } from "../../ui/review/review-launcher.ts";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { readStatus, applyAttachedReviewDecision, openAttachedReviewRound } from "./coordinator.ts";
+import type { AttachedReviewPayloadBasis } from "./coordinator.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import type { AttachedChatReply, AttachedWorkflowView } from "./operations.ts";
 import { ATTACHED_HOSTS, type AttachedHostId } from "./hosts.ts";
@@ -159,8 +160,8 @@ export async function ensureReviewHosted(
     reply?: AttachedChatReply,
     hostId: AttachedHostId = "claude-code",
 ): Promise<HostedAttachedReview | null> {
-    if (workflow.plan && !capturePlanAccess())
-        return await withLocalPlanWorkflow(projectRoot, workflow.plan.planName, () =>
+    if (workflow.plan && !checkoutPlanAccess.capture())
+        return await checkoutPlanAccess.withWorkflow(projectRoot, workflow.plan.planName, () =>
             ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId),
         );
     return await ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId);
@@ -213,46 +214,55 @@ async function ensureReviewHostedInScope(
             return null;
         }
         const basis = opened.basis;
-        const payload = await preparePlanReviewPayload(basis.planPath, basis.triageMeta ?? undefined);
-        if (payload.planRevision !== basis.review.planRevision) {
-            throw new Error("The Plan changed while opening. Retry status.");
-        }
         const conversation = await conversationFor(projectRoot, workflow, "plan", browser, hostId);
+        const onDecision = (displayed: AttachedReviewPayloadBasis) => async (decision: ReviewDecision) => {
+            try {
+                await applyAttachedReviewDecision(projectRoot, workflow.workflowId, displayed, decision);
+            } catch (error) {
+                const live = hosted.get(workflow.workflowId);
+                if (live?.actionId === displayed.review.actionId) live.stale = true;
+                throw error;
+            }
+        };
         const surface = await startPlanReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             cwd: basis.documentRoot,
-            plan: payload.planWithFm,
+            plan: basis.displayedMarkdown,
             planPath: basis.planPath,
+            sequenceDocuments: basis.sequenceDocuments,
+            documentRevision: planReviewDocumentRevision(basis.displayedVersion),
             agentLabel: host.agentLabel,
             surfaceId: workflow.workflowId,
             browser,
-            onReviewOpen: async () => {
-                if (hosted.get(workflow.workflowId)?.stale) {
-                    const review = await ensureReviewHosted(projectRoot, workflow, browser, undefined, hostId);
-                    if (!review) {
-                        return new Response(
-                            `The Plan advanced in Core. Return to ${host.displayName} for its current position.`,
-                            {
-                                status: 409,
-                            },
-                        );
-                    }
+            refreshPlanReview: async () => {
+                const current = await openAttachedReviewRound(projectRoot, workflow.workflowId);
+                if (current.kind !== "opened" || current.basis.review.actionId !== basis.review.actionId) {
+                    return new Response(
+                        `The Plan advanced in Core. Return to ${host.displayName} for its current position.`,
+                        { status: 409 },
+                    );
                 }
+                const displayed = current.basis;
+                const live = hosted.get(workflow.workflowId);
+                if (live?.actionId === displayed.review.actionId) live.stale = false;
+                return {
+                    plan: displayed.displayedMarkdown,
+                    planPath: displayed.planPath,
+                    planRevision: displayed.displayedVersion.revision,
+                    documentRevision: planReviewDocumentRevision(displayed.displayedVersion)!,
+                    frontmatter: displayed.attrs,
+                    sequenceDocuments: displayed.sequenceDocuments,
+                    onDecision: onDecision(displayed),
+                };
             },
-            onDecision: async (decision) => {
-                try {
-                    await applyAttachedReviewDecision(projectRoot, workflow.workflowId, basis, decision);
-                } catch (error) {
-                    const live = hosted.get(workflow.workflowId);
-                    if (live) live.stale = true;
-                    throw error;
-                }
-            },
+            onDecision: onDecision(basis),
         });
         const review: HostedAttachedReview = {
             url: surface.url,
             round: basis.review.round,
-            guidance: `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report Ready For Work, saved for later, and stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
+            guidance: basis.sequenceDocuments
+                ? `The browser Sequence review is open. Poll status for the decision. Approve for Later saves the group. Approve & Run authorizes only the first eligible child; call start_execution for plan_ready. After publication, report Core's next-child guidance and wait for separate authorization. To review a saved group again, use ${host.sequenceReviewEntrypoint} with its parent Plan ID.`
+                : `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report Ready For Work, saved for later, and stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
         };
         hosted.set(workflow.workflowId, {
             ...existing,

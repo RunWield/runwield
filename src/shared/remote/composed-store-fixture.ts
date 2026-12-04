@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { equal, notEqual, ok } from "node:assert/strict";
 import { projects } from "@runwield/projects";
+import type { ProjectPlanLifecycleResult } from "@runwield/plans/lifecycle";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { getHomeDir } from "../../constants.ts";
@@ -12,9 +13,26 @@ import { writeManagedStoreSshFixture } from "./managed-store-ssh-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed remote owner\n" });
 
-interface ManagedShareFixtureOptions {
-    planServer: string;
+type ComposedCommandOptions =
+    string | ManagedSharingFixtureOptions | ProjectPlanLifecycleResult | ManagedPlanWriteFixtureOptions;
+
+interface ManagedPlanWriteFixtureOptions {
+    planId: string;
+    revision: string;
+    preferredName?: string;
+    attemptId?: string;
+}
+
+interface ManagedSharingFixtureOptions {
+    planServer?: string;
+    defaultPlanServer?: string;
+    maintainerUrl?: string;
+    preferredName?: string;
+    confirmationUrl?: string;
+    forceUnshare?: boolean;
     planId?: string;
+    planIds?: readonly string[];
+    projectId?: string;
     cwd?: string;
 }
 
@@ -91,7 +109,7 @@ export async function composedRemoteFixture(allowRecoveryFaults = false) {
         clearInterval(health);
         await control.close();
     }
-    async function runRaw(command: string, port = control.port, argument?: string | ManagedShareFixtureOptions) {
+    async function runRaw(command: string, port = control.port, argument?: ComposedCommandOptions) {
         const options = typeof argument === "string" ? { attemptId: argument } : argument;
         return await captureForegroundProcess(process.execPath, {
             cwd: options && "cwd" in options ? (options.cwd ?? root) : root,
@@ -142,9 +160,11 @@ import json, os, signal, subprocess, sys
 config = json.loads(${JSON.stringify(JSON.stringify(configuration))})
 args = sys.argv[1:]
 result = subprocess.run([config['executable'], *args])
-if result.returncode == 0 and args[:3] == ['worktree', 'add', '-b']:
+if result.returncode == 0 and args[:2] == ['worktree', 'add'] and '-b' in args[2:]:
+    branch_flag = args.index('-b', 2)
+    branch, path, base = args[branch_flag + 1:]
     with open(config['boundary'], 'w') as marker:
-        json.dump({'branch': args[3], 'path': args[4], 'baseCommit': args[5]}, marker)
+        json.dump({'branch': branch, 'path': path, 'baseCommit': base}, marker)
     os.kill(os.getppid(), signal.SIGKILL)
 sys.exit(result.returncode)
 `,
@@ -154,7 +174,7 @@ sys.exit(result.returncode)
                 const interrupted = await runRaw("managed-recovery-recreate");
                 const marker = await readFile(boundary, "utf8").catch((cause) => {
                     throw new Error(
-                        `Recovery did not reach Git creation: ${new TextDecoder().decode(interrupted.stderr)}`,
+                        `Recovery did not reach Git creation (exit ${interrupted.code}): ${new TextDecoder().decode(interrupted.stderr.length ? interrupted.stderr : interrupted.stdout)}`,
                         {
                             cause,
                         },
@@ -176,7 +196,7 @@ sys.exit(result.returncode)
                 await rm(disabledSshLogPath);
             }
         },
-        async run(command: string, port?: number, argument?: string | ManagedShareFixtureOptions) {
+        async run(command: string, port?: number, argument?: ComposedCommandOptions) {
             const result = await runRaw(command, port, argument);
             equal(result.code, 0, new TextDecoder().decode(result.stderr));
             return new TextDecoder().decode(result.stdout).trim();

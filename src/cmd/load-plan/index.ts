@@ -1,10 +1,13 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
+import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { isCurrentPlan } from "../../plan-store/index.ts";
-import { continueMissingPlanExecution } from "../../plan-store/index.ts";
-import { selectPlanAccess } from "../../plan-store/index.ts";
-import { capturePlanAccess, withPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
-import { prepareWorktreeRegistry } from "../../shared/worktree-registry.ts";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import process from "node:process";
 import {
     confirmMissingManagedProjectDirectory,
@@ -26,18 +29,14 @@ import {
  */
 
 import { parseArgs } from "../../shared/cli-args.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import {
-    archivePlan,
+    archiveObservedPlan,
+    observeCheckoutPlan,
     ensurePlanIdentity,
-    listSelectablePlanDocuments,
-    readPlanMenuDocument,
     openPlanStoreForCheckout,
-    PlanAccessMismatchError,
     onboardExternalPlan,
-    resolveSiblingChildPlanDependencies,
-    planDocumentsForCheckout,
 } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
@@ -73,10 +72,10 @@ import {
 import { completeUserVerification } from "./user-verification-completion.ts";
 import { confirmChildFeatureDependencies, formatTopLevelPlanOption } from "./plan-epic-children.ts";
 import { reopenPlanForReview, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
-import { healSettledTransitionRecords } from "../../shared/workflow/transition-recovery.ts";
+import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
 import { isExecutablePlanStatus, isInValidation } from "@runwield/plans/lifecycle";
 import { getPlanContentStatus } from "../../shared/workflow/validation-engine.ts";
-import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
 import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
 import { SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
@@ -85,25 +84,19 @@ import {
     resolvePlanWithPrimaryRecovery,
     resumePlanPublicationCleanup,
 } from "../../plan-store/index.ts";
-import {
-    needsSessionPlanningWorktree,
-    PlanningNotStartedError,
-    resolveWorkflowPlanLocation,
-} from "../../plan-store/index.ts";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import {
-    buildPlanRecoveryUserMessage,
-    buildValidationRecoveryNotice,
-} from "../../shared/workflow/validation-user-messages.ts";
-import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
-import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "../../shared/session/plan-session-lookup.ts";
+import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "@runwield/session-runtime/transcript";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 
+const { primary: primaryAgentIds } = agentRegistry.ids;
+
 export { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 
-type TransitionRecoveryRecord = Awaited<ReturnType<typeof healSettledTransitionRecords>>["remaining"][number];
+type TransitionRecoveryRecord = TransitionReconciliation;
 
 async function finishSavedPublicationCleanup(projectRoot: string, uiAPI: UiAPI, planArg: string): Promise<boolean> {
     const notices = await resumePlanPublicationCleanup(projectRoot, planArg);
@@ -144,9 +137,10 @@ export async function runLoadPlanCommand(
         return;
     }
 
-    let selectedPlan: Awaited<ReturnType<typeof listSelectablePlanDocuments>>[number] | undefined;
-    let planCatalog: Awaited<ReturnType<typeof listSelectablePlanDocuments>> | undefined;
+    let selectedPlan: SelectableCheckoutPlan | undefined;
+    let planCatalog: SelectableCheckoutPlan[] | undefined;
     let [planArg] = parsedArgs._.map(String);
+    const explicitlyLoaded = Boolean(planArg);
     if (!planArg) {
         if (options.uiAPI) {
             const clearEditor = () => {
@@ -159,7 +153,7 @@ export async function runLoadPlanCommand(
             }
             const activeSnapshot = sessionRuntime.getSessionSnapshot(runtimeSessionId);
             if (!activeSnapshot) throw new Error("runLoadPlanCommand runtime session is missing");
-            planCatalog = await listSelectablePlanDocuments(activeSnapshot.cwd);
+            planCatalog = await checkoutPlanDocuments.open(activeSnapshot.cwd).selectable();
             const plans = planCatalog.filter((plan) => !isPlanArchivePending(activeSnapshot.cwd, plan.name));
             if (plans.length === 0) {
                 options.uiAPI.appendSystemMessage("No plans available, start one by entering a new request");
@@ -212,32 +206,34 @@ export async function runLoadPlanCommand(
             return;
         if (
             discovered.missingExecutionCheckout &&
-            (await continueMissingPlanExecution(startupProjectRoot, planArg, () => runLoadPlanCommand(argv, options)))
+            (await checkoutPlanAccess.continueMissingExecution(startupProjectRoot, planArg, () =>
+                runLoadPlanCommand(argv, options),
+            ))
         )
             return;
         const startupResolved = await resolvePlanWithPrimaryRecovery(startupProjectRoot, planArg);
-        if (!capturePlanAccess()) {
-            const selection = await selectPlanAccess(
+        if (!checkoutPlanAccess.capture()) {
+            const selection = await checkoutPlanAccess.select(
                 startupProjectRoot,
                 startupResolved.plan.planName,
                 startupResolved.plan.attrs.planId,
             );
             if (selection)
-                return await withPlanAccess(startupProjectRoot, selection, () =>
+                return await checkoutPlanAccess.withAccess(startupProjectRoot, selection, () =>
                     runLoadPlanCommand([startupResolved.plan.planName], options),
                 );
         }
         if (!discovered.missingExecutionCheckout && !(await confirmProjectDirectory(discovered.path))) return;
         let startupPlan = startupResolved.plan;
         if (!startupPlan.attrs.planId) {
-            const location = await resolveWorkflowPlanLocation(startupProjectRoot, startupPlan.planName, {});
+            const location = await checkoutPlanLocations.resolve(startupProjectRoot, startupPlan.planName);
             if (!(await confirmProjectDirectory(location.documentRoot))) return;
             const identified = await ensurePlanIdentity(location.documentRoot, startupPlan.planName);
             startupPlan = { ...startupPlan, attrs: identified.attrs };
         }
         const startupPlanId = typeof startupPlan.attrs.planId === "string" ? startupPlan.attrs.planId : "";
         if (startupPlanId) {
-            const lookupStore = openFileSessionStore();
+            const lookupStore = openLocalFileSessionStore();
             try {
                 const associations = await findPlanAssociatedSessions(lookupStore, {
                     cwd: startupProjectRoot,
@@ -272,6 +268,7 @@ export async function runLoadPlanCommand(
     const makeSessionSurface = () =>
         createPlanSessionSurface(runtime, activeSessionId, {
             executePlan: async (options) => {
+                if (options.approvalEvidence) return await runtime.executePlan(activeSessionId, options);
                 const planId = typeof options.triageMeta?.planId === "string" ? options.triageMeta.planId : "";
                 const evidence = planId ? await loadPlanActionEvidence(projectRoot, planId) : null;
                 if (evidence?.kind !== "success") {
@@ -307,7 +304,7 @@ export async function runLoadPlanCommand(
     };
 
     let skipRouterRestore = false;
-    const initialAgentName = session.getEffectiveAgentName() || AGENTS.ROUTER;
+    const initialAgentName = session.getEffectiveAgentName() || primaryAgentIds.ROUTER;
     let restoreAgentName = initialAgentName;
 
     let loadedPlanName = null;
@@ -321,7 +318,7 @@ export async function runLoadPlanCommand(
             ) {
                 throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
             }
-            const catalog = planCatalog ?? (await listSelectablePlanDocuments(projectRoot));
+            const catalog = planCatalog ?? (await checkoutPlanDocuments.open(projectRoot).selectable("canonical"));
             const entry = catalog.find(
                 (candidate) =>
                     (candidate.name === planArg || candidate.attrs.planId === planArg || candidate.path === planArg) &&
@@ -329,13 +326,18 @@ export async function runLoadPlanCommand(
                     isProjectPlan(candidate.attrs),
             );
             if (entry) {
-                const plan = await readPlanMenuDocument(projectRoot, entry);
+                const plan = await checkoutPlanDocuments.open(projectRoot).menu(entry);
                 const nextOptions = { ...options, uiAPI, sessionRuntime: runtime, sessionId: activeSessionId };
                 const loadChildPlan = (name: string) => runLoadPlanCommand(name ? [name] : [], nextOptions);
                 const runAction = async <T>(run: () => Promise<T>): Promise<T> => {
-                    const selection = await selectPlanAccess(projectRoot, plan.planName, entry.planId, entry.projectId);
+                    const selection = await checkoutPlanAccess.select(
+                        projectRoot,
+                        plan.planName,
+                        entry.planId,
+                        entry.projectId,
+                    );
                     if (!selection) throw new Error(`Plan not found: ${plan.planName}`);
-                    return await withPlanAccess(projectRoot, selection, run);
+                    return await checkoutPlanAccess.withAccess(projectRoot, selection, run);
                 };
                 loadedPlanName = plan.planName;
                 uiAPI.appendSystemMessage(`Plan loaded: ${plan.planName}`, false, "RunWield");
@@ -357,6 +359,7 @@ export async function runLoadPlanCommand(
                     runSlicerAgent,
                     loadChildPlan,
                     session,
+                    reconcilePublication: explicitlyLoaded,
                     savedChildren: catalog.filter((candidate) => candidate.attrs.parentPlan === plan.planName),
                     runAction,
                 });
@@ -368,7 +371,12 @@ export async function runLoadPlanCommand(
             }
         }
         const pickerAccess = selectedPlan?.planId
-            ? await selectPlanAccess(projectRoot, selectedPlan.name, selectedPlan.planId, selectedPlan.projectId)
+            ? await checkoutPlanAccess.select(
+                  projectRoot,
+                  selectedPlan.name,
+                  selectedPlan.planId,
+                  selectedPlan.projectId,
+              )
             : undefined;
         if (options.slashSurface !== "acp" && !(await admitProjectWithIdentityChoice(projectRoot))) return;
         await prepareWorktreeRegistry(projectRoot);
@@ -382,7 +390,7 @@ export async function runLoadPlanCommand(
             return;
         if (pickerAccess) {
             skipRouterRestore = true;
-            return await withPlanAccess(
+            return await checkoutPlanAccess.withAccess(
                 projectRoot,
                 pickerAccess,
                 () => runLoadPlanCommand([planArg], options),
@@ -391,10 +399,14 @@ export async function runLoadPlanCommand(
         }
         const resolved = await resolvePlanWithPrimaryRecovery(projectRoot, planArg);
         if (!isCurrentPlan(resolved.plan.attrs.planId)) {
-            const selection = await selectPlanAccess(projectRoot, resolved.plan.planName, resolved.plan.attrs.planId);
+            const selection = await checkoutPlanAccess.select(
+                projectRoot,
+                resolved.plan.planName,
+                resolved.plan.attrs.planId,
+            );
             if (selection) {
                 skipRouterRestore = true;
-                return await withPlanAccess(projectRoot, selection, () =>
+                return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
                     runLoadPlanCommand([resolved.plan.planName], options, epicReview),
                 );
             }
@@ -435,7 +447,7 @@ export async function runLoadPlanCommand(
             );
             return;
         }
-        const recoveryAgentName = isEpicPlan(plan.attrs) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+        const recoveryAgentName = isEpicPlan(plan.attrs) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         if (
             await resumeManagedRecreationFromLoadPlan({
                 projectRoot,
@@ -455,7 +467,7 @@ export async function runLoadPlanCommand(
         // finished gets closed here and the load simply continues. Only what genuinely
         // needs a decision is surfaced, and then with the command that resolves it.
         try {
-            const healed = await healSettledTransitionRecords(projectRoot, { planName: plan.planName });
+            const healed = await transitionRecovery.reconcile(projectRoot, { planName: plan.planName });
             unresolvedLifecycleRecords = healed.remaining;
             if (healed.closed.length > 0) {
                 uiAPI.appendSystemMessage(
@@ -491,7 +503,8 @@ export async function runLoadPlanCommand(
         const recordedAttempt = await resolveRecoveryWorktree(projectRoot, plan);
         let cleanupPending = isPublicationCleanupPending(recordedAttempt?.publication);
         if (recordedAttempt?.path && !cleanupPending) {
-            const executionPlan = await planDocumentsForCheckout(recordedAttempt.path)
+            const executionPlan = await checkoutPlanDocuments
+                .open(recordedAttempt.path)
                 .load(plan.planName)
                 .catch(() => null);
             if (executionPlan) {
@@ -509,7 +522,7 @@ export async function runLoadPlanCommand(
         // Plan with a durable identity, so the rest of this flow has something to
         // record lifecycle state on.
         if (plan.hasFrontMatter === false) {
-            const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+            const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
             const adopted = await onboardExternalPlan(location.documentRoot, plan.planName);
             if (adopted.onboarded) {
                 plan.attrs = adopted.resource.attrs;
@@ -524,8 +537,8 @@ export async function runLoadPlanCommand(
                 );
             }
         }
-        if (!plan.attrs.planId && !needsSessionPlanningWorktree(plan.attrs)) {
-            const location = await resolveWorkflowPlanLocation(projectRoot, plan.planName);
+        if (!plan.attrs.planId && !checkoutPlanLocations.needsSessionPlanningWorktree(plan.attrs)) {
+            const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
             const identified = await ensurePlanIdentity(location.documentRoot, plan.planName);
             plan.attrs = identified.attrs;
             plan.markdown = identified.markdown;
@@ -622,7 +635,7 @@ export async function runLoadPlanCommand(
 
         const triageMeta = plan.attrs;
         projectPlanType(triageMeta);
-        const agentName = isEpicPlan(triageMeta) ? AGENTS.ARCHITECT : AGENTS.PLANNER;
+        const agentName = isEpicPlan(triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
         const planFlowRestoreAgent = selectPlanFlowRestoreAgent(initialAgentName, agentName);
         /** @param {string} targetPlanName */
         const loadAnotherPlan = async (targetPlanName: string) => {
@@ -637,7 +650,7 @@ export async function runLoadPlanCommand(
 
         if (plan.attrs.parentPlan) {
             try {
-                const parentPlan = await planDocumentsForCheckout(projectRoot).resolve(plan.attrs.parentPlan);
+                const parentPlan = await checkoutPlanDocuments.open(projectRoot).resolve(plan.attrs.parentPlan);
                 if (parentPlan.attrs.status === "on_hold") {
                     uiAPI.appendSystemMessage(
                         `Parent Epic "${parentPlan.planName}" is on hold. Resume the parent before working on child Planned Change "${plan.planName}".`,
@@ -723,6 +736,7 @@ export async function runLoadPlanCommand(
                 uiAPI,
                 runSlicerAgent,
                 loadChildPlan: loadAnotherPlan,
+                reconcilePublication: explicitlyLoaded,
                 session,
             }));
         if (epicResult === "architect_re_review") {
@@ -788,12 +802,7 @@ export async function runLoadPlanCommand(
             if (result === "handled") return;
         }
 
-        const dependenciesConfirmed = await confirmChildFeatureDependencies(
-            projectRoot,
-            plan,
-            uiAPI,
-            resolveSiblingChildPlanDependencies,
-        );
+        const dependenciesConfirmed = await confirmChildFeatureDependencies(projectRoot, plan, uiAPI);
         if (!dependenciesConfirmed) return;
 
         const directReviewEligibility = getDirectPlanReviewEligibility(plan);
@@ -843,12 +852,13 @@ export async function runLoadPlanCommand(
                         projectRoot = primaryRoot;
                     }
                     const archiveRoot = projectRoot;
+                    const observed = await observeCheckoutPlan(archiveRoot, plan);
                     startBackgroundArchive({
                         projectRoot: archiveRoot,
                         planName: plan.planName,
                         uiAPI,
                         archive: async () => {
-                            const archived = await archivePlan(archiveRoot, plan.planName, {
+                            const archived = await archiveObservedPlan(archiveRoot, observed, {
                                 abandonedWorktree: plan.attrs.worktreeStatus === "abandoned",
                             });
                             return `Archived ${plan.planName} to ${archived.relativePath}`;

@@ -1,6 +1,6 @@
-import { AGENTS } from "../../src/shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { SessionHost } from "./host.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { RuntimeServices } from "./runtime/base.ts";
 import { RuntimeEvents } from "./runtime/events.ts";
 import { RuntimeQueues } from "./runtime/queues.ts";
@@ -363,6 +363,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     listSessionSkills(...args: Parameters<RuntimeReads["listSessionSkills"]>) {
         return this.#reads.listSessionSkills(...args);
     }
+    /** List commands for an admitted saved Session without opening a writer. */
+    listCatalogedSessionCommands(...args: Parameters<RuntimeReads["listCatalogedSessionCommands"]>) {
+        return this.#reads.listCatalogedSessionCommands(...args);
+    }
     /** List files supplying the Session's agent context. */
     listSessionContextFiles(...args: Parameters<RuntimeReads["listSessionContextFiles"]>) {
         return this.#reads.listSessionContextFiles(...args);
@@ -423,6 +427,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     adoptManagedSession(...args: Parameters<RuntimeLifecycle["adoptManagedSession"]>) {
         return this.#lifecycle.adoptManagedSession(...args);
     }
+
+    recoverAcceptedPlanReview(sessionId: string) {
+        return this.#workflows.recoverAcceptedPlanReview(sessionId);
+    }
     /** Submit user input and return its outcome and any replacement Session. */
     promptUserTurn(...args: Parameters<RuntimeTurns["promptUserTurn"]>) {
         this.#ownPlanReviewRuntime(args[0]);
@@ -460,6 +468,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     answerInteraction(...args: Parameters<RuntimeLifecycleLoading["answerInteraction"]>) {
         return this.#loading.answerInteraction(...args);
     }
+    /** Record a final Plan review submission during the active managed interaction. */
+    recordPlanReviewSubmission(...args: Parameters<RuntimeLifecycleLoading["recordPlanReviewSubmission"]>) {
+        return this.#loading.recordPlanReviewSubmission(...args);
+    }
     /** Present a typed request and wait for an answer or cancellation. */
     requestInteraction(...args: Parameters<RuntimeLifecycleLoading["requestInteraction"]>) {
         return this.#loading.requestInteraction(...args);
@@ -494,7 +506,7 @@ export function createSessionRuntime(options: CreateSessionRuntimeOptions = {}):
     let sessionStore = options.sessionStore ?? null;
     let ownsSessionStore = false;
     if (!options.remoteSessionControl && !Object.hasOwn(options, "sessionStore")) {
-        sessionStore = openFileSessionStore();
+        sessionStore = openLocalFileSessionStore();
         ownsSessionStore = true;
     }
     return new SessionRuntime({
@@ -532,7 +544,9 @@ export function deriveManagedSessionContinuationDecision(facts: ManagedContinuat
         ok: true,
         code: "continue",
         agentName:
-            typeof snapshot.activeAgent === "string" && snapshot.activeAgent ? snapshot.activeAgent : AGENTS.ROUTER,
+            typeof snapshot.activeAgent === "string" && snapshot.activeAgent
+                ? snapshot.activeAgent
+                : agentRegistry.ids.primary.ROUTER,
         message: "Ready for your next message.",
     };
 }

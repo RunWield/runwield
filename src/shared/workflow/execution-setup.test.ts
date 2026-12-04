@@ -1,28 +1,31 @@
-import { seedPlan } from "../testing/plan-state-fixture.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { platform } from "node:process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
 
-import { listEntries } from "../worktree-registry.ts";
-import { removeWorktreeGitArtifacts } from "../worktree.ts";
+import { listEntries } from "@runwield/project-runtime/test-fixtures";
+import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { buildEffectProver } from "./transition-recovery.ts";
+import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { prepareExecutionSetup, readExecutionSetup } from "./execution-setup.ts";
 
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "../settings.ts";
+import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,
     projectCommandSettingsContent,
-} from "../worktree-project-context.ts";
+} from "@runwield/project-runtime/worktree-project-context";
 
 const repo = defineCommittedGitFixture();
 const planName = "dependency-hook";
@@ -37,6 +40,7 @@ async function fixture(
         hookFailure?: boolean;
         hookMutation?: boolean;
         hookFormat?: boolean;
+        retainedPlan?: boolean;
     } = {},
 ) {
     const root = await repo.checkout({ prefix: "execution-setup-" });
@@ -84,30 +88,35 @@ exec bun node_modules/hook.cjs
     await git(root, ["add", "."]);
     await git(root, ["commit", "-m", "fixture setup contract"]);
     await git(root, ["config", "core.hooksPath", ".hooks"]);
-    await seedPlan(root, planName, "# Dependency hook", {
-        classification: "PLANNED_CHANGE",
-        status: "draft",
-        planId: "setup-plan",
-        summary: "Dependency hook",
-    });
-    await withLocalPlanWorkflow(root, planName, async () => {
-        await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
-        await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
+    const runWithPlan = async <T>(action: () => Promise<T>) =>
+        options.retainedPlan ? await withRetainedPlanFixture(root, action) : await action();
+    await runWithPlan(async () => {
+        await seedPlan(root, planName, "# Dependency hook", {
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+            planId: "setup-plan",
+            summary: "Dependency hook",
+        });
+        await checkoutPlanAccess.withWorkflow(root, planName, async () => {
+            await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
+            await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
+        });
     });
     const session = new HostedSession({ id: "execution-setup-test", cwd: root });
     session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: "bun setup.cjs" }) });
-    const start = async () => {
-        await startActiveExecutionWorkflow({
-            planName,
-            triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
-            currentStatus: "ready_for_work",
-            hostedSession: session,
-            ports: createExecutionStartPorts(),
+    const start = () =>
+        runWithPlan(async () => {
+            await startActiveExecutionWorkflow({
+                planName,
+                triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
+                currentStatus: "ready_for_work",
+                hostedSession: session,
+                ports: createExecutionStartPorts(),
+            });
+            const workflow = session.getActiveExecutionWorkflow();
+            assert(workflow);
+            return workflow;
         });
-        const workflow = session.getActiveExecutionWorkflow();
-        assert(workflow);
-        return workflow;
-    };
     const cleanup = async () => {
         session.dispose();
         for (const entry of await listEntries(root)) {
@@ -128,7 +137,7 @@ test("fresh execution bootstraps dependencies before hooks and never repeats pre
         const cwd = workflow.executionCwd!;
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
         assert.equal(await readFile(join(cwd, "node_modules/hook-runs"), "utf8"), "hook\n");
-        assert.equal((await loadPlan(cwd, planName))?.attrs.status, "in_progress");
+        assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
         assert.equal((await readExecutionSetup(cwd))?.state, "prepared");
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         assert.equal(await git(cwd, ["rev-list", "--count", `${workflow.worktreeBaseCommit}..HEAD`]), "1");
@@ -150,7 +159,7 @@ test("failed bootstrap preserves its worktree and retries before execution or a 
         assert(attempt);
         assert.equal(attempt.status, "execution_failed");
         assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
-        assert.equal((await loadPlan(f.root, planName))?.attrs.status, "ready_for_work");
+        assert.equal((await checkoutPlanDocuments.open(f.root).load(planName))?.attrs.status, "ready_for_work");
         assert.equal((await readExecutionSetup(attempt.path))?.state, "pending");
         await writeFile(join(attempt.path, "node_modules/allow"), "retry");
         const workflow = await f.start();
@@ -220,7 +229,9 @@ test("a failed hook retries without duplicate commits after successful setup", a
         const [attempt] = await listEntries(f.root);
         assert.equal((await readExecutionSetup(attempt.path))?.state, "ready");
         await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
-        await f.start();
+        const workflow = await f.start();
+        assert(attempt.executionBaselineTree);
+        assert.equal(workflow.baselineTree, attempt.executionBaselineTree);
         assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
     } finally {
         await f.cleanup();
@@ -266,12 +277,12 @@ test("an interrupted receipt after a formatting hook commit recovers without rer
 });
 
 test("an interrupted lifecycle write is recognized without accepting unrelated Plan edits", async () => {
-    const f = await fixture({ hookFailure: true });
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
     try {
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
         const receipt = await readExecutionSetup(attempt.path);
-        assert(receipt);
+        assert(receipt?.lifecyclePlan);
         delete receipt.checkpointTree;
         await writeFile(
             join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
@@ -284,6 +295,106 @@ test("an interrupted lifecycle write is recognized without accepting unrelated P
         await f.cleanup();
     }
 });
+
+test("a ready setup receipt cannot claim a new requirement added after the hook failed", async () => {
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
+    try {
+        await assert.rejects(f.start, /hook-fixture-failed/);
+        const [attempt] = await listEntries(f.root);
+        const cwd = attempt.path;
+        const receipt = await readExecutionSetup(cwd);
+        assert.equal(receipt?.state, "ready");
+        assert(receipt?.lifecyclePlan);
+        const file = join(cwd, receipt.lifecyclePlan.path);
+        const prose = (await readFile(file, "utf8")) + "\n## New requirement\n\nKeep a local backup after setup.\n";
+        const head = await git(cwd, ["rev-parse", "HEAD"]);
+        const index = await git(cwd, ["write-tree"]);
+        const target = await git(f.root, ["rev-parse", "main"]);
+        await writeFile(file, prose);
+        await writeFile(join(cwd, "node_modules/allow-hook"), "retry");
+
+        await assert.rejects(f.start, /will not be committed as preparation/);
+        assert.equal(await readFile(file, "utf8"), prose);
+        assert.equal(await git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(await git(cwd, ["write-tree"]), index);
+        assert.equal(await git(f.root, ["rev-parse", "main"]), target);
+        assert.deepEqual(await readExecutionSetup(cwd), receipt);
+        assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("an old setup receipt cannot accept a linked Plan", async () => {
+    const f = await fixture({ hookFailure: true, retainedPlan: true });
+    try {
+        await assert.rejects(f.start, /hook-fixture-failed/);
+        const [attempt] = await listEntries(f.root);
+        const receipt = await readExecutionSetup(attempt.path);
+        assert(receipt?.lifecyclePlan);
+        delete receipt.checkpointTree;
+        await writeFile(
+            join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
+            JSON.stringify(receipt),
+        );
+        const file = join(attempt.path, receipt.lifecyclePlan.path);
+        const outside = join(f.root, "read-by-symlink.md");
+        await rename(file, outside);
+        await symlink(outside, file, "file");
+        const bytes = await readFile(outside, "utf8");
+        await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
+        await assert.rejects(f.start, /will not be committed as preparation|document path uses a symlink/i);
+        assert.equal(await readFile(outside, "utf8"), bytes);
+        assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
+    } finally {
+        await f.cleanup();
+    }
+});
+
+for (const change of ["staged", "unstaged", "unstaged ignored by Git"]) {
+    test(
+        `setup follows Git's executable-bit evidence for a ${change} Plan edit`,
+        { skip: platform === "win32" },
+        async () => {
+            const f = await fixture({ hookFailure: true, retainedPlan: true });
+            try {
+                await assert.rejects(f.start, /hook-fixture-failed/);
+                const [attempt] = await listEntries(f.root);
+                const receipt = await readExecutionSetup(attempt.path);
+                assert(receipt?.lifecyclePlan);
+                delete receipt.checkpointTree;
+                await writeFile(
+                    join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
+                    JSON.stringify(receipt),
+                );
+                const path = receipt.lifecyclePlan.path;
+                const file = join(attempt.path, path);
+                const bytes = await readFile(file, "utf8");
+                const ignored = change === "unstaged ignored by Git";
+                await git(attempt.path, ["config", "core.filemode", ignored || change === "staged" ? "false" : "true"]);
+                if (change === "staged") await git(attempt.path, ["update-index", "--chmod=+x", path]);
+                else await chmod(file, 0o755);
+                const mode = (await stat(file)).mode;
+                const index = await git(attempt.path, ["write-tree"]);
+                await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
+                if (ignored) {
+                    const resumed = await f.start();
+                    assert.equal(resumed.worktreeId, attempt.id);
+                    assert.equal(await readFile(file, "utf8"), bytes);
+                    assert.match(await git(attempt.path, ["ls-tree", "HEAD", "--", path]), /^100644 /);
+                } else {
+                    await assert.rejects(f.start, /will not be committed as preparation/);
+                    assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
+                    assert.equal(await git(attempt.path, ["write-tree"]), index);
+                    assert.equal(await readFile(file, "utf8"), bytes);
+                }
+                assert.equal((await stat(file)).mode, mode);
+            } finally {
+                await f.cleanup();
+            }
+        },
+    );
+}
 
 test("a configured generated hook directory requires confirmation even before hooks exist", async () => {
     const f = await fixture({ configured: false });
@@ -302,31 +413,45 @@ test("interrupted preparation checkpoint journals require the retained commit", 
     const f = await fixture();
     try {
         const workflow = await f.start();
-        const entries = await listEntries(f.root);
-        const prove = buildEffectProver(f.root, {
-            registryEntries: entries,
-            gitWorktreePaths: entries.map((entry) => entry.path),
-        });
-        const proof = {
-            worktreeId: workflow.worktreeId,
-            preparationCommit: await git(workflow.executionCwd!, ["rev-parse", "HEAD"]),
-        };
-        assert.equal(
-            (await prove({ effect: "execution_preparation_checkpoint_settled", proof }, { planName })).settled,
-            true,
-        );
-        assert.equal(
-            (
-                await prove(
-                    {
-                        effect: "execution_preparation_checkpoint_settled",
-                        proof: { ...proof, preparationCommit: "0000000000000000000000000000000000000000" },
-                    },
-                    { planName },
-                )
-            ).settled,
-            false,
-        );
+        const executionCwd = workflow.executionCwd!;
+        const preparationCommit = await git(executionCwd, ["rev-parse", "HEAD"]);
+        const tree = await git(executionCwd, ["rev-parse", "HEAD^{tree}"]);
+        const divergent = await git(executionCwd, ["commit-tree", tree, "-m", "Unrelated history"]);
+        const descendant = await git(executionCwd, ["commit-tree", tree, "-p", preparationCommit, "-m", "Later work"]);
+        await git(executionCwd, ["update-ref", "HEAD", descendant, preparationCommit]);
+        const transitionId = "test-preparation-checkpoint";
+        const path = planFixtureJournalPath(f.root, transitionId);
+        await mkdir(join(path, ".."), { recursive: true });
+        for (const [commit, branch, expected] of [
+            [preparationCommit, undefined, true],
+            [preparationCommit, workflow.worktreeBranch, true],
+            [descendant, workflow.worktreeBranch, true],
+            [divergent, workflow.worktreeBranch, false],
+            [preparationCommit, "unrelated", false],
+            ["0000000000000000000000000000000000000000", workflow.worktreeBranch, false],
+        ] as const) {
+            await writeFile(
+                path,
+                JSON.stringify({
+                    transitionId,
+                    planName,
+                    operation: "execution_preparation",
+                    state: "needs_recovery",
+                    completedEffects: [
+                        {
+                            effect: "execution_preparation_checkpoint_settled",
+                            proof: {
+                                worktreeId: workflow.worktreeId,
+                                preparationCommit: commit,
+                                worktreeBranch: branch,
+                            },
+                        },
+                    ],
+                }),
+            );
+            const { remaining } = await transitionRecovery.reconcile(f.root, { apply: false, planName });
+            assert.equal(remaining[0]?.effects?.[0].verdict.settled, expected);
+        }
     } finally {
         await f.cleanup();
     }
@@ -480,7 +605,7 @@ test("ignored Plan and setup settings survive a postcommit receipt interruption 
         const receipt = await readExecutionSetup(cwd);
         assert(receipt);
         const head = await git(cwd, ["rev-parse", "HEAD"]);
-        assert.equal((await loadPlan(cwd, planName))?.attrs.status, "in_progress");
+        assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
         assert.equal(await git(cwd, ["ls-tree", "--name-only", "HEAD", planPath]), "");
         assert.equal(
             JSON.parse(await git(cwd, ["show", "HEAD:.wld/settings.json"])).worktree_setup_command,
@@ -512,7 +637,7 @@ test("setup writing ignored legacy Markdown preserves the canonical Plan", async
         const workflow = await f.start();
         const cwd = workflow.executionCwd!;
         assert.match(await readFile(join(cwd, planPath), "utf8"), /Setup changed the Plan/);
-        const plan = await loadPlan(cwd, planName);
+        const plan = await checkoutPlanDocuments.open(cwd).load(planName);
         assert.equal(plan?.attrs.status, "in_progress");
         assert.doesNotMatch(plan.body, /Setup changed the Plan/);
         assert.equal(await git(cwd, ["ls-tree", "--name-only", "HEAD", planPath]), "");

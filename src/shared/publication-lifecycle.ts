@@ -1,13 +1,11 @@
-import { retainedPublicationCopiesForCheckout } from "../plan-store/index.ts";
+import { retainedPublicationCopiesForCheckout } from "@runwield/plans/publication-copies";
+import { ownPublicationMetadataCheckout } from "@runwield/project-runtime/publication-git";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { rm as fsRm } from "node:fs/promises";
 /** Finalize only the Plan and Work Record documents owned by a sealed delivery. */
 import { join } from "node:path";
-
-import { syncWorkRecordToIndex } from "./work-records/index-adapter.ts";
-import type { WorkRecordMnemotecaPort } from "./work-records/mnemoteca-port.ts";
 
 async function git(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });
@@ -53,6 +51,7 @@ export async function finalizeLocalPublicationLifecycle(
     if (checkout) await recoverLocalPublicationLifecycle(checkout, targetBranch, sealedCommit);
     const before = await git(cwd, ["rev-parse", `refs/heads/${targetBranch}`]);
     const temporary = await mkdtemp(join(tmpdir(), "runwield-delivery-metadata-"));
+    const release = await ownPublicationMetadataCheckout(cwd, temporary);
     let attached = false;
     try {
         await git(cwd, ["worktree", "add", "--detach", temporary, before]);
@@ -79,26 +78,11 @@ export async function finalizeLocalPublicationLifecycle(
         if (targetCheckout) await recoverLocalPublicationLifecycle(targetCheckout, targetBranch, sealedCommit);
         return commit;
     } finally {
-        if (attached) await git(cwd, ["worktree", "remove", "--force", temporary]);
-        else await fsRm(temporary, { recursive: true });
+        try {
+            if (attached) await git(cwd, ["worktree", "remove", "--force", temporary]);
+            else await fsRm(temporary, { recursive: true });
+        } finally {
+            await release();
+        }
     }
-}
-
-/** Derive the index and observed Plan classifications from the same confirmed published bytes. */
-export async function indexPublishedWorkRecords(
-    projectRoot: string,
-    gitRoot: string,
-    commit: string,
-    planPaths: string[],
-    mnemotecaPort: WorkRecordMnemotecaPort,
-    sourcePlanCommit = commit,
-): Promise<Map<string, string>> {
-    const { planKinds, records } = await retainedPublicationCopiesForCheckout(projectRoot).readWorkRecordIndex(
-        gitRoot,
-        commit,
-        planPaths,
-        sourcePlanCommit,
-    );
-    for (const record of records) await syncWorkRecordToIndex(projectRoot, record, { mnemotecaPort });
-    return planKinds;
 }

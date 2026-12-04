@@ -1,5 +1,9 @@
-import { openWorkflow } from "@runwield/workflow";
-import { makeValidationCheckpoint } from "./validation-checkpoint.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { plans } from "@runwield/plans";
+import { projects } from "@runwield/projects";
+import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -22,12 +26,13 @@ import { rmSync as fsRmSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import { assertEquals, assertRejects, assertStringIncludes, assertExists } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../worktree.ts";
-import { extractAssistantOutput, readLatestPlanOutcome, runPlanningAgent } from "./workflow.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
+import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
+import { readLatestPlanOutcome, runPlanningAgent } from "./workflow.ts";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { loadCanonicalExecutionPlanSource } from "../../plan-store/index.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
+
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
@@ -37,8 +42,13 @@ import {
     findById as findWorktreeRegistryEntryById,
     listEntries as listWorktreeRegistryEntries,
     updateEntry as updateWorktreeRegistryEntry,
-} from "../worktree-registry.ts";
-import { type PlanFrontMatterInput } from "@runwield/plans/format";
+} from "@runwield/project-runtime/test-fixtures";
+import {
+    getPlanRevisionForText,
+    injectFrontMatter,
+    mergeFrontMatterText,
+    type PlanFrontMatterInput,
+} from "@runwield/plans/format";
 
 /**
  * @param {string} [id]
@@ -172,7 +182,7 @@ test("startActiveExecutionWorkflow continues an existing in-progress worktree", 
         assertEquals(workflow.worktreeId, recorded.id);
         assertEquals(workflow.executionCwd, recorded.path);
         assertEquals(workflow.baselineTree, recorded.baseTree);
-        const plan = await loadPlan(recorded.path, "continued-plan");
+        const plan = await checkoutPlanDocuments.open(recorded.path).load("continued-plan");
         assertEquals(plan?.attrs.status, "in_progress");
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "continued-plan");
     });
@@ -280,7 +290,7 @@ test("startActiveExecutionWorkflow bases the execution worktree on the requested
         );
         assertExists(result.executionCwd);
         assertEquals(await git(result.executionCwd, ["status", "--porcelain"]), "");
-        const plan = await loadPlan(result.executionCwd, "targeted-plan");
+        const plan = await checkoutPlanDocuments.open(result.executionCwd).load("targeted-plan");
         assertEquals(plan?.attrs.status, "in_progress");
     });
 });
@@ -296,7 +306,7 @@ test("startActiveExecutionWorkflow uses the latest uncommitted Plan revision ins
     return await withRetainedPlanFixture(projectRoot, async () => {
         await git(projectRoot, ["add", "."]);
         await git(projectRoot, ["commit", "-m", "commit old Plan revision"]);
-        const committedPlan = await loadPlan(projectRoot, "revised-before-execution");
+        const committedPlan = await checkoutPlanDocuments.open(projectRoot).load("revised-before-execution");
         if (!committedPlan) throw new Error("committed Plan fixture disappeared");
         await seedPlan(
             projectRoot,
@@ -323,7 +333,7 @@ test("startActiveExecutionWorkflow uses the latest uncommitted Plan revision ins
             });
             executionCwd = result.executionCwd;
             assertExists(executionCwd);
-            const executionPlan = await loadPlan(executionCwd, "revised-before-execution");
+            const executionPlan = await checkoutPlanDocuments.open(executionCwd).load("revised-before-execution");
             assertEquals(executionPlan?.body.trim(), "# Latest approved Plan\n\n## Context\n\nlatest approved Plan");
             assertEquals(executionPlan?.attrs.summary, "latest approved Plan");
         } finally {
@@ -439,7 +449,7 @@ test("startActiveExecutionWorkflow preserves a malformed derived Plan and blocks
 
             assertEquals((await fsStat(reused.path)).isDirectory(), true);
             assertEquals((await findWorktreeRegistryEntryById(projectRoot, reused.id))?.status, "active");
-            assertEquals((await loadPlan(projectRoot, "p"))?.attrs.status, "ready_for_work");
+            assertEquals((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "ready_for_work");
             assertStringIncludes(await fsReadFile(`${reused.path}/docs/plans/p.md`, "utf8"), "not: [valid");
         } finally {
             await fsRm(planFixtureJournalDirectory(hostedSession.cwd), { recursive: true }).catch(() => {});
@@ -571,7 +581,7 @@ test("startActiveExecutionWorkflow rejects reusable worktree target mismatches",
             targetBranch: "feature-base",
         });
         const entriesBefore = await listWorktreeRegistryEntries(projectRoot);
-        const selected = await loadPlan(recorded.path, "targeted-plan");
+        const selected = await checkoutPlanDocuments.open(recorded.path).load("targeted-plan");
         assertExists(selected);
         await assertRejects(
             () =>
@@ -689,7 +699,7 @@ test("startActiveExecutionWorkflow prompts once and uses CWD for non-Git in-plac
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.nonGitInPlace, true);
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.executionStarted, true);
         // The non-Git decision is durable Plan state, not just an event payload.
-        const started = await loadPlan(projectRoot, "non-git-plan");
+        const started = await checkoutPlanDocuments.open(projectRoot).load("non-git-plan");
         assertEquals(started?.attrs.status, "in_progress");
         assertEquals(started?.attrs.executionMode, "non_git_in_place");
     });
@@ -718,7 +728,10 @@ test("startActiveExecutionWorkflow cancels non-Git execution without consent", a
         );
         assertEquals(hostedSession.getActiveExecutionWorkflow(), null);
         // Refusing consent leaves the Plan exactly where it was.
-        assertEquals((await loadPlan(projectRoot, "non-git-plan"))?.attrs.status, "ready_for_work");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("non-git-plan"))?.attrs.status,
+            "ready_for_work",
+        );
     });
 });
 
@@ -749,7 +762,10 @@ test("startActiveExecutionWorkflow does not activate Frontend Engineer before no
         );
 
         assertEquals(hostedSession.getActiveExecutionWorkflow(), null);
-        assertEquals((await loadPlan(projectRoot, "visual-plan"))?.attrs.status, "ready_for_work");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("visual-plan"))?.attrs.status,
+            "ready_for_work",
+        );
     });
 });
 
@@ -851,7 +867,9 @@ test("finalizePlanImplementation checkpoints worktree changes before lifecycle c
         };
 
         const result = await (
-            await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
         ).acceptCompletion({ executionReport: "- Implemented." });
@@ -861,7 +879,7 @@ test("finalizePlanImplementation checkpoints worktree changes before lifecycle c
         assertEquals(branchHeadAfter === branchHeadBefore, false, "the Agent's work must be committed to the branch");
         // The checkpoint's own contract: nothing left behind in the worktree.
         assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
-        const finalized = await loadPlan(worktree.path, "feature-plan");
+        const finalized = await checkoutPlanDocuments.open(worktree.path).load("feature-plan");
         assertEquals(finalized?.attrs.status, "implemented");
         assertEquals(finalized?.attrs.executionReport, "- Implemented.");
         assertEquals(finalized?.attrs.worktreeId, worktree.id);
@@ -897,13 +915,15 @@ test("finalizePlanImplementation restores missing execution_started before lifec
         };
 
         await (
-            await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
         ).acceptCompletion({ executionReport: "- Implemented after marker recovery." });
 
         assertEquals(await git(worktree.path, ["status", "--porcelain"]), "");
-        const finalized = await loadPlan(worktree.path, "feature-plan");
+        const finalized = await checkoutPlanDocuments.open(worktree.path).load("feature-plan");
         assertEquals(
             finalized?.attrs.status,
             "implemented",
@@ -933,26 +953,190 @@ test("finalizePlanImplementation restores a Plan deleted and committed by the En
         const planPath = `${worktreePath}/docs/plans/deleted-plan.md`;
         const preparationCommit = await git(worktreePath, ["rev-parse", "HEAD"]);
         assertStringIncludes(await git(worktreePath, ["ls-files"]), "docs/plans/deleted-plan.md");
+        const baseline = await checkoutPlanDocuments.open(worktreePath).load("deleted-plan");
+        assertExists(baseline);
+        const issuedMarkdown = mergeFrontMatterText(baseline.markdown, { summary: "Later owner metadata" });
+        await fsWriteFile(planPath, issuedMarkdown);
+        const issued = await checkoutPlanDocuments.open(worktreePath).load("deleted-plan");
+        assertExists(issued);
+        assertEquals(issued.revision === baseline.revision, false);
 
         await fsWriteFile(`${worktreePath}/implemented.txt`, "implementation survives\n");
         await fsRm(planPath);
         await git(worktreePath, ["add", "-A"]);
         await git(worktreePath, ["commit", "-m", "Engineer accidentally deletes Plan"]);
-        assertEquals(await loadPlan(worktreePath, "deleted-plan"), null);
+        assertEquals(await checkoutPlanDocuments.open(worktreePath).load("deleted-plan"), null);
 
+        const expectedPlanBodyRevision = await getPlanRevisionForText(issued.body);
         const result = await (
-            await openWorkflow({ cwd: projectRoot, planName: "deleted-plan" }).resumeAttempt({
+            await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName: "deleted-plan" })
+            ).resumeAttempt({
                 attemptId: executionContext?.packageAttemptId || executionContext?.worktreeId,
             })
-        ).acceptCompletion({ executionReport: "- Implemented without deleting lifecycle evidence." });
+        ).acceptCompletion({
+            executionReport: "- Implemented without deleting lifecycle evidence.",
+            expectedPlanRevision: issued.revision,
+            expectedPlanBodyRevision,
+        });
 
         assertEquals(typeof result.implementationCommit, "string");
         assertEquals(await git(worktreePath, ["status", "--porcelain"]), "");
-        const finalized = await loadPlan(worktreePath, "deleted-plan");
+        const finalized = await checkoutPlanDocuments.open(worktreePath).load("deleted-plan");
         assertEquals(finalized?.attrs.status, "implemented");
         assertEquals(finalized?.attrs.planId, PLAN_UNDER_TEST);
         assertEquals(finalized?.attrs.executionBaselineTree, executionContext.baselineTree);
         assertEquals(await git(worktreePath, ["merge-base", "--is-ancestor", preparationCommit, "HEAD"]), "");
+    });
+});
+
+for (const status of ["in_progress", "ready_for_work"] as const) {
+    test(`implementation restores a legacy Plan without an ID only when the registry proves a ready Plan (${status})`, async () => {
+        const planName = "legacy-baseline";
+        const projectRoot = await makeWorkflowProject([{ name: planName, status: "ready_for_work" }]);
+        await withRetainedPlanFixture(projectRoot, async () => {
+            const worktree = await settleWorktreeAttempt(
+                projectRoot,
+                await createWorktreeGitArtifacts({ projectRoot, planName, planId: PLAN_UNDER_TEST }),
+            );
+            const relativePath = "docs/plans/legacy-baseline.md";
+            const planPath = join(worktree.path, relativePath);
+            await fsMkdir(join(worktree.path, "docs", "plans"), { recursive: true });
+            await fsWriteFile(planPath, injectFrontMatter("# Historical Plan body", { status }));
+            await git(worktree.path, ["add", relativePath]);
+            const baselineTree = await git(worktree.path, ["write-tree"]);
+            await updateWorktreeRegistryEntry(projectRoot, worktree.id, { executionBaselineTree: baselineTree });
+            await fsRm(planPath);
+            const attempt = await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName })
+            ).resumeAttempt({
+                attemptId: worktree.id,
+            });
+            if (status === "in_progress") {
+                await assertRejects(
+                    () => attempt.acceptCompletion({}),
+                    Error,
+                    "Execution baseline does not establish the selected Plan identity.",
+                );
+                assertEquals(await fsStat(planPath).catch((error) => error.code), "ENOENT");
+                assertEquals((await findWorktreeRegistryEntryById(projectRoot, worktree.id))?.status, worktree.status);
+                return;
+            }
+            const wrong = await settleWorktreeAttempt(
+                projectRoot,
+                await createWorktreeGitArtifacts({
+                    projectRoot,
+                    planName: "different-plan",
+                    planId: "different-plan-id",
+                }),
+            );
+            const restoreRequest = {
+                executionCwd: worktree.path,
+                planName,
+                baselineTree,
+                expectedPlanId: PLAN_UNDER_TEST,
+            };
+            const wrongLocator = await checkoutExecutionDocuments.restore({
+                ...restoreRequest,
+                attempt: { projectRoot, worktreeId: wrong.id },
+            });
+            assertEquals(wrongLocator.kind, "restore_failed");
+            assertEquals(wrongLocator.reason, "Execution baseline does not establish the selected Plan identity.");
+            assertEquals(await fsStat(planPath).catch((error) => error.code), "ENOENT");
+            assertEquals((await findWorktreeRegistryEntryById(projectRoot, wrong.id))?.status, wrong.status);
+
+            const otherTree = await git(wrong.path, ["rev-parse", "HEAD^{tree}"]);
+            assertEquals(otherTree === baselineTree, false);
+            await updateWorktreeRegistryEntry(projectRoot, worktree.id, { executionBaselineTree: otherTree });
+            const wrongPinnedTree = await checkoutExecutionDocuments.restore({
+                ...restoreRequest,
+                attempt: { projectRoot, worktreeId: worktree.id },
+            });
+            assertEquals(wrongPinnedTree.kind, "restore_failed");
+            assertEquals(wrongPinnedTree.reason, "Execution baseline does not establish the selected Plan identity.");
+            assertEquals(await fsStat(planPath).catch((error) => error.code), "ENOENT");
+            await updateWorktreeRegistryEntry(projectRoot, worktree.id, { executionBaselineTree: baselineTree });
+
+            await attempt.acceptCompletion({});
+            const settled = await checkoutPlanDocuments.open(worktree.path).load(planName);
+            assertEquals(settled?.attrs.planId, PLAN_UNDER_TEST);
+            assertEquals(settled?.attrs.status, "implemented");
+            assertStringIncludes(settled?.body || "", "# Historical Plan body");
+        });
+    });
+}
+
+test("implementation completion refuses a concurrent metadata edit while restoring a missing Plan", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const planName = "concurrent-plan";
+        const projectRoot = await makeWorkflowProject([{ name: planName, status: "ready_for_work" }]);
+        await withRetainedPlanFixture(projectRoot, async () => {
+            const execution = await startActiveExecutionWorkflow({
+                planName,
+                triageMeta: { classification: "PLANNED_CHANGE", planId: PLAN_UNDER_TEST },
+                currentStatus: "ready_for_work",
+                hostedSession: makeHostedSession("concurrent-execution-plan", projectRoot),
+                ports: createExecutionStartPorts(),
+            });
+            assertExists(execution.executionCwd);
+            assertExists(execution.worktreeId);
+            const worktree = execution.executionCwd;
+            const plan = await checkoutPlanDocuments.open(worktree).load(planName);
+            assertExists(plan?.revision);
+            const relativePath = "docs/plans/concurrent-plan.md";
+            const planPath = join(worktree, relativePath);
+            const competingMarkdown = mergeFrontMatterText(plan.markdown, {
+                summary: "Concurrent owner edit",
+                targetBranch: "concurrent-owner-branch",
+            });
+            const attempt = await (
+                await openCheckoutWorkflow({ cwd: projectRoot, planName })
+            ).resumeAttempt({
+                attemptId: execution.worktreeId,
+            });
+            const expectedPlanBodyRevision = await getPlanRevisionForText(plan.body);
+            const head = await git(worktree, ["rev-parse", "HEAD"]);
+            const priorAttempt = await findWorktreeRegistryEntryById(projectRoot, execution.worktreeId);
+            await fsRm(planPath);
+            const gitExecutable = Bun.which("git");
+            assertExists(gitExecutable);
+            const bin = await fsMkdtemp(join(tmpdir(), "runwield-plan-restore-git-"));
+            const source = join(bin, "git-wrapper.mjs");
+            await fsWriteFile(
+                source,
+                `import { writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+if (args[0] === "show" && args[1]?.endsWith(${JSON.stringify(":" + relativePath)})) {
+    writeFileSync(${JSON.stringify(planPath)}, ${JSON.stringify(competingMarkdown)}, { flag: "wx" });
+}
+const result = spawnSync(${JSON.stringify(gitExecutable)}, args, { stdio: "inherit" });
+if (result.error) throw result.error;
+process.exit(result.status ?? 1);
+`,
+            );
+            await writeRuntimeExecutableFixture(join(bin, "git"), source);
+            const previousPath = process.env.PATH;
+            process.env.PATH = [bin, previousPath].join(delimiter);
+            try {
+                await assertRejects(
+                    () =>
+                        attempt.acceptCompletion({
+                            expectedPlanRevision: plan.revision,
+                            expectedPlanBodyRevision,
+                        }),
+                    Error,
+                    "The execution Plan changed since the implementation action was issued.",
+                );
+            } finally {
+                if (previousPath === undefined) delete process.env.PATH;
+                else process.env.PATH = previousPath;
+                await fsRm(bin, { recursive: true, force: true });
+            }
+            assertEquals(await fsReadFile(planPath, "utf8"), competingMarkdown);
+            assertEquals(await git(worktree, ["rev-parse", "HEAD"]), head);
+            assertEquals(await findWorktreeRegistryEntryById(projectRoot, execution.worktreeId), priorAttempt);
+        });
     });
 });
 
@@ -961,13 +1145,40 @@ test("finalizePlanImplementation fails closed without durable execution context"
     return await withRetainedPlanFixture(projectRoot, async () => {
         await assertRejects(
             async () =>
-                (await openWorkflow({ cwd: projectRoot, planName: "feature-plan" }).resumeAttempt()).acceptCompletion(
-                    {},
-                ),
+                (
+                    await (await openCheckoutWorkflow({ cwd: projectRoot, planName: "feature-plan" })).resumeAttempt()
+                ).acceptCompletion({}),
             Error,
             "durable execution context is missing",
         );
-        assertEquals((await loadPlan(projectRoot, "feature-plan"))?.attrs.status, "ready_for_work");
+        assertEquals(
+            (await checkoutPlanDocuments.open(projectRoot).load("feature-plan"))?.attrs.status,
+            "ready_for_work",
+        );
+    });
+});
+
+test("delivery confirmation requires a receipt for the current verified target", async () => {
+    const planName = "previously-shared-target";
+    const projectRoot = await makeWorkflowProject([
+        { name: planName, status: "verified", attrs: { targetBranch: "release" } },
+    ]);
+    await withRetainedPlanFixture(projectRoot, async () => {
+        const publishedCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
+        const targetBranch = await git(projectRoot, ["branch", "--show-current"]);
+        const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
+        assertExists(plan?.attrs.planId);
+        await seedPlanController(
+            projectRoot,
+            { planName, planId: plan.attrs.planId },
+            {
+                publicationReceipt: { validatedCommit: publishedCommit, publishedCommit, targetBranch },
+            },
+        );
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: plan.attrs.planId });
+        const progress = await workflow.readProgress({ confirmDelivery: true });
+        assertExists(progress);
+        assertEquals(progress.confirmedDelivery, undefined);
     });
 });
 
@@ -975,10 +1186,11 @@ test("a bound Workflow attempt cannot complete a replacement", async () => {
     const planName = "feature-plan";
     const projectRoot = await makeWorkflowProject([{ name: planName, status: "ready_for_work" }]);
     await withRetainedPlanFixture(projectRoot, async () => {
-        const workflow = openWorkflow({ cwd: projectRoot, planName, planId: PLAN_UNDER_TEST });
-        const first = await workflow.startOrResume();
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: PLAN_UNDER_TEST });
+        const first = await workflow.startOrResume({ executionCheckout: projectRoot });
         const firstId = first.state.worktreeId;
         assertExists(firstId);
+        assertEquals((await first.readProgress()).attemptId, firstId);
         await updateWorktreeRegistryEntry(projectRoot, firstId, { status: "abandoned" });
         const replacement = await settleWorktreeAttempt(
             projectRoot,
@@ -1029,13 +1241,20 @@ test("a bound Workflow attempt cannot complete a replacement", async () => {
             progress?.facts.some((fact) => fact.kind === "validation_checkpoint"),
             false,
         );
+        await assertRejects(() => first.readProgress(), Error, "recorded execution attempt changed");
         await assertRejects(
-            () => openWorkflow({ cwd: projectRoot, planName, planId: "different-plan" }).readProgress(),
+            () => workflow.readProgress({ attemptId: firstId }),
             Error,
-            "Workflow belongs to a different Plan",
+            "recorded execution attempt changed",
         );
-        assertEquals((await loadPlan(replacement.path, planName))?.attrs.status, "implemented");
-        assertEquals((await loadPlan(replacement.path, planName))?.attrs.executionReport, undefined);
+        const missingPlan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: "different-plan" });
+        assertEquals(await missingPlan.readProgress(), undefined);
+        await assertRejects(() => missingPlan.resumeAttempt({ attemptId: replacement.id }), Error, "Plan not found");
+        assertEquals((await checkoutPlanDocuments.open(replacement.path).load(planName))?.attrs.status, "implemented");
+        assertEquals(
+            (await checkoutPlanDocuments.open(replacement.path).load(planName))?.attrs.executionReport,
+            undefined,
+        );
     });
 });
 
@@ -1062,7 +1281,7 @@ test("execution preparation ignores Plan body edits the user owns", async () => 
         { name: "body-plan", status: "ready_for_work", classification: "PLANNED_CHANGE" },
     ]);
     return await withRetainedPlanFixture(projectRoot, async () => {
-        const stored = await loadPlan(projectRoot, "body-plan");
+        const stored = await checkoutPlanDocuments.open(projectRoot).load("body-plan");
         assertExists(stored);
         const hostedSession = makeHostedSession("exec-body", projectRoot);
         hostedSession.setEventSink((event: RuntimeEventDraft) => {
@@ -1082,7 +1301,7 @@ test("execution preparation ignores Plan body edits the user owns", async () => 
         assertEquals(result.planName, "body-plan");
         // The body edit reached the execution copy rather than being reverted or rejected.
         assertExists(result.executionCwd);
-        const executionPlan = await loadPlan(result.executionCwd, "body-plan");
+        const executionPlan = await checkoutPlanDocuments.open(result.executionCwd).load("body-plan");
         assertStringIncludes(String(executionPlan?.markdown), "Edited in another editor.");
     });
 });
@@ -1098,7 +1317,7 @@ test("execution preparation still refuses when lifecycle front matter drifts", a
                 summary: "s",
                 affectedPaths: [],
             });
-            const stored = await loadPlan(projectRoot, "fm-plan");
+            const stored = await checkoutPlanDocuments.open(projectRoot).load("fm-plan");
             assertExists(stored);
             const hostedSession = makeHostedSession("exec-fm", projectRoot);
 
@@ -1239,7 +1458,7 @@ test("startActiveExecutionWorkflow captures baseline after first Plan materializ
                     // Observe the ordering, then read the real Plan: a synthetic source
                     // disagrees with the file on disk and trips the front-matter guard.
                     order.push("load-source");
-                    return loadCanonicalExecutionPlanSource(root, name);
+                    return checkoutExecutionDocuments.inspect(root, name);
                 },
                 recordWorkflowMetric: async (metric, cwd) => {
                     const saved = await createExecutionStartPorts().recordWorkflowMetric(metric, cwd);
@@ -1272,5 +1491,39 @@ test("startActiveExecutionWorkflow captures baseline after first Plan materializ
             /** @type {string} */ result.baselineTree,
         ]);
         assertStringIncludes(baselineFiles, "docs/plans/p.md");
+    });
+});
+
+test("retained Workflow finds the exact Sequence child behind a prefixed checkout alias", async () => {
+    const childId = plans.identity.parse("sequence-child");
+    assertExists(childId);
+    const parentId = "sequence-parent";
+    const root = await makeWorkflowProject([
+        { name: "alias", attrs: { planId: `01-${childId}`, status: "verified" } },
+        { name: "sequence", classification: "PROJECT", attrs: { planId: parentId, type: "sequence" } },
+    ]);
+    await withRetainedPlanFixture(root, async () => {
+        const parent = await settleWorktreeAttempt(
+            root,
+            await createWorktreeGitArtifacts({ projectRoot: root, planName: "sequence", planId: parentId }),
+        );
+        await seedPlan(parent.path, "sequence", "# Sequence", {
+            planId: parentId,
+            classification: "PROJECT",
+            type: "sequence",
+        });
+        await seedPlan(parent.path, "sequence/01-child", "# Exact child", {
+            planId: childId,
+            classification: "PLANNED_CHANGE",
+            parentPlan: "sequence",
+            status: "draft",
+        });
+        const checkout = projects.checkout.inspect(root);
+        if (checkout.kind !== "existing") throw new Error("Retained fixture requires an admitted Project.");
+        const progress = await openHostProjectWorkflows(checkout.identity.projectId, { admitted: checkout.identity })
+            .forPlan(childId)
+            .readProgress();
+        assertEquals(progress?.planId, childId);
+        assertEquals(progress?.status, "draft");
     });
 });

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readAttachedAction } from "./coordinator.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -10,8 +11,7 @@ import { EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fix
 import { conversation, pendingChat, reply, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
-import { openWorkflow } from "@runwield/workflow";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 test("Code page chat queues and replies without a decision, survives a fresh process, and permits later approval", async () => {
     const fixture = await attachedValidationFixture();
@@ -20,14 +20,14 @@ test("Code page chat queues and replies without a decision, survives a fresh pro
         assert(started.workflow.nextAction.kind === "code_review");
         const hosted = await ensureReviewHosted(fixture.root, started.workflow, NO_OPEN_BROWSER_PORT);
         assert(hosted);
-        const originalPlan = (await loadPlan(fixture.cwd, "p"))?.markdown;
+        const originalPlan = (await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown;
         const before = await conversation(hosted.url);
         await sendChat(hosted.url, "PRIVATE_CODE_FIRST");
         await sendChat(hosted.url, "PRIVATE_CODE_SECOND");
         let current = await fixture.status();
         const first = pendingChat(current);
         assertEquals(first.message, "PRIVATE_CODE_FIRST");
-        assertEquals((await loadPlan(fixture.cwd, "p"))?.markdown, originalPlan);
+        assertEquals((await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown, originalPlan);
         assertEquals((await conversation(hosted.url)).revision, before.revision);
         await stopHostedAttachedReviews();
         const fresh = await spawnAttachedCli("status", fixture.root, { workflowId: fixture.workflowId });
@@ -120,7 +120,7 @@ test("a code chat change persists only its summary, re-verifies, and opens the c
         for (const artifact of [
             JSON.stringify(await fixture.evidence()),
             await fixture.checkpointBytes(),
-            (await loadPlan(fixture.cwd, "p"))?.markdown || "",
+            (await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown || "",
             await readRecordBytes(fixture.root, fixture.workflowId),
         ])
             assertEquals(artifact.includes("PRIVATE_RENAME"), false);
@@ -203,7 +203,9 @@ test("an external Core decision closes the saved code chat without retaining tex
                 })
             ).ok,
         );
-        const advanced = await openWorkflow({ cwd: fixture.root, planName: "p" }).answerInteraction({
+        const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
+        const attempt = await workflow.resumeAttempt();
+        const advanced = await attempt.answerInteraction({
             kind: "decision",
             identity: started.workflow.nextAction.request.identity,
             answer: { outcome: "approved" },

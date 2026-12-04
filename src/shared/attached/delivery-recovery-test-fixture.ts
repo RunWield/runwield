@@ -1,10 +1,11 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import process from "node:process";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile, stat } from "node:fs/promises";
-import { findIndexedDocumentIdsByRecordId } from "../work-records/index-adapter.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
@@ -12,8 +13,8 @@ import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { inspectSemantic, prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
 import { DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
-import { listWorkRecords } from "../work-records/store.js";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { listWorkRecords } from "@runwield/plans/work-record-store";
+
 import { git } from "../git-test-fixture.ts";
 import type { AttachedJsonObject, AttachedOperationName } from "./operations.ts";
 
@@ -149,13 +150,13 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
         assert(records[0].body.includes("The implementation exports the new value."));
         assertEquals(
             (
-                await findIndexedDocumentIdsByRecordId(fixture.root, records[0].attrs.recordId, {
+                await inspectWorkRecordIndex.documentIds(fixture.root, records[0].attrs.recordId, {
                     mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                 })
             ).length,
             1,
         );
-        const plan = await planDocumentsForCheckout(fixture.root).load("p");
+        const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
         assert(plan?.attrs.publicationReceipt);
         await git(fixture.root, ["merge-base", "--is-ancestor", plan.attrs.publicationReceipt.publishedCommit, "main"]);
         const evidence = await fixture.evidence();

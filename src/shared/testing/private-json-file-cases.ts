@@ -16,8 +16,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { platform } from "node:process";
-import { ensurePrivateDir, writeJsonAtomically } from "../private-json-file.ts";
+import { platform, umask } from "node:process";
+import { replaceTextAtomically } from "@runwield/resources/fs";
+import { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "../private-json-file.ts";
 
 export const privateJsonFileCases = [
     {
@@ -99,6 +100,70 @@ export const privateJsonFileCases = [
         },
     },
     {
+        name: "private text honors a restrictive umask on replacement and preserves failed bytes",
+        run(root: string) {
+            if (platform === "win32") return;
+            const path = join(root, "private");
+            const targetDirectory = join(root, "occupied");
+            mkdirSync(targetDirectory);
+            writeTextAtomically(path, "prior");
+            const text = new TextEncoder().encode("new bytes — 日本語");
+            const previous = umask(0o200);
+            try {
+                writeTextAtomically(path, text);
+                throws(() => writeTextAtomically(targetDirectory, text));
+            } finally {
+                umask(previous);
+            }
+            const temporary = readdirSync(root).filter((name) => name.startsWith("occupied.tmp-"));
+            equal(temporary.length, 1);
+            for (const written of [path, join(root, temporary[0])]) {
+                equal(readFileSync(written, "utf8"), "new bytes — 日本語");
+                equal(statSync(written).mode & 0o777, 0o400);
+            }
+            ok(statSync(targetDirectory).isDirectory());
+        },
+    },
+    {
+        name: "caller-mode replacement removes its temporary text when rename fails",
+        run(root: string) {
+            const path = join(root, "settings.json");
+            mkdirSync(path);
+            writeFileSync(join(path, "keep"), "keep");
+            throws(() => replaceTextAtomically(path, "replacement", 0o600));
+            equal(readFileSync(join(path, "keep"), "utf8"), "keep");
+            deepStrictEqual(readdirSync(root), ["settings.json"]);
+        },
+    },
+    {
+        name: "caller-mode replacement honors the supplied mode and leaves its directory permissions intact",
+        run(root: string) {
+            const path = join(root, "settings.json");
+            writeFileSync(path, "old");
+            const previous = openSync(path, "r");
+            try {
+                if (platform === "win32") {
+                    replaceTextAtomically(path, "new — 🐈", 0o640);
+                } else {
+                    chmodSync(root, 0o750);
+                    const originalUmask = umask(0o077);
+                    try {
+                        replaceTextAtomically(path, "new — 🐈", 0o640);
+                    } finally {
+                        umask(originalUmask);
+                    }
+                    equal(statSync(root).mode & 0o777, 0o750);
+                    equal(statSync(path).mode & 0o777, 0o640);
+                }
+                equal(readFileSync(previous, "utf8"), "old");
+                equal(readFileSync(path, "utf8"), "new — 🐈");
+                deepStrictEqual(readdirSync(root), ["settings.json"]);
+            } finally {
+                closeSync(previous);
+            }
+        },
+    },
+    {
         name: "private directory creation rejects a file without damaging it",
         run(root: string) {
             const path = join(root, "occupied");
@@ -110,7 +175,7 @@ export const privateJsonFileCases = [
     },
 ];
 
-export function runPrivateJsonFileCase(testCase: typeof privateJsonFileCases[number]): void {
+export function runPrivateJsonFileCase(testCase: (typeof privateJsonFileCases)[number]): void {
     const root = mkdtempSync(join(tmpdir(), "runwield-private-json-"));
     try {
         testCase.run(root);

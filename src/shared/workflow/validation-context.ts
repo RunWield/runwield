@@ -1,6 +1,6 @@
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
-
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * @module shared/workflow/validation-context
@@ -13,36 +13,36 @@ import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { AGENTS } from "../session/agent-registry.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
-import { normalizeLedger } from "./review-ledger.ts";
-import type { ValidationPhaseName } from "./validation-ports.ts";
+import {
+    normalizeLedger,
+    readValidationReviewState,
+    type SemanticRoundState,
+    type ValidationPhaseName,
+    type ValidationWorkflowState,
+} from "@runwield/workflow/state";
 import type {
-    HumanReviewMetadata,
     PhaseContext,
     PlanEvent,
     PlanEventStatus,
     PlanFrontMatter,
     RecordPlanEventArgs,
     RecordPlanEventResult,
-    SemanticRoundState,
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
-import type { ValidationWorkflowState } from "./validation-ports.ts";
 import { emitHalted } from "./validation-emit.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
-import { readValidationReviewState } from "./validation-checkpoint.ts";
+import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 
 export async function resolvePhaseContext(
     args: ValidationLoopArgs,
 ): Promise<{ kind: "ok"; context: PhaseContext } | { kind: "blocked"; result: ValidationPhaseResult }> {
     const projectRoot = getProjectRoot(args);
-    if (requiresPlanWorkflow(projectRoot))
-        return await withLocalPlanWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
+    if (checkoutPlanAccess.requiresWorkflow(projectRoot))
+        return await checkoutPlanAccess.withWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
     const activeWorkflow = args.session.getActiveWorkflow();
     const resolution = await resolveValidationExecutionContext({
         projectRoot,
@@ -74,8 +74,8 @@ export async function resolvePhaseContext(
         };
     }
     const context = resolution.context;
-    const policyAgent = activeWorkflow?.executionAgent || args.executionContext?.executionAgent || AGENTS.ENGINEER;
-    const executionAgent = policyAgent === AGENTS.FRONTEND_ENGINEER ? "frontend-engineer" : "engineer";
+    const policyAgent = activeWorkflow?.executionAgent || args.executionContext?.executionAgent;
+    const executionAgent = executionRoles.isPlanPolicyOwner(policyAgent) ? policyAgent : "engineer";
     const workflowBase: ValidationWorkflowState = {
         ...(activeWorkflow || {}),
         planName: args.planName,
@@ -93,7 +93,7 @@ export async function resolvePhaseContext(
                   worktreeId: context.worktreeId,
                   worktreeBranch: context.worktreeBranch,
                   ...(context.worktreeBaseBranch ? { worktreeBaseBranch: context.worktreeBaseBranch } : {}),
-                  ...(context.worktreeBaseRef ? { worktreeBaseRef: context.worktreeBaseRef } : {}),
+                  worktreeBaseRef: context.worktreeBaseRef,
               }
             : { executionMode: "non_git_in_place", nonGitInPlace: true }),
     };
@@ -149,12 +149,6 @@ export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {
         : 0;
 }
 
-export function readSemanticRound(meta: Partial<PlanFrontMatter>): number {
-    return typeof meta.validationSemanticRounds === "number" && meta.validationSemanticRounds > 0
-        ? meta.validationSemanticRounds
-        : 0;
-}
-
 export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseContext): SemanticRoundState {
     const activeWorkflow = context.workflowBase;
     const durableReview = readValidationReviewState(args.validationCheckpoint || args.triageMeta.validationCheckpoint);
@@ -167,7 +161,7 @@ export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseC
         };
     }
     return {
-        semanticRound: readSemanticRound(args.triageMeta),
+        semanticRound: validationHostEvidence.reviewer.readLegacyRound(args.triageMeta),
         reviewLedger: normalizeLedger(activeWorkflow.reviewLedger),
         repairBaselineTree:
             typeof activeWorkflow.repairBaselineTree === "string" ? activeWorkflow.repairBaselineTree : "",
@@ -193,7 +187,7 @@ export function preserveValidationContinuationState(args: ValidationLoopArgs, co
     args.session.setActiveWorkflow({ ...context.workflowBase });
 }
 
-export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): HumanReviewMetadata {
+export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): PlanHumanReviewMetadata {
     return {
         humanReviewMode: meta.humanReviewMode || "none",
         humanReviewDecision: meta.humanReviewDecision || "not_required",
@@ -216,7 +210,7 @@ export async function recordLifecycleEvent(
             : args.executionContext?.executionMode === "worktree" && args.executionContext.executionCwd
               ? args.executionContext.executionCwd
               : projectRoot;
-    const result = await recordPlanEvent({
+    const result = await applyWorkflowPlanEvent({
         cwd: lifecycleCwd,
         planName: args.planName,
         event,

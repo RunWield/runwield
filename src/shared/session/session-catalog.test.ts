@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -5,17 +6,17 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
+import { assembleFinalSystemPrompt } from "./session.ts";
 import {
-    assembleFinalSystemPrompt,
     expandPromptTemplate,
     listPromptTemplates,
     listSkills,
     readGlobalAgentMd,
-} from "./session.ts";
+} from "@runwield/session-runtime/native-commands";
 
-import { agentRegistry } from "./agent-registry.ts";
-import { getCustomSetting } from "../settings.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { agentRegistry } from "@runwield/agents";
+import { getCustomSetting, setCustomSetting } from "@runwield/pi-ai/settings";
+import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
@@ -81,8 +82,8 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
         assertEquals(agentRegistry.displayName("local-agent", beta), "beta Agent");
         assertEquals(getCustomSetting("marker", "project", alpha), "alpha");
         assertEquals(getCustomSetting("marker", "project", beta), "beta");
-        assertEquals((await loadPlan(alpha, "same-plan"))?.attrs.summary, "alpha plan");
-        assertEquals((await loadPlan(beta, "same-plan"))?.attrs.summary, "beta plan");
+        assertEquals((await checkoutPlanDocuments.open(alpha).load("same-plan"))?.attrs.summary, "alpha plan");
+        assertEquals((await checkoutPlanDocuments.open(beta).load("same-plan"))?.attrs.summary, "beta plan");
     } finally {
         await fsRm(alpha, { recursive: true });
         await fsRm(beta, { recursive: true });
@@ -153,9 +154,18 @@ test("listPromptTemplates gives local templates precedence and parses metadata",
 });
 
 test("listPromptTemplates includes installed package prompts after RunWield prompts", async () => {
-    const tempDir = await fsMkdtemp(join(tmpdir(), "runwield-package-prompts-"));
-    const promptPath = join(tempDir, "explain.md");
-    try {
+    await withRuntimeCommandFixture("runwield-package-prompts-", async ({ projectRoot, homeDir }) => {
+        const packageDir = join(homeDir, "installed-prompts");
+        const promptPath = join(packageDir, "prompts", "explain.md");
+        await fsMkdir(join(packageDir, "prompts"), { recursive: true });
+        await fsWriteFile(
+            join(packageDir, "package.json"),
+            JSON.stringify({
+                name: "installed-prompts",
+                version: "1.0.0",
+                pi: { prompts: ["prompts/explain.md"] },
+            }),
+        );
         await fsWriteFile(
             promptPath,
             [
@@ -167,32 +177,16 @@ test("listPromptTemplates includes installed package prompts after RunWield prom
                 "Explain package prompt body.",
             ].join("\n"),
         );
-
-        const templates = await listPromptTemplates({
-            packagePromptResources: [
-                {
-                    path: promptPath,
-                    enabled: true,
-                    metadata: {
-                        source: "npm:@example/prompts",
-                        scope: "user",
-                        origin: "package",
-                        baseDir: tempDir,
-                    },
-                },
-            ],
-        });
+        await setCustomSetting("packages", [packageDir], "global", projectRoot);
+        const templates = await listPromptTemplates({ cwd: projectRoot });
         const template = templates.find((item) => item.name === "explain");
-
         assertEquals(template?.source, "package");
         assertEquals(template?.description, "Explain from package");
         assertEquals(template?.argumentHint, "<topic>");
         assertEquals(template?.model, "test/package-model");
-        assertEquals(template?.packageSource, "npm:@example/prompts");
-        assertEquals(template?.packageBaseDir, tempDir);
-    } finally {
-        await fsRm(tempDir, { recursive: true }).catch(() => {});
-    }
+        assertEquals(template?.packageSource, packageDir);
+        assertEquals(template?.packageBaseDir, packageDir);
+    });
 });
 
 test("readGlobalAgentMd falls through configured global instruction paths", async () => {

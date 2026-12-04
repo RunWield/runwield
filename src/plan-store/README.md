@@ -1,14 +1,12 @@
 # Plan store
 
-`index.ts` is the supported Plan command/query interface. This module owns storage selection, identity checks,
-locking, revision comparisons, durable writes, recovery journals, import continuation, and retained inputs. UI, CLI,
-Session, Attached, workflow and tool code express an operation; they do not choose a persistence implementation.
+`index.ts` provides Plan commands and queries for the checkout host. It binds project access and coordinates
+Git, worktree and Session operations. Apps use the project-bound Plan store and lifecycle for reads, writes and
+decisions. Plans owns the review inputs, individual and Sequence commits, and the journal used to recover them.
+[Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
+[Recovery](../../packages/plans/transition-journal.ts)
 
-The lifecycle rules in `@runwield/plans` determine the changes for each event. The store's event commands apply that policy and persist
-its result. Git execution, the worktree registry, Session transport, UI presentation, and publication phase policy retain
-their existing owners. They are not moved here merely because they interact with a Plan.
-
-For project-scoped commands, call `openProjectPlanStore(projectId)` from `index.ts`. The returned
+For project-scoped commands, call `openProjectPlanStore(projectId)` from `@runwield/plans/store`. The returned
 [`ProjectPlanStore`](../../packages/plans/store.ts) reads Plans by ID and requires the observed revision for changes.
 Workspace uses its active registration for the Board, sidebar, attention dashboard, search, documents, and review routes.
 The TUI picker carries the selected Project and Plan IDs into the load operation. Hosted and attached
@@ -16,14 +14,16 @@ The TUI picker carries the selected Project and Plan IDs into the load operation
 and enter the selected workflow for review or submission. The selected workflow can submit definition changes
 and reopen review in its verified retained checkout. A request already admitted to that checkout requires
 the canonical owner to author prose. Core workflows read richer execution documents through
-`planDocumentsForCheckout`, which preserves the selected Plan and its admitted source.
-Other hosts can open the same store with an identity admitted by Projects.
+`checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
+Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command workflow entry and managed admission.
 The runtime selects the owner and the `@runwield/plans/file-snapshots` driver stores retained workflow inputs.
 
 Managed SSH supplies an authenticated Plan store request function at bootstrap. `@runwield/plans` checks the
 Project and checkout, selects passive inspection or deliberate admission, and persists mutation identities for
 retry. The host owns credentials and revokes the connection. Open handles keep their original connection, so a
-consumer opens the Project store again after reconnect.
+consumer opens the Project store again after reconnect. Plans retains the original child authoring results before
+publishing the family and replays them from the completed receipt. The execution host translates the saved Plan
+paths for its callers.
 
 ### Work Records
 
@@ -31,46 +31,76 @@ Use `store.workRecords.create(input)` to persist content and receive its store-a
 
 Use `store.workRecords.list()` to browse a Project and `store.workRecords.read(recordId)` to open one record. Both return documents with logical relative paths. ID lookup is case-insensitive, returns `null` for a missing record, and rejects an ambiguous ID. Listing is passive and includes all statuses. The [package contract](../../packages/plans/store.ts) is shared by local and managed owners.
 
+### Plan lifecycle
+
+Open `openProjectPlanLifecycle(projectId)` with the same Project and owner options as the store.
+Use `lifecycle.applyEvent(planId, request)` for a named transition. Basic events require the current revision.
+Approval and feedback require the Plan or Sequence version that Plans retained for the displayed review.
+
+TUI and Workspace actions pass their observed Plan revision to the lifecycle. The checkout adapter also verifies
+that revision for an original retained Plan. Execution and validation hosts keep their private event operation
+for checkpoints and recovery steps that read evidence inside the owning transition.
+The archive command adapters pass observed revisions and support physical archive paths and bulk archive.
+Canonical catalog writes use the Plans package lifecycle policy.
+
+`lifecycle.archive(planId, { expectedRevision, reason, force })` moves the saved Plan out of the active catalog.
+`lifecycle.restore(planId, expectedRevision)` returns the archived Plan to the active catalog with its saved name and ID.
+Use `store.readArchived(planId)` to read the archived document and its revision.
+
 ### Plan milestone history
 
 Use `store.history.list(planId)` to obtain the current revision and version catalog, then `store.history.read(planId, version)` to inspect the captured Markdown. To restore, pass the chosen version and observed revision to `store.history.restore(planId, version, expectedRevision)`. Local and managed callers use the same operations. The existing `wld plans history` commands continue to accept a name or ID.
 
 ### Artifacts and publication copies
 
-Use `store.artifacts` to read and save Epic documents, check a child's Manual QA section, or append it once. The caller supplies Plan IDs. The store resolves the admitted owner and file layout. Use `store.publicationCopies.read(reference)` to read the destinations and content retained for a publication attempt. Pass the reference returned by the sealing operation. [Artifact contract](../../packages/plans/store.ts) · [Copy contract](../../packages/plans/publication-copies.ts)
+For older attempts that kept publication copies in Git, Workflow opens
+`retainedPublicationCopiesForCheckout(root)` from `@runwield/plans/publication-copies`. Plans verifies and
+finalizes the checkout's Plan and Work Record copies and can preserve unpublished edits while Workflow prepares
+the target. Workflow still chooses the publication target and controls when to publish.
+
+Use `store.artifacts` to read and save Epic documents, check a child's Manual QA section, or append it once. The caller supplies Plan IDs. The store resolves the admitted owner and file layout. Use `store.publicationCopies.read(reference)` to read the destinations and content retained for a publication attempt. Pass the reference returned by the sealing operation. For verification and materialization in a checkout, open `publicationCopiesForCheckout(root)` from `@runwield/plans/publication-copies`. [Artifact contract](../../packages/plans/store.ts) · [Copy contract](../../packages/plans/publication-copies.ts)
 
 ## Supported operations
 
-| Intent                      | Interface examples                                                                            | Invariants owned here                                                                       |
-| --------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                   | Complete authoring generations, protected fields, identity and stale-write refusal          |
-| Browse                      | `store.list`, `store.read`, `store.readArchived`, `planDocumentsForCheckout`                           | Admitted live source, passive reads, authorized resource resolution                         |
-| Review                      | `applySharedPlanReviewDecision`, `applyPlanReviewForExecution`, `applySequenceReviewDecision` | Required input capture, complete Sequence membership, one guarded decision                  |
-| Execute                     | `reservePlanExecution`, `capturePlanExecutionContext`, `readFrozenPlanExecutionDocuments`     | Target binding and reservation under the same lock; exact recorded input and attempt        |
-| Persist events and evidence | `recordPlanEvent`, `recordPlanHumanReview`, `savePlanValidationCheckpoint`                    | Central lifecycle policy, named fields and revision/attempt preconditions                   |
-| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`       | Revalidated identity, original continuation, fixed recovery writes and compensation         |
-| Import and archive          | `importPlans`, `renamePlan`, `archiveSavedPlan`, `restoreSavedPlan`                           | Explicit import, provenance, complete durable units and recoverable changes                 |
-| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `settlePackagePublication`            | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
-| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `preserveUnpublishedPlanCopies`                              | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+| Intent                      | Interface examples                                                                                        | Invariants owned here                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                       | Complete authoring generations, protected fields, identity and stale-write refusal          |
+| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
+| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
+| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
+| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
+| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
+| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
+| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
+| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+
+Applications open or refresh the selected Plan or complete Sequence review through
+`@runwield/plans/retained-plan-review`. The Plans owner retains the source, checks the displayed revision,
+and binds that revision to a submitted decision. Lifecycle owns acceptance and recovery of that decision.
+[Native Plan review and transport](../../docs/plans/runwield-package-architecture/session-live-transport.md#review-evidence-and-compatibility)
 
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
 The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.
 
-The full explicit export list is in `index.ts`. No public arbitrary metadata updater, package CAS, lock acquisition,
+Applications import `checkoutPlanUpdates` from `@runwield/plans/checkout-plan-updates` for checked definition,
+validation checkpoint, Epic integration review and deviation writes. Code Review settlement enters the
+journaled `recordPlanHumanReview` transition.
+[Checkout Plan writes](../../docs/plans/runwield-package-architecture/checkout-plan-documents.md#writes)
+
+The application export list is in `index.ts`. No public arbitrary metadata updater, package CAS, lock acquisition,
 controller writer, or raw filesystem writer is exported. Generic atomic file replacement belongs to
-`../shared/atomic-text-file.ts`; it is not a Plan API.
+the `@runwield/resources/fs` entry point.
 
 ## Context and bootstrap contracts
 
-`selectPlanAccess`, `capturePlanAccess`, `withPlanAccess` and `resumePlanAttempt` carry an opaque admission handle.
-Existing serialized handles retain their shape for Session/restart compatibility. Opacity is encapsulation, not a
-security token: the owner rechecks Project, personal owner, repository, Plan and recorded attempt on use. Strict action
-admission rejects a stale revision. `capturePlanReadContext` refreshes the same admitted identity for a long-lived read
-surface, so a browser reload can see a newer title while an old approval is refused.
+Use `checkoutPlanAccess` from `@runwield/plans/checkout-access` for Plan admission, saved attempt
+continuation, and request read scope. The opaque handle keeps its existing JSON shape for session restart.
+Plans rechecks Project, personal owner, repository, Plan, and attempt on use. Write admission checks the
+observed revision. `captureReadContext` lets a long-lived surface observe a fresh revision for the same
+admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-architecture/checkout-plan-access.md)
 
-`withLocalPlanWorkflow`, `withLocalProjectAction`, `readLocalHomeStore` and `withPlanReadScope` coordinate an operation
-without exposing storage objects or mutable metadata. The caller's callback may use public commands or genuine external
-effects. These scopes neither authorize arbitrary state patches nor replace the preconditions of named commands.
+Use `checkoutPlanLocations` from `@runwield/plans/checkout-plan-locations` to inspect Workflow Plan documents and
+resolve their checkout authority for actions. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
 
 Project Runtime migrations and retained Plan transfers share `recoverLegacyPlanControllers`.
 Callers supply bounded locations that they have checked for symlinks under their migration or transfer authority.
@@ -79,8 +109,8 @@ entering the runtime again.
 
 ## Private implementation and formats
 
-All implementation files in this directory are private except `index.ts`. Two retained compatibility implementations
-also belong to the owner: `../plan-store.ts` and `../shared/workflow/execution-plan-file.ts`. They are not alternate
+Apps enter through `index.ts`. During extraction, the host has a few named imports from private modules. Workflow and its tool and command adapters use the checkout-bound lifecycle to finish execution or hand off a committed Sequence. The Session socket carries private review evidence. Workspace uses the Plan receipt reference to recover an interrupted answer. The boundary checker lists the callers and allowed imports for each handoff. Two retained compatibility implementations
+also belong to the owner: `../plan-store.ts` and `../../packages/plans/checkout-execution-documents.ts`. They are not alternate
 public interfaces. Canonical live packages, retained legacy execution documents, explicit import provenance, and Git
 delivery copies are distinct sources inside the module. A missing canonical store never enables checkout fallback.
 Managed remote entry selects the initiating laptop service before workflow consumers load. Ordinary local and
@@ -121,7 +151,7 @@ require a real execution checkout. The existing cwd registration adapter keeps o
 | `read`                                           | `readPlanDocuments`                                                                     |
 | `save-document`, `save-prose`, `save-definition` | Corresponding named document/definition commands                                        |
 | `record-event`                                   | `recordPlanEvent`, restricted to review approval/feedback and reset from hold           |
-| `seal-publication`, `read-frozen`                | `sealPackagePublication` and checked immutable publication/input reads                  |
+| `seal-publication`, `read-frozen`                | `checkoutPlanPublication.seal` and checked immutable publication/input reads                  |
 | `read-collaboration`                             | Owner-side capability lookup and authenticated Shared Space metadata read               |
 | `create-project-work-record`                     | Create with an owner-assigned ID and replay the same result after a lost reply          |
 | `save-record`                                    | Retained delivery source, existing Work Record generation/persistence and Plan backlink |

@@ -1,5 +1,6 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "./handles.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -16,19 +17,23 @@ import { realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "no
  * session can reshape it again. A started or finished sibling stays as it is.
  */
 
-import { updatePlanFrontMatter, withPlanCatalogLock, withPlanLock } from "../plan-store.ts";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
+import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
     injectFrontMatter,
     parsePlanFrontMatter,
     planDocumentMarkdown,
     EPIC_ARTIFACT_FILE_NAMES,
 } from "@runwield/plans/format";
-import { loadPlan } from "./queries.ts";
+
 import { savePlan } from "../plan-store.ts";
 import { join } from "node:path";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./controllers.ts";
+import {
+    assertControllerDocumentAvailable,
+    listControllerDocumentWorktrees,
+} from "@runwield/plans/workflow-controller";
 
 /** Sibling statuses Planner may still reshape. */
 const RESHAPEABLE_STATUSES = new Set(["draft", "approved", "ready_for_work"]);
@@ -96,7 +101,7 @@ async function mergeSiblingScope(cwd: string, name: string, current: string, bas
 }
 
 async function resetReshapedApproval(cwd: string, name: string) {
-    const plan = await loadPlan(cwd, name);
+    const plan = await checkoutPlanDocuments.open(cwd).load(name);
     if (!plan || !APPROVED_STATUSES.has(String(plan.attrs.status))) return;
     const updates = buildPlanEventUpdates("manual_status_change", plan.attrs.status, {
         triageMeta: plan.attrs as Partial<PlanFrontMatter>,
@@ -117,8 +122,8 @@ export async function prepareEditedSiblingPlans(
     planName: string,
     planRelativePath: string,
 ): Promise<string[]> {
-    if (hasCanonicalPlanAccess()) return [];
-    const plan = await loadPlan(worktreePath, planName);
+    if (checkoutPlanAccess.hasCanonicalAccess()) return [];
+    const plan = await checkoutPlanDocuments.open(worktreePath).load(planName);
     const epicPlanName = typeof plan?.attrs.parentPlan === "string" ? plan.attrs.parentPlan.trim() : "";
     if (!epicPlanName) return [];
     const prefix = `docs/plans/${epicPlanName}/`;
@@ -139,7 +144,7 @@ export async function prepareEditedSiblingPlans(
         const before = committed.success ? parsePlanFrontMatter(committed.stdout).attrs : null;
         // A new draft Planner split out of this child starts as a draft of its own.
         if (!before) continue;
-        const sibling = await loadPlan(worktreePath, siblingName);
+        const sibling = await checkoutPlanDocuments.open(worktreePath).load(siblingName);
         if (!sibling) continue;
         const base = scopeMarkdown(committed.stdout);
         const incoming = scopeMarkdown(sibling.markdown);
@@ -150,7 +155,7 @@ export async function prepareEditedSiblingPlans(
         const authorityRoot = authority?.path || worktreePath;
         const synchronized = await withPlanCatalogLock(authorityRoot, () =>
             withPlanLock(authorityRoot, siblingName, async () => {
-                const authoritative = await loadPlan(authorityRoot, siblingName);
+                const authoritative = await checkoutPlanDocuments.open(authorityRoot).load(siblingName);
                 if (!authoritative || authoritative.attrs.planId !== sibling.attrs.planId) {
                     throw new Error(
                         `Cannot confirm the authoritative Plan identity for ${siblingName}. Both copies are preserved.`,
@@ -185,7 +190,7 @@ export async function prepareEditedSiblingPlans(
                     await resetReshapedApproval(authorityRoot, siblingName);
                 }
                 if (!sameWorktree) {
-                    const settled = await loadPlan(authorityRoot, siblingName);
+                    const settled = await checkoutPlanDocuments.open(authorityRoot).load(siblingName);
                     if (!settled) throw new Error(`Plan disappeared while synchronizing ${siblingName}.`);
                     return settled.markdown;
                 }

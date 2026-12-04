@@ -5,6 +5,7 @@
  */
 
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
+import { isArtifactKind } from "@runwield/resources/artifact-kind";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { runCodeReview } from "../../ui/review/code-review.ts";
 import { submitPlanForReview } from "../../ui/review/plan-review.ts";
@@ -22,6 +23,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
         const result = await submitPlanForReview({
             cwd: meta.cwd,
             sequenceDocuments: meta.sequenceDocuments,
+            displayedVersion: meta.displayedVersion,
             planName: meta.planName,
             planPath: meta.planPath,
             previousPlan: typeof meta.previousPlan === "string" ? meta.previousPlan : undefined,
@@ -74,8 +76,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
         };
     }
     if (request.type === RuntimeInteractionTypes.ARTIFACT_REVIEW) {
-        const supportedKinds = new Set(["plan", "prd", "adr", "work-record", "epic-artifact", "report"]);
-        const artifactKind = supportedKinds.has(meta.artifactKind) ? meta.artifactKind : "report";
+        const artifactKind = isArtifactKind(meta.artifactKind) ? meta.artifactKind : "report";
         const surface = await startArtifactReadSurface({
             cwd: meta.cwd,
             markdown: meta.markdown,

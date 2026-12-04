@@ -1,15 +1,17 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
-import { findPlansByParent, loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { git } from "../git-test-fixture.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
     writePlan,
@@ -102,10 +104,10 @@ test("an undelivered ordinary child blocks retry even with an open repair draft"
 test("a passing retry closes all open repair drafts without changing their bodies or identities", async () => {
     const { repo, repairName } = await epicWithOpenRepairDraft();
     return await withRetainedPlanFixture(repo, async () => {
-        const older = await loadPlan(repo, repairName);
+        const older = await checkoutPlanDocuments.open(repo).load(repairName);
         const secondName = "epic/04-repair-integration-findings-2";
         await writePlan(repo, secondName, childAttrs(4, { status: "draft" }), "# Another repair\n");
-        const second = await loadPlan(repo, secondName);
+        const second = await checkoutPlanDocuments.open(repo).load(secondName);
         const head = await git(repo, ["rev-parse", "epic/epic"]);
         const result = await runEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
@@ -116,12 +118,12 @@ test("a passing retry closes all open repair drafts without changing their bodie
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result, { kind: "passed", commit: head });
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "reviewed");
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "reviewed");
         for (const [name, before] of [
             [repairName, older],
             [secondName, second],
         ] as const) {
-            const after = await loadPlan(repo, name);
+            const after = await checkoutPlanDocuments.open(repo).load(name);
             assertEquals(after?.attrs.status, "closed_without_verification");
             assertEquals(after?.attrs.planId, before?.attrs.planId);
             assertEquals(after?.attrs.order, before?.attrs.order);
@@ -144,17 +146,20 @@ for (const oldFindings of [
                 repo,
                 "epic/04-repair-integration-findings-2",
                 childAttrs(4, { status: "draft" }),
-                (await loadPlan(repo, repairName))!.body.replace("Old findings.", oldFindings),
+                (await checkoutPlanDocuments.open(repo).load(repairName))!.body.replace("Old findings.", oldFindings),
             );
             const newestName = "epic/04-repair-integration-findings-2";
-            const before = await loadPlan(repo, newestName);
-            const older = await loadPlan(repo, repairName);
+            const before = await checkoutPlanDocuments.open(repo).load(newestName);
+            const older = await checkoutPlanDocuments.open(repo).load(repairName);
             const head = await git(repo, ["rev-parse", "epic/epic"]);
             const { hostedSession } = gateSession();
             hostedSession.setInteractionAdapter({
                 requestInteraction: async (request) => {
                     assertEquals(request.type, "select");
-                    assertEquals((await loadPlan(repo, "epic"))?.attrs.epicIntegrationReview?.round, 3);
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round,
+                        3,
+                    );
                     return { outcome: "selected", value: "repair" };
                 },
             });
@@ -169,7 +174,7 @@ for (const oldFindings of [
             assertEquals(result.kind, "findings");
             if (result.kind !== "findings") throw new Error("Expected retry findings");
             assertEquals(result.repairChild.childPlanName, newestName);
-            const location = await resolveWorkflowPlanLocation(repo, newestName, { readOnly: true });
+            const location = await checkoutPlanLocations.inspect(repo, newestName);
             const after = location.plan;
             assertEquals(after?.markdown.split("---")[1], before?.markdown.split("---")[1]);
             assertStringIncludes(after?.body || "", head);
@@ -189,8 +194,8 @@ for (const oldFindings of [
                 .replace("old-commit", head)
                 .replace(`## Findings\n\n${oldFindings}\n\n`, "");
             assertEquals(after!.body.replace(/## Findings\n[\s\S]*?(?=## Verification Plan)/, ""), expectedBody);
-            assertEquals((await loadPlan(repo, repairName))?.markdown, older?.markdown);
-            assertEquals((await findPlansByParent(repo, "epic")).length, 4);
+            assertEquals((await checkoutPlanDocuments.open(repo).load(repairName))?.markdown, older?.markdown);
+            assertEquals((await checkoutPlanDocuments.open(repo).children("epic")).length, 4);
         });
     });
 }
@@ -198,7 +203,7 @@ for (const oldFindings of [
 test("a passing retry can close a repair draft already published on the Epic branch", async () => {
     const { repo, repairName } = await epicWithOpenRepairDraft();
     return await withRetainedPlanFixture(repo, async () => {
-        const original = await loadPlan(repo, repairName);
+        const original = await checkoutPlanDocuments.open(repo).load(repairName);
         await git(repo, ["switch", "epic/epic"]);
         await git(repo, ["add", `docs/plans/${repairName}.md`]);
         await git(repo, ["commit", "-m", "Publish repair draft"]);
@@ -218,7 +223,7 @@ test("a passing retry can close a repair draft already published on the Epic bra
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "passed");
-        const closed = (await resolveWorkflowPlanLocation(repo, repairName, { readOnly: true })).plan;
+        const closed = (await checkoutPlanLocations.inspect(repo, repairName)).plan;
         assertEquals(closed?.attrs.status, "closed_without_verification");
         assertEquals(closed?.body, `${original?.body}\nKeep my local note.\n`);
         assertEquals((await reconcileEpicDelivery(repo, "epic")).state?.allSettled, true);
@@ -242,7 +247,7 @@ for (const branchStatus of ["approved", "verified"]) {
     test(`a stale primary draft does not hide a ${branchStatus} repair on the Epic branch`, async () => {
         const { repo, repairName } = await epicWithOpenRepairDraft();
         return await withRetainedPlanFixture(repo, async () => {
-            const primaryDraft = (await loadPlan(repo, repairName))!.markdown;
+            const primaryDraft = (await checkoutPlanDocuments.open(repo).load(repairName))!.markdown;
             await git(repo, ["switch", "epic/epic"]);
             await writePlan(repo, repairName, childAttrs(3, { status: branchStatus }), "# Branch repair");
             await git(repo, ["add", `docs/plans/${repairName}.md`]);
@@ -260,7 +265,7 @@ for (const branchStatus of ["approved", "verified"]) {
 test("a paused retry leaves the Epic and its repair draft unchanged", async () => {
     const { repo, repairName } = await epicWithOpenRepairDraft();
     return await withRetainedPlanFixture(repo, async () => {
-        const before = await loadPlan(repo, repairName);
+        const before = await checkoutPlanDocuments.open(repo).load(repairName);
         const result = await runEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
@@ -270,15 +275,15 @@ test("a paused retry leaves the Epic and its repair draft unchanged", async () =
             localCIPort: scriptedChecks({ kind: "canceled", output: "Canceled" }),
         });
         assertEquals(result.kind, "paused");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "implemented");
-        assertEquals((await loadPlan(repo, repairName))?.markdown, before?.markdown);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "implemented");
+        assertEquals((await checkoutPlanDocuments.open(repo).load(repairName))?.markdown, before?.markdown);
     });
 });
 
 test("a branch move during retry leaves the repair draft unchanged", async () => {
     const { repo, repairName } = await epicWithOpenRepairDraft();
     return await withRetainedPlanFixture(repo, async () => {
-        const before = await loadPlan(repo, repairName);
+        const before = await checkoutPlanDocuments.open(repo).load(repairName);
         const head = await git(repo, ["rev-parse", "epic/epic"]);
         const result = await runEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
@@ -295,7 +300,7 @@ test("a branch move during retry leaves the repair draft unchanged", async () =>
             },
         });
         assertEquals(result.kind, "not_ready");
-        assertEquals((await loadPlan(repo, "epic"))?.attrs.status, "implemented");
-        assertEquals((await loadPlan(repo, repairName))?.markdown, before?.markdown);
+        assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "implemented");
+        assertEquals((await checkoutPlanDocuments.open(repo).load(repairName))?.markdown, before?.markdown);
     });
 });

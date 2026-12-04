@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
@@ -5,9 +6,9 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { runLocalCI } from "./validation-local-ci.ts";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
@@ -72,19 +73,24 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
                     ciRuns += 1;
                     setExactProjectCustomSetting(
                         "verification_command",
+                        // Keep the early error and the flood on one pipe so their order is stable under load.
                         ciRuns === 1
-                            ? "printf 'FIRST-ERROR\\n' >&2; sleep 0.05; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 1"
+                            ? "printf 'FIRST-ERROR\\n'; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 1"
                             : "printf ok",
                         projectRoot,
                     );
-                    const ci = await runLocalCI({ hostedSession, cwd: projectRoot, settingsPolicy: "exact-project" });
+                    const ci = await sessionMechanicalValidation.run({
+                        hostedSession,
+                        cwd: projectRoot,
+                        settingsPolicy: "exact-project",
+                    });
                     if (ciRuns === 1) failureOutput = ci.output;
                     return ci;
                 },
             },
         });
 
-        const plan = await loadPlan(projectRoot, "p");
+        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
         const logPath = failureOutput.match(/Full validation output saved to (.+)\./)?.[1];
         if (!logPath) throw new Error("Repair output must include a log path");
         const fullLog = await readFile(logPath, "utf8");
@@ -172,7 +178,8 @@ test("validation repair runs independently and returns structured completion", a
             assertEquals(outcome.report, "- Repair complete.");
             assertEquals(hostedSession.getRootAgentSession(), null);
             assertEquals(
-                typeof (await loadPlan(projectRoot, "p"))?.attrs.validationCheckpoint?.repairGeneration,
+                typeof (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.validationCheckpoint
+                    ?.repairGeneration,
                 "string",
             );
             hostedSession.dispose();

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanReadFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, strictEqual, ok, rejects } from "node:assert/strict";
@@ -8,15 +9,15 @@ import { execFileSync } from "node:child_process";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
 import { ensurePlanIdentity } from "./plan-store/index.ts";
-import { listPlanResources, listPlans, readPlanResourceCatalog } from "./shared/testing/plan-query-fixture.ts";
+
 import { defineGitFixture, git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { addEntry } from "./shared/worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     findTargetBranchPlansByParent,
     readTargetBranchPlanCatalogByParent,
-} from "./shared/workflow/planning-worktree.ts";
+} from "@runwield/plans/project-plan-catalog";
 import { loadBoard, loadPlanSummaries, loadPlanSummaryCatalog } from "./ui/workspace/server/plan-adapter.ts";
 
 const broken = "---\naffectedPaths: - src/a.ts\n  status: draft\n---\n# Broken\n";
@@ -58,7 +59,7 @@ for (const prepared of [false, true]) {
                 await put(root, "nested/also-broken", broken);
                 const before = await snapshot(root);
                 for (let repeat = 0; repeat < 2; repeat++) {
-                    const catalog = await readPlanResourceCatalog(root);
+                    const catalog = await checkoutPlanDocuments.open(root).catalog();
                     deepStrictEqual(
                         catalog.resources.map((plan) => plan.name),
                         ["ordinary"],
@@ -83,16 +84,16 @@ for (const prepared of [false, true]) {
                     deepStrictEqual(board.diagnostics, summary.diagnostics);
                     ok(board.groups);
                     ok(board.screens);
-                    await rejects(() => listPlans(root), /could not be parsed/);
-                    await rejects(() => listPlanResources(root), /could not be parsed/);
+                    await rejects(() => checkoutPlanDocuments.open(root).list(), /could not be parsed/);
+                    await rejects(() => checkoutPlanDocuments.open(root).resources(), /could not be parsed/);
                     await rejects(() => loadPlanSummaries(root), /could not be parsed/);
                     deepStrictEqual(await snapshot(root), before);
                 }
                 await rejects(() => ensurePlanIdentity(root, "ordinary"), /could not be parsed/);
                 await put(root, "broken", document("corrected-id"));
-                strictEqual((await readPlanResourceCatalog(root)).diagnostics.length, 1);
+                strictEqual((await checkoutPlanDocuments.open(root).catalog()).diagnostics.length, 1);
                 await rm(join(root, "docs/plans/nested/also-broken.md"));
-                strictEqual((await readPlanResourceCatalog(root)).diagnostics.length, 0);
+                strictEqual((await checkoutPlanDocuments.open(root).catalog()).diagnostics.length, 0);
             } finally {
                 await rm(root, { recursive: true, force: true });
             }
@@ -121,7 +122,7 @@ test("target display isolates and deduplicates malformed documents without guess
                 );
             }
             const before = await snapshot(root);
-            const catalog = await readPlanResourceCatalog(root);
+            const catalog = await checkoutPlanDocuments.open(root).catalog();
             ok(catalog.resources.some((plan) => plan.name === "child"));
             deepStrictEqual(
                 catalog.diagnostics.map((issue) => issue.name),
@@ -129,7 +130,7 @@ test("target display isolates and deduplicates malformed documents without guess
             );
             strictEqual("parentPlan" in catalog.diagnostics[0], false);
             await rejects(() => findTargetBranchPlansByParent(root, "target", "epic"));
-            await rejects(() => listPlanResources(root));
+            await rejects(() => checkoutPlanDocuments.open(root).resources());
             deepStrictEqual(await snapshot(root), before);
         } finally {
             await rm(root, { recursive: true, force: true });
@@ -164,7 +165,7 @@ test("registered document authority suppresses broken or healthy lower-priority 
                 });
                 await put(worktree, "ordinary", broken);
                 const before = await snapshot(root);
-                const catalog = await readPlanResourceCatalog(root);
+                const catalog = await checkoutPlanDocuments.open(root).catalog();
                 strictEqual(
                     catalog.resources.some((plan) => plan.name === "ordinary"),
                     false,
@@ -174,7 +175,7 @@ test("registered document authority suppresses broken or healthy lower-priority 
                 const target = await readTargetBranchPlanCatalogByParent(root, "main", "epic");
                 strictEqual(target.plans.length, 0);
                 strictEqual(target.diagnostics.length, 1);
-                await rejects(() => listPlanResources(root), /could not be parsed/);
+                await rejects(() => checkoutPlanDocuments.open(root).resources(), /could not be parsed/);
                 deepStrictEqual(await snapshot(root), before);
                 await put(
                     worktree,
@@ -182,7 +183,7 @@ test("registered document authority suppresses broken or healthy lower-priority 
                     document("ordinary-id", "parentPlan: epic\nsummary: Current authority\n"),
                 );
                 await put(root, "ordinary", broken);
-                const corrected = await readPlanResourceCatalog(root);
+                const corrected = await checkoutPlanDocuments.open(root).catalog();
                 strictEqual(corrected.diagnostics.length, 0);
                 strictEqual(
                     corrected.resources.find((plan) => plan.name === "ordinary")?.attrs.summary,
@@ -192,7 +193,7 @@ test("registered document authority suppresses broken or healthy lower-priority 
                 strictEqual(correctedTarget.diagnostics.length, 0);
                 strictEqual(correctedTarget.plans[0]?.attrs.summary, "Current authority");
                 await put(worktree, "ordinary", document("different-id", "parentPlan: epic\n"));
-                await rejects(() => readPlanResourceCatalog(root), /different Plan ID|does not match/);
+                await rejects(() => checkoutPlanDocuments.open(root).catalog(), /different Plan ID|does not match/);
                 await rejects(
                     () => readTargetBranchPlanCatalogByParent(root, "main", "epic"),
                     /different Plan ID|does not match/,
@@ -242,7 +243,7 @@ test("display resource reload reports a document that becomes malformed after di
                 );
                 await chmod(join(shim, "git"), 0o755);
                 process.env.PATH = `${shim}:${previous || ""}`;
-                const catalog = await readPlanResourceCatalog(root);
+                const catalog = await checkoutPlanDocuments.open(root).catalog();
                 deepStrictEqual(
                     catalog.resources.map((plan) => plan.name),
                     ["authority"],
@@ -253,7 +254,7 @@ test("display resource reload reports a document that becomes malformed after di
                 );
                 ok(catalog.diagnostics[0].message.includes("(1:16)"));
                 await put(root, "ordinary", document("ordinary-id"));
-                const strict = await listPlanResources(root);
+                const strict = await checkoutPlanDocuments.open(root).resources();
                 deepStrictEqual(
                     strict.map((plan) => plan.name),
                     ["authority"],
@@ -275,10 +276,10 @@ test("display catalog still rejects duplicate identity and blocked runtime acces
         try {
             const layout = await enterProjectRuntime(root);
             await put(root, "duplicate", document("ordinary-id"));
-            await rejects(() => readPlanResourceCatalog(root), /Duplicate planId/);
+            await rejects(() => checkoutPlanDocuments.open(root).catalog(), /Duplicate planId/);
             await rm(join(root, "docs/plans/duplicate.md"));
             await writeFile(layout.primary.layoutMarkerPath, JSON.stringify({ version: 999 }));
-            await rejects(() => readPlanResourceCatalog(root), /not been changed|runtime/i);
+            await rejects(() => checkoutPlanDocuments.open(root).catalog(), /not been changed|runtime/i);
         } finally {
             await rm(root, { recursive: true, force: true });
         }

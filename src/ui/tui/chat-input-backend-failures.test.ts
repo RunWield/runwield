@@ -29,9 +29,17 @@ for (const backend of ["claude", "agy"] as const) {
             const command = backend;
             await writeFile(
                 source,
-                `import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(launchLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-console.error(${JSON.stringify(refusal)});
+                `import { once } from "node:events";
+import { appendFileSync, writeSync } from "node:fs";
+import { createInterface } from "node:readline";
+const log = ${JSON.stringify(launchLog)};
+appendFileSync(log, JSON.stringify(process.argv.slice(2)) + "\\n");
+// A refusal is a response to the first request. Keep the input pipe open until it arrives.
+const input = createInterface({ input: process.stdin });
+const [request] = await once(input, "line");
+input.close();
+appendFileSync(log, request + "\\n");
+writeSync(2, ${JSON.stringify(refusal + "\n")});
 process.exit(1);
 `,
             );
@@ -78,7 +86,12 @@ process.exit(1);
                         "ENOENT",
                     );
                 } else {
-                    assertEquals((await readFile(launchLog, "utf8")).trim().length > 0, true);
+                    const [, submittedRequest] = (await readFile(launchLog, "utf8")).trim().split("\n");
+                    assertEquals(JSON.parse(submittedRequest), {
+                        type: "user",
+                        message: { role: "user", content: "USER: keep this draft" },
+                        parent_tool_use_id: null,
+                    });
                 }
             } finally {
                 console.error = previousConsoleError;

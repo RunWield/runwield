@@ -1,25 +1,12 @@
 import { isEpicPlan } from "@runwield/plans/format";
 /** @module shared/workflow/collaboration-pull */
 
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 import { redactSecrets } from "@runwield/plans/plan-server";
 
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { DecryptedReviewCommentPayload } from "@runwield/plans/plan-server";
-
-export interface PullReviewComment {
-    id: string;
-    createdAt: string;
-    resolved: boolean;
-    readable: boolean;
-    displayName?: string;
-    body?: string;
-    type?: string;
-    originalText?: string;
-    anchor?: DecryptedReviewCommentPayload["anchor"];
-    error?: string;
-}
+import type { PullReviewComment } from "@runwield/plans/sharing";
 
 export interface PullPlanMetadata {
     classification?: string;
@@ -57,8 +44,8 @@ export function selectPullPlanningAgent(attrs: PullPlanMetadata = {}) {
         classification: String(attrs.classification || ""),
         type: typeof attrs.type === "string" ? attrs.type : undefined,
     })
-        ? AGENTS.ARCHITECT
-        : AGENTS.PLANNER;
+        ? agentRegistry.ids.primary.ARCHITECT
+        : agentRegistry.ids.primary.PLANNER;
 }
 
 export function formatPullCommentsForPrompt(comments: PullReviewComment[]): string {

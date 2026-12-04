@@ -13,7 +13,11 @@ import {
     InteractiveSessionRuntime as SessionRuntime,
     createInteractiveSessionRuntime as createSessionRuntime,
 } from "@runwield/session-runtime/services";
-import { createRootSessionManager, openPersistedRootSession, resolveCreatedRootSessionPath } from "./root-session.ts";
+import {
+    createRootSessionManager,
+    openPersistedRootSession,
+    resolveCreatedRootSessionPath,
+} from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import type { TranscriptEntry } from "@runwield/session-runtime/transcript";
 

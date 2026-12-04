@@ -7,6 +7,13 @@ import { fileURLToPath } from "node:url";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { createPlanPackage, readPlanPackage } from "@runwield/plans/package-storage";
 import type { CreatePlanPackage, PackageInspection, LoadedPlanPackage } from "@runwield/plans/package-storage";
+import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
+import type {
+    ReviewAnswerReference,
+    SequenceReviewDecision,
+    SharedPlanReviewDecision,
+} from "@runwield/plans/lifecycle";
+import type { ProjectStoreCommand } from "@runwield/plans/project-store-wire";
 
 const fixture = defineCommittedGitFixture({ "README.md": "package fixture\n" });
 export const documents = { "context.md": "# A Plan\n\nProse — 世界\n", "validation.md": "# Verify\n\nRun checks.\n" };
@@ -50,12 +57,16 @@ export interface DriverRequest {
     command:
         | "review-race"
         | "review"
+        | "accept-individual-review"
+        | "finish-individual-readiness"
+        | "recover-accepted-review-execution"
         | "sequence-race"
         | "finalize"
         | "resume-finalize"
         | "sequence"
         | "lifecycle"
         | "execution"
+        | "race-execution"
         | "recover"
         | "recover-lifecycle"
         | "metadata"
@@ -67,12 +78,29 @@ export interface DriverRequest {
         | "input"
         | "hold"
         | "history"
+        | "workflow-location"
+        | "activated-workflow-location"
+        | "workflow-admission"
+        | "saved-workflow-admission"
+        | "publish-plan-batch"
+        | "inspect-pending-import"
         | "import"
         | "list"
         | "evidence";
     executionContextPath?: string;
     operationId?: string;
+    sequenceDecision?: Extract<ProjectStoreCommand, { kind: "sequence-decision" }>;
+    retainSequenceReviewAnswer?: boolean;
+    acceptedIndividualReview?: {
+        version: SerializedPlanReviewVersion;
+        decision: SharedPlanReviewDecision;
+        submission: ReviewAnswerReference;
+        sessionId: string;
+        retained?: boolean;
+    };
+    localSequenceReview?: { version: SerializedPlanReviewVersion; decision: SequenceReviewDecision; sessionId: string };
     barrier?: string;
+    expectedRevision?: number;
     boundary?: string;
     planId?: string;
     name?: string;
@@ -99,7 +127,7 @@ export function startDriver(
     child.stderr.on("data", (chunk) => (errors += chunk.toString()));
     const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve, reject) => {
         child.on("error", reject);
-        child.on("exit", (code) => resolve({ code, output, errors }));
+        child.on("close", (code) => resolve({ code, output, errors }));
     });
     return {
         child,
@@ -107,7 +135,7 @@ export function startDriver(
         async ready(message = "ready") {
             const deadline = Date.now() + 15000;
             while (!output.includes(message + "\n")) {
-                if (child.exitCode !== null || Date.now() > deadline)
+                if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline)
                     throw new Error(`Driver did not become ready: ${output} ${errors}`);
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }

@@ -3,9 +3,16 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
-import { createReviewDiffTool, parseDiffFiles } from "./review-diff-tool.ts";
-import { ReviewInspection } from "./review-inspection.ts";
-import { applyRoundFindings, claimReviewFixes, createLedger, normalizeLedger, openItems } from "./review-ledger.ts";
+import { parseDiffFiles } from "@runwield/workflow/review";
+import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import {
+    ReviewInspection,
+    applyRoundFindings,
+    claimReviewFixes,
+    createLedger,
+    normalizeLedger,
+    openItems,
+} from "@runwield/workflow/state";
 import { buildSemanticReviewAttempt, reviewFindingMetrics } from "./validation-semantic.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
@@ -14,8 +21,8 @@ const ROOT = makeToolProjectFixture("review-contract-");
 type CoreToolExecute<Params, Result> = (id: string, params: Params) => Result;
 
 // These core tools do not consume Pi extension context. Keep their real execution and result types.
-function diffTool(...args: Parameters<typeof createReviewDiffTool>) {
-    const tool = createReviewDiffTool(...args);
+function diffTool(...args: Parameters<typeof sessionValidationFeedback.createReviewDiffTool>) {
+    const tool = sessionValidationFeedback.createReviewDiffTool(...args);
     return {
         ...tool,
         execute: tool.execute as CoreToolExecute<Parameters<typeof tool.execute>[1], ReturnType<typeof tool.execute>>,

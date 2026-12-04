@@ -1,6 +1,6 @@
 /** Browser decisions use the same durable validation operation as the MCP carrier. */
 import { saveAttachedReviewChat, runValidationOperation } from "./coordinator.ts";
-import { loadReviewFeedbackImagePaths } from "../workflow/review-feedback-images.ts";
+import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
 import { normalizeCodeReviewDecision } from "../../ui/review/code-review.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
 import { buildHumanReviewFeedbackText } from "../workflow/validation-human-review.ts";

@@ -1,3 +1,4 @@
+import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** @module ui/workspace/routes/owner-session-api */
 
 import { ownerPlanContinuationApi } from "./owner-plan-continuation.ts";
@@ -24,7 +25,7 @@ import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "../server
 import { getSlashCommandDefinition } from "../../../cmd/registry.ts";
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { CatalogDiagnostic } from "../../../shared/session/file-session-store-types.ts";
+import type { CatalogDiagnostic } from "@runwield/session-runtime/persistence";
 import type { RuntimeToolStartEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { recordSlashCommandMetric } from "../../../shared/workflow/command-metrics.ts";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";
@@ -188,13 +189,15 @@ function readOptionalBoundedString(body: SessionRequestBody, field: keyof Sessio
         : undefined;
 }
 
-export async function ownerSessionOptionsApi(ctx: OwnerParamsContext<OwnerSessionState, ProjectParams>) {
+export async function ownerSessionOptionsApi(ctx: SessionListContext) {
     try {
         requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
-        const result = await ctx.state.sessionContinuation.listSessionOptions(ctx.params.projectId);
+        const session = ctx.url.searchParams.get("session");
+        const sessionId = session ? requireBoundedString(session, "session", 200) : undefined;
+        const result = await ctx.state.sessionContinuation.listSessionOptions(ctx.params.projectId, sessionId);
         return ownerJson(result);
     } catch (error) {
-        return ownerErrorJson(error, 400);
+        return ownerErrorJson(error, error instanceof SessionTurnInProgressError ? 409 : 400);
     }
 }
 
@@ -558,6 +561,7 @@ export async function ownerSessionInteractionAnswerApi(ctx: OwnerRouteContext<Ow
                     : null,
             requestId: requireBoundedString(body.requestId, "requestId", 128),
             response: body.response,
+            requirePlanDocumentRevision: true,
         });
         return ownerJson(result, result?.status === "recovery_required" ? 409 : 202);
     } catch (error) {

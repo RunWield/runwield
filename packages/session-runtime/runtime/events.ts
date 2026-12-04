@@ -1,6 +1,7 @@
-import { listPromptTemplates, listSkills } from "../../../src/shared/session/session.ts";
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
+import { listPromptTemplates, listSkills } from "../native-commands.ts";
 import { createSessionRuntimeEvent, type RuntimeEventDraft, RuntimeEventTypes } from "../events.ts";
-import { appendLiveSessionEvent } from "../../../src/shared/session/live-session-events.ts";
+import { appendLiveSessionEvent } from "../live/projection.ts";
 import type { SessionRuntimeEventListener } from "./types.ts";
 
 import type { RuntimeServices } from "./base.ts";
@@ -166,10 +167,12 @@ export class RuntimeEvents {
     }
 
     async emitCommandCatalogChanged(sessionId: string, hostedSession: import("../host.ts").HostedSession) {
-        const [promptTemplates, skills] = await Promise.all([
-            listPromptTemplates({ cwd: hostedSession.cwd }),
-            listSkills({ cwd: hostedSession.cwd }),
-        ]);
+        const [promptTemplates, skills] = await hostedCommandDirectory(this.services, hostedSession)
+            .then((cwd) => Promise.all([listPromptTemplates({ cwd }), listSkills({ cwd })]))
+            .catch((): [Awaited<ReturnType<typeof listPromptTemplates>>, Awaited<ReturnType<typeof listSkills>>] => [
+                [],
+                [],
+            ]);
         this.emitSessionEvent(sessionId, {
             type: RuntimeEventTypes.COMMAND_CATALOG_CHANGED,
             promptTemplates,

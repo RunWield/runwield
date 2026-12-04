@@ -14,6 +14,8 @@ args = sys.argv[1:]
 path = os.environ['MNEMOTECA_DB_PATH']
 if args[0] == '--help':
     print('Usage: mnemoteca'); sys.exit(0)
+if args == ['update', '--help']:
+    print('Usage: mnemoteca update <id> --replace-tags'); sys.exit(0)
 try:
     with open(path) as f: data = json.load(f)
 except FileNotFoundError: data = []

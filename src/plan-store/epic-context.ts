@@ -1,5 +1,8 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { projects } from "@runwield/projects";
-import { managedPlanStoreActive, projectManagedEpic } from "./managed.ts";
+import { projectManagedEpic } from "./managed.ts";
 /**
  * @module shared/workflow/epic-review-context
  * What a child's Semantic Review needs from its Epic, and where its notes go.
@@ -12,7 +15,7 @@ import { managedPlanStoreActive, projectManagedEpic } from "./managed.ts";
  * Verification Plan, which the Integration Reviewer reads as places to look.
  */
 
-import { writePlanMarkdownWithRevisionLocked } from "../plan-store.ts";
+import { writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
 import {
     compareChildPlansByOrder,
     isEpicPlan,
@@ -20,10 +23,9 @@ import {
     formatPlanDeviationForPrompt,
     isPlannedChangeClassification,
 } from "@runwield/plans/format";
-import { findPlansByParent, loadPlan } from "./queries.ts";
+
 import type { PlanFrontMatter } from "@runwield/plans";
-import { isGitRepository } from "../shared/git.ts";
-import { resolveWorkflowPlanLocation } from "./index.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchPlansByParent } from "../shared/workflow/planning-worktree.ts";
 import type { ReviewIntegrationNote } from "@runwield/tools";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
@@ -81,7 +83,7 @@ async function epicChildren(primaryRoot: string, epicPlanName: string, epic: Pla
         !managedPlanStoreActive() && branch && (await isGitRepository(primaryRoot))
             ? await prepareTargetBranchPlansByParent(primaryRoot, branch, epicPlanName).catch(() => null)
             : null;
-    return (family || (await findPlansByParent(primaryRoot, epicPlanName)))
+    return (family || (await checkoutPlanDocuments.open(primaryRoot).children(epicPlanName)))
         .filter((child) => isPlannedChangeClassification(child.attrs.classification))
         .sort(compareChildPlansByOrder);
 }
@@ -99,7 +101,7 @@ export async function loadEpicReviewContext(
     const epicPlanName = typeof childAttrs?.parentPlan === "string" ? childAttrs.parentPlan.trim() : "";
     if (!epicPlanName) return null;
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const epic = (await resolveWorkflowPlanLocation(primaryRoot, epicPlanName, { readOnly: true })).plan;
+    const epic = (await checkoutPlanLocations.inspect(primaryRoot, epicPlanName)).plan;
     if (!epic || !hasEpicBranch(epic.attrs)) return null;
     const objective = markdownSection(epic.markdown, "Objective") || "(The Epic has no Objective section.)";
     const siblings = (await epicChildren(primaryRoot, epicPlanName, epic.attrs)).map((child) => {
@@ -188,10 +190,10 @@ export function withIntegrationNotes(markdown: string, childPlanName: string, no
 
 /** Rebuild the Epic projection from the authoritative child in this checkout. */
 export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPlanName: string): Promise<string | null> {
-    const child = await loadPlan(checkoutRoot, childPlanName);
+    const child = await checkoutPlanDocuments.open(checkoutRoot).load(childPlanName);
     const epicPlanName = child?.attrs.parentPlan?.trim();
     if (!epicPlanName) return null;
-    const epic = await loadPlan(checkoutRoot, epicPlanName);
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) throw new Error(`Parent Plan ${epicPlanName} is unavailable for the child deviation projection.`);
     if (!isEpicPlan(epic.attrs)) return null;
     if (managedPlanStoreActive())
@@ -233,7 +235,7 @@ export async function recordIntegrationNotes(
     notes: ReviewIntegrationNote[] | undefined,
 ): Promise<string | null> {
     if (!notes || notes.length === 0) return null;
-    const epic = await loadPlan(checkoutRoot, epicPlanName);
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
     if (!epic) return null;
     if (managedPlanStoreActive())
         return await projectManagedEpic(checkoutRoot, epicPlanName, childPlanName, "notes", notes);

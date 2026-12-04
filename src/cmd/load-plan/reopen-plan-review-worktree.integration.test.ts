@@ -1,6 +1,10 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { submitPlanForReview } from "../../ui/review/plan-review.ts";
+import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { fileURLToPath } from "node:url";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
@@ -13,19 +17,15 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { executePlan } from "../../shared/workflow/plan-executor.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { preparePlanningWorktreeForPlan } from "../../shared/workflow/planning-worktree.ts";
-import { loadPlanActionEvidence } from "../../shared/workflow/plan-actions.ts";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "../../ui/workspace/server/session-continuation.ts";
-import {
-    prepareSequenceReview,
-    type SequenceReviewDocument,
-    validateSequenceReviewDecision,
-} from "../../plan-store/index.ts";
+import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -64,7 +64,7 @@ const repoFixture = defineGitFixture(async (repo) => {
     });
 });
 
-test("reopened Sequence sends a complete group decision from its registered planning worktree", async () => {
+test("reopened Sequence refreshes and applies the complete group from its registered planning worktree", async () => {
     await withRuntimeCommandFixture("reopen-worktree-sequence-", async ({ homeDir }) => {
         const repo = await repoFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
@@ -72,7 +72,7 @@ test("reopened Sequence sends a complete group decision from its registered plan
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
-            assertEquals(await loadPlan(repo, "sequence"), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             for (const id of ["sequence-id", "first-id"]) {
                 const evidence = await loadPlanActionEvidence(planning.entry.path, id);
                 assertEquals(evidence.kind, "success", JSON.stringify({ id, evidence }));
@@ -90,21 +90,69 @@ test("reopened Sequence sends a complete group decision from its registered plan
                 runtime.setInteractionAdapter(sessionId, {
                     async requestInteraction(request) {
                         if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
-                        const documents = request._meta?.sequenceDocuments as SequenceReviewDocument[];
-                        const decision = {
-                            approved: true,
-                            approvalAction: "later" as const,
-                            documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
-                        };
-                        await validateSequenceReviewDecision(String(request._meta?.cwd), documents, decision);
-                        return { outcome: "accepted", _meta: { sequenceDecision: decision } };
+                        assert(request._meta?.displayedVersion);
+                        const documents = request._meta.sequenceDocuments!;
+                        const result = await submitPlanForReview({
+                            cwd: String(request._meta.cwd),
+                            planName: "sequence",
+                            planPath: documents[0].planPath,
+                            sequenceDocuments: documents,
+                            displayedVersion: request._meta.displayedVersion,
+                            browser: {
+                                async open(url) {
+                                    const before = await readReviewPagePayload(url);
+                                    const child = (await checkoutPlanDocuments
+                                        .open(planning.entry.path)
+                                        .load("sequence/first"))!;
+                                    await fsWriteFile(
+                                        child.path,
+                                        child.markdown.replace("Review this child.", "Review the updated child."),
+                                    );
+                                    const after = await readReviewPagePayload(url);
+                                    assertStringIncludes(
+                                        after.sequenceDocuments?.[1].plan || "",
+                                        "Review the updated child.",
+                                    );
+                                    const endpoint = new URL(url);
+                                    endpoint.pathname = "/api/review/decision";
+                                    const answer = (snapshot: typeof before) =>
+                                        fetch(endpoint, {
+                                            method: "POST",
+                                            body: JSON.stringify({
+                                                documentRevision: snapshot.documentRevision,
+                                                approved: true,
+                                                approvalAction: "later",
+                                                documents: snapshot.sequenceDocuments?.map(({ planId, plan }) => ({
+                                                    planId,
+                                                    plan,
+                                                })),
+                                            }),
+                                        });
+                                    assertEquals((await answer(before)).status, 409);
+                                    const accepted = await answer(after);
+                                    assertEquals(accepted.status, 200, await accepted.text());
+                                    return true;
+                                },
+                            },
+                        });
+                        return { outcome: "accepted", _meta: result };
                     },
                 });
                 const result = await runtime.reopenPlanReview(sessionId);
                 assertEquals(result.kind, "complete", result.message);
-                assertEquals((await loadPlan(planning.entry.path, "sequence"))?.attrs.status, "ready_for_work");
-                assertEquals((await loadPlan(planning.entry.path, "sequence/first"))?.attrs.status, "ready_for_work");
-                assertEquals(await loadPlan(repo, "sequence"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence"))?.attrs.status,
+                    "ready_for_work",
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.attrs.status,
+                    "ready_for_work",
+                );
+                assertStringIncludes(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.body || "",
+                    "Review the updated child.",
+                );
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -121,7 +169,7 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
-            assertEquals(await loadPlan(repo, "sequence/first"), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
             const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
             const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
             try {
@@ -129,7 +177,7 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 runtime.setInteractionAdapter(sessionId, {
                     requestInteraction(request) {
                         if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
-                        const documents = request._meta?.sequenceDocuments as SequenceReviewDocument[];
+                        const documents = request._meta?.sequenceDocuments as SequenceReviewPresentation[];
                         return {
                             outcome: "accepted",
                             _meta: {
@@ -156,8 +204,19 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 assertEquals(result.kind, "complete", result.message);
                 assertEquals(result.executionToStart?.options.planName, "sequence/first");
                 assertEquals(result.executionToStart?.options.approvalEvidence?.planId, "first-id");
-                assertEquals((await loadPlan(planning.entry.path, "sequence/first"))?.attrs.status, "ready_for_work");
-                assertEquals(await loadPlan(repo, "sequence/first"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.attrs.status,
+                    "ready_for_work",
+                );
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
+                const childWorkflow = await openCheckoutWorkflow({
+                    cwd: repo,
+                    planName: "sequence/first",
+                    planId: "first-id",
+                });
+                const progress = await childWorkflow.readProgress();
+                assertEquals(progress?.status, "ready_for_work");
+                assertEquals(progress?.attemptId, undefined);
 
                 setModelMessages([
                     fauxAssistantMessage(fauxToolCall("task_completed", { message: "- Child implemented." })),
@@ -175,9 +234,15 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 assertEquals(execution.executionComplete, true, execution.error);
                 const executionCwd = execution.executionContext?.executionCwd;
                 assert(executionCwd && executionCwd !== repo);
-                assertEquals((await loadPlan(executionCwd, "sequence/first"))?.attrs.status, "implemented");
-                assertEquals((await loadPlan(executionCwd, "sequence"))?.attrs.planId, "sequence-id");
-                assertEquals(await loadPlan(repo, "sequence/first"), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(executionCwd).load("sequence/first"))?.attrs.status,
+                    "implemented",
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(executionCwd).load("sequence"))?.attrs.planId,
+                    "sequence-id",
+                );
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence/first"), null);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -194,8 +259,8 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
-            const documents = await prepareSequenceReview(planning.entry.path, "sequence");
-            assertEquals(await loadPlan(repo, "sequence"), null);
+            const documents = await prepareSequenceReviewPresentation(planning.entry.path, "sequence");
+            assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot: repo });
             const store = fixture.openStore();
             const service = new WorkspaceSessionContinuationService({ store });
@@ -253,6 +318,10 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
                     await new Promise((resolve) => setTimeout(resolve, 25));
                 }
                 assert(operation?.liveInteraction?.request?.reviewUrl, "The Sequence review must appear in Workspace");
+                const browserOperation = JSON.stringify(operation);
+                for (const field of ["packageInput", "reviewVersion", "displayedVersion", "planReviewVersion"]) {
+                    assert(!browserOperation.includes(`"${field}"`), `Live review disclosed ${field}`);
+                }
                 const decision = {
                     approved: true,
                     approvalAction: "later" as const,
@@ -274,7 +343,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
                     JSON.parse(new TextDecoder().decode(output.stdout).trim())._meta.sequenceDecision.approved,
                     true,
                 );
-                assertEquals(await loadPlan(repo, "sequence"), null);
+                assertEquals(await checkoutPlanDocuments.open(repo).load("sequence"), null);
             } finally {
                 if (!finished) {
                     child.kill("SIGTERM");

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import {
@@ -14,7 +15,6 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
@@ -63,7 +63,7 @@ test("Workspace Resume continues a paused validation repair in its existing work
                     worktreeRoot,
                 });
                 await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                const plan = await loadPlan(tree.path, name);
+                const plan = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(plan);
                 await seedPlan(
                     tree.path,
@@ -80,7 +80,7 @@ test("Workspace Resume continues a paused validation repair in its existing work
                     },
                     { expectedRevision: plan.revision },
                 );
-                const ready = await loadPlan(tree.path, name);
+                const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(ready);
                 const { sessionId: id } = await runtime.createSession({
                     cwd: root,

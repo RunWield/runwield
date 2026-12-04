@@ -1,10 +1,11 @@
 import { test } from "node:test";
+import { Buffer } from "node:buffer";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { customEntry, makeSessionFixture } from "../remote/session-save-test-fixture.ts";
 import { openFileSessionStore } from "./file-session-store.ts";
-import { parseRemoteSessionTranscript, sessionDigest } from "../remote/session-protocol.ts";
+import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 
 test("remote owner hydrates exact laptop evidence under a real exclusive activation", async () => {
     const f = await makeSessionFixture();
@@ -32,6 +33,38 @@ test("remote owner hydrates exact laptop evidence under a real exclusive activat
         await f.close();
     }
 });
+
+for (const settled of [false, true]) {
+    test(`remote transcript inspection rejects malformed bytes while ${settled ? "settled" : "active"}`, async () => {
+        const f = await makeSessionFixture();
+        try {
+            f.owner.handle(f.request("hydrate", 0));
+            f.owner.handle(f.request("append", 1, customEntry("café")));
+            if (settled) f.owner.checkpoint();
+            const saved = await fsReadFile(f.transcriptPath);
+            const snapshot = f.owner.inspect();
+            assertEquals(snapshot.contents, saved.toString("utf8"));
+            assertEquals(snapshot.evidence.byteLength, saved.byteLength);
+            assertEquals(snapshot.evidence.digestHex, sessionDigest(saved));
+
+            const damaged = Buffer.from(saved);
+            const marker = damaged.indexOf("café");
+            assertEquals(marker >= 0, true);
+            damaged[marker] = 0xff;
+            assertEquals(parseRemoteSessionTranscript(damaged.toString("utf8")).length, 2);
+            await fsWriteFile(f.transcriptPath, damaged);
+            assertThrows(() => f.owner.inspect(), TypeError);
+            assertEquals(await fsReadFile(f.transcriptPath), damaged);
+
+            const withByteOrderMark = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), saved]);
+            await fsWriteFile(f.transcriptPath, withByteOrderMark);
+            assertThrows(() => f.owner.inspect(), SyntaxError);
+            assertEquals(await fsReadFile(f.transcriptPath), withByteOrderMark);
+        } finally {
+            await f.close();
+        }
+    });
+}
 
 test("remote owner rejects saves before hydration and skipped sequence identities", async () => {
     const f = await makeSessionFixture();
@@ -170,6 +203,18 @@ test("remote owner uncertainty recovers saved evidence without replaying the eff
         f.owner.handle(f.request("uncertain", 2));
         assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "uncertain");
         assertThrows(() => f.owner.handle(append), Error, "Stale");
+        assertThrows(
+            () =>
+                f.store.recoverNativeSession({
+                    runwieldSessionId: f.session.runwieldSessionId,
+                    projectId: "another-project",
+                    ownerInstanceId: "wrong-recovery",
+                    ownerProcessKind: "test",
+                }),
+            Error,
+            "not awaiting recovery",
+        );
+        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).generation, null);
         f.owner.recoverUncertain();
         const state = reloaded.inspectSessionActivation(f.session.runwieldSessionId);
         assertEquals(state.activation?.state, "idle");

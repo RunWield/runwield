@@ -13,6 +13,9 @@ export interface TurnInput {
     images?: TurnImage[];
 }
 
+/** An Agent hook handled the input or its backend added it to the queue. */
+export type QueuedTurnInputDisposition = "handled" | "queued";
+
 /** Token and cost measurements reported for one request. Missing fields are unmeasured. */
 export interface TurnUsage {
     inputTokens?: number;

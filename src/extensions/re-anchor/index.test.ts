@@ -1,4 +1,6 @@
-import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -13,13 +15,10 @@ import type { ReviewLedger } from "@runwield/plans/controller-state";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { approvePlanForExecution } from "../../shared/testing/ready-plan-fixture.ts";
-import {
-    withLocalPlanWorkflow,
-    reservePlanExecution,
-    capturePlanExecutionContext,
-    savePlanProse,
-} from "../../plan-store/index.ts";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+import { reservePlanExecution, savePlanProse } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 interface ContextResult {
     messages?: AgentMessage[];
@@ -176,9 +175,9 @@ async function hostedSession(
             { summary: "SECRET FRONT MATTER", classification: "PLANNED_CHANGE" },
         );
         await approvePlanForExecution(projectRoot, active.planName);
-        const execution = await withLocalPlanWorkflow(projectRoot, active.planName, async () => {
+        const execution = await checkoutPlanAccess.withWorkflow(projectRoot, active.planName, async () => {
             await reservePlanExecution(active.planName, { executionMode: "non_git_in_place" });
-            return await capturePlanExecutionContext(active.planName);
+            return await checkoutPlanAccess.captureExecutionContext(active.planName);
         });
         session.setActiveExecutionWorkflow({
             ...execution,
@@ -218,7 +217,7 @@ test("a settled compaction injects the Plan body without Front Matter", async ()
 
 test("execution re-anchor keeps the reviewed documents after the live Plan changes", async () => {
     const session = await hostedSession({ planName: "frozen-plan" });
-    const before = await loadPlan(session.cwd, "frozen-plan");
+    const before = await checkoutPlanDocuments.open(session.cwd).load("frozen-plan");
     assert(before);
     await savePlanProse(session.cwd, "frozen-plan", "# Later unreviewed body", before.revision);
     const harness = setup({ agentName: "plan-engineer", hostedSession: session });
@@ -227,6 +226,94 @@ test("execution re-anchor keeps the reviewed documents after the live Plan chang
     assertStringIncludes(text, "# Approved body for frozen-plan");
     assertStringIncludes(text, "validation.md");
     assert(!text.includes("Later unreviewed body"));
+});
+
+test("re-anchor reads a saved Plan without an execution reservation at the admitted revision", async () => {
+    const session = await hostedSession(null);
+    const planName = "old-plan";
+    await seedPlan(session.cwd, planName, "# Saved body");
+    const saved = await checkoutPlanAccess.select(session.cwd, planName);
+    const before = await checkoutPlanDocuments.open(session.cwd).load(planName);
+    assert(saved && before);
+    session.setActiveExecutionWorkflow({
+        planName,
+        packageSelection: JSON.parse(JSON.stringify(saved)),
+        triageMeta: {},
+        executionAgent: "engineer",
+        projectRoot: session.cwd,
+    });
+    const harness = setup({ agentName: "plan-engineer", hostedSession: session });
+    harness.compact();
+    assertStringIncludes(await harness.injected(), "# Saved body");
+    assert((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision === before.revision);
+
+    await recordPlanEvent({ cwd: session.cwd, planName, event: "review_approved", currentStatus: "draft" });
+    harness.compact();
+    assertEquals(await harness.injected(), "");
+});
+
+test("unfinished retained in-place work can reread its Plan before a report exists", async () => {
+    const session = await hostedSession(null);
+    await withRetainedPlanFixture(session.cwd, async () => {
+        const planName = "old-in-place";
+        const planId = crypto.randomUUID();
+        await seedPlan(session.cwd, planName, "# Original retained Plan", {
+            planId,
+            status: "in_progress",
+            executionMode: "non_git_in_place",
+        });
+        const before = await checkoutPlanDocuments.open(session.cwd).load(planName);
+        assert(before);
+        const workflow = {
+            planName,
+            triageMeta: { planId, revision: before.revision },
+            executionAgent: "engineer" as const,
+            projectRoot: session.cwd,
+            executionCwd: session.cwd,
+            executionStarted: true,
+            executionMode: "non_git_in_place" as const,
+        };
+        session.setActiveExecutionWorkflow(workflow);
+        const harness = setup({ agentName: "plan-engineer", hostedSession: session });
+        harness.compact();
+        assertStringIncludes(await harness.injected(), "# Original retained Plan");
+        assertEquals((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision, before.revision);
+
+        session.setActiveExecutionWorkflow({ ...workflow, triageMeta: { ...workflow.triageMeta, revision: "old" } });
+        harness.compact();
+        assert(!(await harness.injected()).includes("Original retained Plan"));
+    });
+});
+
+test("a revisionless Session withholds a retained Plan that acquired an in-place attempt", async () => {
+    const session = await hostedSession(null);
+    await withRetainedPlanFixture(session.cwd, async () => {
+        const planName = "new-in-place";
+        const planId = crypto.randomUUID();
+        await seedPlan(session.cwd, planName, "# New reserved Plan body", { planId, classification: "PLANNED_CHANGE" });
+        await approvePlanForExecution(session.cwd, planName);
+        workflowExecutionPreferences.rememberNonGitConsent(session.cwd, "featurePlan");
+        const plan = await openCheckoutWorkflow({ cwd: session.cwd, planName, planId });
+        const bound = (await plan.startOrResume({ executionCheckout: session.cwd })).state;
+        assert(bound.inPlaceAttemptId);
+        const persisted = await checkoutPlanDocuments.open(session.cwd).load(planName);
+        assertEquals(persisted?.attrs.status, "in_progress");
+        assertEquals(persisted?.attrs.inPlaceAttemptId, bound.inPlaceAttemptId);
+        assertEquals(persisted?.attrs.retainedReviewExecution, undefined);
+        session.setActiveExecutionWorkflow({
+            planName,
+            triageMeta: { planId },
+            executionAgent: "engineer",
+            projectRoot: session.cwd,
+            executionCwd: session.cwd,
+            executionStarted: true,
+            executionMode: "non_git_in_place",
+        });
+        const harness = setup({ agentName: "plan-engineer", hostedSession: session });
+        harness.compact();
+        assert(!(await harness.injected()).includes("New reserved Plan body"));
+        assertEquals((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision, persisted?.revision);
+    });
 });
 
 test("the injected message is appended without disturbing existing history", async () => {

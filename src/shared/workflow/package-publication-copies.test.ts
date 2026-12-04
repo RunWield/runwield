@@ -1,3 +1,5 @@
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -5,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { create, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { openProjectPlanStore } from "../../plan-store/index.ts";
-import { addEntry, findById, pruneEntry } from "../worktree-registry.ts";
+import { openProjectPlanStore } from "@runwield/plans/store";
+import { addEntry, findById, pruneEntry } from "@runwield/project-runtime/test-fixtures";
 
 test("pruned publication can resume only with a matching retained delivery receipt", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
@@ -202,7 +204,6 @@ test("publication input variants reject mixed formats, malformed references and 
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const { assertPublicationAttempt } = await import("@runwield/workflow/publication");
     const { openPublication } = await import("@runwield/workflow/publication-runtime");
-    const { publicationCopiesForCheckout } = await import("../../plan-store/index.ts");
     const f = await publicationFixture(true);
     try {
         equal((await f.drive("artifact_receipt")).code, 86);
@@ -262,7 +263,6 @@ for (const scenario of ["changed", "unchanged", "externally-edited"] as const) {
                 await git(editor, ["commit", "-m", "edit prior delivery copy"]);
                 await git(editor, ["push", "origin", "main"]);
                 const target = await git(f.remote, ["rev-parse", "main"]);
-                const { publicationCopiesForCheckout } = await import("../../plan-store/index.ts");
                 await rejects(
                     publicationCopiesForCheckout(f.root).assertTargetDestinations(
                         editor,
@@ -301,7 +301,6 @@ for (const scenario of ["changed", "unchanged", "externally-edited"] as const) {
 test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder source", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const { captureForegroundProcess } = await import("@runwield/resources/process");
-    const { loadPublishedWorkRecordSource } = await import("../../plan-store/index.ts");
     const { decodePackageMarkdown } = await import("@runwield/plans/format");
     const { assertDeliveryCopies } = await import("@runwield/plans/publication-copies");
     throws(() => decodePackageMarkdown(new Uint8Array([0xff])));
@@ -323,7 +322,7 @@ test("retained Markdown preserves BOM and CRLF bytes in copies and Recorder sour
             deepEqual(blob.stdout, new TextEncoder().encode(text));
         }
         await f.scope(async () =>
-            equal((await loadPublishedWorkRecordSource(f.root, "one"))?.body, documents["context.md"]),
+            equal((await checkoutWorkRecords.preparePublishedSource(f.root, "one"))?.body, documents["context.md"]),
         );
     } finally {
         await f.cleanup();

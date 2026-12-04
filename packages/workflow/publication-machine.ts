@@ -1,3 +1,8 @@
+import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import type { RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
 import type { PackagePublicationManifest } from "@runwield/plans/store";
 /**
  * The worktree registry entry is the only mutable publication authority. Plan
@@ -7,41 +12,35 @@ import type { PackagePublicationManifest } from "@runwield/plans/store";
 import { mkdtemp, realpath, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalizeStoredPlanName, isChildFeaturePlan, parsePlanFrontMatter } from "@runwield/plans/format";
-import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
 import {
-    hasCanonicalPlanAccess,
-    hasRetainedPublicationReceipt,
     publicationCopiesForCheckout,
-    readPublishedDeliverySources,
+    retainedPublicationCopiesForCheckout,
+    samePackagePublicationReference,
+} from "@runwield/plans/publication-copies";
+import {
+    hasRetainedPublicationReceipt,
     recordPublicationObservation,
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
-    retainedPublicationCopiesForCheckout,
-    selectedPublicationCopies,
-    settlePackagePublication,
     settlePlanPublicationRecording,
     settleRetainedExecutionCleanup,
     settleRetainedExecutionRecording,
 } from "../../src/plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getDeliveryCopyPolicy, shouldAutoGenerateWorkRecordsOnPlanCompletion } from "../../src/shared/settings.ts";
-import { resolvePublicationUpstream as resolveRemoteTarget } from "../../src/shared/publication-target.ts";
-import {
-    SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    type WorkRecordMnemotecaPort,
-} from "../../src/shared/work-records/mnemoteca-port.ts";
-import { indexPublishedWorkRecords } from "../../src/shared/publication-lifecycle.ts";
-import { isTerminalWorkRecordParent } from "../../src/shared/work-records/auto-generation.ts";
+import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
+import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { resolveProjectRoot } from "@runwield/project-runtime/checkout";
-import { findById, pruneEntry, updatePublication } from "../../src/shared/worktree-registry.ts";
-import { existingPublicationSavedFiles, preserveUnregisteredPublicationFiles } from "./publication-leftover-files.ts";
 import {
-    deleteMergedWorktreeBranch,
-    deleteRemotelyPublishedWorktreeBranch,
-    removeWorktreeGitArtifacts,
-} from "../../src/shared/worktree.ts";
+    existingPublicationSavedFiles,
+    readPublicationRegistryEntry,
+    prunePublicationRegistryEntry,
+    updatePublication,
+} from "@runwield/project-runtime/publication-registry";
+import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 import type { JournalResult } from "../../src/shared/workflow/metrics-journal.ts";
 import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
@@ -199,22 +198,31 @@ async function integratedEvidence(
     return { targetBaseCommit: remoteHead, integrationCommit: head.stdout };
 }
 
-async function publishedEvidence(
+type PublicationEvidenceObservation =
+    | { kind: "confirmed"; evidence: PublicationPhaseEvidence }
+    | { kind: "unproven" }
+    | { kind: "unavailable"; reason: string };
+
+async function observePublishedEvidence(
     projectRoot: string,
     attempt: PublicationAttempt,
     retainedManifest?: PackagePublicationManifest,
     retainedExecution = false,
-): Promise<PublicationPhaseEvidence | null> {
+): Promise<PublicationEvidenceObservation> {
     const integrationCommit = attempt.integrationCommit;
     const targetBaseCommit = attempt.targetBaseCommit;
-    if (!integrationCommit || !targetBaseCommit) return null;
+    if (!integrationCommit || !targetBaseCommit) return { kind: "unproven" };
     let remote;
     if (attempt.publicationMode === "remote") {
         // Once published, changed branch configuration must not change which
         // upstream supplies the proof, or silently fall back to local history.
-        if (!attempt.upstreamRemote || !attempt.upstreamBranch) return null;
+        const unavailable = {
+            kind: "unavailable",
+            reason: "The recorded publication upstream is unavailable.",
+        } as const;
+        if (!attempt.upstreamRemote || !attempt.upstreamBranch) return unavailable;
         const url = await git(projectRoot, ["remote", "get-url", attempt.upstreamRemote]);
-        if (url.code !== 0 || !url.stdout) return null;
+        if (url.code !== 0 || !url.stdout) return unavailable;
         remote = { remote: attempt.upstreamRemote, branch: attempt.upstreamBranch, url: url.stdout };
     } else {
         remote =
@@ -222,9 +230,11 @@ async function publishedEvidence(
     }
     if (!remote) {
         const target = `refs/heads/${attempt.targetBranch}`;
-        if (!(await gitAncestor(projectRoot, integrationCommit, target))) return null;
+        const ancestry = await inspectCommitAtRef(projectRoot, target, integrationCommit);
+        if (ancestry.kind === "unavailable") return ancestry;
+        if (ancestry.kind !== "contained") return { kind: "unproven" };
         if (retainedExecution && !(await retainedCandidateEvidence(projectRoot, attempt, integrationCommit)))
-            return null;
+            return { kind: "unproven" };
         if (
             attempt.deliveryMetadataVersion &&
             !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
@@ -236,7 +246,7 @@ async function publishedEvidence(
                 attempt.targetBranch,
             ))
         )
-            return null;
+            return { kind: "unproven" };
         if (
             attempt.packageInput &&
             !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
@@ -246,38 +256,49 @@ async function publishedEvidence(
                 retainedManifest,
             ))
         )
-            return null;
+            return { kind: "unproven" };
         return {
-            targetBaseCommit,
-            integrationCommit,
-            publicationMode: "local",
-            publishedCommit: integrationCommit,
+            kind: "confirmed",
+            evidence: {
+                targetBaseCommit,
+                integrationCommit,
+                publicationMode: "local",
+                publishedCommit: integrationCommit,
+            },
         };
     }
-    const remoteHead = await git(projectRoot, ["ls-remote", "--heads", remote.url, `refs/heads/${remote.branch}`]);
-    if (remoteHead.code !== 0) return null;
-    const head = remoteHead.stdout.split(/\s+/)[0] || "";
-    if (!head) return null;
-    if (head !== integrationCommit || attempt.deliveryMetadataVersion || attempt.packageInput || retainedExecution) {
+    const head = await inspectRemoteBranch(projectRoot, remote.url, remote.branch);
+    if (head.kind === "unavailable") return head;
+    if (head.kind === "absent") return { kind: "unproven" };
+    if (
+        head.commit !== integrationCommit ||
+        attempt.deliveryMetadataVersion ||
+        attempt.packageInput ||
+        retainedExecution
+    ) {
         // The publication clone may already have been cleaned up. Fetch into an
         // independent bare repository, never the user's checkout or its refs.
         const inspectionRoot = await mkdtemp(join(tmpdir(), "runwield-publication-proof-"));
         try {
-            if ((await git(projectRoot, ["init", "--bare", inspectionRoot])).code !== 0) return null;
+            if ((await git(projectRoot, ["init", "--bare", inspectionRoot])).code !== 0)
+                return { kind: "unavailable", reason: "Git could not open an isolated publication inspection." };
             const fetched = await git(projectRoot, [
                 "--git-dir",
                 inspectionRoot,
                 "fetch",
                 "--no-auto-maintenance",
                 "--no-tags",
+                "--",
                 remote.url,
                 `refs/heads/${remote.branch}`,
             ]);
-            if (fetched.code !== 0 || !(await gitAncestor(inspectionRoot, integrationCommit, "FETCH_HEAD"))) {
-                return null;
-            }
+            if (fetched.code !== 0)
+                return { kind: "unavailable", reason: "Git could not fetch the recorded publication target." };
+            const ancestry = await inspectCommitAtRef(inspectionRoot, "FETCH_HEAD", integrationCommit);
+            if (ancestry.kind === "unavailable") return ancestry;
+            if (ancestry.kind !== "contained") return { kind: "unproven" };
             if (retainedExecution && !(await retainedCandidateEvidence(inspectionRoot, attempt, integrationCommit)))
-                return null;
+                return { kind: "unproven" };
             if (
                 attempt.packageInput &&
                 !(await publicationCopiesForCheckout(projectRoot).verifyTarget(
@@ -287,31 +308,45 @@ async function publishedEvidence(
                     retainedManifest,
                 ))
             )
-                return null;
+                return { kind: "unproven" };
             if (
                 attempt.deliveryMetadataVersion &&
-                !(await retainedPublicationCopiesForCheckout(inspectionRoot).isFinalized(
+                !(await retainedPublicationCopiesForCheckout(projectRoot).isFinalized(
                     integrationCommit,
                     attempt.planName,
                     attempt.planId,
                     attempt.artifactCommit,
                     attempt.planPaths,
                     attempt.targetBranch,
+                    inspectionRoot,
                 ))
             )
-                return null;
+                return { kind: "unproven" };
         } finally {
             await fsRm(inspectionRoot, { recursive: true, force: true });
         }
     }
     return {
-        targetBaseCommit,
-        integrationCommit,
-        publicationMode: "remote",
-        publishedCommit: integrationCommit,
-        upstreamRemote: remote.remote,
-        upstreamBranch: remote.branch,
+        kind: "confirmed",
+        evidence: {
+            targetBaseCommit,
+            integrationCommit,
+            publicationMode: "remote",
+            publishedCommit: integrationCommit,
+            upstreamRemote: remote.remote,
+            upstreamBranch: remote.branch,
+        },
     };
+}
+
+async function publishedEvidence(
+    projectRoot: string,
+    attempt: PublicationAttempt,
+    retainedManifest?: PackagePublicationManifest,
+    retainedExecution = false,
+): Promise<PublicationPhaseEvidence | null> {
+    const result = await observePublishedEvidence(projectRoot, attempt, retainedManifest, retainedExecution);
+    return result.kind === "confirmed" ? result.evidence : null;
 }
 
 async function retainedCandidateEvidence(
@@ -329,12 +364,12 @@ async function retainedCandidateEvidence(
 /** A legacy continuation retains its original registry identity while Git proves its published candidate. */
 export async function proveRetainedManagedPublication(
     projectRoot: string,
-    retained: import("../../src/plan-store/index.ts").RetainedManagedExecution,
+    retained: RetainedManagedExecution,
     confirmed?: PublicationAttempt,
     candidateOnly = false,
     requireCleanup = false,
 ): Promise<PublicationAttempt> {
-    const live = await findById(projectRoot, retained.attempt.id);
+    const live = await readPublicationRegistryEntry(projectRoot, retained.attempt.id);
     if (
         live &&
         (live.planId !== retained.planId ||
@@ -392,7 +427,7 @@ export async function proveManagedPublication(
     manifest: PackagePublicationManifest,
     retained?: PublicationAttempt,
 ): Promise<PublicationAttempt> {
-    const entry = await findById(projectRoot, manifest.attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, manifest.attemptId);
     const attempt =
         entry?.publication ?? (!entry && retained?.verifiedAt && retained.publishedCommit ? retained : undefined);
     if (
@@ -420,7 +455,7 @@ export async function loadPublicationAttempt(
 ): Promise<PublicationAttempt | null> {
     // Registry reads validate the runtime layout under their own read scope.
     // Do not repeat the same preflight immediately before entering that boundary.
-    const entry = await findById(projectRoot, attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, attemptId);
     if (!entry?.publication) return null;
     assertPublicationAttempt(entry.publication);
     return entry.publication;
@@ -441,14 +476,14 @@ export async function readPublicationForResume(
     allowRetained = false,
 ): Promise<PublicationResume> {
     assertPublicationAttempt(snapshot);
-    const entry = await findById(projectRoot, snapshot.attemptId);
+    const entry = await readPublicationRegistryEntry(projectRoot, snapshot.attemptId);
     const current = entry?.publication;
     if (!entry && allowRetained && snapshot.phase === "cleanup_complete") {
         if (snapshot.packageInput) {
             // An active owner can still read its frozen input before delivery.
             // Reopening a pruned attempt requires the owner's settled receipt.
             await readPublishedDeliverySources(projectRoot, snapshot);
-            await selectedPublicationCopies.assertOwner(snapshot);
+            await checkoutPlanPublication.assertOwner(snapshot);
         } else if (!(await hasRetainedPublicationReceipt(projectRoot, snapshot))) {
             throw new Error("Publication has no retained receipt in this project.");
         }
@@ -506,10 +541,11 @@ export type StartPublicationAttemptInput = {
     executionCwd: string;
     validatedCommit: string;
     targetHeadAtSeal: string;
+    publicationPolicy?: Readonly<ExecutionPublicationPolicy>;
 };
 
 export async function startPublicationAttempt(args: StartPublicationAttemptInput): Promise<PublicationAttempt> {
-    const entry = await findById(args.projectRoot, args.attemptId);
+    const entry = await readPublicationRegistryEntry(args.projectRoot, args.attemptId);
     if (!entry) throw new Error(`Worktree registry entry not found: ${args.attemptId}`);
     if (!entry.planId) throw new Error(`Worktree registry entry ${args.attemptId} has no Plan identity.`);
     if (entry.publication) {
@@ -547,23 +583,18 @@ export async function startPublicationAttempt(args: StartPublicationAttemptInput
         validatedCommit: args.validatedCommit,
         targetHeadAtSeal: args.targetHeadAtSeal,
     });
-    if (hasCanonicalPlanAccess()) {
-        await selectedPublicationCopies.freezePolicy(args.planName, args.attemptId, {
-            ...getDeliveryCopyPolicy(args.executionCwd),
-            autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(args.executionCwd),
-        });
-        publication.packageInput = await selectedPublicationCopies.seal(
+    const policy = args.publicationPolicy ?? workflowExecutionPreferences.read(args.executionCwd).publication;
+    if (checkoutPlanAccess.hasCanonicalAccess()) {
+        publication.packageInput = await checkoutPlanPublication.sealWithPolicy(
             args.planName,
             args.attemptId,
             args.validatedCommit,
             args.targetBranch,
+            policy,
         );
     } else {
         publication.deliveryMetadataVersion = 1;
-        publication.retainedPublicationPolicy = {
-            ...getDeliveryCopyPolicy(args.executionCwd),
-            autoGenerateRecords: shouldAutoGenerateWorkRecordsOnPlanCompletion(args.executionCwd),
-        };
+        publication.retainedPublicationPolicy = policy;
     }
     await updatePublication(args.projectRoot, args.attemptId, null, publication);
     return publication;
@@ -652,7 +683,7 @@ export async function reconcileStoredPublication(
     if (initial.revalidation) return initial;
     let current = initial;
     if (current.packageInput) {
-        await selectedPublicationCopies.assertOwner(current);
+        await checkoutPlanPublication.assertOwner(current);
         await publicationCopiesForCheckout(projectRoot).read(current.packageInput);
     }
     if (current.phase === "candidate_sealed") {
@@ -733,12 +764,12 @@ async function settlePublicationIndex(
         }
         await retainDeliveryCommit(projectRoot, projectRoot, attempt);
         if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
-        return await indexPublishedWorkRecords(
+        return await workRecordIndex.syncPublished(
             projectRoot,
             projectRoot,
             head.stdout,
             paths,
-            port,
+            { mnemotecaPort: port },
             attempt.publishedCommit,
         );
     }
@@ -768,12 +799,12 @@ async function settlePublicationIndex(
         if (head.code !== 0) throw new Error("Published Work Record target cannot be read.");
         await retainDeliveryCommit(projectRoot, inspection, attempt);
         if (await settleRetainedExecutionRecording(projectRoot, attempt)) return new Map();
-        return await indexPublishedWorkRecords(
+        return await workRecordIndex.syncPublished(
             projectRoot,
             inspection,
             head.stdout,
             paths,
-            port,
+            { mnemotecaPort: port },
             attempt.publishedCommit,
         );
     } finally {
@@ -833,6 +864,29 @@ async function observeConfirmedPublication(
     }
 }
 
+type ConfirmedPublicationCleanup =
+    | { kind: "cleanup"; result: PublicationCleanupResult }
+    | { kind: "unproven" }
+    | { kind: "unavailable"; reason: string };
+
+/** Resume the saved attempt only after its recorded target and delivery artifacts still prove publication. */
+export async function tryCleanupConfirmedPublication(
+    projectRoot: string,
+    snapshot: PublicationAttempt,
+    port: WorkRecordMnemotecaPort,
+): Promise<ConfirmedPublicationCleanup> {
+    const { record, registered } = await readPublicationForResume(projectRoot, snapshot, true);
+    if (record.phase !== "publication_verified" && record.phase !== "cleanup_complete") return { kind: "unproven" };
+    const observation = await observePublishedEvidence(projectRoot, record);
+    if (observation.kind !== "confirmed") return observation;
+    if (
+        observation.evidence.publishedCommit !== record.publishedCommit ||
+        observation.evidence.publicationMode !== record.publicationMode
+    )
+        return { kind: "unproven" };
+    return { kind: "cleanup", result: await cleanupStoredPublication(projectRoot, record, port, registered) };
+}
+
 /**
  * Finish verified publication cleanup without requiring the execution worktree
  * to still exist. This is the restart path for a process that died after deleting
@@ -851,7 +905,7 @@ export async function cleanupStoredPublication(
     if (attempt.packageInput && ["publication_verified", "cleanup_complete"].includes(attempt.phase)) {
         if (!(await publishedEvidence(projectRoot, attempt)))
             throw new Error("Package delivery cannot be confirmed on its target.");
-        await settlePackagePublication(projectRoot, attempt);
+        await checkoutPlanPublication.settle(projectRoot, attempt);
         const warning = await settlePlanPublicationRecording(projectRoot, attempt, workRecordMnemotecaPort);
         if (warning)
             return {
@@ -887,7 +941,7 @@ export async function cleanupStoredPublication(
     if (attempt.phase === "cleanup_complete") {
         await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
         await settleRetainedExecutionCleanup(projectRoot, attempt);
-        if (registered) await pruneEntry(projectRoot, attempt.attemptId);
+        if (registered) await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
     if (attempt.phase !== "publication_verified") {
@@ -911,57 +965,17 @@ export async function cleanupStoredPublication(
     }
     await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
     const details: string[] = [];
-    let worktreeKept = false;
-    let branchKept = false;
-    try {
-        const worktreeExists = await fsStat(attempt.executionCwd)
-            .then((value) => value.isDirectory())
-            .catch(() => false);
-        if (worktreeExists) {
-            preservedFiles = await preserveUnregisteredPublicationFiles(projectRoot, attempt.executionCwd);
-            if (!preservedFiles) {
-                await removeWorktreeGitArtifacts({ projectRoot, path: attempt.executionCwd, force: false });
-            }
-        }
-    } catch (error) {
-        if (!(error instanceof Error && (error.name === "NotFound" || ("code" in error && error.code === "ENOENT")))) {
-            worktreeKept = true;
-            details.push(
-                `Git kept worktree ${attempt.executionCwd}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-        }
-    }
-    try {
-        const branchExists =
-            (await git(projectRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${attempt.executionBranch}`]))
-                .code === 0;
-        if (branchExists) {
-            const branchCleanup =
-                attempt.publicationMode === "remote" && attempt.upstreamRemote && attempt.upstreamBranch
-                    ? await deleteRemotelyPublishedWorktreeBranch({
-                          projectRoot,
-                          branch: attempt.executionBranch,
-                          remote: attempt.upstreamRemote,
-                          upstreamBranch: attempt.upstreamBranch,
-                          publicationCommit: attempt.publishedCommit || "",
-                          artifactCommit: attempt.artifactCommit,
-                      })
-                    : await deleteMergedWorktreeBranch({
-                          projectRoot,
-                          branch: attempt.executionBranch,
-                          targetBranch: attempt.targetBranch,
-                      });
-            if (!branchCleanup.deleted) {
-                branchKept = true;
-                details.push(branchCleanup.reason);
-            }
-        }
-    } catch (error) {
-        branchKept = true;
-        details.push(
-            `Git kept branch ${attempt.executionBranch}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-    }
+    const worktrees = await openHostCheckoutWorktrees(projectRoot);
+    const cleaned = await worktrees.forAttempt(attempt.attemptId).cleanup({
+        kind: "publication",
+        planId: attempt.planId,
+        publishedCommit: stillPublished.publishedCommit || attempt.publishedCommit || "",
+        targetBranch: attempt.targetBranch,
+    });
+    const worktreeKept = cleaned.worktree !== "removed";
+    const branchKept = cleaned.branch !== "removed";
+    details.push(...cleaned.details);
+    preservedFiles = cleaned.preservedFiles || preservedFiles;
     await fsRm(attempt.publicationRoot, { recursive: true }).catch((error) => {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
             details.push(`RunWield kept publication checkout ${attempt.publicationRoot}: ${String(error)}`);
@@ -974,38 +988,6 @@ export async function cleanupStoredPublication(
         cleanedAt: new Date().toISOString(),
     });
     await settleRetainedExecutionCleanup(projectRoot, attempt);
-    await pruneEntry(projectRoot, attempt.attemptId);
+    await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
     return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
-}
-
-/** Read recording outcome from the sealed delivery, even after its worktree is removed. */
-export async function publishedWorkRecordFailed(projectRoot: string, attempt: PublicationAttempt): Promise<boolean> {
-    if (attempt.packageInput) {
-        await publicationCopiesForCheckout(projectRoot).read(attempt.packageInput);
-        return false;
-    }
-    if (!attempt.artifactCommit) throw new Error("Published Plan artifact commit is missing.");
-    for (const path of attempt.planPaths || []) {
-        const result = await git(projectRoot, ["show", `${attempt.artifactCommit}:${path}`]);
-        if (result.code !== 0) continue;
-        const { attrs } = parsePlanFrontMatter(result.stdout);
-        if (attrs.planId !== attempt.planId) continue;
-        if (!isChildFeaturePlan({ attrs })) return attrs.workRecord?.status === "failed";
-        // Child completion records the terminal parent, which need not be listed
-        // among the child's lifecycle paths. Read it from the same sealed tree.
-        const parentName = canonicalizeStoredPlanName(attrs.parentPlan || "").name;
-        const parent = await git(projectRoot, ["show", `${attempt.artifactCommit}:docs/plans/${parentName}.md`]);
-        if (parent.code !== 0) return false;
-        const parentAttrs = parsePlanFrontMatter(parent.stdout).attrs;
-        const preparedParentDelivered =
-            ["publication_verified", "cleanup_complete"].includes(attempt.phase) &&
-            ["reviewed", "validated"].includes(parentAttrs.status) &&
-            parentAttrs.epicCompletionMode === "done_enough" &&
-            Boolean(attempt.planPaths?.includes(`docs/plans/${parentName}.md`));
-        return (
-            (isTerminalWorkRecordParent(parentAttrs) || preparedParentDelivered) &&
-            parentAttrs.workRecord?.status === "failed"
-        );
-    }
-    throw new Error(`Published Plan ${attempt.planName} was not found in its artifact commit.`);
 }

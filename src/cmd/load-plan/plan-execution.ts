@@ -1,20 +1,22 @@
-import { openWorkflow } from "@runwield/workflow";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 /**
  * @module cmd/load-plan/plan-execution
  * Driving a Plan from approved through execution to validation.
  *
  * The Readiness Gate, the post-execution checkpoint, and the repair loop that
- * sits between them. Lifecycle writes go through `recordPlanEvent`; this module
+ * sits between them. Lifecycle writes go through the Plan lifecycle; this module
  * decides *when* they happen, never how they are persisted.
  */
 
 import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
-import { planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { isGitRepositoryRequiredError } from "../../shared/git.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
-import { decidePostExecution } from "@runwield/workflow/decisions";
-import { listCommitsTouchingPathsSince } from "../../shared/workflow/git-snapshot.ts";
+import { isInValidation } from "@runwield/plans/lifecycle";
+
+import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
+import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
+import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
     type ExecutionContextCandidate,
     type ResolvedValidationContext,
@@ -22,10 +24,7 @@ import {
 } from "../../shared/workflow/execution-context.ts";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { reportInvalidRecoveryPolicy } from "./plan-recovery-worktree.ts";
-import {
-    buildValidationRecoveryNotice,
-    buildValidationUserMessage,
-} from "../../shared/workflow/validation-user-messages.ts";
+import { buildValidationRecoveryNotice, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { PlanSessionSurface, RecoveryWorktreeContext, ReviewImage } from "./plan-session-types.ts";
@@ -49,6 +48,10 @@ export interface ExecutionWorkflowState {
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
     worktreeBaseCommit?: string;
+    inPlaceAttemptId?: string;
+    packageSelection?: import("@runwield/plans/checkout-access").PlanAccess;
+    packageAttemptId?: string;
+    packageInput?: import("@runwield/plans/store").PackageWorkflowInput;
     nonGitInPlace?: boolean;
 }
 
@@ -205,7 +208,7 @@ export async function validateCompletedExecution(
     let effectiveMeta = triageMeta;
     let latestPlan = null;
     try {
-        latestPlan = await planDocumentsForCheckout(authorityRoot).load(planName);
+        latestPlan = await checkoutPlanDocuments.open(authorityRoot).load(planName);
         planContent = latestPlan?.markdown || latestPlan?.body || fallbackPlanContent;
         if (latestPlan?.attrs) effectiveMeta = latestPlan.attrs;
     } catch {
@@ -247,6 +250,13 @@ export async function validateCompletedExecution(
             executionStarted: true,
         };
         if (context.executionMode === "non_git_in_place") workflow.nonGitInPlace = true;
+        if (returnedExecutionContext?.inPlaceAttemptId)
+            workflow.inPlaceAttemptId = returnedExecutionContext.inPlaceAttemptId;
+        if (returnedExecutionContext?.packageAttemptId)
+            workflow.packageAttemptId = returnedExecutionContext.packageAttemptId;
+        if (returnedExecutionContext?.packageSelection)
+            workflow.packageSelection = returnedExecutionContext.packageSelection;
+        if (returnedExecutionContext?.packageInput) workflow.packageInput = returnedExecutionContext.packageInput;
         if (context.executionMode === "worktree") {
             workflow.baselineTree = typeof context.baselineTree === "string" ? context.baselineTree : undefined;
             workflow.worktreeId = typeof context.worktreeId === "string" ? context.worktreeId : undefined;
@@ -263,8 +273,7 @@ export async function validateCompletedExecution(
     const initialWorkflow = buildWorkflow(explicitContext);
     const needsImplementationCheckpoint =
         isPlannedChangeClassification(effectiveMeta.classification) &&
-        effectiveMeta.status !== "implemented" &&
-        effectiveMeta.status !== "validated" &&
+        !isInValidation(effectiveMeta.status) &&
         effectiveMeta.status !== "verified" &&
         effectiveMeta.status !== "user_verified";
     if (needsImplementationCheckpoint) {
@@ -273,14 +282,17 @@ export async function validateCompletedExecution(
         // every blocked check above returns without renaming anything. The
         // operation is one-shot, so callers that already continued work (and
         // activated then) pay nothing here.
-        await session.activateForPlan(planName);
-        await session.setActiveExecutionWorkflow(initialWorkflow);
         try {
-            const attempt = await openWorkflow({
+            const workflow = await openCheckoutWorkflow({
                 cwd: projectRoot,
                 planName,
                 planId: effectiveMeta.planId,
-            }).resumeAttempt({ attemptId: initialWorkflow.worktreeId });
+            });
+            const attempt = await workflow.resumeSavedAttempt({
+                workflow: returnedExecutionContext ? initialWorkflow : undefined,
+            });
+            await session.activateForPlan(planName);
+            await session.setActiveExecutionWorkflow(initialWorkflow);
             await attempt.acceptCompletion({
                 executionReport: typeof completionReport === "string" ? completionReport : undefined,
             });
@@ -297,7 +309,7 @@ export async function validateCompletedExecution(
             throw error;
         }
         try {
-            latestPlan = await planDocumentsForCheckout(authorityRoot).load(planName);
+            latestPlan = await checkoutPlanDocuments.open(authorityRoot).load(planName);
             planContent = latestPlan?.markdown || latestPlan?.body || fallbackPlanContent;
             if (latestPlan?.attrs) effectiveMeta = latestPlan.attrs;
         } catch {
@@ -408,6 +420,7 @@ export async function executePostPlanningDecision({
             reviewFeedback: /** @type {string | undefined} */ decision.payload.reviewFeedback,
             reviewImages:
                 /** @type {Array<{base64: string, mimeType: string}> | undefined} */ decision.payload.reviewImages,
+            decompositionApproval: decision.payload.decompositionApproval,
         });
         return true;
     }
@@ -423,17 +436,23 @@ export async function executePostPlanningDecision({
     });
     if (!confirmed) return true;
 
+    const approval = decision.payload.approval;
+    const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+    if (approval && !approvalEvidence) {
+        uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
+        return true;
+    }
     const execRes = await executePlan({
         planName,
         triageMeta,
+        approvalEvidence,
         reviewFeedback: decision.payload.reviewFeedback as string | undefined,
         reviewImages: decision.payload.reviewImages as ReviewImage[] | undefined,
     });
-    const policy = resolvePlanExecutionPolicy(triageMeta);
     const executionDecision = decidePostExecution(execRes, {
         planName,
         triageMeta,
-        executionAgentName: policy.ok ? policy.policy.executionAgent : AGENTS.ENGINEER,
+        executionAgentName: executionRoles.recoverPolicyOwner(triageMeta),
     });
     const validationResult = await validatePostExecutionDecision({
         executionDecision,
@@ -480,18 +499,13 @@ export function validatePlanExecutionPolicyForReadiness(plan: { attrs: PlanFront
  */
 export async function prepareApprovedPlanForWork(
     projectRoot: string,
-    plan: { planName: string; path?: string; attrs: PlanFrontMatter },
+    plan: { planName: string; path?: string; attrs: PlanFrontMatter; revision?: string },
     uiAPI: UiAPI,
 ): Promise<boolean> {
     if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
+    const observed = await observeCheckoutPlan(projectRoot, plan);
     if (isProjectPlan(plan.attrs)) {
-        await recordPlanEvent({
-            cwd: projectRoot,
-            planName: plan.planName,
-            event: "epic_readiness_passed",
-            currentStatus: "approved",
-            details: { triageMeta: plan.attrs },
-        });
+        await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
         plan.attrs.status = "ready_for_decomposition";
         uiAPI.appendSystemMessage(
             `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,
@@ -501,14 +515,10 @@ export async function prepareApprovedPlanForWork(
         return false;
     }
 
-    await recordPlanEvent({
-        cwd: projectRoot,
-        planName: plan.planName,
-        event: "readiness_passed",
-        currentStatus: "approved",
-        details: { triageMeta: plan.attrs },
-    });
+    const readiness = await applyObservedPlanEventCommit(projectRoot, observed, "readiness_passed");
+    plan.revision = readiness.revision;
     plan.attrs.status = "ready_for_work";
+    plan.attrs.planId = readiness.planId;
     return true;
 }
 

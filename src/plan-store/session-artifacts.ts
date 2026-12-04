@@ -1,3 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { dirname, posix, resolve } from "node:path";
 import { plans } from "@runwield/plans";
 import { readCheckoutEpicArtifact } from "@runwield/plans/artifact-files";
@@ -9,13 +13,12 @@ import {
     type PlanArtifactResource,
 } from "@runwield/plans/format";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
-import { loadArchivedPlan, readPlanResourceCatalog } from "./queries.ts";
-import { managedPlanStoreActive, readManagedDocument } from "./managed.ts";
+
+import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
-import { readLocalHomeStore } from "./access.ts";
-import { currentPackageProject } from "./workflows.ts";
+
 import { openPlanStoreForCheckout } from "./project-plans.ts";
-import { bindProjectPlanStore } from "./project-binding.ts";
+import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 type PlanSessionArtifactKind = "plan" | "epic-artifact";
 
@@ -92,7 +95,7 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
                     : await readPlanDocuments(planId, resource);
                 return artifactResult(cwd, document.planName, planId, resource, document.body);
             }
-            const catalog = await readPlanResourceCatalog(cwd);
+            const catalog = await checkoutPlanDocuments.open(cwd).catalog();
             const plan = catalog.resources.find((entry) =>
                 planId
                     ? entry.planId === planId
@@ -102,7 +105,7 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
                               : planSessionArtifactAlias(entry.name)) || path === `plans/${entry.planId}/${resource}`,
             );
             if (!plan && planId) {
-                const archived = await loadArchivedPlan(cwd, planId, true);
+                const archived = await checkoutPlanDocuments.open(cwd).archived(planId, true);
                 if (archived) {
                     const markdown = artifactName
                         ? await readCheckoutEpicArtifact(cwd, archived.name, artifactName, true)

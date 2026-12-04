@@ -1,3 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -15,16 +17,16 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
 
 import { hashPlanBody } from "@runwield/plans/format";
-import { archivePlan, archiveSavedPlan, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
-import { listArchivedPlans, listPlans, loadPlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
+import { archiveObservedPlan, observeCheckoutPlan, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
+
+import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
 
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { addEntry } from "../worktree-registry.ts";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { getCwd } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { runPlansArchiveCommand } from "../../cmd/plans/archive.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n" });
 
@@ -57,7 +59,7 @@ async function withDocument(run: (root: string, tree: string) => Promise<void>) 
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
             });
-            const plan = await loadPlan(tree, "demo");
+            const plan = await checkoutPlanDocuments.open(tree).load("demo");
             assert(plan);
             await seedPlanState(tree, "demo", { status: "verified" }, {}, { expectedRevision: plan.revision });
             await run(root, tree);
@@ -71,7 +73,7 @@ async function withDocument(run: (root: string, tree: string) => Promise<void>) 
 
 test("Workspace body save waits for the execution document lock in another process", async () => {
     await withDocument(async (root, tree) => {
-        const before = await loadPlan(root, "demo");
+        const before = await checkoutPlanDocuments.open(root).load("demo");
         assert(before);
         const startChild = () =>
             spawnNativeProcess(nodeProcess.execPath, {
@@ -110,49 +112,52 @@ test("Workspace body save waits for the execution document lock in another proce
         const result = await collectProcessOutput(process);
         assert(result.success, new TextDecoder().decode(result.stderr));
         assertEquals(finishedWhileLocked, false, "writer bypassed the selected document lock");
-        assert((await loadPlan(tree, "demo"))?.body.includes("Workspace edit."));
-        assertEquals((await loadPlan(root, "demo"))?.markdown, before.markdown);
+        assert((await checkoutPlanDocuments.open(tree).load("demo"))?.body.includes("Workspace edit."));
+        assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.markdown, before.markdown);
     });
 });
 
 for (const target of ["demo", "document-plan"]) {
     test(`archive and restore ${target} use the listed execution document without changing primary`, async () => {
         await withDocument(async (root, tree) => {
-            const primary = await loadPlan(root, "demo");
+            const primary = await checkoutPlanDocuments.open(root).load("demo");
             assert(primary);
-            assertEquals((await listPlans(root)).find((plan) => plan.name === "demo")?.attrs.status, "verified");
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).list()).find((plan) => plan.name === "demo")?.attrs.status,
+                "verified",
+            );
             const archived = await archivePlan(root, target);
             assertEquals(archived.attrs.status, "verified");
             assertEquals(archived.fromPath, join(tree, "docs/plans/demo.md"));
             assertEquals(archived.toPath, join(tree, "docs/plans/archived/demo.md"));
             assertEquals(
-                (await listPlans(root)).some((plan) => plan.name === "demo"),
+                (await checkoutPlanDocuments.open(root).list()).some((plan) => plan.name === "demo"),
                 false,
             );
-            assertEquals((await resolveWorkflowPlanLocation(root, "demo")).plan, null);
-            const history = await listArchivedPlans(root);
+            assertEquals((await checkoutPlanLocations.resolve(root, "demo")).plan, null);
+            const history = await checkoutPlanDocuments.open(root).archives();
             assertEquals(history.filter((plan) => plan.planId === "document-plan").length, 1);
             await restoreArchivedPlan(root, target);
-            assertEquals((await listPlans(root)).find((plan) => plan.name === "demo")?.path, archived.fromPath);
-            assertEquals((await loadPlan(root, "demo"))?.markdown, primary.markdown);
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).list()).find((plan) => plan.name === "demo")?.path,
+                archived.fromPath,
+            );
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.markdown, primary.markdown);
         });
     });
 }
 
 test("archive rejects an explicit primary revision without changing the execution document", async () => {
     await withDocument(async (root, tree) => {
-        const primary = await loadPlan(root, "demo");
-        const execution = await loadPlan(tree, "demo");
+        const primary = await checkoutPlanDocuments.open(root).load("demo");
+        const execution = await checkoutPlanDocuments.open(tree).load("demo");
         assert(primary && execution);
         assert(primary.revision !== execution.revision);
-        await assertRejects(
-            () => archiveSavedPlan(root, "demo", { expectedRevision: primary.revision }),
-            Error,
-            "changed after this operation read it",
-        );
-        assertEquals((await loadPlan(tree, "demo"))?.revision, execution.revision);
-        assertEquals((await loadPlan(root, "demo"))?.revision, primary.revision);
-        assertEquals(await listArchivedPlans(root), []);
+        const observed = await observeCheckoutPlan(root, { ...primary, planName: "demo" });
+        await assertRejects(() => archiveObservedPlan(root, observed), Error, "changed after this operation read it");
+        assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.revision, execution.revision);
+        assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.revision, primary.revision);
+        assertEquals(await checkoutPlanDocuments.open(root).archives(), []);
     });
 });
 
@@ -161,7 +166,7 @@ for (const mode of ["single", "bulk"]) {
         await withProcessGlobalTestLock(async () => {
             await withDocument(async (root, tree) => {
                 const previousCwd = getCwd();
-                const primary = await loadPlan(root, "demo");
+                const primary = await checkoutPlanDocuments.open(root).load("demo");
                 assert(primary);
                 try {
                     process.chdir(root);
@@ -169,13 +174,16 @@ for (const mode of ["single", "bulk"]) {
                         mode === "single" ? ["document-plan"] : ["--all", "--status", "verified"],
                     );
                     assertEquals(
-                        (await listPlans(root)).some((plan) => plan.name === "demo"),
+                        (await checkoutPlanDocuments.open(root).list()).some((plan) => plan.name === "demo"),
                         false,
                     );
-                    assertEquals((await listArchivedPlans(root))[0]?.path, join(tree, "docs/plans/archived/demo.md"));
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(root).archives())[0]?.path,
+                        join(tree, "docs/plans/archived/demo.md"),
+                    );
                     await runPlansArchiveCommand(["restore", "document-plan"]);
-                    assertEquals((await resolveWorkflowPlanLocation(root, "demo")).plan?.attrs.status, "verified");
-                    assertEquals((await loadPlan(root, "demo"))?.markdown, primary.markdown);
+                    assertEquals((await checkoutPlanLocations.resolve(root, "demo")).plan?.attrs.status, "verified");
+                    assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.markdown, primary.markdown);
                 } finally {
                     process.chdir(previousCwd);
                 }
@@ -204,7 +212,7 @@ test("failed collaboration document write rolls back controller revision and has
                 COLLABORATION_LOCK_BYPASS.pull,
                 { body: original },
             );
-            const before = await loadPlan(root, "demo");
+            const before = await checkoutPlanDocuments.open(root).load("demo");
             assert(before);
             restorePermissions = await makeReadOnlyDirectoryFixture(dirname(before.path));
             await assertRejects(() =>
@@ -218,7 +226,7 @@ test("failed collaboration document write rolls back controller revision and has
                     { body: revised },
                 ),
             );
-            const after = await loadPlan(root, "demo");
+            const after = await checkoutPlanDocuments.open(root).load("demo");
             assertEquals(after?.body, before.body);
             assertEquals(after?.attrs.collaborationRevision, 1);
             assertEquals(after?.attrs.collaborationBodyHash, await hashPlanBody(original));
@@ -232,8 +240,11 @@ test("failed collaboration document write rolls back controller revision and has
                 COLLABORATION_LOCK_BYPASS.pull,
                 { body: revised },
             );
-            assertEquals((await loadPlan(root, "demo"))?.body, revised);
-            assertEquals((await loadPlan(root, "demo"))?.attrs.collaborationBodyHash, await hashPlanBody(revised));
+            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.body, revised);
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("demo"))?.attrs.collaborationBodyHash,
+                await hashPlanBody(revised),
+            );
         });
     } finally {
         await restorePermissions?.();

@@ -1,37 +1,45 @@
-import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
+import { Buffer } from "node:buffer";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
+import { recordPlanEvent, seedPlan as saveOwnedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
-import { loadPlanActionEvidence } from "../workflow/plan-actions.ts";
-import {
-    buildExecutionSegmentContinuation,
-    resolvePendingSegmentHandoff,
-} from "../workflow/execution-segment-handoff.ts";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-
-// Seed the checkout contract still owned by the managed remote runtime.
-const savePlan: typeof saveOwnedPlan = (root, ...args) =>
-    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
 import { getRemoteSessionOwner } from "../session/file-session-store.ts";
 import {
-    readPersistedPendingSegmentContinuationEntry,
     recordPendingSegmentContinuation,
     recordNormalizedWorkflowContext,
-} from "../session/workflow-context-session.ts";
-import { recordTutorialContext } from "../session/tutorial-context-session.ts";
-import { appendExecutionWorkflowSnapshot } from "../session/execution-workflow-session.ts";
-import { parseRemoteSessionTranscript } from "./session-protocol.ts";
+    recordTutorialContext,
+    appendExecutionWorkflowSnapshot,
+} from "@runwield/session-runtime/transcript";
+import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import {
     assertRemoteStorageAbsent,
+    largeReviewPng,
     withRemoteRuntimeFixture,
     withRetainedRemoteRuntimeFixture,
     type RuntimeFixture,
 } from "./remote-runtime-test-fixture.ts";
+import { readWorkflowResult } from "./remote-runtime-workflows-fixture.ts";
+
+import { join } from "node:path";
+import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
+import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
+import { setCustomSetting } from "../settings.ts";
+
+const savedExecutionFeedback = "Keep the approved offline behavior.";
+
+// Seed the checkout contract still owned by the managed remote runtime.
+const savePlan: typeof saveOwnedPlan = (root, ...args) =>
+    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
 
 /** Trusted laptop producer. These records never pass through the remote process or its save Worker. */
 async function seedLaptopRecords(
@@ -39,6 +47,7 @@ async function seedLaptopRecords(
     id: string,
     purpose: "planning" | "execution" = "planning",
     tutorialPlanId: string | null = "laptop-only-plan",
+    executionClassification: "QUICK_FIX" | "PLANNED_CHANGE" = "QUICK_FIX",
 ) {
     const operation = await f.control.begin(id);
     const owner = getRemoteSessionOwner(operation);
@@ -84,7 +93,7 @@ async function seedLaptopRecords(
             triageMeta: {
                 planId: "laptop-only-plan",
                 status: "implemented",
-                classification: "QUICK_FIX",
+                classification: executionClassification,
                 complexity: "LOW",
             },
         };
@@ -98,13 +107,14 @@ async function seedLaptopRecords(
         appendExecutionWorkflowSnapshot(manager, activeWorkflow);
         recordPendingSegmentContinuation(
             manager,
-            buildExecutionSegmentContinuation({
+            workflowSegmentHandoffs.prepareExecution({
                 runwieldSessionId: id,
                 planId: "laptop-only-plan",
                 planName: "laptop-only",
                 approvedRevision: prepared.evidence.revision,
                 approvedStatus: prepared.evidence.status,
                 approvedMarkdown: "# Prepared remote execution\n",
+                approvalFeedback: savedExecutionFeedback,
                 preparedEvidence: prepared.evidence,
                 activeWorkflow,
                 executionOwner: "plan-engineer",
@@ -144,7 +154,7 @@ test("remote reads find laptop-seeded review and associations and enforce commit
         const ready = await client.read();
         assert(ready.savedId);
         await seedLaptopRecords(f, ready.savedId);
-        await client.send({ kind: "load", sessionId: ready.savedId });
+        await client.send({ kind: "load", sessionId: ready.savedId, attachReview: true });
         const loaded = await client.read();
         assertEquals(loaded.ok, true, loaded.error);
         assertEquals(loaded.canReopen, true);
@@ -176,6 +186,149 @@ test("remote reads find laptop-seeded review and associations and enforce commit
         assertEquals(review.reviewKind, "unanswered");
         assertEquals(f.modelRequests.length, 1, "Read and review operations do not run a model");
         await client.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("a reattached dormant remote Session recovers its accepted approval from the laptop owner", async () => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
+        await savePlan(f.remoteProject, "laptop-only", "# Checked Plan\n", {
+            planId: "laptop-only-plan",
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        });
+        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved conversation.")));
+        const client = await f.start();
+        await client.read();
+        await client.send({ kind: "turn", text: "Create laptop-owned history." });
+        const created = await client.read();
+        assert(created.savedId);
+        const id = created.savedId;
+        await seedLaptopRecords(f, id);
+        await client.send({ kind: "load", sessionId: id });
+        const loaded = await client.read();
+        assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.dormant, true);
+        await client.send({ kind: "reopen-review", acceptForLater: true });
+        const canceledBeforeDelivery = await client.read();
+        assertEquals(canceledBeforeDelivery.reviewKind, "unanswered", canceledBeforeDelivery.error);
+        const accepted = f.store.getLastPlanReview(id);
+        assert(accepted?.submission);
+        assertEquals(accepted.handledOperationId, undefined);
+        const readyStatus = async () =>
+            await withRetainedPlanFixture(f.remoteProject, async () => {
+                const result = await loadPlanActionEvidence(f.remoteProject, "laptop-only-plan");
+                assert(result.kind === "success", result.message);
+                return result.evidence.status;
+            });
+        assertEquals(await readyStatus(), "approved");
+
+        await client.send({ kind: "load", sessionId: id, attachReview: true });
+        assertEquals((await client.read()).ok, true);
+        const deadline = Date.now() + 10_000;
+        while (
+            Date.now() < deadline &&
+            f.store.getLastPlanReview(id)?.handledOperationId !== accepted.submission.operationId
+        )
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        assertEquals(f.store.getLastPlanReview(id)?.handledOperationId, accepted.submission.operationId);
+        assertEquals(await readyStatus(), "ready_for_work");
+        assertEquals(f.modelRequests.length, 1, "Approve Later does not start a second model turn");
+        await client.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("remote Slicer reattachment reads the approved large image in its dispatch writer", async () => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
+        await savePlan(f.remoteProject, "laptop-only", "# Approved remote Epic\n", {
+            planId: "laptop-only-plan",
+            classification: "PROJECT",
+            type: "epic",
+            status: "draft",
+        });
+        let providerCalls = 0;
+        f.setModelResponseFactory(() => {
+            providerCalls += 1;
+            return fauxAssistantMessage(fauxText("Saved conversation."));
+        });
+        const client = await f.start();
+        await client.read();
+        await client.send({ kind: "turn", text: "Create the Epic review Session." });
+        const created = await client.read();
+        assert(created.savedId);
+        const id = created.savedId;
+        await seedLaptopRecords(f, id);
+        const segment = f.store.getCurrentSessionSegment(id);
+        assert(segment);
+        const bytes = largeReviewPng();
+        const images = savePlanReviewImages(
+            [{ name: "decomposition-evidence.png", base64: bytes.toString("base64"), mimeType: "image/png" }],
+            segment,
+        );
+        assert(images);
+
+        await client.send({ kind: "load", sessionId: id });
+        assertEquals((await client.read()).ok, true);
+        await client.send({ kind: "reopen-review", acceptDecomposition: true, planReviewImages: images });
+        const interrupted = await client.read();
+        assertEquals(interrupted.reviewKind, "unanswered", JSON.stringify(interrupted));
+        const accepted = f.store.getLastPlanReview(id);
+        assert(accepted?.submission);
+        assertEquals(accepted.handledOperationId, undefined);
+        await client.close();
+
+        const fresh = await f.start();
+        await fresh.read();
+        await fresh.send({ kind: "load", sessionId: id, reviewImageTurn: "slicer", attachReview: true });
+        const reattached = await fresh.read();
+        assertEquals(reattached.ok, true, reattached.error);
+        // Reattachment reports before Slicer dispatch. Wait for the large prompt, gateway
+        // error, and laptop checkpoint to settle before starting the fixture shutdown timer.
+        const deadline = Date.now() + 30_000;
+        const findSlicerAppend = () => f.saves.findLast(({ kind }) => kind === "plan-review-append");
+        const slicerCheckpoint = () => {
+            const operation = findSlicerAppend()?.operation;
+            return f.controls.find(({ request }) => request.kind === "checkpoint" && request.operation === operation);
+        };
+        while (Date.now() < deadline && !slicerCheckpoint()) await new Promise((resolve) => setTimeout(resolve, 20));
+        const append = findSlicerAppend();
+        assert(append, `Slicer did not append the approved image: ${f.saves.map(({ kind }) => kind).join(", ")}`);
+        const checkpoint = slicerCheckpoint();
+        assert(checkpoint, `Slicer did not checkpoint after appending the approved image (${append.operation})`);
+        assertEquals(checkpoint.response, "{}", "The laptop owner accepted the Slicer checkpoint");
+        const imageRead = f.saves.findLast(({ kind }) => kind === "plan-review-attachment-read");
+        assertEquals(imageRead?.operation, append.operation, "Image refs must be authorized by the Slicer writer");
+        assert(append.contents.length < 16 * 1024);
+
+        await fresh.close();
+        const transcript = parseRemoteSessionTranscript(await readFile(segment.transcriptPath, "utf8"));
+        const userWithImage = transcript.findLast(
+            (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "user" &&
+                Array.isArray(entry.message.content) &&
+                entry.message.content.some((block) => block.type === "image"),
+        );
+        assert(
+            userWithImage?.type === "message" &&
+                userWithImage.message.role === "user" &&
+                Array.isArray(userWithImage.message.content),
+        );
+        const image = userWithImage.message.content.find((block) => block.type === "image");
+        assert(image);
+        assertEquals(sessionDigest(Buffer.from(image.data, "base64")), sessionDigest(bytes));
+        const gatewayFailure = transcript.findLast(
+            (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "assistant" &&
+                entry.message.stopReason === "error" &&
+                entry.message.errorMessage === "Remote model stream unavailable (400)",
+        );
+        assert(gatewayFailure, "The model gateway rejection remains visible in the saved Session");
+        assertEquals(providerCalls, 1, "The oversized request does not reach the model provider");
         await assertRemoteStorageAbsent(f);
     });
 });
@@ -224,51 +377,160 @@ test("project-scoped lookup preserves non-planning reasons and verifies current 
     });
 });
 
-test("remote reconnect restores laptop execution and tutorial context without replay or workflow effects", async () => {
-    await withRemoteRuntimeFixture(async (f) => {
-        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
-        const client = await f.start();
-        await client.read();
-        await client.send({ kind: "turn", text: "Create laptop-owned history." });
-        const ready = await client.read();
-        assert(ready.savedId);
-        await seedLaptopRecords(f, ready.savedId, "execution");
-        const before = (await f.control.list(ready.savedId))[0].contents!;
-        const savedManager = SessionManager.inMemory(f.remoteProject, undefined, parseRemoteSessionTranscript(before));
-        const marker = readPersistedPendingSegmentContinuationEntry(savedManager);
-        assert(marker);
-        assertEquals(
-            (
-                await withRetainedPlanFixture(f.remoteProject, () =>
-                    resolvePendingSegmentHandoff({
-                        marker,
-                        projectRoot: f.remoteProject,
-                        runwieldSessionId: ready.savedId!,
-                    }),
-                )
-            ).kind,
-            "pending",
-        );
-        await client.close();
-        const resumed = await f.start();
-        await resumed.read();
-        await resumed.send({ kind: "load", sessionId: ready.savedId });
-        const loaded = await resumed.read();
-        assertEquals(loaded.ok, true, loaded.error);
-        assertEquals(loaded.activeWorkflow?.planName, "laptop-only");
-        assertEquals(loaded.activeWorkflow?.executionMode, "non_git_in_place");
-        assertEquals(loaded.workflowContext?.status, "implemented");
-        assertEquals(loaded.tutorialContext?.shownExplanationIds, ["laptop-saved"]);
-        assertEquals(
-            (await f.control.list(ready.savedId))[0].contents,
-            before,
-            "Reconnect must not rewrite saved continuation evidence",
-        );
-        assertEquals(f.modelRequests.length, 1);
-        await resumed.close();
-        await assertRemoteStorageAbsent(f);
+for (const classification of ["QUICK_FIX", "PLANNED_CHANGE"] as const) {
+    test(`remote reconnect restores laptop ${classification} execution and tutorial context and dispatches an untouched handoff`, async () => {
+        await withRetainedRemoteRuntimeFixture(async (f) => {
+            f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
+            const client = await f.start();
+            await client.read();
+            await client.send({ kind: "turn", text: "Create laptop-owned history." });
+            const ready = await client.read();
+            assert(ready.savedId);
+            await seedLaptopRecords(f, ready.savedId, "execution", "laptop-only-plan", classification);
+            const before = (await f.control.list(ready.savedId))[0].contents!;
+            await client.close();
+            const resumed = await f.start();
+            await resumed.read();
+            await resumed.send({ kind: "load", sessionId: ready.savedId });
+            const loaded = await resumed.read();
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.activeWorkflow?.planName, "laptop-only");
+            assertEquals(loaded.activeWorkflow?.executionMode, "non_git_in_place");
+            assertEquals(loaded.workflowContext?.status, "implemented");
+            assertEquals(loaded.tutorialContext?.shownExplanationIds, ["laptop-saved"]);
+            assertEquals(
+                (await f.control.list(ready.savedId))[0].contents,
+                before,
+                "Reconnect must not rewrite saved continuation evidence",
+            );
+            assertEquals(f.modelRequests.length, 1);
+
+            await resumed.send({ kind: "workflow-execute", planName: "laptop-only" });
+            const execution = await readWorkflowResult(resumed);
+            assertEquals(execution.result?.executionComplete, false, JSON.stringify(execution));
+            assertEquals(execution.result?.error, undefined);
+            assertEquals(f.modelRequests.length, 2);
+            const after = (await f.control.list(ready.savedId))[0].contents!;
+            const dispatches = parseRemoteSessionTranscript(after).filter(
+                (entry) =>
+                    entry.type === "message" &&
+                    entry.message.role === "user" &&
+                    JSON.stringify(entry.message.content).includes(savedExecutionFeedback),
+            );
+            assertEquals(dispatches.length, 1);
+            await resumed.close();
+            await assertRemoteStorageAbsent(f);
+        });
     });
-});
+}
+for (const proof of ["missing", "mismatch", "exact"] as const) {
+    test(`remote resume of a named QUICK_FIX checks the saved completion with ${proof} attempt proof`, async () => {
+        await withRetainedRemoteRuntimeFixture(async (f) => {
+            const planName = "quick-fix";
+            const planId = crypto.randomUUID();
+            await withRetainedPlanFixture(f.remoteProject, async () => {
+                await saveOwnedPlan(f.remoteProject, planName, "# Named Quick Fix\n", {
+                    planId,
+                    classification: "QUICK_FIX",
+                });
+                await approvePlanForExecution(f.remoteProject, planName);
+            });
+            const validationLog = join(f.remoteProject, "validation-runs.txt");
+            const validationScript = join(f.remoteProject, "validation.sh");
+            await writeFile(validationScript, `printf 'ran\\n' >> "${validationLog}"\n`);
+            await setCustomSetting("verification_command", `sh "${validationScript}"`, "project", f.remoteProject);
+            f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Current conversation.")));
+            const original = await f.start();
+            await original.read();
+            await original.send({ kind: "turn", text: "Create saved history." });
+            const { savedId } = await original.read();
+            assert(savedId);
+            await original.send({ kind: "workflow-execute", planName });
+            const execution = await readWorkflowResult(original);
+            assertEquals(execution.result?.error, undefined, JSON.stringify(execution));
+            const activeWorkflow = execution.activeWorkflow;
+            assert(activeWorkflow?.worktreeId, JSON.stringify(execution));
+            await original.close();
+
+            const operation = await f.control.begin(savedId);
+            const owner = getRemoteSessionOwner(operation);
+            let sequence = 0;
+            const hydrated = owner.handle({ operation, sequence: sequence++, kind: "hydrate", contents: "" });
+            const manager = SessionManager.inMemory(
+                f.remoteProject,
+                undefined,
+                parseRemoteSessionTranscript(hydrated.contents),
+            );
+            const previous = manager.getEntries().length;
+            const restoredWorkflow =
+                proof === "missing" ? { ...activeWorkflow, worktreeId: undefined } : activeWorkflow;
+            appendExecutionWorkflowSnapshot(manager, restoredWorkflow);
+            const completionId = crypto.randomUUID();
+            manager.appendCustomEntry(TASK_COMPLETION_CUSTOM_TYPE, {
+                version: 1,
+                state: "accepted",
+                completionId,
+                owner: "root",
+                agentName: "engineer",
+                timestampMs: Date.now(),
+                report: "Saved Quick Fix completion.",
+                workflow:
+                    proof === "mismatch" ? { ...restoredWorkflow, worktreeId: crypto.randomUUID() } : restoredWorkflow,
+            });
+            for (const entry of manager.getEntries().slice(previous)) {
+                owner.handle({
+                    operation,
+                    sequence: sequence++,
+                    kind: "append",
+                    contents: JSON.stringify(entry) + "\n",
+                });
+            }
+            await f.control.checkpoint(operation);
+
+            const resumed = await f.start();
+            await resumed.read();
+            await resumed.send({ kind: "load", sessionId: savedId });
+            const loaded = await resumed.read();
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.activeWorkflow?.planName, planName);
+            assertEquals(loaded.activeWorkflow?.triageMeta.classification, "QUICK_FIX");
+            const modelCalls = f.modelRequests.length;
+            const qaPrompts: boolean[] = [];
+            f.setModelResponseFactory((context) => {
+                qaPrompts.push(JSON.stringify(context.messages.at(-1)).includes("Call manual_qa_completed"));
+                return fauxAssistantMessage(
+                    fauxToolCall("manual_qa_completed", {
+                        checklistMarkdown: "Confirm the Quick Fix.\n- [ ] Check the expected behavior.",
+                    }),
+                );
+            });
+            await resumed.send({ kind: "turn", text: "resume", agentName: "engineer" });
+            const result = await resumed.read();
+            assertEquals(result.ok, true, JSON.stringify(result));
+            assertEquals(f.modelRequests.length - modelCalls, proof === "exact" ? 1 : 0);
+            assertEquals(qaPrompts, proof === "exact" ? [true] : []);
+            assertEquals(
+                result.workflowSystemStatuses?.some(({ message }) =>
+                    message.includes("cannot be matched to its original execution"),
+                ),
+                proof !== "exact",
+            );
+            const transcript = (await f.control.list(savedId))[0].contents!;
+            assert(transcript.includes(completionId));
+            assertEquals(
+                transcript.includes(`"state":"consumed","completionId":"${completionId}"`),
+                proof === "exact",
+                JSON.stringify({ loaded: loaded.activeWorkflow, result }),
+            );
+            assertEquals(
+                await readFile(join(f.remoteProject, "validation-runs.txt"), "utf8").catch(() => null),
+                proof === "exact" ? "ran\n" : null,
+            );
+            await resumed.close();
+            await assertRemoteStorageAbsent(f);
+        });
+    });
+}
 
 test("remote reconnect reconciles confirmed legacy completion from remote Plan evidence without rewriting it", async () => {
     await withRetainedRemoteRuntimeFixture(async (f) => {
@@ -295,6 +557,128 @@ test("remote reconnect reconciles confirmed legacy completion from remote Plan e
         assertEquals((await f.control.list(ready.savedId))[0].contents, before);
         assertEquals(f.modelRequests.length, 1);
         await resumed.close();
+        await assertRemoteStorageAbsent(f);
+    });
+});
+
+test("remote reconnect releases only the active owner of the current settled delivery", async () => {
+    await withRetainedRemoteRuntimeFixture(async (f) => {
+        f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved history.")));
+        const client = await f.start();
+        try {
+            await client.read();
+            await client.send({ kind: "turn", text: "Create the saved Session." });
+            const first = await client.read();
+            const sessionId = first.savedId;
+            assert(sessionId);
+            const planId = "reconnect-delivery-plan";
+            const planName = "reconnect-delivery";
+            const attemptId = "delivered-in-place-attempt";
+            const onExecutionHost = <T>(run: () => Promise<T>) =>
+                projects.launch.withContext(
+                    {
+                        executionAccountHome: f.remoteHome,
+                        personalOwner: { kind: "managed-remote", identity: f.homeDir },
+                    },
+                    () => withRetainedPlanFixture(f.remoteProject, run),
+                );
+            await onExecutionHost(async () => {
+                await saveOwnedPlan(f.remoteProject, planName, "# Current Plan\n", {
+                    planId,
+                    classification: "PLANNED_CHANGE",
+                    executionAgent: "engineer",
+                    status: "verified",
+                });
+                await seedPlanController(
+                    f.remoteProject,
+                    { planId, planName },
+                    {
+                        executionMode: "non_git_in_place",
+                        inPlaceAttemptId: attemptId,
+                        deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+                    },
+                );
+            });
+            const workflow: ActiveExecutionWorkflow = {
+                planName,
+                executionAgent: "engineer",
+                projectRoot: f.remoteProject,
+                executionCwd: f.remoteProject,
+                executionStarted: true,
+                executionMode: "non_git_in_place",
+                inPlaceAttemptId: attemptId,
+                triageMeta: { planId, classification: "PLANNED_CHANGE" },
+            };
+            for (const scenario of ["settled", "different-plan", "different-attempt", "reopened", "cleared"] as const) {
+                if (scenario === "reopened") {
+                    await onExecutionHost(() =>
+                        recordPlanEvent({
+                            cwd: f.remoteProject,
+                            planName,
+                            event: "review_reopened",
+                            currentStatus: "verified",
+                        }),
+                    );
+                }
+                const active =
+                    scenario === "different-plan"
+                        ? {
+                              ...workflow,
+                              planName: "newer-plan",
+                              triageMeta: { ...workflow.triageMeta, planId: "newer-plan-id" },
+                          }
+                        : scenario === "different-attempt"
+                          ? { ...workflow, inPlaceAttemptId: "second-in-place-attempt" }
+                          : scenario === "cleared"
+                            ? null
+                            : workflow;
+                const operation = await f.control.begin(sessionId);
+                const owner = getRemoteSessionOwner(operation);
+                let sequence = 0;
+                const hydrated = owner.handle({ operation, sequence: sequence++, kind: "hydrate", contents: "" });
+                const manager = SessionManager.inMemory(
+                    f.remoteProject,
+                    undefined,
+                    parseRemoteSessionTranscript(hydrated.contents),
+                );
+                const previous = manager.getEntries().length;
+                recordNormalizedWorkflowContext(manager, {
+                    planId,
+                    planName,
+                    status: "verified",
+                    validationProgress: createValidationProgress({ outcome: "verified", stage: "terminal" }),
+                });
+                appendExecutionWorkflowSnapshot(manager, active);
+                for (const entry of manager.getEntries().slice(previous)) {
+                    owner.handle({
+                        operation,
+                        sequence: sequence++,
+                        kind: "append",
+                        contents: JSON.stringify(entry) + "\n",
+                    });
+                }
+                await f.control.checkpoint(operation);
+                const before = (await f.control.list(sessionId))[0].contents;
+                await client.send({ kind: "load", sessionId });
+                const loaded = await client.read();
+                assertEquals(loaded.ok, true, loaded.error);
+                assertEquals(loaded.workflowContext?.validationProgress?.outcome, "verified", scenario);
+                assertEquals(
+                    loaded.activeWorkflow?.triageMeta.planId,
+                    scenario === "settled" ? undefined : active?.triageMeta.planId,
+                    scenario,
+                );
+                assertEquals(
+                    loaded.activeWorkflow?.inPlaceAttemptId,
+                    scenario === "settled" ? undefined : active?.inPlaceAttemptId,
+                    scenario,
+                );
+                assertEquals((await f.control.list(sessionId))[0].contents, before);
+            }
+            assertEquals(f.modelRequests.length, 1);
+        } finally {
+            await client.close();
+        }
         await assertRemoteStorageAbsent(f);
     });
 });

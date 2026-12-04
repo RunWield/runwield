@@ -22,7 +22,7 @@ import { openOwnerCoordinationStore } from "./index.ts";
 import { DirectoryConfirmationRequired, parseProjectId, projects, type ProjectLaunchContext } from "@runwield/projects";
 import { bindProjectRegistry } from "@runwield/projects/owner-coordination";
 import { manifestPath } from "@runwield/session-files";
-import { classifyRootSessionLocator } from "../session/root-session.ts";
+import { classifyRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
 import { DatabaseSync } from "@runwield/resources/sqlite";
 

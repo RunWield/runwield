@@ -1,14 +1,15 @@
-import { createAgentRegistry } from "@runwield/agents";
+import { executionRoles } from "./execution-roles.ts";
+import { agentRegistry } from "@runwield/agents";
 import { toolRegistry, type RoutingIntent, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
-const { primary: agents } = createAgentRegistry().ids;
+const { primary: agents } = agentRegistry.ids;
 
 const interactiveRoutes = {
     INQUIRY: { kind: "conversation", agentName: agents.GUIDE },
     IDEATION: { kind: "conversation", agentName: agents.IDEATOR },
     OPERATION: { kind: "operation", agentName: agents.OPERATOR },
-    QUICK_FIX: { kind: "quick_fix", agentName: agents.ENGINEER },
+    QUICK_FIX: { kind: "quick_fix", agentName: executionRoles.quickFixAgent },
     PLANNED_CHANGE: { kind: "planning", agentName: agents.PLANNER },
     PROJECT: { kind: "planning", agentName: agents.ARCHITECT },
 } as const satisfies Record<RoutingIntent, TriageRoute>;

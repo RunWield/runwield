@@ -1,7 +1,8 @@
+import { SessionTurnInProgressError } from "@runwield/session-runtime";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
-import { resolveSessionContinuation } from "@runwield/session-runtime/services";
+import { resolveSessionContinuation, SESSION_CHECKOUT_UNAVAILABLE } from "@runwield/session-runtime/services";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
@@ -28,7 +29,7 @@ import {
     getCommandInvocationNames,
     getSlashCommandDefinitions,
 } from "../../cmd/registry.ts";
-import { AGENTS, agentRegistry } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../constants.ts";
 import {
     EMPTY_PROJECT_DIRECTORY_HEADER,
@@ -36,14 +37,14 @@ import {
     EMPTY_PROJECT_DIRECTORY_WELCOME_BODY,
     isEmptyProjectDirectory,
 } from "../../shared/project-state.ts";
-import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { setCustomSetting } from "../../shared/settings.ts";
+import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
 import {
     getCustomSetting,
-    getSettingsManager,
     initSettings,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
-    setCustomSetting,
-} from "../../shared/settings.ts";
+} from "@runwield/pi-ai/settings";
 import {
     isInitDone as isInitDoneFn,
     isInitOffered as isInitOfferedFn,
@@ -70,7 +71,9 @@ import type { BrowserPort } from "../../shared/browser-port.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 
-const CHAT_PROMPT_AGENT_NAME = AGENTS.OPERATOR;
+const { primary: primaryAgentIds } = agentRegistry.ids;
+
+const CHAT_PROMPT_AGENT_NAME = primaryAgentIds.OPERATOR;
 export type SessionRuntime = ReturnType<typeof createSessionRuntime>;
 
 export interface InteractiveLifecycleHandle {
@@ -82,7 +85,7 @@ export interface TerminalPairPort {
     getScreenText?(): string;
 }
 export interface StartInteractiveSessionOptions {
-    remoteSessionControl?: import("../../shared/remote/session-control-client.ts").RemoteSessionControl;
+    remoteSessionControl?: import("@runwield/session-runtime/remote").RemoteSessionControl;
     sessionStartMode?: "new" | "continue";
     resumeSessionId?: string;
     initialAgentName?: string;
@@ -111,14 +114,9 @@ export function shouldReplaySessionHistory(sessionStartMode: "new" | "continue" 
     return sessionStartMode === "continue";
 }
 
-export async function persistThinkingLevel(
-    level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
-    projectRoot?: string,
-): Promise<void> {
+export async function persistThinkingLevel(level: ModelThinkingLevel, projectRoot?: string): Promise<void> {
     try {
-        if (remotePersonalResourcesActive()) {
-            await setCustomSetting("defaultThinkingLevel", level, "global", projectRoot);
-        } else await getSettingsManager(projectRoot).setDefaultThinkingLevel(level);
+        await modelPreferences.setDefaultThinkingLevel(level, projectRoot);
     } catch (e) {
         console.error(`Failed to persist thinking level: ${e}`);
     }
@@ -176,6 +174,7 @@ export async function startInteractiveSession(
         !options.remoteSessionControl && sessionStartMode === "continue"
             ? await resolveSessionContinuation(getCwd(), options.resumeSessionId)
             : null;
+    if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
     if (continuation) {
         for (const root of [continuation.cwd, projects.checkout.primaryRoot(continuation.cwd)]) {
             const confirmed = continuation.managed
@@ -187,10 +186,15 @@ export async function startInteractiveSession(
             ).classified;
         }
     }
-    if ((initialUserRequest || sessionStartMode === "continue") && !(await admitProjectWithIdentityChoice(getCwd()))) {
+    const sessionCwd = continuation?.resumeCwd ?? getCwd();
+    if (
+        (initialUserRequest || sessionStartMode === "continue") &&
+        !(await admitProjectWithIdentityChoice(sessionCwd))
+    ) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
-    const sessionStore = options.remoteSessionControl || shouldDeferManagedActivation ? null : openFileSessionStore();
+    const sessionStore =
+        options.remoteSessionControl || shouldDeferManagedActivation ? null : openLocalFileSessionStore();
     const sessionRuntime = createSessionRuntime({
         sessionStore,
         remoteSessionControl: options.remoteSessionControl,
@@ -240,7 +244,6 @@ export async function startInteractiveSession(
     };
     options.onLifecycleReady?.(lifecycleHandle);
     try {
-        const sessionCwd = getCwd();
         const explicitOnboardingStartup = options.startupIntent === "onboard";
         const resumedSession =
             sessionStartMode === "continue"
@@ -274,7 +277,7 @@ export async function startInteractiveSession(
             sessionId,
             sessionStartedEmptyProjectDirectory ? EMPTY_PROJECT_DIRECTORY_PROMPT_NOTE : "",
         );
-        const initialAgentInternalName = options.initialAgentName || AGENTS.ROUTER;
+        const initialAgentInternalName = options.initialAgentName || primaryAgentIds.ROUTER;
         const tui = initTUI(options.browser);
         setTerminalTitleForName(runtimeSnapshot().name);
         const suppressStartupHeader = options.sessionStartMode === "continue";
@@ -366,15 +369,6 @@ export async function startInteractiveSession(
                 ),
         });
         disposables.push(() => tuiRuntimeAdapter.dispose());
-        const managedSyncController = createManagedSessionSyncController({
-            runtime: sessionRuntime,
-            getSessionId: () => sessionId,
-            timer: SYSTEM_MANAGED_SESSION_TIMER,
-            isPaused: () => inputControllerForPause?.isProcessingSubmission() || false,
-            onError: () => {},
-        });
-        disposables.push(() => managedSyncController.dispose());
-        managedSyncController.start();
         view.requestRender();
         if (!options.skipModelWelcome) {
             await agentRegistry.list(runtimeSnapshot().cwd);
@@ -382,14 +376,34 @@ export async function startInteractiveSession(
             await ensureCymbalBinary();
             await ensureKetchBinary();
         }
-        let promptTemplates = options.skipModelWelcome
-            ? []
-            : await sessionRuntime.listSessionPromptTemplates(sessionId);
-        let skills = options.skipModelWelcome ? [] : await sessionRuntime.listSessionSkills(sessionId);
+        let externalCatalog: Awaited<ReturnType<SessionRuntime["listCatalogedSessionCommands"]>> | undefined;
+        let [promptTemplates, skills] = options.skipModelWelcome
+            ? [[], []]
+            : await Promise.all([
+                  sessionRuntime.listSessionPromptTemplates(sessionId),
+                  sessionRuntime.listSessionSkills(sessionId),
+              ]).catch(
+                  async (
+                      error: Error,
+                  ): Promise<
+                      [
+                          Awaited<ReturnType<SessionRuntime["listSessionPromptTemplates"]>>,
+                          Awaited<ReturnType<SessionRuntime["listSessionSkills"]>>,
+                      ]
+                  > => {
+                      if (!(error instanceof SessionTurnInProgressError)) throw error;
+                      const managed = runtimeSnapshot().managed;
+                      if (managed?.projectId && managed.runwieldSessionId) {
+                          externalCatalog = await sessionRuntime
+                              .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
+                              .catch(() => undefined);
+                      }
+                      return [[], []];
+                  },
+              );
         let builtinSlashInvocationNames = new Set<string>();
         let invokablePromptTemplates = promptTemplates;
         let blockedPromptTemplates = promptTemplates.slice(0, 0);
-        let promptTemplateByName = new Map<string, (typeof promptTemplates)[number]>();
         const refreshPromptTemplateCommandGroups = (): void => {
             builtinSlashInvocationNames = new Set(
                 Array.from(chatBuiltinSlashNames).flatMap((name) => getCommandInvocationNames(commandRegistry[name])),
@@ -400,13 +414,41 @@ export async function startInteractiveSession(
             blockedPromptTemplates = promptTemplates.filter((template) =>
                 builtinSlashInvocationNames.has(template.name),
             );
-            promptTemplateByName = new Map(invokablePromptTemplates.map((template) => [template.name, template]));
         };
+        let catalogRevision = 0;
+        const refreshActiveWriterCatalog = async (observedSessionId: string): Promise<void> => {
+            if (sessionId !== observedSessionId) return;
+            const managed = runtimeSnapshot().managed;
+            if (!managed?.projectId || !managed.runwieldSessionId) return;
+            const revision = catalogRevision;
+            const catalog = await sessionRuntime
+                .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
+                .catch(() => ({ templates: [], skills: [] }));
+            if (sessionId !== observedSessionId || revision !== catalogRevision) return;
+            if (externalCatalog && JSON.stringify(externalCatalog) === JSON.stringify(catalog)) return;
+            externalCatalog = catalog;
+            promptTemplates = [];
+            skills = [];
+            refreshPromptTemplateCommandGroups();
+            installAutocompleteProvider();
+            view.requestRender();
+        };
+        const managedSyncController = createManagedSessionSyncController({
+            runtime: sessionRuntime,
+            getSessionId: () => sessionId,
+            timer: SYSTEM_MANAGED_SESSION_TIMER,
+            isPaused: () => inputControllerForPause?.isProcessingSubmission() || false,
+            onError: () => {},
+            onActiveWriter: refreshActiveWriterCatalog,
+        });
+        disposables.push(() => managedSyncController.dispose());
         let unsubscribeCommandCatalog: (() => void) | null = null;
         const subscribeCommandCatalog = (): void => {
             unsubscribeCommandCatalog?.();
             unsubscribeCommandCatalog = sessionRuntime.subscribeSessionEvents(sessionId, (event) => {
                 if (event.type !== RuntimeEventTypes.COMMAND_CATALOG_CHANGED) return;
+                catalogRevision++;
+                externalCatalog = undefined;
                 promptTemplates = event.promptTemplates;
                 skills = event.skills;
                 refreshPromptTemplateCommandGroups();
@@ -421,6 +463,8 @@ export async function startInteractiveSession(
                 sessionRuntime.closeSession(previousSessionId);
             }
             sessionId = nextSessionId;
+            catalogRevision++;
+            externalCatalog = undefined;
             documentLinks.rebind(runtimeSnapshot().cwd);
             options.onSessionReplaced?.(sessionId, sessionRuntime);
             footer.rebindSession(sessionId);
@@ -561,6 +605,11 @@ export async function startInteractiveSession(
                         argumentHint: template.argumentHint,
                         description: template.description,
                     })),
+                    ...(externalCatalog?.templates || []).filter(({ name }) => !builtinSlashInvocationNames.has(name)),
+                    ...(externalCatalog?.skills || []).map(({ name, description }) => ({
+                        name: `skill:${name}`,
+                        description,
+                    })),
                     ...skills
                         .filter((skill) => skill.description && skill.description !== "No description provided")
                         .map((skill) => ({ name: `skill:${skill.name}`, description: skill.description })),
@@ -674,7 +723,7 @@ export async function startInteractiveSession(
                     tui,
                     sessionId,
                     sessionRuntime,
-                    initialAgentInternalName: AGENTS.PLANNER,
+                    initialAgentInternalName: primaryAgentIds.PLANNER,
                     initialAgentModel: options.initialAgentModel,
                     projectRoot,
                     deferRootActivation: shouldDeferManagedActivation,
@@ -684,7 +733,7 @@ export async function startInteractiveSession(
                 if (setup.noModel) return;
             } else if (explicitOnboardingStartup && shouldDeferManagedActivation) {
                 sessionRuntime.markPromptReadyAgent(sessionId, {
-                    agentName: AGENTS.PLANNER,
+                    agentName: primaryAgentIds.PLANNER,
                     model: options.initialAgentModel,
                 });
             }
@@ -731,9 +780,6 @@ export async function startInteractiveSession(
             isModelSetupRecoveryCommand,
             shouldBlockForModelSetup,
             isInitCommandAvailable: () => initCommandAvailable,
-            getPromptTemplateByName: () => promptTemplateByName,
-            getSkills: () => skills,
-            chatPromptAgentName: CHAT_PROMPT_AGENT_NAME,
             managedSyncController,
             replaceRuntimeSession,
             markCtrlCPendingExit: footer.markCtrlCPendingExit,
@@ -742,10 +788,10 @@ export async function startInteractiveSession(
         });
         disposables.push(() => inputController.dispose());
         subscribeCommandCatalog();
+        managedSyncController.start();
         disposables.push(() => unsubscribeCommandCatalog?.());
         inputControllerForPause = inputController;
-        const settingsManager = getSettingsManager(runtimeSnapshot().cwd);
-        const savedThinkingLevel = settingsManager.getDefaultThinkingLevel();
+        const savedThinkingLevel = modelPreferences.defaults(runtimeSnapshot().cwd).thinkingLevel;
         if (sessionStartMode === "new" && savedThinkingLevel) {
             await sessionRuntime.setSessionThinkingLevel(sessionId, savedThinkingLevel);
         }

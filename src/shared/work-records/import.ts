@@ -1,24 +1,16 @@
-import type { WorkRecordLocation, WorkRecordLocations } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 /** Byte-preserving explicit import and durable record locations, independent of the derived index. */
 import fs from "node:fs/promises";
 import { basename, join, relative, resolve, isAbsolute } from "node:path";
-import { createHash } from "node:crypto";
-import { listWorkRecords, restoreWorkRecordDocument } from "./store.ts";
-import { requireOwnedWorkRecordFiles, currentWorkRecordOwner, withWorkRecordMutation } from "./owner.ts";
-import { syncWorkRecordToIndex, type WorkRecordIndexOptions } from "./index-adapter.ts";
-
-export function workRecordDigest(markdown: string): string {
-    return createHash("sha256").update(markdown).digest("hex");
-}
-export async function readWorkRecordLocations(recordId: string): Promise<WorkRecordLocations | null> {
-    return await requireOwnedWorkRecordFiles().readLocations(recordId);
-}
-
-export async function retainWorkRecordLocation(recordId: string, location: WorkRecordLocation): Promise<void> {
-    await requireOwnedWorkRecordFiles().retainLocation(recordId, location);
-}
+import {
+    listWorkRecords,
+    restoreWorkRecordDocument,
+    retainWorkRecordLocation,
+    workRecordDigest,
+} from "@runwield/plans/work-record-store";
+import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
+import { workRecordIndex, type WorkRecordIndexOptions } from "@runwield/plans/work-record-index";
 
 export async function importWorkRecords(cwd: string, selection: string, options: WorkRecordIndexOptions) {
     const owner = currentWorkRecordOwner();
@@ -55,7 +47,10 @@ export async function importWorkRecords(cwd: string, selection: string, options:
                     );
                 const record =
                     existing[0] ||
-                    (await restoreWorkRecordDocument(cwd, parsed.attrs, parsed.body, { fileName: basename(path), markdown }));
+                    (await restoreWorkRecordDocument(cwd, parsed.attrs, parsed.body, {
+                        fileName: basename(path),
+                        markdown,
+                    }));
                 const repoPath = relative(projects.home.requireCheckout(owner).checkoutRoot, path).replaceAll(
                     "\\",
                     "/",
@@ -71,7 +66,7 @@ export async function importWorkRecords(cwd: string, selection: string, options:
             });
             let indexWarning: string | undefined;
             try {
-                await syncWorkRecordToIndex(cwd, record, options);
+                await workRecordIndex.sync(cwd, record, options);
             } catch (error) {
                 indexWarning = error instanceof Error ? error.message : String(error);
             }
@@ -81,9 +76,4 @@ export async function importWorkRecords(cwd: string, selection: string, options:
         }
     }
     return results;
-}
-
-/** Called under the record mutation lock after pruning the canonical identity. */
-export async function forgetWorkRecordLocations(recordId: string) {
-    await requireOwnedWorkRecordFiles().forgetLocations(recordId);
 }

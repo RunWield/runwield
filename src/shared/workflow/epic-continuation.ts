@@ -1,5 +1,9 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { projects } from "@runwield/projects";
-import { hasCanonicalPlanAccess } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { epicChildOrderProblem } from "./epic-child-order.ts";
 import {
     projectPlanType,
@@ -13,9 +17,10 @@ import {
  * Strict ordered continuation for child FEATURE plans inside PROJECT Epics.
  */
 
-import { type LoadedPlan, planDocumentsForCheckout } from "../../plan-store/index.ts";
-import { AGENTS } from "../session/agent-registry.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
+import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+
+import { agentRegistry } from "@runwield/agents";
+import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildTriageReport } from "./workflow-prompts.ts";
@@ -26,13 +31,14 @@ import { buildPlanSummary } from "../plan-presentation.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { WorkflowValidationResult } from "./validation.ts";
-import { createGitPort } from "../git-port.ts";
-import { systemLocalCIPort } from "./validation-local-ci.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../work-records/mnemoteca-port.ts";
-import { isGitRepository } from "../git.ts";
+import { createGitPort } from "@runwield/project-runtime/git-port";
+import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveWorkflowPlanLocation } from "../../plan-store/index.ts";
+
+const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const TERMINAL_CHILD_STATUSES = new Set(["validated", "verified", "user_verified", "closed_without_verification"]);
 
@@ -100,17 +106,17 @@ export async function resolveEpicContinuation({
     completedPlanName,
     completedStatus: knownCompletedStatus,
 }: ResolveEpicContinuationOptions): Promise<EpicContinuationResolution> {
-    const completedLocation = await resolveWorkflowPlanLocation(cwd, completedPlanName, { readOnly: true });
+    const completedLocation = await checkoutPlanLocations.inspect(cwd, completedPlanName);
     let completedAttrs = completedLocation.plan?.attrs;
     let completedDeclaredStatus =
         knownCompletedStatus ||
-        (hasCanonicalPlanAccess()
+        (checkoutPlanAccess.hasCanonicalAccess()
             ? completedAttrs?.status
             : completedLocation.plan
               ? getDeclaredPlanStatus(completedLocation.plan.markdown)
               : undefined);
     if (!completedAttrs) {
-        completedAttrs = (await planDocumentsForCheckout(cwd).list()).find(
+        completedAttrs = (await checkoutPlanDocuments.open(cwd).list()).find(
             (plan) => plan.name === completedPlanName,
         )?.attrs;
     }
@@ -119,7 +125,7 @@ export async function resolveEpicContinuation({
     const completedTargetBranch =
         typeof completedAttrs.targetBranch === "string" ? completedAttrs.targetBranch.trim() : "";
     if (
-        !hasCanonicalPlanAccess() &&
+        !checkoutPlanAccess.hasCanonicalAccess() &&
         !TERMINAL_CHILD_STATUSES.has(completedDeclaredStatus || "") &&
         parentPlanName &&
         completedTargetBranch &&
@@ -146,12 +152,10 @@ export async function resolveEpicContinuation({
         return { kind: "none", reason: "completed_plan_not_completed_child_feature", completedPlanName };
     }
     if (!parentPlanName) return { kind: "none", reason: "completed_plan_has_no_parent_epic", completedPlanName };
-    let parentLocation = await resolveWorkflowPlanLocation(cwd, parentPlanName, { readOnly: true });
+    let parentLocation = await checkoutPlanLocations.inspect(cwd, parentPlanName);
     if (!parentLocation.plan && projects.checkout.primaryRoot(cwd) !== cwd) {
         // A child's execution checkout is based on the Epic branch, which carries the children but not the Epic.
-        parentLocation = await resolveWorkflowPlanLocation(projects.checkout.primaryRoot(cwd), parentPlanName, {
-            readOnly: true,
-        });
+        parentLocation = await checkoutPlanLocations.inspect(projects.checkout.primaryRoot(cwd), parentPlanName);
     }
     const parent = parentLocation.plan;
     if (!parent) return { kind: "none", reason: "parent_epic_missing", completedPlanName, parentPlanName };
@@ -168,9 +172,9 @@ export async function resolveEpicContinuation({
 
     const targetBranch = typeof parent.attrs.targetBranch === "string" ? parent.attrs.targetBranch.trim() : "";
     const family =
-        !hasCanonicalPlanAccess() && targetBranch && (await isGitRepository(cwd))
+        !checkoutPlanAccess.hasCanonicalAccess() && targetBranch && (await isGitRepository(cwd))
             ? await prepareTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)
-            : await planDocumentsForCheckout(cwd).children(parentPlanName);
+            : await checkoutPlanDocuments.open(cwd).children(parentPlanName);
     const siblings = family
         .filter((plan) => isPlannedChangeClassification(plan.attrs.classification))
         .map((plan) =>
@@ -271,7 +275,7 @@ export async function presentEpicChildPlan(
     cwd = hostedSession.cwd,
 ): Promise<LoadedPlan | null> {
     emitSystemStatus(hostedSession, `Loading Plan: ${planName}`, { header: "RunWield" });
-    const plan = await planDocumentsForCheckout(cwd).load(planName);
+    const plan = await checkoutPlanDocuments.open(cwd).load(planName);
     if (!plan) {
         emitSystemStatus(hostedSession, `Epic continuation stopped: child Plan not found: ${planName}`, {
             level: "warning",
@@ -297,9 +301,10 @@ export async function runEpicChildContinuation({
     const plan = await presentEpicChildPlan(hostedSession, planName, planRoot);
     if (!plan) return null;
 
+    let approvalEvidence: PlanActionEvidence | undefined;
     if (resolution.kind === "plan") {
         const outcome = await runPlanningAgent({
-            agentName: AGENTS.PLANNER,
+            agentName: primaryAgentIds.PLANNER,
             initialRequest: buildResumeRequest(planName, plan.attrs),
             triageMeta: plan.attrs,
             sessionManager,
@@ -308,14 +313,21 @@ export async function runEpicChildContinuation({
             cwd: planRoot,
         });
         const decision = decidePostPlanning(outcome, {
-            planningAgentName: AGENTS.PLANNER,
+            planningAgentName: primaryAgentIds.PLANNER,
             fallbackTriageMeta: plan.attrs,
         });
         if (decision.kind !== "execute_plan") return null;
+        if (decision.payload.approval) {
+            approvalEvidence = await readApprovedExecutionEvidence(planRoot, planName, decision.payload.approval);
+            if (!approvalEvidence) {
+                emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+                return null;
+            }
+        }
     }
 
     if (resolution.kind === "readiness_execute") {
-        await recordPlanEvent({
+        await applyWorkflowPlanEvent({
             cwd: planRoot,
             planName,
             event: "readiness_passed",
@@ -325,24 +337,30 @@ export async function runEpicChildContinuation({
         plan.attrs.status = "ready_for_work";
     }
 
-    const executionResult = await executePlan({ planName, triageMeta: plan.attrs, sessionManager, hostedSession });
+    const executionResult = await executePlan({
+        planName,
+        triageMeta: plan.attrs,
+        approvalEvidence,
+        sessionManager,
+        hostedSession,
+    });
     const executionDecision = decidePostExecution(executionResult, {
         planName,
         triageMeta: plan.attrs,
-        executionAgentName: hostedSession.getActiveExecutionWorkflow?.()?.executionAgent || AGENTS.ENGINEER,
+        executionAgentName: hostedSession.getActiveExecutionWorkflow?.()?.executionAgent || primaryAgentIds.ENGINEER,
     });
     if (executionDecision.kind !== "run_validation") return null;
-    const latestPlan = await planDocumentsForCheckout(planRoot).load(planName);
+    const latestPlan = await checkoutPlanDocuments.open(planRoot).load(planName);
     return /** @type {any} */ await continueWorkflowValidation({
         hostedSession,
         planName,
         planContent: latestPlan?.markdown || plan.markdown || plan.body || "",
         triageMeta: latestPlan?.attrs || plan.attrs,
         sessionManager,
-        finalAgentName: AGENTS.ROUTER,
+        finalAgentName: primaryAgentIds.ROUTER,
         executionContext: executionResult.executionContext,
         git: createGitPort(),
-        localCI: systemLocalCIPort,
+        localCI: sessionMechanicalValidation,
         workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
     });

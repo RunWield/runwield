@@ -72,13 +72,13 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 7. [ ] **Needs Plan — Make review match its promised checks.** Require the second whole-change review, distinguish
        reading changed code from listing filenames, and retain useful human-review conversation through repair and
        checks. Evidence: [semantic review](src/shared/workflow/validation-semantic.ts),
-       [diff inspection](src/shared/workflow/review-diff-tool.ts),
+       [diff inspection](packages/session-runtime/review-diff-tool.ts),
        [human review](src/shared/workflow/validation-human-review.ts).
 
 8. [ ] **Needs Plan — Retain image access across Session handoffs.** Planning attachments must remain available after
        execution, repair, and resume without exposing another Session's images. Evidence:
        [image attachments](src/shared/session/image-attachments.ts),
-       [segment rollover](src/shared/session/segment-rollover.ts).
+       [segment rollover](packages/session-runtime/segment-rollover.ts).
 
 9. [ ] **Needs Plan — Preserve compaction across model backends.** Claude CLI and Antigravity must support useful
        long-session continuation and respect existing compaction when selected. Do not silently resend the entire old
@@ -92,12 +92,12 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 11. [ ] **Needs Plan — Isolate malformed Work Records.** Listing, reading, search, backfill, and index rebuild must
         remain useful when an unrelated record is malformed. Report the affected record without treating it as approved
         guidance or discarding a usable index before replacement succeeds. Evidence:
-        [record store](src/shared/work-records/store.ts), [index rebuild](src/shared/work-records/index-adapter.ts).
+        [record store](packages/plans/work-record-store.ts), [index rebuild](packages/plans/work-records/index-storage.ts).
 
 12. [ ] **Needs Plan — Keep same-named Projects' knowledge separate.** Independent repositories named `app`, for
         example, must not share project memories or overwrite each other's Work Record index. Preserve access to
         existing knowledge. Evidence: [memory collection](src/extensions/mnemoteca/tools.ts),
-        [record index](src/shared/work-records/index-adapter.ts).
+        [record index](packages/plans/work-records/index-storage.ts).
 
 13. [ ] **Quick win — Back up the correct memories during Sleep.** In a linked worktree, use the same project collection
         as normal memory operations. Coordinate with the Project separation work above if it changes first. Evidence:
@@ -111,3 +111,12 @@ Order favors restoring today's broken retrieval, honoring user control, and prot
 context and polish. Quick wins can ship independently; the order is a priority recommendation, not a dependency chain.
 Code fixes need focused regression coverage. Expand a Quick Fix into a Plan if investigation reveals broader behavior
 changes.
+
+
+## Session Runtime steering follow-up
+
+- [ ] Preserve pending user and native input when recalling steering or removing a background result. Reproduce
+  ref-marked image loss, native input queued inside or alongside an extension hook, and missing queue notifications
+  with real Pi. Use the backend's available queue evidence and preserve input when ownership is uncertain.
+  [Core Session continuity](docs/prd/runwield-core-prd.md#background-tasks) ·
+  [Current turn-control contract](docs/plans/runwield-package-architecture/session-turn-control.md)

@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { epicChildOrderProblem } from "../../shared/workflow/epic-child-order.ts";
 import {
     isSequencePlan,
@@ -16,27 +17,27 @@ import {
  * explicitly declares it done enough.
  */
 
-import {
-    planDocumentsForCheckout,
-    hasCanonicalPlanAccess,
-    listPlanDocuments,
-    recordPlanEvent,
-} from "../../plan-store/index.ts";
+import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import {
     autoGenerateWorkRecordForCompletedPlan,
     formatWorkRecordAutoGenerationResult,
 } from "../../shared/work-records/auto-generation.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "../../shared/work-records/mnemoteca-port.ts";
-import { defaultEpicBranchName, readLegacyEpicBranch } from "../../shared/workflow/epic-branch.ts";
-import { findTargetBranchPlansByParent } from "../../shared/workflow/planning-worktree.ts";
-import { TargetBranchSnapshotUnavailableError } from "../../shared/workflow/planning-target.ts";
-import { isIntegrationRepairChild } from "../../shared/workflow/epic-integration.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { defaultEpicBranchName, readLegacyEpicBranch } from "@runwield/plans/epic-branch";
+import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
+import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
+import {
+    confirmReviewedEpicDelivery,
+    isIntegrationRepairChild,
+    reconcileEpicDelivery,
+} from "../../shared/workflow/epic-integration.ts";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
-import { readPlanMenuDocument, resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
-import { readPlanExecution } from "../../plan-store/index.ts";
+import { readPlanExecution } from "@runwield/plans/checkout-execution";
 import {
     buildEpicDoneEnoughSummary,
     buildEpicPlanSummary,
@@ -58,6 +59,7 @@ import type { PlanSessionSurface } from "./plan-session-types.ts";
 /** The Epic being acted on, loaded with its body for the detail view. */
 export interface EpicPlanWithBody {
     planName: string;
+    revision?: string;
     body: string;
     markdown: string;
     attrs: PlanFrontMatter;
@@ -71,6 +73,7 @@ export interface HandleEpicPlanOptions {
     runSlicerAgent: PlanSessionSurface["runSlicerAgent"];
     loadChildPlan: (childPlanName: string) => Promise<void>;
     session: PlanSessionSurface;
+    reconcilePublication?: boolean;
     savedChildren?: EpicChildPlan[];
     runAction?<T>(action: () => Promise<T>): Promise<T>;
 }
@@ -93,6 +96,7 @@ export async function handleEpicPlan({
     loadChildPlan,
     session,
     savedChildren,
+    reconcilePublication,
     runAction = (action) => action(),
 }: HandleEpicPlanOptions): Promise<
     "handled" | "archiving" | "continue" | "review" | "direct_review" | "architect_re_review"
@@ -101,18 +105,51 @@ export async function handleEpicPlan({
     projectPlanType(plan.attrs);
     const sequence = isSequencePlan(plan.attrs);
 
-    const canonical = savedChildren !== undefined || hasCanonicalPlanAccess();
+    if (
+        reconcilePublication &&
+        !sequence &&
+        (plan.attrs.status === "reviewed" || plan.attrs.status === "validated") &&
+        plan.attrs.epicCompletionMode !== "done_enough" &&
+        plan.attrs.epicDeliveryTargetBranch &&
+        plan.attrs.validatedCommit
+    ) {
+        try {
+            await runAction(async () => {
+                const result =
+                    plan.attrs.status === "reviewed"
+                        ? await confirmReviewedEpicDelivery(projectRoot, plan.planName, plan.attrs)
+                        : await reconcileEpicDelivery(projectRoot, plan.planName);
+                const status = result?.status;
+                if (status) plan.attrs.status = status;
+                if (status === "verified") {
+                    const record = await autoGenerateWorkRecordForCompletedPlan({
+                        cwd: projectRoot,
+                        planName: plan.planName,
+                        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                    });
+                    if (record.status === "failed") uiAPI.appendSystemMessage(record.message, true, "RunWield");
+                }
+            });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            uiAPI.appendSystemMessage(`Could not reconcile Epic publication: ${message}`, true, "RunWield");
+        }
+    }
+
+    const canonical = savedChildren !== undefined || checkoutPlanAccess.hasCanonicalAccess();
     const legacyBranch = canonical ? "" : await readLegacyEpicBranch(projectRoot, plan.planName, plan.attrs);
     const familyChildren =
         savedChildren ??
         (canonical
-            ? (await listPlanDocuments(projectRoot)).filter((child) => child.attrs.parentPlan === plan.planName)
+            ? (await checkoutPlanDocuments.open(projectRoot).listSaved()).filter(
+                  (child) => child.attrs.parentPlan === plan.planName,
+              )
             : legacyBranch
               ? await findTargetBranchPlansByParent(projectRoot, legacyBranch, plan.planName).catch((error) => {
                     if (!(error instanceof TargetBranchSnapshotUnavailableError)) throw error;
-                    return planDocumentsForCheckout(projectRoot).children(plan.planName);
+                    return checkoutPlanDocuments.open(projectRoot).children(plan.planName);
                 })
-              : await planDocumentsForCheckout(projectRoot).children(plan.planName));
+              : await checkoutPlanDocuments.open(projectRoot).children(plan.planName));
     const children = familyChildren
         .filter((child) => isPlannedChangeClassification(child.attrs.classification))
         .sort(compareChildPlansByOrder);
@@ -148,7 +185,7 @@ export async function handleEpicPlan({
     const gateChildren = [...children];
     if (gateCanRun && !canonical && legacyBranch) {
         const branchNames = new Set(children.map((child) => child.name));
-        for (const child of await planDocumentsForCheckout(projectRoot).children(plan.planName)) {
+        for (const child of await checkoutPlanDocuments.open(projectRoot).children(plan.planName)) {
             if (!branchNames.has(child.name) && isPlannedChangeClassification(child.attrs.classification))
                 gateChildren.push(child);
         }
@@ -176,14 +213,14 @@ export async function handleEpicPlan({
     async function ensureEpicReadinessPassed() {
         if (plan.attrs.status !== "approved" || epicReadinessRecorded) return true;
         if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
-        const updatedAttrs = await recordPlanEvent({
-            cwd: projectRoot,
-            planName: plan.planName,
-            event: "epic_readiness_passed",
-            currentStatus: "approved",
-            details: { triageMeta: plan.attrs },
-        });
+        const updatedAttrs = await applyObservedPlanEventAndRead(
+            projectRoot,
+            await observeCheckoutPlan(projectRoot, plan),
+            "epic_readiness_passed",
+        );
         plan.attrs = { ...plan.attrs, ...updatedAttrs };
+        const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
+        if (refreshed) Object.assign(plan, refreshed);
         epicReadinessRecorded = true;
         uiAPI.appendSystemMessage(
             `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,
@@ -375,6 +412,7 @@ export async function handleEpicPlan({
         }
 
         if (answer === "done_enough") {
+            const observed = await observeCheckoutPlan(projectRoot, plan);
             const summary = buildEpicDoneEnoughSummary(children);
             uiAPI.appendSystemMessage(
                 [
@@ -394,15 +432,8 @@ export async function handleEpicPlan({
                 continue;
             }
             const updatedAttrs = await runAction(() =>
-                recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: plan.planName,
-                    event: "epic_done_enough",
-                    currentStatus: plan.attrs.status,
-                    details: {
-                        triageMeta: plan.attrs,
-                        epicDoneEnoughSummary: summary,
-                    },
+                applyObservedPlanEventAndRead(projectRoot, observed, "epic_done_enough", {
+                    epicDoneEnoughSummary: summary,
                 }),
             );
             plan.attrs = { ...plan.attrs, ...updatedAttrs };
@@ -502,7 +533,7 @@ export async function handleEpicPlan({
                     if (childAction === "view") {
                         try {
                             const childPlan = canonical
-                                ? await readPlanMenuDocument(projectRoot, child)
+                                ? await checkoutPlanDocuments.open(projectRoot).menu(child)
                                 : (await resolvePlanWithPrimaryRecovery(projectRoot, String(childPlanName))).plan;
                             uiAPI.appendSystemMessage(
                                 `Planned Change: ${childPlan.planName}\n\n${buildPlanSummary(childPlan)}`,

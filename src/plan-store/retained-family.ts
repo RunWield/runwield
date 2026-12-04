@@ -1,10 +1,15 @@
+import type {
+    RetainedFamilyCheckpoint,
+    RetainedFamilyIdentity,
+    RetainedFamilyRequest,
+} from "@runwield/plans/managed-retained-execution";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 /** Original family controllers stay with the admitted laptop owner during legacy continuation. */
 import { type HomeProjectOwner } from "@runwield/projects";
 import { readFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ManagedRuntimeTransfer } from "../shared/project-runtime-managed.ts";
-import { assertManagedRuntimePath } from "../shared/project-runtime-managed.ts";
+import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
 import { parsePlanFrontMatter, canonicalizeStoredPlanName } from "@runwield/plans/format";
 import { getStoredPlanPath } from "../plan-store.ts";
 import {
@@ -12,14 +17,13 @@ import {
     CONTROLLER_STATE_FIELDS,
     type WorkflowControllerState,
 } from "@runwield/plans/controller-state";
-import type { ControllerWriteOptions } from "./controllers.ts";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { readControllerRecordAtPath } from "@runwield/plans/retained-checkout";
 import {
     readRetainedManagedExecution,
     parseRetainedManagedController,
-    checkpointRetainedManagedExecution,
-} from "./retained-managed-execution.ts";
+} from "@runwield/plans/managed-retained-execution-files";
+import { checkpointRetainedManagedExecution } from "./retained-managed-execution.ts";
 import { ensurePrivateDir, writeTextAtomically } from "../shared/private-json-file.ts";
 import { recoverLegacyPlanControllers } from "@runwield/project-runtime/controller-recovery";
 import {
@@ -31,24 +35,10 @@ import {
 } from "@runwield/plans/operation-receipts";
 import { openNativeFileLock } from "../shared/native-file-lock.ts";
 import type { ManagedProjectStoreLaunch } from "../shared/remote/project-store-launch.ts";
-export interface RetainedFamilyIdentity {
-    planName: string;
-    planId?: string;
-}
 export interface RetainedFamilyMember {
     planName: string;
     planId: string;
     state: WorkflowControllerState;
-}
-export interface RetainedFamilyRequest {
-    executionPlanId: string;
-    attemptId: string;
-    member: RetainedFamilyIdentity;
-}
-export interface RetainedFamilyCheckpoint extends RetainedFamilyRequest {
-    operationId: string;
-    updates: WorkflowControllerState;
-    options: ControllerWriteOptions;
 }
 function directory(owner: HomeProjectOwner) {
     return join(

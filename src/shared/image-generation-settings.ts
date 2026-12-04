@@ -1,5 +1,8 @@
-import { getCustomSetting, getMergedCustomSetting } from "./settings.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 
+/** Validated model and generation options for the selected image backend. */
 export interface ImageGenerationSettings {
     model: string;
     thinkingLevel?: string;
@@ -7,12 +10,8 @@ export interface ImageGenerationSettings {
     enabled?: boolean;
 }
 
-interface ImageGenerationPreset {
-    imageGeneration?: ImageGenerationSettings;
-}
-
 /** Model changes replace the old route's options instead of inheriting them. */
-function mergeSettings(base: ImageGenerationSettings | undefined, next: ImageGenerationSettings | undefined) {
+function mergeSettings(base: JsonRecord | undefined, next: JsonValue | undefined): JsonRecord | undefined {
     if (next === undefined) return base;
     if (!next || typeof next !== "object" || Array.isArray(next)) {
         throw new Error("imageGeneration must be an object with a model.");
@@ -22,12 +21,10 @@ function mergeSettings(base: ImageGenerationSettings | undefined, next: ImageGen
 
 /** The same global, project and active-preset scopes as visionFallback. */
 export function resolveImageGenerationSettings(cwd: string): ImageGenerationSettings | undefined {
-    const global = getCustomSetting("imageGeneration", "global", cwd) as ImageGenerationSettings | undefined;
-    const project = getCustomSetting("imageGeneration", "project", cwd) as ImageGenerationSettings | undefined;
-    let settings = mergeSettings(mergeSettings(undefined, global), project);
-    const preset = getMergedCustomSetting("activeModelPreset", cwd);
-    const presets = getMergedCustomSetting("modelPresets", cwd) as Record<string, ImageGenerationPreset> | undefined;
-    if (typeof preset === "string") settings = mergeSettings(settings, presets?.[preset]?.imageGeneration);
+    const global = getCustomSetting("imageGeneration", "global", cwd);
+    const project = getCustomSetting("imageGeneration", "project", cwd);
+    const base = mergeSettings(mergeSettings(undefined, global), project);
+    const settings = mergeSettings(base, modelPreferences.activeImageGeneration(cwd));
     if (!settings || settings.enabled === false) return undefined;
     if (typeof settings.model !== "string" || !settings.model.trim()) {
         throw new Error("imageGeneration.model must be a provider/model reference.");

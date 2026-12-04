@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
 import {
     legacyPlanFixturePath,
@@ -40,12 +41,12 @@ import {
     type RecoveryActionContext,
 } from "./plan-recovery-actions.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { listPlans, loadPlan } from "../../shared/testing/plan-query-fixture.ts";
+
 import {
     addEntry as addWorktreeRegistryEntry,
     findById as findWorktreeRegistryEntryById,
     getWorktreeRegistryPath,
-} from "../../shared/worktree-registry.ts";
+} from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { type PlanFrontMatter } from "@runwield/plans/format";
 import { type UiAPI } from "../../ui/tui/api.ts";
@@ -186,7 +187,7 @@ async function makeRealRecoveryProject(
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
         }
-        const loadedPlan = await loadPlan(projectRoot, "recovery-contract");
+        const loadedPlan = await checkoutPlanDocuments.open(projectRoot).load("recovery-contract");
         if (!loadedPlan) throw new Error("fixture plan was not saved");
         const plan: RecoveryFlowPlan = { ...loadedPlan, planName: "recovery-contract" };
         return { projectRoot, plan, baselineTree };
@@ -340,8 +341,8 @@ test("continuing an in-progress worktree repairs its authoritative Plan before e
         try {
             await runGit(project.projectRoot, ["worktree", "add", "-b", "rw/authority", worktreePath, "HEAD"]);
             await enterProjectRuntime(worktreePath);
-            const primaryPlan = await loadPlan(project.projectRoot, project.plan.planName);
-            const executionPlan = await loadPlan(worktreePath, project.plan.planName);
+            const primaryPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
+            const executionPlan = await checkoutPlanDocuments.open(worktreePath).load(project.plan.planName);
             if (!primaryPlan || !executionPlan) throw new Error("authority fixture Plan disappeared");
             const attempt = {
                 executionMode: "worktree" as const,
@@ -429,8 +430,14 @@ test("continuing an in-progress worktree repairs its authoritative Plan before e
                     .catch(() => false),
                 false,
             );
-            assertEquals((await loadPlan(project.projectRoot, project.plan.planName))?.attrs.status, "ready_for_work");
-            assertEquals((await loadPlan(worktreePath, project.plan.planName))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName))?.attrs.status,
+                "ready_for_work",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(worktreePath).load(project.plan.planName))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(
                 (await findWorktreeRegistryEntryById(project.projectRoot, attempt.worktreeId))?.status,
                 "active",
@@ -511,7 +518,7 @@ test("validated work already contained in its target branch is complete without 
     const project = await makeRealRecoveryProject({ status: "validated", executionMode: "worktree" });
     return await withRetainedPlanFixture(project.projectRoot, async () => {
         const executionCommit = await runGit(project.projectRoot, ["rev-parse", "HEAD"]);
-        const currentPlan = await loadPlan(project.projectRoot, project.plan.planName);
+        const currentPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
         if (!currentPlan) throw new Error("published fixture Plan disappeared");
         await seedPlanState(
             project.projectRoot,
@@ -535,7 +542,7 @@ test("validated work already contained in its target branch is complete without 
             "",
             "delivery bookkeeping creates no Plan commit",
         );
-        const publishedPlan = await loadPlan(project.projectRoot, project.plan.planName);
+        const publishedPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
         if (!publishedPlan) throw new Error("published fixture Plan was not saved");
         project.plan = { ...publishedPlan, planName: project.plan.planName };
         const ui = makeUi([]);
@@ -621,7 +628,7 @@ test("Plan Recovery actions preserve live context", async () => {
             { expectedRevision: project.plan.revision },
         );
         project.plan.attrs = attrs;
-        const reloaded = await loadPlan(project.projectRoot, project.plan.planName);
+        const reloaded = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
         if (!reloaded) throw new Error("abandon fixture plan disappeared");
         project.plan.revision = reloaded.revision;
     });
@@ -635,9 +642,11 @@ test("Plan Recovery actions preserve live context", async () => {
     assertEquals(abandonedController?.state.documentWorktreeId, undefined);
     const primaryPath = legacyPlanFixturePath(abandonedProjectRoot, abandonSuccess.plan.planName);
     assertEquals(
-        (await withRetainedPlanFixture(abandonedProjectRoot, () => listPlans(abandonedProjectRoot))).map(
-            (plan) => plan.path,
-        ),
+        (
+            await withRetainedPlanFixture(abandonedProjectRoot, () =>
+                checkoutPlanDocuments.open(abandonedProjectRoot).list(),
+            )
+        ).map((plan) => plan.path),
         [primaryPath],
     );
     assertEquals(
@@ -672,7 +681,7 @@ test("Plan Recovery actions preserve live context", async () => {
                 { expectedRevision: project.plan.revision },
             );
             project.plan.attrs = attrs;
-            const reloaded = await loadPlan(project.projectRoot, project.plan.planName);
+            const reloaded = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
             if (!reloaded) throw new Error("missing-registry abandon fixture plan disappeared");
             project.plan.revision = reloaded.revision;
         },
@@ -688,7 +697,7 @@ test("Plan Recovery actions preserve live context", async () => {
 test("discarded execution refreshes the surviving Plan before reopening review", async () => {
     const project = await makeRealRecoveryProject({ status: "ready_for_work" });
     return await withRetainedPlanFixture(project.projectRoot, async () => {
-        const primary = await loadPlan(project.projectRoot, project.plan.planName);
+        const primary = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
         if (!primary) throw new Error("primary Plan fixture disappeared");
         const worktreePath = `${project.projectRoot}-discard`;
         await runGit(project.projectRoot, ["worktree", "add", "-b", "rw/discard-review", worktreePath, "HEAD"]);
@@ -707,7 +716,7 @@ test("discarded execution refreshes the surviving Plan before reopening review",
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
             });
-            const execution = await loadPlan(worktreePath, project.plan.planName);
+            const execution = await checkoutPlanDocuments.open(worktreePath).load(project.plan.planName);
             if (!execution) throw new Error("execution Plan fixture disappeared");
             await seedPlanState(
                 worktreePath,
@@ -745,8 +754,14 @@ test("discarded execution refreshes the surviving Plan before reopening review",
             };
             assertEquals(await handlePlanRecovery(options), "review");
             assertEquals(clearedExecution, true);
-            assertEquals((await loadPlan(project.projectRoot, project.plan.planName))?.attrs.status, "draft");
-            assertEquals((await loadPlan(project.projectRoot, project.plan.planName))?.body, primary.body);
+            assertEquals(
+                (await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName))?.attrs.status,
+                "draft",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName))?.body,
+                primary.body,
+            );
             assertEquals(
                 (await findWorktreeRegistryEntryById(project.projectRoot, "discard-review"))?.status,
                 "abandoned",
@@ -783,7 +798,7 @@ test("unregistered legacy recovery offers User Verification for implemented plan
             "The worktree and branch are gone. The Plan says they should be here. What do you want to do?:reset,abandon,user_verify,review,stop_lost",
         );
         assertEquals(ui.prompts[1], "Required user verification note (blank cancels)::text");
-        const loadedPlan = await loadPlan(project.projectRoot, project.plan.planName);
+        const loadedPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
         assertEquals(loadedPlan?.attrs.status, "user_verified");
         assertEquals(loadedPlan?.attrs.userVerificationNote, "Accepted from staging check.");
         assertEquals(Boolean(loadedPlan?.attrs.userVerifiedAt), true);
@@ -814,7 +829,10 @@ test("unregistered legacy recovery omits User Verification for failed plans with
             ui.prompts[0],
             "The worktree and branch are gone. The Plan says they should be here. What do you want to do?:reset,abandon,review,stop_lost",
         );
-        assertEquals((await loadPlan(project.projectRoot, project.plan.planName))?.attrs.status, "ready_for_work");
+        assertEquals(
+            (await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName))?.attrs.status,
+            "ready_for_work",
+        );
     });
 });
 
@@ -958,12 +976,12 @@ test("recovery cancel at the first menu leaves unrelated repairable state untouc
     });
 });
 
-test("recovery abandon: deletes unchanged branch from Plan base commit when registry is missing", async () => {
+test("recovery abandon: deletes unchanged historical branch from Plan base commit when registry is missing", async () => {
     const project = await makeRealRecoveryProject({ status: "failed" });
     return await withRetainedPlanFixture(project.projectRoot, async () => {
         const root = project.projectRoot;
         const parent = await fsMkdtemp(join(tmpdir(), "rw-discard-missing-registry-"));
-        const branch = "worktree/missing-registry";
+        const branch = "runwield/worktree/missing-registry";
         const path = `${parent}/missing`;
         try {
             await runGit(root, ["switch", "-c", "target"]);
@@ -976,7 +994,7 @@ test("recovery abandon: deletes unchanged branch from Plan base commit when regi
             await runGit(root, ["add", "main.txt"]);
             await runGit(root, ["commit", "-m", "main diverged"]);
             await runGit(root, ["branch", branch, baseCommit]);
-            const beforeUpdate = await loadPlan(root, project.plan.planName);
+            const beforeUpdate = await checkoutPlanDocuments.open(root).load(project.plan.planName);
             if (!beforeUpdate) throw new Error("fixture Plan missing");
             await seedPlanState(root, project.plan.planName, { status: "failed" }, beforeUpdate.attrs, {
                 expectedRevision: beforeUpdate.revision,
@@ -996,7 +1014,7 @@ test("recovery abandon: deletes unchanged branch from Plan base commit when regi
                     },
                 },
             );
-            const plan = await loadPlan(root, project.plan.planName);
+            const plan = await checkoutPlanDocuments.open(root).load(project.plan.planName);
             if (!plan) throw new Error("fixture Plan missing");
             const ui = makeUi(["confirm"]);
             const context = await makeActionContext(root, { ...plan, planName: project.plan.planName }, ui);
@@ -1021,7 +1039,7 @@ test("held reset keep: restores abandoned rescue record when registry is missing
         try {
             const baseCommit = await runGit(root, ["rev-parse", "HEAD"]);
             await runGit(root, ["worktree", "add", "-b", branch, path, baseCommit]);
-            const beforeUpdate = await loadPlan(root, project.plan.planName);
+            const beforeUpdate = await checkoutPlanDocuments.open(root).load(project.plan.planName);
             if (!beforeUpdate) throw new Error("fixture Plan missing");
             await seedPlanState(root, project.plan.planName, { status: "on_hold" }, beforeUpdate.attrs, {
                 expectedRevision: beforeUpdate.revision,
@@ -1041,7 +1059,7 @@ test("held reset keep: restores abandoned rescue record when registry is missing
                     },
                 },
             );
-            const plan = await loadPlan(root, project.plan.planName);
+            const plan = await checkoutPlanDocuments.open(root).load(project.plan.planName);
             if (!plan) throw new Error("fixture Plan missing");
             const ui = makeUi(["reset_keep"]);
             await resetHeldPlanToDraft({
@@ -1141,7 +1159,7 @@ for (const action of ["abandon", "held_reset", "recreate"]) {
                             documentWorktreeId: "discard-attempt",
                         },
                     );
-                    const plan = await loadPlan(root, project.plan.planName);
+                    const plan = await checkoutPlanDocuments.open(root).load(project.plan.planName);
                     if (!plan) throw new Error("fixture Plan missing");
                     const ui = makeUi(action === "held_reset" ? ["reset_delete", "confirm"] : ["confirm"]);
                     const context = await makeActionContext(root, { ...plan, planName: project.plan.planName }, ui);
@@ -1212,6 +1230,76 @@ for (const action of ["abandon", "held_reset", "recreate"]) {
             });
         });
     }
+}
+
+for (const edit of ["before confirmation", "during confirmation", "no edit"] as const) {
+    test(`missing worktree recreation verifies the displayed primary Plan revision (${edit})`, async () => {
+        const project = await makeRealRecoveryProject();
+        await withRetainedPlanFixture(project.projectRoot, async () => {
+            const { plan, projectRoot } = project;
+            const id = "missing-reset";
+            const branch = "worktree/missing-reset";
+            const path = `${projectRoot}-missing-reset`;
+            const baseCommit = await runGit(projectRoot, ["rev-parse", "HEAD"]);
+            await addWorktreeRegistryEntry(projectRoot, {
+                id,
+                planId: "plan-1",
+                planName: plan.planName,
+                path,
+                branch,
+                baseBranch: "main",
+                baseRef: "main",
+                baseCommit,
+                status: "active",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+            });
+            const ui = makeUi(["confirm"]);
+            const selected = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
+            if (!selected) throw new Error("The fixture Plan is missing.");
+            const context = await makeActionContext(projectRoot, { ...selected, planName: plan.planName }, ui);
+            let executionStarts = 0;
+            context.session.executePlan = () => {
+                executionStarts += 1;
+                return Promise.resolve({ result: "complete" });
+            };
+            context.session.runValidation = () => Promise.resolve({ status: "blocked" });
+            const before = await findWorktreeRegistryEntryById(projectRoot, id);
+            const newer = selected.markdown + "\nKeep this newer Plan note.\n";
+            if (edit === "before confirmation") await fsWriteFile(selected.path, newer);
+            if (edit === "during confirmation") {
+                const prompt = ui.promptSelect;
+                ui.promptSelect = async (...args) => {
+                    await fsWriteFile(selected.path, newer);
+                    return await prompt(...args);
+                };
+            }
+
+            assertEquals(await resetRecoveryPlan(context, false, "available"), {
+                kind: edit === "no edit" ? "handled" : "menu",
+            });
+            assertEquals(ui.prompts.length, edit === "before confirmation" ? 0 : 1);
+            assertEquals(
+                ui.messages.some((message) => message.includes("The selected Plan changed")),
+                edit !== "no edit",
+            );
+            assertEquals(executionStarts, edit === "no edit" ? 1 : 0);
+            if (edit === "no edit") {
+                const replacementId = context.worktreeContext?.id;
+                if (!replacementId || replacementId === id) throw new Error("Expected a replacement reservation.");
+                const replacement = await findWorktreeRegistryEntryById(projectRoot, replacementId);
+                if (!replacement) throw new Error("Expected a registered replacement checkout.");
+                assertEquals(replacement.baseCommit, baseCommit);
+                assertEquals(await fileExists(replacement.path), true);
+                assertEquals((await findWorktreeRegistryEntryById(projectRoot, id))?.status, "abandoned");
+            } else {
+                assertEquals(await findWorktreeRegistryEntryById(projectRoot, id), before);
+            }
+            assertEquals(await fsReadFile(selected.path, "utf8"), edit === "no edit" ? selected.markdown : newer);
+            assertEquals(await runGit(projectRoot, ["branch", "--list", branch]), "");
+            assertEquals(await fileExists(path), false);
+        });
+    });
 }
 
 test("recovery preserves a surviving attached HEAD when the checkout and branch are gone", async () => {
@@ -1345,7 +1433,7 @@ async function prepareImplementedWorktree(
     const branch = `rw/follow-up-${executionAgent}`;
     const baseCommit = await runGit(project.projectRoot, ["rev-parse", "HEAD"]);
     await runGit(project.projectRoot, ["worktree", "add", "-b", branch, path, "HEAD"]);
-    const currentPlan = await loadPlan(project.projectRoot, project.plan.planName);
+    const currentPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
     if (!currentPlan) throw new Error("follow-up fixture Plan disappeared");
     project.plan.attrs = await seedPlanState(
         project.projectRoot,
@@ -1556,8 +1644,8 @@ test("continuing an in-progress worktree keeps its Plan authoritative and rebuil
             await runGit(project.projectRoot, ["worktree", "add", "-b", "rw/authority", worktreePath, "HEAD"]);
             await enterProjectRuntime(worktreePath);
             await enterProjectRuntime(worktreePath);
-            const primaryPlan = await loadPlan(project.projectRoot, project.plan.planName);
-            const executionPlan = await loadPlan(worktreePath, project.plan.planName);
+            const primaryPlan = await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName);
+            const executionPlan = await checkoutPlanDocuments.open(worktreePath).load(project.plan.planName);
             if (!primaryPlan || !executionPlan) throw new Error("authority fixture Plan disappeared");
             const attempt = {
                 executionMode: "worktree" as const,
@@ -1651,8 +1739,14 @@ test("continuing an in-progress worktree keeps its Plan authoritative and rebuil
                     .catch(() => false),
                 false,
             );
-            assertEquals((await loadPlan(project.projectRoot, project.plan.planName))?.attrs.status, "ready_for_work");
-            assertEquals((await loadPlan(worktreePath, project.plan.planName))?.attrs.status, "ready_for_work");
+            assertEquals(
+                (await checkoutPlanDocuments.open(project.projectRoot).load(project.plan.planName))?.attrs.status,
+                "ready_for_work",
+            );
+            assertEquals(
+                (await checkoutPlanDocuments.open(worktreePath).load(project.plan.planName))?.attrs.status,
+                "ready_for_work",
+            );
             assertEquals(
                 (await findWorktreeRegistryEntryById(project.projectRoot, attempt.worktreeId))?.status,
                 "active",

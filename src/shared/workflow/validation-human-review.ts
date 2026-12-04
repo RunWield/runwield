@@ -1,4 +1,5 @@
-import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
+import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
+import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
  * @module shared/workflow/validation-human-review
  * The Code Review phase: asking the user to review the diff, handling
@@ -6,24 +7,20 @@ import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidenc
  */
 
 import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
-import { AGENTS } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { recordPlanHumanReview } from "../../plan-store/index.ts";
-import { type ValidationInteractionResponse, ValidationInteractionTypes } from "./validation-ports.ts";
-import type {
-    HumanReviewMetadata,
-    PhaseContext,
-    UserActionPause,
-    ValidationLoopArgs,
-    ValidationPhaseResult,
-} from "./validation-types.ts";
+import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwield/workflow/host-contract";
+import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import type { UserActionPause } from "@runwield/workflow/decisions";
 import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent, recordMetric } from "./validation-context.ts";
-import { getWorktreeReviewDiff } from "./git-snapshot.ts";
+import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { dispatchReviewConversationTurn, dispatchReviewFeedbackRepair } from "./validation-semantic.ts";
-import { buildValidationUserMessage } from "./validation-user-messages.ts";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
-type HumanReviewAnnotations = Array<{ file?: string; line?: number; text?: string; body?: string }>;
+type HumanReviewAnnotations = CodeReviewAnnotation[];
 
 type HumanReviewSurfaceReady = { url: string };
 
@@ -114,7 +111,10 @@ export async function runHumanReviewPhase(
         : await getWorktreeReviewDiff(context.executionCwd, context.worktreeBaseBranch || "", context.worktreeBaseRef);
     const planAttrs = getPlanAttrs(args.planContent);
     const planTitle = codeReviewPlanTitle(args.planContent, args.planName);
-    const agentLabel = args.session.getAgentDisplayName(AGENTS.REVIEWER_FEEDBACK_ENGINEER, context.projectRoot);
+    const agentLabel = args.session.getAgentDisplayName(
+        agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
+        context.projectRoot,
+    );
     const conversationState = args.codeReviewConversation || { history: [] };
     const reviewConversation = (conversationState.conversation ||= {
         id: crypto.randomUUID(),
@@ -408,7 +408,7 @@ export async function runHumanReviewPhase(
             args.planName,
             context.worktreeId || "in-place",
         );
-        const aiReview = evidence.entries.findLast((entry) => entry.kind === "ai" || entry.kind === "ai-skip");
+        const aiReview = evidence.findLast((entry) => entry.kind === "ai" || entry.kind === "ai-skip");
         const aiReviewOutcome =
             aiReview?.kind === "ai" && aiReview.outcome === "Approved"
                 ? "approved"
@@ -425,7 +425,7 @@ export async function runHumanReviewPhase(
                 decision: humanReview.approved ? "approved" : "changes_requested",
                 semanticRound: readSemanticRoundState(args, context).semanticRound,
                 aiReviewOutcome,
-                codeReviewRound: evidence.entries.filter((entry) => entry.kind === "human").length + 1,
+                codeReviewRound: evidence.filter((entry) => entry.kind === "human").length + 1,
                 hasFeedback: Boolean(humanReview.feedback.trim()),
                 annotationCount: humanReview.annotations.length,
             },
@@ -524,7 +524,7 @@ export function formatCodeReviewAnnotations(annotations: HumanReviewAnnotations)
 export async function persistHumanReviewMetadata(
     args: ValidationLoopArgs,
     projectRoot: string,
-    metadata: HumanReviewMetadata,
+    metadata: PlanHumanReviewMetadata,
 ): Promise<void> {
     await recordPlanHumanReview(projectRoot, args.planName, metadata);
 }

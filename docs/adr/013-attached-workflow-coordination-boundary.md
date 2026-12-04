@@ -164,9 +164,12 @@ preserve existing Native and Managed behavior and is a hard prerequisite for Att
   cannot acquire an Attached-specific meaning.
 - The Attached coordinator needs its own durable request binding and external-action checkpoints, but these records must
   reference rather than duplicate Plan Status, Plan Events, worktree registry state, or validation evidence.
-- Attached Review Rounds persist identity and the actual reviewed revision before opening Plannotator. A browser
-  decision applies through Core and commits its Attached outcome before acknowledgment. The MCP process hosts the
-  surface, reuses its page across rounds, and stops it when the host transport closes. Transport close also cancels
+- Attached Review Rounds persist identity and the actual reviewed revision before opening Plannotator. Plans commits
+  the answer against that revision before Attached acknowledges it. The Attached record references the submitted
+  answer so a fresh process can recover the committed outcome and continue Workflow readiness. Approve for Later
+  prepares the Plan for work. Approve & Run authorizes the reviewed Plan revision, and the host starts that work
+  through Workflow's execution entry point. The MCP process hosts the surface, reuses its page across rounds, and
+  stops it when the host transport closes. Transport close also cancels
   running Core checks and waits up to 10 seconds for in-flight operations before process exit. Interrupted checks keep
   their resumable checkpoint and record no CI failure; a fresh process runs them again. `status` rehosts a pending round
   after process loss or returns its saved outcome; `/runwield:plan-review` can find the project's most recent open

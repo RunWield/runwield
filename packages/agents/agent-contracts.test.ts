@@ -14,9 +14,8 @@ import { tmpdir } from "node:os";
  */
 import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
-import { createAgentRegistry } from "@runwield/agents";
+import { agentRegistry } from "@runwield/agents";
 
-const agentRegistry = createAgentRegistry();
 const { isolated: SUBAGENTS } = agentRegistry.ids;
 const EXECUTION_CONTRACTS: ReadonlyArray<{
     agentName: string;

@@ -61,6 +61,7 @@ export {
     type EncryptedPlanPayload,
     type LocalSecretRecord,
     type RevisionMetadata,
+    type SharedSpaceDeletePrecondition,
     type SharedSpaceMetadata,
 } from "./plan-server/protocol.ts";
 export {

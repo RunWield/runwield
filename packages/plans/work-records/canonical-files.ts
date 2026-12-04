@@ -203,7 +203,7 @@ export function canonicalFiles(root: string, directory: string, ownerHome?: stri
         const onDisk = await read(basename(path));
         if (onDisk.attrs.recordId.toLowerCase() !== record.attrs.recordId.toLowerCase())
             throw new Error("Current Work Record identity does not match the file at its canonical path.");
-        if (ownerHome && onDisk.markdown !== record.markdown)
+        if (onDisk.markdown !== record.markdown)
             throw new Error(`Canonical Work Record changed; reload before ${operation} editor content.`);
     }
 

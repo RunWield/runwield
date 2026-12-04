@@ -3,16 +3,15 @@ import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
 import { handleBashCommand } from "./bash-interceptor.ts";
 import { endBlink } from "./boot-logo.ts";
 import { disposeKeybindings, installKeybindings } from "./keybindings.ts";
-import { handleSlashCommand, isImmediateBuiltinSlashCommandWhileStreaming, type SkillMeta } from "./slash-dispatch.ts";
+import { handleSlashCommand, isImmediateBuiltinSlashCommandWhileStreaming } from "./slash-dispatch.ts";
 import { readClipboardImage } from "./clipboard.ts";
-import { getModelRegistry } from "@runwield/pi-ai";
 import { persistThinkingLevel, recordUserInputHistory, type SessionRuntime } from "./chat-session.ts";
 import { createGenerationGuard } from "./generation-guard.ts";
 import { type ChatView, createPastedImagePreview } from "./chat-view.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
-import type { TutorialContext } from "../../shared/session/tutorial-context-session.ts";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import type { TutorialContext } from "@runwield/session-runtime/events";
+import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "../../shared/session/backends/claude-cli/failure.ts";
 import { resourceExhaustionMessage } from "../../shared/resource-exhaustion.ts";
 
@@ -22,11 +21,6 @@ export interface QueuedInput {
     text: string;
     images: ImageAttachment[];
     preparedModelOverride?: string;
-}
-export interface PromptTemplateMeta {
-    name: string;
-    argumentHint?: string;
-    description?: string;
 }
 export type ChatInputRuntime = SessionRuntime;
 export interface ManagedSyncController {
@@ -43,9 +37,6 @@ export interface ChatInputControllerOptions {
     isModelSetupRecoveryCommand(userRequest: string): boolean;
     shouldBlockForModelSetup(): boolean;
     isInitCommandAvailable(): boolean;
-    getPromptTemplateByName(): Map<string, PromptTemplateMeta>;
-    getSkills(): SkillMeta[];
-    chatPromptAgentName: string;
     managedSyncController: ManagedSyncController;
     replaceRuntimeSession(nextSessionId: string, options?: { oldRetired?: boolean }): void;
     markCtrlCPendingExit(): void;
@@ -339,15 +330,16 @@ export function createChatInputController(options: ChatInputControllerOptions): 
                   sessionStartedAt: options.sessionStartedAt,
                   originalHandleInput,
                   initCommandAvailable: options.isInitCommandAvailable(),
-                  promptTemplateByName: options.getPromptTemplateByName(),
-                  skills: options.getSkills(),
-                  chatPromptAgentName: options.chatPromptAgentName,
-                  resolveTemplateModel: (reference) => getModelRegistry().resolveTemplateModel(reference),
                   dispatchExpandedUserRequest: (request, images) =>
                       submitToActiveRoot(request, images, preparedModelOverride),
                   beginOnboarding: options.beginOnboarding,
                   replaceRuntimeSession: options.replaceRuntimeSession,
                   generationGuard,
+              }).catch((error: Error) => {
+                  restoreQueuedItemToEditor({ text: userRequest, images: savedImages });
+                  const message = userTurnFailureMessage(error);
+                  if (message) uiAPI.appendSystemMessage(message, true, "RunWield");
+                  return true;
               })
             : false;
         if (handledSlash) return;
@@ -358,7 +350,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         if (ownsProcessingState) isProcessingSubmission = true;
         try {
             await submitToActiveRoot(request, [], undefined, {
-                agentName: AGENTS.PLANNER,
+                agentName: agentRegistry.ids.primary.PLANNER,
                 initialTutorialContext: context,
             });
         } finally {

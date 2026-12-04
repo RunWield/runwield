@@ -936,7 +936,8 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
         if (!cwd) throw new Error("recordWorkflowMetric: cwd is required");
         // Git and Plan storage can load without booting the agent package.
         // Actual metric writes still read the real settings and honor opt-out.
-        const { getCustomSetting, getMergedCustomSetting } = await import("../settings.ts");
+        const { getMergedCustomSetting } = await import("../settings.ts");
+        const { getCustomSetting } = await import("@runwield/pi-ai/settings");
         const inspected = inspectMeasurementProject(cwd);
         const candidateRoot = inspected?.root ?? projects.checkout.primaryRoot(cwd);
         if (

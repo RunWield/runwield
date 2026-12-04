@@ -1,11 +1,11 @@
 import process from "node:process";
-import { AGENTS, agentRegistry } from "../session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 import { formatCodeReviewAnnotations, runCodeReview } from "../../ui/review/code-review.ts";
 import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../../ui/review/review-launcher.ts";
 import type { BrowserPort } from "../browser-port.ts";
-import { buildGuidedReviewPolicy, recommendGuidedReview } from "../workflow/guided-review.ts";
+import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
 import { postForgeReview } from "./forge-review.ts";
 import { refreshPRTarget, type ReviewTarget } from "./review-target.ts";
@@ -25,7 +25,7 @@ export async function runStandaloneReview(
     let unsubscribe: (() => void) | undefined;
     const conversation: ReviewConversation = {
         id: crypto.randomUUID(),
-        agentLabel: agentRegistry.displayName(AGENTS.ENGINEER),
+        agentLabel: agentRegistry.displayName(agentRegistry.ids.primary.ENGINEER),
         revision: 0,
         events: [],
         onExit: interruptReview,
@@ -97,6 +97,9 @@ export async function runStandaloneReview(
                           ? `${target.branch} vs ${target.baseLabel}`
                           : "Uncommitted changes",
                 diffText,
+                ...(target.mode !== "pr" || target.worktree
+                    ? { readCodeReviewPatch: () => target.computeDiff(cwd) }
+                    : {}),
                 executionCwd: cwd,
                 browser,
                 standaloneReview: payload,
@@ -151,7 +154,7 @@ export async function runStandaloneReview(
                     print(`Engineer workspace: ${worktree.path} (${worktree.branch})`);
                     const created = await runtime.createSession({
                         cwd: worktree.path,
-                        agentName: AGENTS.ENGINEER,
+                        agentName: agentRegistry.ids.primary.ENGINEER,
                     });
                     sessionId = created.sessionId;
                     print(`Engineer Session: ${sessionId}`);

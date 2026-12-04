@@ -1,6 +1,5 @@
-import { requiresPlanWorkflow } from "../../plan-store/index.ts";
-
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * @module shared/workflow/validation-engine
@@ -16,19 +15,23 @@ import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
  */
 
 import { canonicalPlanStatus, getDeclaredPlanStatus, PlanFrontMatterParseError } from "@runwield/plans/format";
-import { ensurePlanIdentity, planDocumentsForCheckout } from "../../plan-store/index.ts";
+import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
-import { validationPhaseForStatus } from "./validation-checkpoint.ts";
-import { validationPhasePauseMessage, validationUserMessage } from "./validation-user-messages.ts";
+import { validationPhaseForStatus } from "@runwield/workflow/state";
+import {
+    classifyValidationOperationalError,
+    validationPhasePauseMessage,
+    validationUserMessage,
+    type ValidationOperationalErrorSource,
+} from "@runwield/workflow/decisions";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";
-import type { ValidationPhaseName } from "./validation-ports.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
+import type { ValidationPhaseName } from "@runwield/workflow/state";
 import { decideValidationRecovery, readValidationRetryPolicy } from "./validation-recovery.ts";
 import type { ValidationLoopArgs, ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
-import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "./validation-types.ts";
+import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "@runwield/workflow/decisions";
 import {
     openPublication,
     PUBLICATION_REVALIDATION_MESSAGE,
@@ -36,7 +39,7 @@ import {
 } from "@runwield/workflow/publication-runtime";
 
 import { preparePlanController } from "../../plan-store/index.ts";
-import { validateHostReviewerResume } from "./validation-host-state.ts";
+import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 
 type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
@@ -49,14 +52,16 @@ type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
  */
 export async function runValidationPhase(args: ValidationLoopArgs): Promise<ValidationPhaseResult> {
     args.session.assertLive();
-    if (requiresPlanWorkflow(getProjectRoot(args)))
-        return await withLocalPlanWorkflow(getProjectRoot(args), args.planName, () => runValidationPhase(args));
+    if (checkoutPlanAccess.requiresWorkflow(getProjectRoot(args)))
+        return await checkoutPlanAccess.withWorkflow(getProjectRoot(args), args.planName, () =>
+            runValidationPhase(args),
+        );
     // Admit controller reads without selecting through stale cached Session
     // paths or rejecting legacy IDs before execution-context recovery owns them.
     let documentRoot: string;
     try {
         documentRoot = await preparePlanController(getProjectRoot(args), args.planName);
-        let selected = await planDocumentsForCheckout(documentRoot).load(args.planName);
+        let selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         const candidate = args.executionContext || args.session.getActiveWorkflow();
         if (
             !selected ||
@@ -69,7 +74,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             const recovered = await resolvePhaseContext(args);
             if (recovered.kind === "blocked") return recovered.result;
             documentRoot = await preparePlanController(recovered.context.executionCwd, args.planName);
-            selected = await planDocumentsForCheckout(documentRoot).load(args.planName);
+            selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         }
         if (selected && !selected.attrs.planId) await ensurePlanIdentity(documentRoot, args.planName);
     } catch (error) {
@@ -81,7 +86,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             message: error.message,
         });
     }
-    await validateHostReviewerResume(args);
+    await validationHostEvidence.reviewer.validateResume({ ...args, projectRoot: getProjectRoot(args) });
     // Let an answer reach the existing diff-bound check before resetting its wait.
     const answeringDecision = args.hostTurn?.resume?.kind === "decision" && !args.hostTurn.consumed;
     const publication = openPublication(getProjectRoot(args));
@@ -161,8 +166,10 @@ function resolveNextPhase(
  */
 export async function runValidationLoop(args: ValidationLoopArgs): Promise<WorkflowValidationResult> {
     args.session.assertLive();
-    if (requiresPlanWorkflow(getProjectRoot(args)))
-        return await withLocalPlanWorkflow(getProjectRoot(args), args.planName, () => runValidationLoop(args));
+    if (checkoutPlanAccess.requiresWorkflow(getProjectRoot(args)))
+        return await checkoutPlanAccess.withWorkflow(getProjectRoot(args), args.planName, () =>
+            runValidationLoop(args),
+        );
     const projectRoot = getProjectRoot(args);
     let result: ValidationPhaseResult | undefined;
     let phaseArgs: ValidationLoopArgs = { ...args, codeReviewConversation: { history: [] } };
@@ -189,7 +196,7 @@ export async function runValidationLoop(args: ValidationLoopArgs): Promise<Workf
         // stopped without a word.
         phaseArgs = { ...phaseArgs, executionContext: undefined, continuationPhase: undefined };
     }
-    const plan = await planDocumentsForCheckout(validationPlanCwd(phaseArgs, projectRoot)).load(args.planName);
+    const plan = await checkoutPlanDocuments.open(validationPlanCwd(phaseArgs, projectRoot)).load(args.planName);
     const phase = validationPhaseForStatus(plan?.attrs.status, plan?.attrs.validationPhase);
     emitStatus(args, validationUserMessage("retry_pause"), "warning");
     return {
@@ -204,7 +211,7 @@ export async function runValidationLoop(args: ValidationLoopArgs): Promise<Workf
 function canonicalOperationalResult(
     args: ValidationLoopArgs,
     projectRoot: string,
-    source: Parameters<typeof classifyValidationOperationalError>[0],
+    source: ValidationOperationalErrorSource,
 ): ValidationPhaseResult {
     const failure = classifyValidationOperationalError(source);
     const decision = decideValidationRecovery({
@@ -237,7 +244,7 @@ export async function loadCanonicalValidationPlan(
     const projectRoot = getProjectRoot(args);
     let plan;
     try {
-        plan = await planDocumentsForCheckout(documentRoot).load(args.planName);
+        plan = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
     } catch (error) {
         if (!(error instanceof PlanFrontMatterParseError)) throw error;
         return {

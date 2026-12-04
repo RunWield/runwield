@@ -1,6 +1,7 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
-import { continueMissingPlanExecution } from "../../plan-store/index.ts";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture, importCanonicalPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -13,10 +14,9 @@ import { fileURLToPath } from "node:url";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { loadPlan } from "../../shared/testing/plan-query-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
-import { addEntry, getWorktreeRegistryPath } from "../../shared/worktree-registry.ts";
+import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
@@ -125,7 +125,7 @@ for (const allow of [false, true]) {
                     assertEquals(existsSync(path), false);
                     assertEquals(await readPlanPackage(identity.identity, { name: "missing" }), beforePackage);
                     assertEquals(readText(getWorktreeRegistryPath(root)), beforeRegistry);
-                    assertEquals(await loadPlan(root, "missing"), null);
+                    assertEquals(await checkoutPlanDocuments.open(root).load("missing"), null);
                 } finally {
                     await git(root, ["worktree", "remove", "--force", path]).catch(() => {});
                     rmSync(container, { recursive: true });
@@ -170,7 +170,7 @@ for (const continueWork of [false, true]) {
                     });
                     if (continueWork) {
                         assertEquals(
-                            (await loadPlan(path, "missing"))?.attrs.planId,
+                            (await checkoutPlanDocuments.open(path).load("missing"))?.attrs.planId,
                             "missing-directory-plan",
                             messages.join("\n"),
                         );
@@ -219,7 +219,7 @@ test("CLI Load Plan gates an external absolute Plan in home before onboarding", 
         assertEquals(result.code, 1);
         assertStringIncludes(new TextDecoder().decode(result.stderr), "--allow-system-directory");
         assertEquals(readText(path), text);
-        assertEquals(await loadPlan(projectRoot, "external"), null);
+        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("external"), null);
     });
 });
 
@@ -270,7 +270,7 @@ test("missing imported recovery rejects every changed attempt owner without writ
                 let ran = false;
                 await assertRejects(
                     () =>
-                        continueMissingPlanExecution(root, "missing", () => {
+                        checkoutPlanAccess.continueMissingExecution(root, "missing", () => {
                             ran = true;
                             return Promise.resolve();
                         }),

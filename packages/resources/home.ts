@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
-import { argv, env, platform, versions } from "node:process";
+import { argv, cwd, env, platform, versions } from "node:process";
 
 /**
  * Read an environment variable when permission is available.
@@ -121,4 +121,16 @@ function windowsHomeDir() {
     const localAppData = readOptionalEnv("LOCALAPPDATA");
     if (localAppData) return localAppData;
     return "";
+}
+
+/**
+ * Primary project root used for RunWield metadata, settings, and command state.
+ *
+ * A function for the same reason as getHomeDir: Deno.cwd() is process-global and
+ * each test realm loads this module at an arbitrary moment, so a `const` snapshot
+ * could capture another test file's temporary chdir and keep it forever. Nothing
+ * in production chdirs, so this reads identically there.
+ */
+export function getCwd() {
+    return cwd();
 }

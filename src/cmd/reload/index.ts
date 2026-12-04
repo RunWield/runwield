@@ -4,7 +4,8 @@
  */
 
 import { discoverAndRegisterThemes, setTheme } from "../../ui/theme/theme.ts";
-import { clearMascotEnabledCache, getSettingsManager } from "../../shared/settings.ts";
+import { clearMascotEnabledCache } from "../../shared/settings.ts";
+import { getSettingsManager } from "@runwield/pi-ai/settings";
 import type { CommandContext } from "../registry.ts";
 
 /**

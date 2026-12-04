@@ -1,3 +1,4 @@
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
@@ -7,7 +8,7 @@ import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { savePlanBodyById } from "../../plan-store/index.ts";
-import { loadPlanBodyById } from "../../shared/testing/plan-query-fixture.ts";
+
 import { createRendererFixture } from "../../../scripts/workspace-memory-fixture.ts";
 import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
 
@@ -119,7 +120,7 @@ test("shared renderer serves concurrent pages with independent current Plan, rev
             }
         }
         const project = join(root, "project-a");
-        const plan = await loadPlanBodyById(project, "fixture-id-0");
+        const plan = await checkoutPlanDocuments.open(project).bodyById("fixture-id-0");
         await savePlanBodyById(
             project,
             "fixture-id-0",

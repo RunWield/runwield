@@ -1,15 +1,35 @@
-import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import {
+    validationCheckpointCanResume,
+    makeValidationCheckpoint,
+    readValidationReviewState,
+} from "@runwield/workflow/state";
+import {
+    inspectPlanFixtureController,
+    recordPlanEvent,
+    seedPlanState,
+    seedPlan,
+} from "../testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
+import {
+    mkdir as fsMkdir,
+    mkdtemp as fsMkdtemp,
+    readFile as fsReadFile,
+    rename as fsRename,
+    rm as fsRm,
+    writeFile as fsWriteFile,
+} from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-
-import { loadPlan } from "../testing/plan-query-fixture.ts";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { workflowEvents } from "@runwield/workflow/events";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import {
@@ -17,15 +37,11 @@ import {
     claimPendingTaskCompletion,
     listPendingTaskCompletions,
     recordAcceptedTaskCompletion,
-} from "../session/task-completion-session.ts";
+} from "@runwield/workflow/completion-outbox";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
-import {
-    makeValidationCheckpoint,
-    readValidationReviewState,
-    validationCheckpointCanResume,
-} from "./validation-checkpoint.ts";
-import { recordPlanEvent } from "../../plan-store/index.ts";
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+
+import { recordValidationRepairCompletion, settleClaimedValidationRepair } from "./validation-supervisor.ts";
+import { getLockHostname } from "@runwield/resources/locks";
 
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
 
@@ -33,37 +49,73 @@ function hostedSessionManager(sessionManager: SessionManager): HostedSessionMana
     return sessionManager as HostedSessionManager;
 }
 
-test("validation checkpoint survives a new Plan load", async () => {
+test("a checked validation checkpoint preserves Plan text and rejects stale controller evidence", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-validation-checkpoint-"));
     try {
-        await seedPlan(root, "demo", "# Demo\n", {
-            planId: "plan-demo",
-            classification: "PLANNED_CHANGE",
-            status: "implemented",
-            worktreeId: "wt-demo",
-        });
-        const plan = await loadPlan(root, "demo");
-        assertExists(plan);
-        const checkpoint = makeValidationCheckpoint({
-            attemptId: "wt-demo",
-            generation: "generation-one",
-            status: "implemented",
-            phase: "mechanical",
-            state: "awaiting_repair",
-            repairKind: "ci",
-            repairGeneration: "repair-one",
-        });
-        await seedPlanState(root, "demo", { validationCheckpoint: checkpoint }, plan.attrs, {
-            expectedRevision: plan.revision,
-        });
+        await withRetainedPlanFixture(root, async () => {
+            const path = join(root, "docs/plans/demo.md");
+            await fsMkdir(join(root, "docs/plans"), { recursive: true });
+            const historical =
+                '---\nplanId: "plan-demo"\nclassification: "PLANNED_CHANGE"\nstatus: "implemented"\nvalidationCiAttempts: 92\n---\n# Demo\n';
+            await fsWriteFile(path, historical);
+            const identity = { planName: "demo", planId: "plan-demo" };
+            const readController = () => inspectPlanFixtureController(root, identity);
+            assertEquals(await readController(), null);
+            const documents = checkoutPlanDocuments.open(root);
+            const plan = await documents.load("demo");
+            assertExists(plan);
+            const checkpoint = makeValidationCheckpoint({
+                attemptId: "wt-demo",
+                generation: "generation-one",
+                status: "implemented",
+                phase: "mechanical",
+                state: "awaiting_repair",
+                repairKind: "ci",
+                repairGeneration: "repair-one",
+            });
+            const checked = {
+                expectedRevision: plan.revision,
+                expectedControllerRevision: plan.controllerRevision,
+                expectedPlanId: "plan-demo",
+            };
+            assertEquals(checked.expectedControllerRevision, 0);
+            const wrongPlan = { ...checked, expectedPlanId: "another-plan" };
+            const review = { round: 1, ledger: { sequence: 0, items: [] }, checkedCommit: "a".repeat(40) };
+            for (const operation of [
+                () => checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", checkpoint, wrongPlan),
+                () => checkoutPlanUpdates.saveEpicIntegrationReview(root, "demo", review, wrongPlan),
+            ]) {
+                await assertRejects(operation, Error, "Plan ID");
+                assertEquals(await fsReadFile(path, "utf8"), historical);
+                assertEquals(await readController(), null);
+            }
 
-        const reopened = await loadPlan(root, "demo");
-        assertExists(reopened);
-        const value = reopened.attrs.validationCheckpoint;
-        assert(value && typeof value === "object" && !Array.isArray(value));
-        assert(isValidationCheckpoint(value));
-        assertEquals(value.generation, "generation-one");
-        assertEquals(value.repairGeneration, "repair-one");
+            await checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", checkpoint, checked);
+            const controller = await readController();
+            assertExists(controller);
+            assertEquals(controller.state.validationCiAttempts, 92);
+            await assertRejects(
+                () => checkoutPlanUpdates.saveValidationCheckpoint(root, "demo", undefined, checked),
+                Error,
+                "The workflow advanced",
+            );
+            await checkoutPlanUpdates.saveEpicIntegrationReview(root, "demo", review, {
+                ...checked,
+                expectedControllerRevision: controller.revision,
+            });
+
+            const reopened = await checkoutPlanDocuments.open(root).load("demo");
+            assertExists(reopened);
+            assertEquals(await fsReadFile(path, "utf8"), historical);
+            assertEquals(reopened.markdown, plan.markdown);
+            assertEquals(reopened.revision, plan.revision);
+            assertEquals(reopened.attrs.epicIntegrationReview, review);
+            const value = reopened.attrs.validationCheckpoint;
+            assert(value && typeof value === "object" && !Array.isArray(value));
+            assert(isValidationCheckpoint(value));
+            assertEquals(value.generation, "generation-one");
+            assertEquals(value.repairGeneration, "repair-one");
+        });
     } finally {
         await fsRm(root, { recursive: true }).catch(() => {});
     }
@@ -106,7 +158,7 @@ test("semantic feedback commits open Review Issues with the lifecycle transition
             "# Demo",
             root,
         );
-        const plan = await loadPlan(root, "demo");
+        const plan = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "wt-demo",
@@ -146,7 +198,7 @@ test("semantic feedback commits open Review Issues with the lifecycle transition
             },
         });
 
-        const reopened = await loadPlan(root, "demo");
+        const reopened = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(reopened);
         assertEquals(reopened.attrs.status, "implemented");
         assertEquals(reopened.attrs.validationCheckpoint?.state, "awaiting_repair");
@@ -165,7 +217,7 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
             status: "implemented",
             worktreeId: "wt-demo",
         });
-        const plan = await loadPlan(root, "demo");
+        const plan = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(plan);
         const checkpoint = makeValidationCheckpoint({
             attemptId: "wt-demo",
@@ -211,7 +263,7 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
             report: "This duplicate must not replace the first receipt.",
         });
 
-        const reopened = await loadPlan(root, "demo");
+        const reopened = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(reopened);
         assertEquals(reopened.attrs.validationCheckpoint?.state, "ready");
         assertEquals(reopened.attrs.validationCheckpoint?.repairCompletedOperationId, "repair-one");
@@ -234,6 +286,120 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
         );
     } finally {
         await fsRm(root, { recursive: true }).catch(() => {});
+    }
+});
+
+test("a busy validation owner and a failed journal write both leave the exact repair report available for retry", async () => {
+    const root = await makeValidationProjectRoot("demo", {
+        classification: "PLANNED_CHANGE",
+        status: "implemented",
+    });
+    const plan = await checkoutPlanDocuments.open(root).load("demo");
+    assertExists(plan);
+    const checkpoint = makeValidationCheckpoint({
+        attemptId: "in-place",
+        generation: "validation-one",
+        status: "implemented",
+        phase: "mechanical",
+        state: "awaiting_repair",
+        repairKind: "semantic",
+        repairGeneration: "repair-one",
+        ownerPid: process.pid,
+        ownerHostname: getLockHostname(),
+    });
+    await seedPlanState(root, "demo", { validationCheckpoint: checkpoint }, plan.attrs, {
+        expectedRevision: plan.revision,
+    });
+    const sessionDirectory = join(root, "sessions");
+    const manager = SessionManager.create(root, sessionDirectory);
+    manager.appendMessage({ role: "user", timestamp: Date.now(), content: "Repair the finding." });
+    manager.appendMessage(fauxAssistantMessage(fauxText("Ready.")));
+    const sessionPath = manager.getSessionFile();
+    assertExists(sessionPath);
+    const session = new HostedSession({ id: "repair-retry", cwd: root, sessionManager: hostedSessionManager(manager) });
+    const agent = { dispose: () => {} };
+    session.setRootAgentSession(agent);
+    session.setActiveExecutionWorkflow({
+        planName: "demo",
+        triageMeta: { classification: "PLANNED_CHANGE" },
+        executionAgent: "engineer",
+        executionStarted: true,
+        validationGeneration: "validation-one",
+        validationRepairGeneration: "repair-one",
+    });
+    try {
+        const report = { hostedSession: session, agentName: "engineer", report: "Done.", timestampMs: 10 };
+        const firstId = recordAcceptedTaskCompletion({ ...report, toolCallId: "first" });
+        assertExists(firstId);
+        const first = claimPendingTaskCompletion(session, agent);
+        assertExists(first);
+        const secondId = recordAcceptedTaskCompletion({ ...report, toolCallId: "other" });
+        assertExists(secondId);
+        const second = claimPendingTaskCompletion(session, agent);
+        assertExists(second);
+        assertEquals(first.completionId, firstId);
+        assertEquals(second.completionId, secondId);
+
+        const args = { projectRoot: root, planName: "demo", repairGeneration: "repair-one" };
+        const error = await assertRejects(() => settleClaimedValidationRepair(args, session, first), Error);
+        assertEquals(error.constructor.name, "ValidationAlreadyRunningError");
+        const stillOwned = await checkoutPlanDocuments.open(root).load("demo");
+        assertExists(stillOwned);
+        assertEquals(stillOwned.attrs.validationCheckpoint, checkpoint);
+        const retry = claimPendingTaskCompletion(session, agent);
+        assertExists(retry);
+        assertEquals(retry.completionId, firstId);
+
+        await seedPlanState(
+            root,
+            "demo",
+            { validationCheckpoint: { ...checkpoint, ownerPid: undefined, ownerHostname: undefined } },
+            stillOwned.attrs,
+            { expectedRevision: stillOwned.revision },
+        );
+        const savedPath = `${sessionPath}.saved`;
+        await fsRename(sessionPath, savedPath);
+        await fsMkdir(sessionPath);
+        try {
+            await assertRejects(() => settleClaimedValidationRepair(args, session, retry), Error);
+            assertEquals(
+                (await checkoutPlanDocuments.open(root).load("demo"))?.attrs.validationCheckpoint
+                    ?.repairCompletedOperationId,
+                "repair-one",
+            );
+            const failedAcknowledgment = claimPendingTaskCompletion(session, agent);
+            assertExists(failedAcknowledgment?.workflowToolEvent);
+            assertEquals(failedAcknowledgment.completionId, firstId);
+            const event = failedAcknowledgment.workflowToolEvent;
+            assertThrows(() => workflowEvents(session).settle(event), Error);
+        } finally {
+            await fsRm(sessionPath, { recursive: true });
+            await fsRename(savedPath, sessionPath);
+        }
+        const finalClaim = claimPendingTaskCompletion(session, agent);
+        assertExists(finalClaim);
+        assertEquals(finalClaim.completionId, firstId);
+        await settleClaimedValidationRepair(args, session, finalClaim);
+        const reopened = new HostedSession({
+            id: "repair-retry-reopened",
+            cwd: root,
+            sessionManager: hostedSessionManager(SessionManager.open(sessionPath, sessionDirectory, root)),
+        });
+        try {
+            assertEquals(
+                listPendingTaskCompletions(reopened).map(({ completionId }) => completionId),
+                [secondId],
+            );
+        } finally {
+            reopened.dispose();
+        }
+        assertEquals(
+            listPendingTaskCompletions(session).map(({ completionId }) => completionId),
+            [secondId],
+        );
+    } finally {
+        session.dispose();
+        await fsRm(root, { recursive: true, force: true });
     }
 });
 

@@ -18,6 +18,7 @@ import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { checkPackagedMetricsExport } from "./metrics-export.ts";
 import { checkPackagedAgents } from "./agents.ts";
 import { checkPackagedSkills } from "./skills.ts";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
 
 /** @param {string} name */
 function requiredEnv(name: string): string {
@@ -192,6 +193,19 @@ export async function runPackageSmokeCommand(argv: string[]): Promise<void> {
         console.log("[RunWield] Packaged skills passed.");
         return;
     }
+    if (subcommand === "model-presets") {
+        const projectRoot = getCwd();
+        const { activeName, presets } = modelPreferences.listPresets(projectRoot);
+        if (activeName !== "codex" || !presets.codex || !presets["claude-mixed"]) {
+            throw new Error("The packaged CLI could not load the bundled preset catalog.");
+        }
+        const engineer = modelPreferences.forAgent(projectRoot, "engineer");
+        if (!engineer.model?.startsWith("openai-codex/") || !engineer.thinkingLevel) {
+            throw new Error("The packaged CLI could not resolve the configured Engineer model.");
+        }
+        console.log("[RunWield] Packaged model presets passed.");
+        return;
+    }
     if (subcommand === "metrics-export") {
         await checkPackagedMetricsExport();
         console.log("[RunWield] Packaged metrics export passed.");
@@ -223,6 +237,6 @@ export async function runPackageSmokeCommand(argv: string[]): Promise<void> {
         return;
     }
     throw new Error(
-        "Usage: wld package-smoke <core-flows|publication|codemode|image-resize|remote-session-save|metrics-export|skills|agents>",
+        "Usage: wld package-smoke <core-flows|publication|codemode|image-resize|remote-session-save|metrics-export|skills|agents|model-presets>",
     );
 }

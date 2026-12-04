@@ -8,7 +8,7 @@ import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from "node:f
 
 import { parseArgs } from "../../shared/cli-args.ts";
 import { dirname, join, resolve } from "node:path";
-import { AGENTS } from "../../shared/session/agent-registry.ts";
+import { agentRegistry } from "@runwield/agents";
 import { SLEEP_PROMPT_PATH } from "../../constants.ts";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
 import { resolveMemoryCollection } from "../../shared/memory-collection.ts";
@@ -100,7 +100,7 @@ export async function runSleepCommand(argv: string[], options: SleepCommandOptio
 
     if (!options.uiAPI) {
         await options.sessionPort.startInteractiveSession("/sleep", {
-            initialAgentName: AGENTS.ENGINEER,
+            initialAgentName: agentRegistry.ids.primary.ENGINEER,
         });
         return;
     }
@@ -129,7 +129,7 @@ export async function runSleepCommand(argv: string[], options: SleepCommandOptio
     await exportMnemotecaCollection(collectionName, backupPath, mnemoteca);
     options.uiAPI.appendSystemMessage(`[RunWield] Memory backup created before sleep mode: ${backupPath}`);
 
-    await sessionRuntime.switchAgent(runtimeSessionId, { agentName: AGENTS.ENGINEER });
+    await sessionRuntime.switchAgent(runtimeSessionId, { agentName: agentRegistry.ids.primary.ENGINEER });
 
     const runContext = [
         sleepPrompt,

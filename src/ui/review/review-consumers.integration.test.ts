@@ -13,14 +13,14 @@ import {
     diffTrees,
     getWorktreeReviewDiff,
     WorktreeReviewComparisonError,
-} from "../../shared/workflow/git-snapshot.ts";
+} from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
-    type createReviewDiffTool,
     type ReviewDiffDetails,
     type ReviewDiffParams,
     type ReviewDiffTexts,
-} from "../../shared/workflow/review-diff-tool.ts";
+} from "@runwield/workflow/review";
+import type { ReviewDiffTool } from "@runwield/session-runtime/validation-feedback";
 import { git, makeRecordedSession, makeUi, runValidationPhase } from "../../shared/workflow/validation-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "../workspace/server/session-continuation.ts";
 import { startCodeReviewSurface } from "./review-launcher.ts";
@@ -65,7 +65,7 @@ interface ReviewDiffFixtureSurface {
     execute: (id: string, params: ReviewDiffParams) => Promise<ReviewDiffFixtureResult>;
 }
 
-type ReviewDiffFixtureTool = ReturnType<typeof createReviewDiffTool> & ReviewDiffFixtureSurface;
+type ReviewDiffFixtureTool = ReviewDiffTool & ReviewDiffFixtureSurface;
 
 interface ReviewFileContentFixture {
     oldContent: string | null;

@@ -69,9 +69,8 @@ stop();
 /**
  * @param {ReaderPayload} payload
  * @param {(reader: ReaderBrowser) => Promise<void>} check
- * @param {number} exitStatus
  */
-async function withReader(payload, check, exitStatus = 200, home = false) {
+async function withReader(payload, check, { exitStatus = 200, home = false, storage = {}, response } = {}) {
     await withProcessGlobalTestLock(async () => {
         const browser = new Window({ url: "http://localhost/review" });
         const names = [
@@ -91,6 +90,8 @@ async function withReader(payload, check, exitStatus = 200, home = false) {
             "getComputedStyle",
             "requestAnimationFrame",
             "cancelAnimationFrame",
+            "addEventListener",
+            "removeEventListener",
             "IS_REACT_ACT_ENVIRONMENT",
             "fetch",
             "close",
@@ -107,6 +108,9 @@ async function withReader(payload, check, exitStatus = 200, home = false) {
                 const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : browser[name];
                 Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
             }
+            globalThis.addEventListener = browser.addEventListener.bind(browser);
+            globalThis.removeEventListener = browser.removeEventListener.bind(browser);
+            for (const [key, value] of Object.entries(storage)) browser.localStorage.setItem(key, value);
             globalThis.closed = false;
             // Emulate a browser that refuses script-initiated closure of a user-opened tab.
             globalThis.close = () => {
@@ -120,9 +124,10 @@ async function withReader(payload, check, exitStatus = 200, home = false) {
                     body: options?.body || "",
                 });
                 return Promise.resolve(
-                    new Response(exitStatus === 200 ? "" : "Read session could not stop.", {
-                        status: exitStatus,
-                    }),
+                    response?.() ??
+                        new Response(exitStatus === 200 ? "" : "Read session could not stop.", {
+                            status: exitStatus,
+                        }),
                 );
             };
             const { ArtifactReadSurface, PlanHomeSurface } = await importTestBundle(bundle.outputFiles[0].text);
@@ -235,7 +240,7 @@ test("standalone reader stays open when its read session cannot stop", async () 
             );
             assert(closeButton && !closeButton.disabled, "Close must remain available for retry");
         },
-        503,
+        { exitStatus: 503 },
     );
 });
 
@@ -256,8 +261,65 @@ test("IDless Plan home shows pending workflow notice in the main document pane",
             assertEquals(container.querySelectorAll("main .rw-artifact-notices p").length, 1);
             return Promise.resolve();
         },
-        200,
-        true,
+        { home: true },
+    );
+});
+
+test("Plan home saves an older draft with the observed body hash and revision", async () => {
+    const planId = "imported-plan";
+    const resource = "context.md";
+    const documentUrl = `/api/owner/projects/project-id/plans/${planId}/documents`;
+    const original = {
+        planId,
+        planName: "imported",
+        resource,
+        body: "# Original checkout\n",
+        bodyHash: "observed-body-hash",
+        revision: "observed-revision",
+        writable: true,
+        documents: [{ name: resource, role: "context" }],
+    };
+    const body = "# Restored draft\n";
+    await withReader(
+        { planId, documentUrl, packageDocument: original },
+        async ({ container, requests }) => {
+            assertStringIncludes(container.textContent, "A local unsaved draft is available for this Plan body.");
+            const button = (label: string) =>
+                [...container.querySelectorAll("button")].find((node) => node.textContent === label);
+            const restore = button("Restore draft");
+            assert(restore);
+            await act(() => restore.click());
+            const save = button("Save");
+            assert(save && !save.disabled);
+            await act(() => save.click());
+            assertEquals(
+                requests.map(({ path, method, body }) => ({ path, method, body: JSON.parse(body) })),
+                [
+                    {
+                        path: `${documentUrl}/${resource}`,
+                        method: "POST",
+                        body: {
+                            body,
+                            expectedBodyHash: original.bodyHash,
+                            expectedRevision: original.revision,
+                            revision: original.revision,
+                        },
+                    },
+                ],
+            );
+            assertStringIncludes(container.textContent, "Restored draft");
+        },
+        {
+            home: true,
+            storage: {
+                [`runwield:workspace:${documentUrl}:plan:${planId}:${resource}:bodyDraft`]: JSON.stringify({
+                    body,
+                    baseBodyHash: original.revision,
+                }),
+            },
+            response: () =>
+                Response.json({ ...original, body, bodyHash: "saved-body-hash", revision: "saved-revision" }),
+        },
     );
 });
 

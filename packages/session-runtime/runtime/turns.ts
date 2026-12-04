@@ -1,23 +1,20 @@
+import { restoreSteering } from "./images.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
-import { AGENTS, agentRegistry } from "../../../src/shared/session/agent-registry.ts";
-import {
-    abortActiveSession as abortActiveSessionFn,
-    steerRootSessionWithTarget,
-} from "../../../src/shared/session/session.ts";
-import { formatBackgroundTaskCompletion } from "../../../src/shared/session/background-tasks.ts";
-import type { BackgroundTaskStatus } from "../../../src/shared/session/background-tasks.ts";
-import {
-    resolveNamedInvocation,
-    withNamedInvocationDisplayMessage,
-} from "../../../src/shared/session/named-invocation.ts";
+import { agentRegistry } from "@runwield/agents";
+import { agentTurnControl } from "../agent-turn-control.ts";
+import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
+import { resolveNamedInvocation } from "../native-commands.ts";
+import { extractInvocationCommand } from "../native-commands/named-invocation.ts";
+import { hostedCommandDirectory } from "./cataloged-directory.ts";
+import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
-import { rollSessionTranscriptSegment } from "../../../src/shared/session/segment-rollover.ts";
+import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segment-rollover.ts";
 import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
 } from "../../../src/shared/session/prompt-template-settings.ts";
-import { recordManualModelSelection } from "../../../src/shared/session/active-agent-session.ts";
+import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { RuntimeInteractionTypes } from "../interactions.ts";
 
@@ -109,10 +106,7 @@ export class RuntimeTurns {
     private resultDrains = new Map<string, Promise<void>>();
     private resultAcquisitions = new Set<string>();
     private steeringResults = new Map<string, RuntimeSteeringResult>();
-    private steeringInFlight = new Map<
-        string,
-        Promise<import("@earendil-works/pi-coding-agent").AgentSession | null>
-    >();
+    private steeringInFlight = new Map<string, Promise<RuntimeSteeringResult["target"] | null>>();
     private steeringCleanup = new Map<string, Promise<void>>();
 
     clearBackgroundSteering(session: import("../host.ts").HostedSession): Promise<void> {
@@ -187,15 +181,17 @@ export class RuntimeTurns {
         if (!session) return;
         const tasks = session.backgroundTasks;
         while (!session.disposed && tasks.pendingCompletions().length > 0) {
-            const result: BackgroundTaskStatus = tasks.pendingCompletions()[0];
+            const result = tasks.pendingCompletions()[0];
             const id = result.task_id;
             if (this.managedOperations.hasOperation(sessionId) || session.isTurnActive()) {
                 const root = getRuntimeRootAgentSession(session);
                 if (root?.isStreaming && !this.steeringResults.has(sessionId)) {
                     const text = formatBackgroundTaskCompletion(result);
-                    const delivery = steerRootSessionWithTarget(session, text, undefined, (steeringTarget) => {
+                    const delivery = (async () => {
+                        const steeringTarget = root;
                         const manager = session.getRootSessionManager();
                         manager?.appendCustomEntry?.("runwield.background_task_steering", { taskId: id, text });
+                        if (!steeringTarget.getSteeringMessages) return null;
                         const initialLength = steeringTarget.getSteeringMessages().length;
                         const unsubscribe = steeringTarget.subscribe((event) => {
                             if (event.type !== "queue_update") return;
@@ -217,7 +213,8 @@ export class RuntimeTurns {
                             queueLength: initialLength,
                             unsubscribe,
                         });
-                    }).catch(() => null);
+                        return await restoreSteering(steeringTarget, text);
+                    })().catch(() => null);
                     this.steeringInFlight.set(sessionId, delivery);
                     const target = await delivery;
                     if (this.steeringInFlight.get(sessionId) === delivery) this.steeringInFlight.delete(sessionId);
@@ -274,8 +271,17 @@ export class RuntimeTurns {
     ): Promise<UserPromptResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
+        let managed = hostedSession.getManagedMetadata?.() || null;
+        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
+        if (managed && !this.managedOperations.hasOperation(sessionId)) {
+            await this.sync.synchronizeManagedSession(sessionId);
+            managed = hostedSession.getManagedMetadata() || managed;
+        }
+        const commandCwd = extractInvocationCommand(options.initialRequest)
+            ? await hostedCommandDirectory(this.services, hostedSession, true)
+            : hostedSession.getActiveExecutionCwd();
         const namedInvocation = await resolveNamedInvocation({
-            cwd: hostedSession.cwd,
+            cwd: commandCwd,
             text: options.initialRequest,
             images: options.initialImages || [],
         });
@@ -292,7 +298,11 @@ export class RuntimeTurns {
             if (!namedInvocation.model && !namedInvocation.agentName && pending.manualModel && pending.model) {
                 namedInvocation.model = pending.provider ? `${pending.provider}/${pending.model}` : pending.model;
             }
-            if (!namedInvocation.agentName && options.agentName && options.agentName !== AGENTS.ROUTER) {
+            if (
+                !namedInvocation.agentName &&
+                options.agentName &&
+                options.agentName !== agentRegistry.ids.primary.ROUTER
+            ) {
                 namedInvocation.agentName = options.agentName;
             }
         }
@@ -308,8 +318,6 @@ export class RuntimeTurns {
                 preparedModelOverride ||= imagePreflight.preparedModelOverride;
             }
         }
-        let managed = hostedSession.getManagedMetadata?.() || null;
-        const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
         const deferredFirstTurnId = isDeferredFirstTurn ? crypto.randomUUID() : "";
         let deferredBusyStarted = false;
         if (isDeferredFirstTurn) {
@@ -329,7 +337,7 @@ export class RuntimeTurns {
                 deferredBusyStarted = true;
             }
             const activeAgentInfo = hostedSession.getActiveAgentInfo?.() || null;
-            const agentName = options.agentName || activeAgentInfo?.agentName || AGENTS.ROUTER;
+            const agentName = options.agentName || activeAgentInfo?.agentName || agentRegistry.ids.primary.ROUTER;
             if (namedInvocation.kind !== "prompt_template") {
                 hostedSession.mergePendingManagedTurnIntent?.({ agentName });
             }
@@ -352,10 +360,6 @@ export class RuntimeTurns {
             }
         }
         if (!managed) throw new Error("SessionRuntime.promptUserTurn: segmented Session metadata is unavailable");
-        if (!isDeferredFirstTurn && !this.managedOperations.hasOperation(sessionId)) {
-            await this.sync.synchronizeManagedSession(sessionId);
-            managed = hostedSession.getManagedMetadata() || managed;
-        }
         options = {
             ...options,
             metricsUserInitiated: true,
@@ -423,7 +427,7 @@ export class RuntimeTurns {
             }
             if (result.templateNewSession && namedInvocation.kind === "prompt_template") {
                 const created = await this.lifecycle.createSession({
-                    cwd: hostedSession.cwd,
+                    cwd: commandCwd,
                     deferPersistenceUntilFirstMessage: true,
                 });
                 const next = this.services.sessionHost.requireSession(created.sessionId);
@@ -497,6 +501,10 @@ export class RuntimeTurns {
             {
                 name: "prompt",
                 options: operationOptions,
+                pinRemoteGeneration: Boolean(
+                    operationOptions.namedInvocationPayload ||
+                    extractInvocationCommand(operationOptions.initialRequest),
+                ),
                 emitPromptEvents:
                     operationOptions.promptTemplate || operationOptions.emitInitialEvents === false ? false : undefined,
                 activateAgent: operationOptions.promptTemplate ? false : undefined,
@@ -517,7 +525,7 @@ export class RuntimeTurns {
                                 type: RuntimeInteractionTypes.SELECT,
                                 prompt: `/${template.name} requires ${agentRegistry.displayName(
                                     profile.agentName,
-                                    hostedSession.cwd,
+                                    hostedSession.getActiveExecutionCwd(),
                                 )}. This session has ${conflict}.`,
                                 options: [
                                     { value: "new_session", label: "Open in new session" },
@@ -653,16 +661,7 @@ export class RuntimeTurns {
         return result;
     }
 
-    async rollManagedSessionSegment(
-        sessionId: string,
-        options: {
-            kind: "execution" | "semantic_repair";
-            transcriptCwd?: string;
-            continuation: import("../../../src/shared/session/segment-rollover.ts").SegmentRolloverResult["continuation"];
-            expectedGeneration?: number | null;
-            lineageGroupKey?: string | null;
-        },
-    ) {
+    async rollManagedSessionSegment(sessionId: string, options: SegmentRolloverRequest) {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.rollManagedSessionSegment: session not found");
         if (this.services.remotePersistence) {
@@ -671,7 +670,7 @@ export class RuntimeTurns {
             return await this.services.remotePersistence.rollover(hostedSession, options);
         }
         if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
-        return await rollSessionTranscriptSegment({
+        return await sessionTranscriptRollover.rollManaged({
             hostedSession,
             ownerCoordinationStore: this.services.sessionStore,
             ownerInstanceId: this.services.ownerInstanceId,
@@ -730,7 +729,7 @@ export class RuntimeTurns {
                 const transitionId = session.getAgentTransitionId?.();
                 if (transitionId) session.completeAgentTransition(transitionId);
                 if (!onlyReviewInteraction) {
-                    agentCanceled = abortActiveSessionFn(session);
+                    agentCanceled = agentTurnControl.abortActive(session);
                     if (agentCanceled || turnActive) session.suppressNextAgentStoppedAttention();
                 }
                 aborted = operationCanceled || agentCanceled || hasBackgroundWork;
@@ -772,7 +771,7 @@ export class RuntimeTurns {
             const transitionId = session.getAgentTransitionId?.();
             if (transitionId) session.completeAgentTransition(transitionId);
             if (!onlyReviewInteraction) {
-                agentCanceled = abortActiveSessionFn(session);
+                agentCanceled = agentTurnControl.abortActive(session);
                 if (agentCanceled || turnActive) session.suppressNextAgentStoppedAttention();
             }
             aborted = operationCanceled || agentCanceled || hasBackgroundWork;
@@ -795,7 +794,7 @@ export class RuntimeTurns {
     async promptSession(
         sessionId: string,
         options: PromptSessionOptions,
-        capability: import("../../../src/shared/session/managed-operation.ts").ManagedOperationCapability | null = null,
+        capability: import("../managed-operation.ts").ManagedOperationCapability | null = null,
     ): Promise<PromptSessionResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptSession: session not found");
