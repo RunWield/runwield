@@ -72,8 +72,9 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
                     ciRuns += 1;
                     setExactProjectCustomSetting(
                         "verification_command",
+                        // Keep the early error and the flood on one pipe so their order is stable under load.
                         ciRuns === 1
-                            ? "printf 'FIRST-ERROR\\n' >&2; sleep 0.05; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 1"
+                            ? "printf 'FIRST-ERROR\\n'; i=1; while [ $i -le 2000 ]; do echo line-$i; i=$((i+1)); done; echo LAST-LINE; exit 1"
                             : "printf ok",
                         projectRoot,
                     );
