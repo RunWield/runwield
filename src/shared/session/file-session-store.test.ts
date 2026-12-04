@@ -1,7 +1,7 @@
 import { projects } from "@runwield/projects";
 import { projectPath, lockPath, manifestPath } from "@runwield/session-files";
 import { platform } from "node:process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -17,6 +17,7 @@ import {
 } from "@runwield/session-runtime/persistence";
 import type { PlanAssociation, SessionSegmentLineageEvidence } from "@runwield/session-runtime/transcript";
 import { catalogLockPath } from "@runwield/session-runtime/persistence/testing";
+import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 
 const TIMESTAMP = "2026-01-01T00:00:00.000Z";
 
@@ -1158,6 +1159,47 @@ async function exists(path: string) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
         throw error;
     }
+}
+
+for (const markerAvailable of [true, false]) {
+    test(`Session publication settles with a ${markerAvailable ? "writable" : "blocked"} search refresh marker`, async () => {
+        const fixture = await makeFixture();
+        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+        const marker = await getWorkspaceSearchRefreshMarker(fixture.projectRoot);
+        try {
+            if (!markerAvailable) await mkdir(marker, { recursive: true });
+            const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
+            const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "search-refresh");
+            const { proof: initialProof } = await store.ensureSessionCatalogRecordAndAcquire({
+                locator: {
+                    projectId: project.projectId,
+                    piSessionId: "search-refresh",
+                    transcriptPath,
+                    transcriptCwd: fixture.projectRoot,
+                    source: "created",
+                },
+                activation: { ownerInstanceId: "writer", ownerProcessKind: "test", phase: "preparing" },
+            });
+            const bytes = await readFile(transcriptPath);
+            const hydrated = store.changeSessionActivationPhase(initialProof, "hydrated");
+            const proof = store.changeSessionActivationPhase(hydrated, "checkpointing");
+
+            const published = store.publishGenerationAndRelease(proof, {
+                generation: 0,
+                byteLength: bytes.length,
+                terminalEntryId: null,
+                digestHex: createHash("sha256").update(bytes).digest("hex"),
+            });
+
+            if (markerAvailable) assert(/^\d+\n$/.test(readFileSync(marker, "utf8")));
+            assertEquals(published.activation?.state, "idle");
+            assertEquals(published.generation?.generation, 0);
+        } finally {
+            store.close();
+            await rm(marker, { recursive: true, force: true });
+            await rm(fixture.rootDir, { recursive: true });
+        }
+    });
 }
 
 test("Plan Association manifest projection commits with the published generation", async () => {
