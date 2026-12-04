@@ -521,6 +521,53 @@ test("home admission sees an absent sibling after a passive read warmed the Git 
     }
 });
 
+for (const effect of ["absent", "detached"] as const) {
+    test(`home admission refreshes a warm inventory when a sibling becomes ${effect}`, async () => {
+        const root = await realpath(await fixture.checkout());
+        const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-warm-active-inventory-")));
+        const sibling = join(scratch, "sibling");
+        const arriving = join(scratch, "arriving");
+        try {
+            await git(root, ["worktree", "add", "-b", "warm-active-inventory", sibling]);
+            const { primary } = await enterProjectRuntime(root);
+            const before = await readFile(primary.layoutMarkerPath, "utf8");
+            const registrationPath = join(root, ".git", "worktrees", "sibling", "gitdir");
+            const backlink = await readFile(registrationPath, "utf8");
+            const registration = await lstat(registrationPath);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            await enterProjectRuntime(root);
+
+            if (effect === "absent") {
+                await rm(sibling, { recursive: true });
+                await enterProjectRuntime(root);
+            } else {
+                await rm(join(sibling, ".git"));
+                const retained = join(getRunWieldRuntimeDir(sibling), "internal", "debug", "retained.txt");
+                await mkdir(dirname(retained), { recursive: true });
+                await writeFile(retained, "retained source\n");
+                await rejects(() => enterProjectRuntime(root), /folders exist but whose .git links are missing/);
+                equal(await readFile(retained, "utf8"), "retained source\n");
+                await rm(sibling, { recursive: true });
+            }
+            equal(await readFile(primary.layoutMarkerPath, "utf8"), before);
+            equal(await readFile(registrationPath, "utf8"), backlink);
+            equal((await lstat(registrationPath)).ctimeMs, registration.ctimeMs);
+
+            await git(root, ["worktree", "add", "-b", "warm-active-arriving", arriving]);
+            const source = join(getRunWieldRuntimeDir(arriving), "internal", "debug", "arriving.txt");
+            await mkdir(dirname(source), { recursive: true });
+            await writeFile(source, "arriving source\n");
+            await enterProjectRuntime(root);
+            const current = resolveProjectRuntimeLayout(arriving).selected.internalRoot;
+            equal(await readFile(join(current, "debug", "arriving.txt"), "utf8"), "arriving source\n");
+            await rejects(() => lstat(source), { code: "ENOENT" });
+        } finally {
+            await rm(scratch, { recursive: true, force: true });
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+}
+
 test("home admission rechecks a marker update after cleanup releases the registry lock", async () => {
     const root = await realpath(await fixture.checkout());
     const scratch = await realpath(await mkdtemp(join(tmpdir(), "home-admission-marker-update-")));
