@@ -17,7 +17,7 @@ import {
  * explicitly declares it done enough.
  */
 
-import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
@@ -181,9 +181,9 @@ export async function handleEpicPlan({
     async function ensureEpicReadinessPassed() {
         if (plan.attrs.status !== "approved" || epicReadinessRecorded) return true;
         if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
-        const updatedAttrs = await applyObservedPlanEventAndRead(
+        const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
             projectRoot,
-            await observeCheckoutPlan(projectRoot, plan),
+            await checkoutPlanLifecycle.observe(projectRoot, plan),
             "epic_readiness_passed",
         );
         plan.attrs = { ...plan.attrs, ...updatedAttrs };
@@ -380,7 +380,7 @@ export async function handleEpicPlan({
         }
 
         if (answer === "done_enough") {
-            const observed = await observeCheckoutPlan(projectRoot, plan);
+            const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
             const summary = buildEpicDoneEnoughSummary(children);
             uiAPI.appendSystemMessage(
                 [
@@ -400,7 +400,7 @@ export async function handleEpicPlan({
                 continue;
             }
             const updatedAttrs = await runAction(() =>
-                applyObservedPlanEventAndRead(projectRoot, observed, "epic_done_enough", {
+                checkoutPlanLifecycle.applyObservedEventAndRead(projectRoot, observed, "epic_done_enough", {
                     epicDoneEnoughSummary: summary,
                 }),
             );

@@ -74,6 +74,7 @@
         "./history-files": "./history-files.ts",
         "./artifact-files": "./artifact-files.ts",
         "./lifecycle": "./lifecycle.ts",
+        "./project-lifecycle": "./project-lifecycle.ts",
         "./questions": "./questions.ts",
         "./review-images": "./review-images.ts",
         "./checkout-plan-review": "./checkout-plan-review.ts",

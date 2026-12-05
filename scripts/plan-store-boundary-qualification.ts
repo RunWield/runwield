@@ -307,8 +307,8 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         modules: ["packages/plans/collaboration-lock.ts"],
     },
     "src/shared/workflow/plan-lifecycle.test.ts": {
-        reason: "Exercise the owner event writer, including its checkpoint and lock errors for retained Plans.",
-        modules: ["packages/plans/collaboration-lock.ts", "packages/plans/checkout-lifecycle-events.ts"],
+        reason: "Arrange a retained collaboration lock and verify the public lifecycle reports the refusal.",
+        modules: ["packages/plans/collaboration-lock.ts"],
     },
     "src/shared/workflow/state-transition.test.ts": {
         reason: "Owner unit qualification for transition lock sets, revisions, compensation and interrupted effects.",

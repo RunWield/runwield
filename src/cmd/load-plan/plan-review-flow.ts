@@ -5,7 +5,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
-import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 
 /**
@@ -452,7 +452,7 @@ export async function reviewLoadedPlanDirectly({
             if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) {
                 return { keepPlanAgentActive: true };
             }
-            const observed = await observeCheckoutPlan(projectRoot, {
+            const observed = await checkoutPlanLifecycle.observe(projectRoot, {
                 ...plan,
                 revision: reviewResult.revision || plan.revision,
             });
@@ -467,7 +467,7 @@ export async function reviewLoadedPlanDirectly({
                           )
                       )?.evidence
                     : undefined;
-            if (!ready) await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
+            if (!ready) await checkoutPlanLifecycle.applyObservedEvent(projectRoot, observed, "epic_readiness_passed");
             plan.attrs.status = "ready_for_decomposition";
             uiAPI.appendSystemMessage(
                 `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,

@@ -39,7 +39,7 @@ import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execu
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
-import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { executePlanAction } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -329,7 +329,7 @@ for (const surface of ["primary", "execution"]) {
                 const { displayedVersion } = await preparePlanReviewVersion(reviewCwd, "demo", execution.path, {
                     expectedRevision: execution.revision,
                 });
-                const lifecycle = openPlanLifecycleForCheckout(reviewCwd);
+                const lifecycle = checkoutPlanLifecycle.open(reviewCwd);
                 assert(lifecycle);
                 const review = await lifecycle.applyEvent(displayedVersion.planId, {
                     event: "review_approved",

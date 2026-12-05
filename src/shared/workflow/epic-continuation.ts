@@ -21,7 +21,7 @@ import {
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 
 import { agentRegistry } from "@runwield/agents";
-import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { workflowPrompts } from "@runwield/workflow/prompts";
@@ -324,7 +324,7 @@ export async function runEpicChildContinuation({
     }
 
     if (resolution.kind === "readiness_execute") {
-        await applyWorkflowPlanEvent({
+        await checkoutPlanLifecycle.applyWorkflowEvent({
             cwd: planRoot,
             planName,
             event: "readiness_passed",

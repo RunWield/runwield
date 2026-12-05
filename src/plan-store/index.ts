@@ -53,15 +53,6 @@ export {
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
 
-export {
-    openProjectPlanLifecycle,
-    applyObservedPlanEvent,
-    applyObservedPlanEventCommit,
-    applyObservedPlanEventAndRead,
-    observeCheckoutPlan,
-    type ObservedCheckoutPlan,
-    openPlanLifecycleForCheckout,
-} from "./project-lifecycle.ts";
 export { executePlanAction } from "./plan-actions.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";

@@ -15,7 +15,7 @@ import { openOwnerCoordinationDatabase } from "@runwield/resources/owner-databas
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import type { PlanReviewDecisionInput, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
-import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -1150,7 +1150,7 @@ test("retry delivers a committed refreshed review to the still-waiting Session",
                     status: "running",
                     resultBody: { planReview: { ...planReview } },
                 });
-                const committed = await openPlanLifecycleForCheckout(root)!.applyEvent(planReview.planId, {
+                const committed = await checkoutPlanLifecycle.open(root)!.applyEvent(planReview.planId, {
                     ...decision,
                     event: "review_approved",
                     displayedVersion: refreshed.displayedVersion,
@@ -1342,7 +1342,7 @@ test("Workspace recovers the exact committed Plan answer after the Session owner
             };
             const sent = interrupted("original-answer", approval);
             const competing = interrupted("different-answer", { feedback: "Different intent." });
-            const lifecycle = openPlanLifecycleForCheckout(projectRoot)!;
+            const lifecycle = checkoutPlanLifecycle.open(projectRoot)!;
             const committed = await lifecycle.applyEvent(displayedVersion.planId, {
                 ...approval,
                 event: "review_approved",

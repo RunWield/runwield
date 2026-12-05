@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { seedPlanState, seedPlan as savePlanDocument } from "../testing/plan-state-fixture.ts";
 import { pickControllerState } from "@runwield/plans/controller-state";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -603,14 +603,24 @@ test("recordPlanEvent mutates only the selected held plan file", async () => {
                 ].join("\n"),
             );
 
-            await recordPlanEvent({ cwd, planName: "epic", event: "plan_held", currentStatus: "ready_for_work" });
+            await checkoutPlanLifecycle.applyWorkflowEvent({
+                cwd,
+                planName: "epic",
+                event: "plan_held",
+                currentStatus: "ready_for_work",
+            });
             assertEquals((await fsReadFile(`${cwd}/docs/plans/epic.md`, "utf8")).includes('status: "on_hold"'), true);
             assertEquals(
                 (await fsReadFile(`${cwd}/docs/plans/epic/child.md`, "utf8")).includes('status: "ready_for_work"'),
                 true,
             );
 
-            await recordPlanEvent({ cwd, planName: "epic/child", event: "plan_held", currentStatus: "ready_for_work" });
+            await checkoutPlanLifecycle.applyWorkflowEvent({
+                cwd,
+                planName: "epic/child",
+                event: "plan_held",
+                currentStatus: "ready_for_work",
+            });
             assertEquals((await fsReadFile(`${cwd}/docs/plans/epic.md`, "utf8")).includes('status: "on_hold"'), true);
             assertEquals(
                 (await fsReadFile(`${cwd}/docs/plans/epic/child.md`, "utf8")).includes('status: "on_hold"'),
@@ -656,7 +666,7 @@ test("recordPlanEvent verifies parent Epic when the final child feature is verif
                 order: 2,
             });
 
-            await recordPlanEvent({
+            await checkoutPlanLifecycle.applyWorkflowEvent({
                 cwd,
                 planName: "epic/02-last",
                 event: "validation_passed",
@@ -714,7 +724,7 @@ test("recordPlanEvent keeps parent Epic open while child features remain unverif
                 order: 2,
             });
 
-            await recordPlanEvent({
+            await checkoutPlanLifecycle.applyWorkflowEvent({
                 cwd,
                 planName: "epic/02-last",
                 event: "validation_passed",
@@ -1276,7 +1286,7 @@ test("recordPlanEvent enforces FEATURE Delivery Evidence without supplied triage
             });
             await assertRejects(
                 () =>
-                    recordPlanEvent({
+                    checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: projectRoot,
                         planName: "feature",
                         event: "validation_passed",
@@ -1298,7 +1308,7 @@ test("recordPlanEvent rejects invalid transitions before writing", async () => {
         try {
             await assertRejects(
                 () =>
-                    recordPlanEvent({
+                    checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: projectRoot,
                         planName: "missing",
                         event: "validation_passed",
@@ -1321,7 +1331,7 @@ test("recordPlanEvent explains stale Plan status with a validation action", asyn
 
             const error = await assertRejects(
                 () =>
-                    recordPlanEvent({
+                    checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: projectRoot,
                         planName: "feature",
                         event: "semantic_review_passed",
@@ -1385,7 +1395,7 @@ testWithFsPermissions("recordPlanEvent blocks shared Plan lifecycle writes witho
 
             const error = await assertRejects(
                 () =>
-                    recordPlanEvent({
+                    checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd,
                         planName: "locked",
                         event: "readiness_passed",
@@ -1442,7 +1452,7 @@ test("passing CI retains durable semantic review state across a fresh Plan load"
                 validationSemanticRounds: 2,
                 validationCheckpoint: checkpoint,
             });
-            await recordPlanEvent({
+            await checkoutPlanLifecycle.applyWorkflowEvent({
                 cwd: root,
                 planName: "review",
                 event: "mechanical_validation_passed",

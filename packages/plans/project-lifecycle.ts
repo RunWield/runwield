@@ -1,35 +1,36 @@
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
-import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-import { checkoutPlanLocations, type CheckoutPlanObservation } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
-import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
+import { checkoutPlanStore } from "./checkout-plan-store.ts";
+import { checkoutPlanLocations, type CheckoutPlanObservation } from "./checkout-plan-locations.ts";
+import { checkoutPlanReview } from "./checkout-plan-review.ts";
+import type { PlanFrontMatter } from "./document.ts";
+import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
 import type {
     ApplyBasicProjectPlanEvent,
     ApplyProjectPlanReviewEvent,
     BasicPlanEvent,
+    PlanEvent,
+    PlanEventDetails,
+    PlanStatus,
     ProjectPlanLifecycle,
     ProjectPlanLifecycleResult,
     ProjectPlanReviewEventResult,
-} from "@runwield/plans/lifecycle";
-import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
+} from "./lifecycle.ts";
+import type { ProjectPlanStoreOptions } from "./store.ts";
 import type { ProjectId } from "@runwield/projects";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { observeCatalogPlan } from "@runwield/plans/catalog-lifecycle";
-import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import {
-    bindCheckoutPlanLifecycle,
-    bindProjectPlanStore,
-    planStorePreconditions,
-} from "@runwield/plans/project-store-binding";
-import {
-    recordPlanEvent,
-    recordProjectPlanEvent,
-    type RecordPlanEventRequest,
-} from "@runwield/plans/checkout-lifecycle-events";
+import { checkoutPlanAccess } from "./checkout-access.ts";
+import { observeCatalogPlan } from "./catalog-lifecycle.ts";
+import { bindCheckoutPlanLifecycle, bindProjectPlanStore, planStorePreconditions } from "./project-store-binding.ts";
+import { recordPlanEvent, recordProjectPlanEvent } from "./checkout-lifecycle-events.ts";
 
 type ReviewEvent = ApplyProjectPlanReviewEvent["event"];
-export interface WorkflowPlanEvent extends Omit<RecordPlanEventRequest, "event" | "packageSelection"> {
+export interface WorkflowPlanEvent {
+    cwd: string;
+    planName: string;
     event: BasicPlanEvent;
+    currentStatus?: PlanStatus;
+    details?: PlanEventDetails;
+    expectedRevision?: string;
+    expectedPlanId?: string;
 }
 
 function isReviewEvent(event: PlanEvent): event is ReviewEvent {
@@ -48,7 +49,7 @@ function basicEventDetails(details: PlanEventDetails = {}): PlanEventDetails {
 }
 
 /** Apply a named transition inside the Workflow's selected execution or retained checkout. */
-export async function applyWorkflowPlanEvent({
+async function applyWorkflowPlanEvent({
     cwd,
     planName,
     event,
@@ -56,7 +57,7 @@ export async function applyWorkflowPlanEvent({
     details,
     expectedRevision,
     expectedPlanId,
-}: WorkflowPlanEvent) {
+}: WorkflowPlanEvent): Promise<PlanFrontMatter> {
     if (isReviewEvent(event)) throw new Error("A review decision requires its displayed Plan version.");
     return await recordPlanEvent({ cwd, planName, event, currentStatus, details, expectedRevision, expectedPlanId });
 }
@@ -64,14 +65,14 @@ export async function applyWorkflowPlanEvent({
 export interface ObservedCheckoutPlan extends CheckoutPlanObservation {
     status: PlanFrontMatter["status"];
 }
-interface LoadedCheckoutPlan {
+export interface CheckoutPlanObservationInput {
     planName: string;
     attrs: Pick<PlanFrontMatter, "status" | "planId">;
     revision?: string;
 }
 
 /** Take the version used by the action before opening its confirmation. */
-export async function observeCheckoutPlan(cwd: string, plan: LoadedCheckoutPlan): Promise<ObservedCheckoutPlan> {
+async function observeCheckoutPlan(cwd: string, plan: CheckoutPlanObservationInput): Promise<ObservedCheckoutPlan> {
     let revision = plan.revision;
     let planId = plan.attrs.planId;
     if (!revision) {
@@ -86,7 +87,7 @@ export async function observeCheckoutPlan(cwd: string, plan: LoadedCheckoutPlan)
 }
 
 /** Check the user's observed revision in its original canonical or retained source. */
-export async function applyObservedPlanEvent(
+async function applyObservedPlanEvent(
     cwd: string,
     observed: ObservedCheckoutPlan,
     event: BasicPlanEvent,
@@ -96,7 +97,7 @@ export async function applyObservedPlanEvent(
 }
 
 /** Return the generation committed by readiness in the selected checkout. */
-export async function applyObservedPlanEventCommit(
+async function applyObservedPlanEventCommit(
     cwd: string,
     observed: ObservedCheckoutPlan,
     event: BasicPlanEvent,
@@ -113,7 +114,7 @@ export async function applyObservedPlanEventCommit(
 }
 
 /** Use the committed attributes for a checkout workflow that consumes them immediately. */
-export async function applyObservedPlanEventAndRead(
+async function applyObservedPlanEventAndRead(
     cwd: string,
     observed: ObservedCheckoutPlan,
     event: BasicPlanEvent,
@@ -139,9 +140,9 @@ async function applyCheckoutPlanEvent(
     resultPlanId?: PlanId,
 ): Promise<CheckoutPlanEventOutcome> {
     planStorePreconditions.requireRevision(observed.revision);
-    const planId = plans.identity.parse(observed.planId);
+    const planId = normalizePlanId(observed.planId);
     const apply = async (): Promise<CheckoutPlanEventOutcome> => {
-        const lifecycle = checkoutPlanAccess.hasCanonicalAccess() && openPlanLifecycleForCheckout(cwd);
+        const lifecycle = checkoutPlanAccess.hasCanonicalAccess() && open(cwd);
         if (planId && lifecycle) {
             const committed = await lifecycle.applyEvent(planId, {
                 event,
@@ -196,17 +197,17 @@ function projectPlanLifecycle(
             planStorePreconditions.requireRevision(request.expectedRevision);
 
             const { owner, name, retained } = await observeCatalogPlan(planId, request.expectedRevision);
-            const committed = await recordProjectPlanEvent({
-                cwd,
-                planName: name,
-                expectedPlanId: planId,
-                event: request.event,
-                expectedRevision: retained?.revision ?? request.expectedRevision,
-                details: basicEventDetails(request.details),
-            });
-            if (!retained) return committed;
-            const { revision } = await projectPlanFiles.forOwner(owner).read(planId);
-            return { ...committed, revision };
+            return await recordProjectPlanEvent(
+                {
+                    cwd,
+                    planName: name,
+                    expectedPlanId: planId,
+                    event: request.event,
+                    expectedRevision: retained?.revision ?? request.expectedRevision,
+                    details: basicEventDetails(request.details),
+                },
+                retained && { owner, document: retained },
+            );
         });
     }
     return {
@@ -230,7 +231,17 @@ function projectPlanLifecycle(
 }
 
 /** Use the checkout's existing admission without creating a Project. */
-export function openPlanLifecycleForCheckout(cwd: string): ProjectPlanLifecycle | undefined {
+function open(cwd: string): ProjectPlanLifecycle | undefined {
     const binding = bindCheckoutPlanLifecycle(cwd);
     return binding && projectPlanLifecycle(binding.projectId, binding.run);
 }
+
+/** Lifecycle operations for an already selected or observed checkout Plan. */
+export const checkoutPlanLifecycle = {
+    open,
+    observe: observeCheckoutPlan,
+    applyObservedEvent: applyObservedPlanEvent,
+    commitObservedEvent: applyObservedPlanEventCommit,
+    applyObservedEventAndRead: applyObservedPlanEventAndRead,
+    applyWorkflowEvent: applyWorkflowPlanEvent,
+} as const;

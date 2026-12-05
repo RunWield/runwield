@@ -15,7 +15,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../testing/as
 import { join } from "node:path";
 
 import { moveCheckoutEpicArtifacts } from "@runwield/plans/artifact-files";
-import { openPlanLifecycleForCheckout } from "./index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { plans } from "@runwield/plans";
@@ -170,7 +170,7 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
         );
         assertEquals(await store.artifacts.read(epic.planId, "integration-report.md"), reportAfterContextEdit);
 
-        await openPlanLifecycleForCheckout(fixture.root)!.archive(epic.planId, {
+        await checkoutPlanLifecycle.open(fixture.root)!.archive(epic.planId, {
             expectedRevision: editedEpic.revision,
             force: true,
         });
