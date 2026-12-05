@@ -1,10 +1,12 @@
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { openPublication } from "@runwield/workflow/publication-runtime";
 import { backfillRecordingFixture, recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
@@ -13,6 +15,61 @@ import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { git } from "../git-test-fixture.ts";
+
+test("canonical package cleanup keeps proven delivery available when Work Record indexing needs a retry", async () => {
+    const f = await recordingFixture();
+    try {
+        const stopped = await f.validate({ boundary: "before_approval" });
+        equal(stopped.code, 86, stopped.text);
+        await f.scope(async () => {
+            const publication = openPublication(f.root);
+            const reference = publication.attempt(f.config.attemptId);
+            const attempt = await reference.load();
+            ok(attempt?.packageInput);
+            const index = createWorkRecordMnemotecaFixture();
+            const pending = await publication.resume(attempt).cleanup({
+                run: (args, options) =>
+                    args[0] === "add"
+                        ? Promise.reject(new Error("Index service unavailable"))
+                        : index.run(args, options),
+            });
+            equal(pending.complete, false);
+            equal(pending.attempt.phase, "publication_verified");
+            equal(pending.worktreeKept, true);
+            equal(pending.branchKept, true);
+            match(
+                pending.details.join("\n"),
+                /Delivery is confirmed.*index synchronization can retry:.*Index service unavailable/,
+            );
+            await fs.access(attempt.executionCwd);
+            const retained = (await read(f.identity)).metadata.workflow;
+            ok(retained?.delivery);
+            deepEqual(retained.delivery.source, attempt.packageInput);
+            deepEqual(retained.recordingSource, attempt.packageInput);
+            equal(index.snapshot().length, 0);
+
+            const retry = await reference.load();
+            ok(retry);
+            const completed = await publication.resume(retry).cleanup(index);
+            equal(completed.complete, true, completed.details.join("\n"));
+            equal(completed.attempt.phase, "cleanup_complete");
+            equal(await reference.load(), null);
+            await rejects(fs.access(attempt.executionCwd), { code: "ENOENT" });
+            deepEqual((await read(f.identity)).metadata.workflow?.delivery, retained.delivery);
+            equal(await git(f.remote, ["rev-parse", "main"]), retained.delivery.publishedCommit);
+            const records = await listWorkRecords(f.root);
+            equal(records.length, 1);
+            const [record] = records;
+            equal(record.attrs.status, "approved");
+            const documents = index.snapshot();
+            equal(documents.length, 1);
+            ok(documents[0].tags.includes(`work-record:${record.attrs.recordId}`));
+        });
+        equal(await f.turns(), 1);
+    } finally {
+        await f.cleanup();
+    }
+});
 
 test("a failed Recorder leaves no copy and backfill after cleanup uses retained source without Git changes", async () => {
     const f = await recordingFixture();
@@ -27,8 +84,6 @@ test("a failed Recorder leaves no copy and backfill after cleanup uses retained 
         const head = await git(f.remote, ["rev-parse", "main"]);
         await fs.writeFile(join(f.p.path, "context.md"), "# New live Plan\n");
         await f.scope(async () => {
-            const { createWorkRecordMnemotecaFixture } =
-                await import("../work-records/test-fixtures/mnemoteca-port.ts");
             const backfill = await backfillRecordingFixture(f.root, {
                 localIndexProcess: createWorkRecordMnemotecaFixture(),
                 runRecorder: recorderSubmitting((prompt) => {
@@ -55,8 +110,6 @@ test("pending records require proof and no-copy recovery survives execution clea
             const records = await listWorkRecords(f.root);
             equal(records.length, 1);
             equal(records[0].attrs.status, "pending_verification");
-            const { createWorkRecordMnemotecaFixture } =
-                await import("../work-records/test-fixtures/mnemoteca-port.ts");
             equal(
                 (
                     await workRecordIndex.search(f.root, "Recorded", {
@@ -91,8 +144,6 @@ test("pending records require proof and no-copy recovery survives execution clea
         });
         // Explicit recording retry follows the retained receipt even though the Plan was reopened.
         await f.scope(async () => {
-            const { createWorkRecordMnemotecaFixture } =
-                await import("../work-records/test-fixtures/mnemoteca-port.ts");
             const result = await openWorkRecordRecording(f.root, {
                 localIndexProcess: createWorkRecordMnemotecaFixture(),
                 runRecorder: recorderSubmitting(() =>
@@ -119,8 +170,6 @@ test("pending retry refuses lost target proof and damaged retained input, then r
         equal(stopped.code, 86, stopped.text);
         const delivered = await git(f.remote, ["rev-parse", "main"]);
         await f.scope(async () => {
-            const { createWorkRecordMnemotecaFixture } =
-                await import("../work-records/test-fixtures/mnemoteca-port.ts");
             let retryTurns = 0;
             const args = {
                 cwd: f.root,

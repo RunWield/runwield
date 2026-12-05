@@ -320,6 +320,14 @@ test("checkout Work Record delivery exposes only its grouped entry point", () =>
         ).length,
         1,
     );
+    for (const source of [
+        'import { settlePlanPublicationRecording } from "../../src/plan-store/index.ts";',
+        'await import("../../src/plan-store/publication.ts");',
+        'import { settlePreparedRecord } from "@runwield/plans/prepared-work-record";',
+        'await import("@runwield/plans/prepared-work-record");',
+        'import { readPlanPackagePublicationForCheckout } from "@runwield/plans/package-storage";',
+    ])
+        equal(inspectPlanStoreImports(path, source).length, 1, source);
 });
 
 test("Work Record recording contracts are public and the source writer stays inside Plans", () => {
