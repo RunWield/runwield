@@ -1,3 +1,4 @@
+import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import type { PairCheckpointParameters } from "@runwield/tools";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -7,7 +8,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
 import { createPairCheckpointTool, type PairCheckpointDetails } from "@runwield/session-runtime/host/pair-checkpoint";
-import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "../../shared/session/session.ts";
+import { buildAgentSession, runPrompt } from "../../shared/session/session.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
@@ -366,18 +367,17 @@ for (const resolved of [false, true]) {
                     sessionManager,
                     hostedSession,
                 });
-                const subscriber = attachSessionEventSubscribers(
-                    built.session,
-                    built.agentDef,
-                    undefined,
+                const subscriber = nativePiSessionEvents.attach({
+                    session: built.session,
+                    agent: built.agentDef,
                     hostedSession,
-                );
+                });
                 try {
                     await runPrompt({
                         ...built,
                         agentName: "engineer",
                         userRequest: "Continue",
-                        subscriberState: subscriber,
+                        nativeEvents: subscriber,
                         finalSystemPrompt: built.agentDef.systemPrompt,
                         hostedSession,
                     });
