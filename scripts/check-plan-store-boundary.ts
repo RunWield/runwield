@@ -13,6 +13,7 @@ const projectStoreSurface = "packages/plans/store.ts";
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
 const executionRecoveryEvidence = "packages/plans/execution-recovery-evidence.ts";
+const checkoutExecution = "packages/plans/checkout-execution.ts";
 const checkoutExecutionDocuments = "packages/plans/checkout-execution-documents.ts";
 const checkoutRetainedDocumentEvidence = "packages/plans/checkout-retained-document-evidence.ts";
 const checkoutImplementation = "packages/plans/checkout-implementation.ts";
@@ -284,7 +285,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/documents.ts": ["saveRetainedCheckoutProse", "writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
-        "src/plan-store/execution-recovery.ts": ["updatePlanFrontMatter"],
+        [checkoutExecution]: ["updatePlanFrontMatter"],
         "src/plan-store/recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
         "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
@@ -583,6 +584,7 @@ const privateMembers = new Set([
     "packages/plans/retained-execution.ts",
     "packages/plans/checkout-controller.ts",
     "packages/plans/execution-git-snapshot.ts",
+    checkoutExecution,
     checkoutExecutionDocuments,
     checkoutImplementation,
 ]);
@@ -1402,6 +1404,27 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
+        if (target === checkoutExecution) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/checkout-execution" ||
+                    !isAllowedNamedImport(node, [
+                        "readPlanExecution",
+                        "listPlanExecutionDocuments",
+                        "checkoutExecutionBindings",
+                        "CheckoutExecutionBindings",
+                        "RestoreNonGitExecutionBinding",
+                        "ReconcileWorktreeExecutionBinding",
+                        "WorktreeExecutionBindingRepair",
+                    ]))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout execution operations directly from the Plans entry point.",
+                });
+            return;
+        }
         if (target === checkoutExecutionDocuments || target === checkoutImplementation) {
             const documents = target === checkoutExecutionDocuments;
             const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
@@ -1462,7 +1485,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
-        if (file === "packages/plans/checkout-execution.ts" && target === "packages/plans/workflow-controller.ts") {
+        if (file === checkoutExecution && target === "packages/plans/workflow-controller.ts") {
             const declaration = node.parent;
             if (
                 ts.isExportDeclaration(declaration) &&
@@ -1477,6 +1500,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 )
             )
                 return;
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "The checkout execution entry point may expose only its two controller queries.",
+            });
+            return;
         }
         if (target === managedRetainedExecution) {
             const allowed =

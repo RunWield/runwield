@@ -1,7 +1,10 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
+import { checkoutExecutionBindings } from "@runwield/plans/checkout-execution";
+import { StalePlanWriteError } from "@runwield/plans/store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
+import { create, packageFixture } from "../testing/plan-package-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import {
@@ -15,11 +18,11 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
@@ -84,6 +87,83 @@ test("resolveValidationExecutionContext preserves active QUICK_FIX non-Git execu
             await fsRm(cwd, { recursive: true });
         }
     });
+});
+
+test("non-Git execution binding requires the observed Plan revision", async () => {
+    const projectRoot = await fsMkdtemp(join(tmpdir(), "non-git-binding-"));
+    try {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "p", "# Plan", {
+                classification: "QUICK_FIX",
+                status: "implemented",
+                validatedCommit: "previous-commit",
+                deliveryEvidence: { version: 1, mode: "non_git_in_place" },
+            });
+            const documents = checkoutPlanDocuments.open(projectRoot);
+            const plan = await documents.load("p");
+            if (!plan) throw new Error("Expected the saved Plan");
+            const request = { projectRoot, planName: "p", expectedRevision: plan.revision };
+            await fsWriteFile(plan.path, plan.markdown.replace("# Plan", "# Changed Plan"));
+            const changed = await documents.load("p");
+            if (!changed) throw new Error("Expected the edited Plan");
+            assertEquals(changed.attrs.validatedCommit, "previous-commit");
+            assertEquals(changed.attrs.deliveryEvidence, { version: 1, mode: "non_git_in_place" });
+
+            await assertRejects(() => checkoutExecutionBindings.restoreNonGit(request), StalePlanWriteError);
+            assertEquals(await documents.load("p"), changed);
+
+            await checkoutExecutionBindings.restoreNonGit({
+                ...request,
+                expectedRevision: changed.revision,
+            });
+            const saved = await documents.load("p");
+            assertEquals(saved?.body.trim(), "# Changed Plan");
+            assertEquals(saved?.attrs.executionMode, "non_git_in_place");
+            assertEquals(saved?.attrs.validatedCommit ?? undefined, undefined);
+            assertEquals(saved?.attrs.deliveryEvidence ?? undefined, undefined);
+        });
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
+});
+
+test("worktree binding leaves a validated Plan's missing attempt ID alone", async () => {
+    const { root, identity, cleanup } = await packageFixture();
+    try {
+        const plan = await create(identity, { definition: { classification: "PLANNED_CHANGE", status: "validated" } });
+        const planName = plan.metadata.name;
+        const executionCwd = join(root, "retired-checkout");
+        const branch = "runwield/worktree/retired";
+        await git(root, ["worktree", "add", "-b", branch, executionCwd]);
+        await addEntry(root, {
+            id: "retired-attempt",
+            planName,
+            planId: plan.metadata.planId,
+            baseBranch: "main",
+            baseRef: "main",
+            baseCommit: await git(root, ["rev-parse", "HEAD"]),
+            branch,
+            path: executionCwd,
+            status: "validated",
+            createdAt: "2026-01-01",
+            updatedAt: "2026-01-01",
+        });
+        const documents = checkoutPlanDocuments.open(executionCwd);
+        const before = await documents.load(planName);
+        if (!before) throw new Error("Expected the canonical package Plan");
+        assertEquals(before.attrs.status, "validated");
+        assertEquals(before.attrs.worktreeId, undefined);
+
+        const repair = await checkoutExecutionBindings.reconcileWorktree({
+            executionCwd,
+            planName,
+            worktreeId: "retired-attempt",
+        });
+        assertEquals(repair, { identityRepaired: false, legacyExecutionMode: true });
+        assertEquals(await documents.load(planName), before);
+    } finally {
+        await cleanup();
+    }
 });
 
 test("resolveValidationExecutionContext preserves an explicit QUICK_FIX worktree", async () => {
@@ -659,6 +739,32 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
+            const documents = checkoutPlanDocuments.open(worktreePath);
+            assertEquals(await documents.load("missing"), null);
+            assertEquals(
+                await checkoutExecutionBindings.reconcileWorktree({
+                    executionCwd: worktreePath,
+                    planName: "missing",
+                    worktreeId: "wt-1",
+                }),
+                { identityRepaired: false, legacyExecutionMode: false },
+            );
+
+            await seedPlan(worktreePath, "other", "# Unrelated Plan", { planId: "unrelated-plan" });
+            const unrelated = await documents.load("other");
+            if (!unrelated) throw new Error("Expected the unrelated Plan");
+            await assertRejects(
+                () =>
+                    checkoutExecutionBindings.reconcileWorktree({
+                        executionCwd: worktreePath,
+                        planName: "other",
+                        worktreeId: "wt-1",
+                    }),
+                Error,
+                "Recorded execution identity changed.",
+            );
+            assertEquals(await documents.load("other"), unrelated);
+
             // Three ids for one Plan: the primary-checkout file, the execution Plan,
             // and the registry entry. Once execution starts, the registry identifies
             // the attempt and the execution Plan is its authoritative Plan file. The
@@ -671,8 +777,9 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
 
             // The execution Plan converges on the durable attempt id. The primary
             // checkout remains byte-for-byte outside the recovery transaction.
-            const healed = await checkoutPlanDocuments.open(worktreePath).load("p");
-            assertEquals(healed?.attrs.planId, "plan-p");
+            const healed = await documents.load("p");
+            if (!healed) throw new Error("Expected the repaired execution Plan");
+            assertEquals(healed.attrs.planId, "plan-p");
             const entry = await findById(projectRoot, "wt-1");
             assertEquals(entry?.planId, "plan-p");
             const canonical = await checkoutPlanDocuments.open(projectRoot).load("p");
@@ -681,6 +788,23 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
                 "canonical-plan-id",
                 "the canonical Plan is never rewritten from a copy",
             );
+
+            await pruneEntry(projectRoot, "wt-1");
+            assertEquals(await findById(projectRoot, "wt-1"), null);
+            const afterPruning = await documents.load("p");
+            if (!afterPruning) throw new Error("Expected the execution Plan after pruning");
+            await assertRejects(
+                () =>
+                    checkoutExecutionBindings.reconcileWorktree({
+                        executionCwd: worktreePath,
+                        planName: "p",
+                        worktreeId: "wt-1",
+                    }),
+                Error,
+                "Recorded execution identity changed.",
+            );
+            assertEquals(await fsReadFile(healed.path, "utf8"), healed.markdown);
+            assertEquals(await documents.load("p"), afterPruning);
         } finally {
             await fsRm(projectRoot, { recursive: true }).catch(() => {});
             await fsRm(parent, { recursive: true }).catch(() => {});
