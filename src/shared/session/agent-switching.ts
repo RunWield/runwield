@@ -16,7 +16,12 @@ import {
     runRootTurn,
     shouldReuseExistingRootSession,
 } from "./session.ts";
-import { emitHostedSessionRuntimeEvent, type HostedSession, type ThinkingLevel } from "@runwield/session-runtime/host";
+import {
+    emitHostedSessionRuntimeEvent,
+    type AgentHandler,
+    type HostedSession,
+    type ThinkingLevel,
+} from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -90,11 +95,9 @@ interface AgentHandlerMetadata {
     agentName: string;
 }
 
-type ActiveAgentHandler = NonNullable<ReturnType<HostedSession["getActiveOnMessage"]>>;
-
 const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 
-const handlerMetadata = new WeakMap<ActiveAgentHandler, AgentHandlerMetadata>();
+const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
 
 function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
     const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;

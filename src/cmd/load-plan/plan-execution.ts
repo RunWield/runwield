@@ -29,7 +29,7 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { PlanSessionSurface, RecoveryWorktreeContext, ReviewImage } from "./plan-session-types.ts";
 import type { WorkflowDecision } from "@runwield/workflow/decisions";
-import type { WorkflowValidationResult } from "../../shared/workflow/validation-types.ts";
+import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
 
 export type ValidationStartResult = false | WorkflowValidationResult | true;
 

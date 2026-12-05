@@ -12,6 +12,8 @@ export { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts
 export type { ManagedOperationCapability } from "./managed-operation.ts";
 export type {
     ActiveInteractionRecord,
+    AgentHandler,
+    AgentTurnResult,
     DisposableLike,
     HostedSessionOptions,
     ManagedSessionMetadata,

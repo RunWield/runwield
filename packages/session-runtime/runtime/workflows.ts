@@ -1,3 +1,4 @@
+import type { EpicContinuationResolution } from "@runwield/workflow/host-contract";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
@@ -26,7 +27,11 @@ import {
 } from "@runwield/workflow/plan-actions";
 
 import { buildSemanticRepairCiState, isRuntimeRootSessionManager } from "./support.ts";
-import { isEpicGateReadyAfterChildren, runEpicGateInSession } from "./epic-gate.ts";
+import {
+    isEpicGateReadyAfterChildren,
+    runEpicGateInSession,
+    type RuntimeEpicIntegrationGateOptions,
+} from "./epic-gate.ts";
 
 import type { RuntimeServices } from "./base.ts";
 import { isManagedOperationFailure } from "./types.ts";
@@ -45,13 +50,48 @@ import type {
     SemanticRepairContinuation,
     RuntimeSemanticRepairOptions,
     RuntimeExecutePlanOptions,
-    RuntimePlanningOptions,
-    RuntimeSlicerOptions,
-    RuntimeValidationOptions,
-    RuntimeWorkflowOptions,
+    RuntimeTriageInput,
 } from "./workflow-options.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
+
+type RuntimePlanningOptions = Partial<
+    Omit<
+        import("../../../src/shared/workflow/planning-agent.ts").RunPlanningAgentOptions,
+        "hostedSession" | "sessionManager" | "triageMeta"
+    >
+> & { triageMeta?: RuntimeTriageInput };
+type RuntimeSlicerOptions = Partial<
+    Omit<
+        import("../../../src/shared/workflow/workflow-slicer.ts").RunSlicerAgentOptions,
+        "hostedSession" | "sessionManager"
+    >
+>;
+type RuntimeValidationOptions = Partial<
+    Omit<
+        import("../../../src/shared/workflow/validation.ts").ContinueWorkflowValidationArgs,
+        | "triageMeta"
+        | "hostedSession"
+        | "sessionManager"
+        | "git"
+        | "semanticReviewPort"
+        | "localCI"
+        | "workRecordMnemotecaPort"
+        | "supportsSemanticRepairHandoff"
+    >
+> & {
+    triageMeta?: RuntimeTriageInput;
+    expectedGeneration?: number;
+    skipPendingSegmentResume?: boolean;
+    /** The enclosing prompt owns Epic continuation after validation settles. */
+    suppressEpicContinuation?: boolean;
+};
+type RuntimeWorkflowOptions =
+    | RuntimeExecutePlanOptions
+    | RuntimePlanningOptions
+    | RuntimeSlicerOptions
+    | RuntimeValidationOptions
+    | RuntimeEpicIntegrationGateOptions;
 
 type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent" | "runBusyOperation">;
 type RuntimeLifecycleDependency = Pick<
@@ -1321,7 +1361,7 @@ ${outcome.feedback || ""}`,
         while (currentContinuation) {
             const { resolveEpicContinuation, runEpicChildContinuation } =
                 await import("../../../src/shared/workflow/epic-continuation.ts");
-            let resolution: import("../../../src/shared/workflow/epic-continuation.ts").EpicContinuationResolution =
+            let resolution: EpicContinuationResolution =
                 currentContinuation.resolution ||
                 (await resolveEpicContinuation({
                     cwd: currentContinuation.projectRoot,
