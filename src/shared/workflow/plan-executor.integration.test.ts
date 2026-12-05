@@ -21,7 +21,8 @@ import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-ru
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan } from "./plan-executor.ts";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
-import { openPlanLifecycleForCheckout, renamePlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { renamePlan } from "../../plan-store/index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 
 interface PlanExecutorSessionFixture {
@@ -151,7 +152,7 @@ test("executePlan records readiness for a recovered approval that supplies only 
                 return { outcome: "accepted", value: true };
             }
             if (request.type === "plan_review") {
-                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const lifecycle = checkoutPlanLifecycle.open(projectRoot);
                 const displayedVersion = request._meta?.displayedVersion;
                 assert(lifecycle && displayedVersion);
                 const approved = await lifecycle.applyEvent(displayedVersion.planId, {
@@ -208,7 +209,7 @@ test("recovered Approve and Run cannot execute a newer approval after execution 
                 await saveExecutablePlan(projectRoot, planName, { planId, status: "draft" });
                 return { outcome: "accepted", value: true };
             }
-            const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+            const lifecycle = checkoutPlanLifecycle.open(projectRoot);
             assert(lifecycle);
             if (request.type === "plan_review") {
                 const displayedVersion = request._meta?.displayedVersion;
@@ -267,7 +268,7 @@ test("execution reservation rejects a newer approved generation after handoff", 
         const evidence = await loadPlanActionEvidence(projectRoot, ready.attrs.planId);
         assert(evidence.kind === "success");
         const store = checkoutPlanStore.open(projectRoot);
-        const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+        const lifecycle = checkoutPlanLifecycle.open(projectRoot);
         const { displayedVersion: version } = await preparePlanReviewVersion(projectRoot, planName, ready.path);
         assert(store && lifecycle);
         await store.editBody(version.planId, {
@@ -341,7 +342,7 @@ for (const { change, expectedStatus, replacePlan } of [
             });
             try {
                 const request = await Promise.race([pendingReview.promise, execution.then(() => null)]);
-                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const lifecycle = checkoutPlanLifecycle.open(projectRoot);
                 const store = checkoutPlanStore.open(projectRoot);
                 const displayedVersion = request?._meta?.displayedVersion;
                 assert(lifecycle && store && displayedVersion);

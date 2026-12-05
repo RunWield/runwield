@@ -1,5 +1,6 @@
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
-import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { BasicPlanEvent, PlanEventDetails, PlanHumanReviewMetadata, PlanStatus } from "@runwield/plans/lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
@@ -13,7 +14,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
     normalizeLedger,
@@ -22,16 +23,7 @@ import {
     type ValidationPhaseName,
     type ValidationWorkflowState,
 } from "@runwield/workflow/state";
-import type {
-    PhaseContext,
-    PlanEvent,
-    PlanEventStatus,
-    PlanFrontMatter,
-    RecordPlanEventArgs,
-    RecordPlanEventResult,
-    ValidationLoopArgs,
-    ValidationPhaseResult,
-} from "./validation-types.ts";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import { emitHalted } from "@runwield/workflow/validation-feedback";
 import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 
@@ -63,7 +55,7 @@ export async function resolvePhaseContext(
             args,
             projectRoot,
             "validation_failed",
-            args.triageMeta.status as PlanEventStatus,
+            args.triageMeta.status as PlanStatus | undefined,
             resolution.message,
         );
         return {
@@ -170,11 +162,11 @@ export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): PlanHum
 export async function recordLifecycleEvent(
     args: ValidationLoopArgs,
     projectRoot: string,
-    event: PlanEvent,
-    currentStatus: PlanEventStatus,
+    event: BasicPlanEvent,
+    currentStatus: PlanStatus | undefined,
     failureReason?: string,
-    extraDetails: Partial<RecordPlanEventArgs["details"]> = {},
-): Promise<RecordPlanEventResult> {
+    extraDetails: PlanEventDetails = {},
+): Promise<PlanFrontMatter> {
     const activeWorkflow = args.session.getActiveWorkflow();
     const lifecycleCwd =
         activeWorkflow?.executionMode === "worktree" && activeWorkflow.executionCwd
@@ -182,7 +174,7 @@ export async function recordLifecycleEvent(
             : args.executionContext?.executionMode === "worktree" && args.executionContext.executionCwd
               ? args.executionContext.executionCwd
               : projectRoot;
-    const result = await applyWorkflowPlanEvent({
+    const result = await checkoutPlanLifecycle.applyWorkflowEvent({
         cwd: lifecycleCwd,
         planName: args.planName,
         event,
@@ -198,7 +190,7 @@ export async function recordLifecycleEvent(
  * Returns nothing for events that do not resolve to a validation phase — the
  * terminal ones, whose position is cleared rather than moved.
  */
-export function phaseForRecordedStatus(event: PlanEvent): ValidationPhaseName | undefined {
+export function phaseForRecordedStatus(event: BasicPlanEvent): ValidationPhaseName | undefined {
     switch (event) {
         case "mechanical_validation_passed":
             return "semantic";

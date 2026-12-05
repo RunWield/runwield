@@ -9,7 +9,8 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { readSessionArtifact } from "../shared/session/read-session-artifact.ts";
 import { create, documents } from "../shared/testing/plan-package-fixture.ts";
-import { openPlanLifecycleForCheckout, renamePlan } from "../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { renamePlan } from "../plan-store/index.ts";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 
@@ -176,7 +177,7 @@ test("artifact_written saves Plan and Epic references that survive rename, name 
                 "# Replacement report\n",
             );
             const renamed = await store.read(original.planId);
-            await openPlanLifecycleForCheckout(projectRoot)!.archive(renamed.planId, {
+            await checkoutPlanLifecycle.open(projectRoot)!.archive(renamed.planId, {
                 expectedRevision: renamed.revision,
                 force: true,
             });

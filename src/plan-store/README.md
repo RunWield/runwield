@@ -27,19 +27,12 @@ Use `store.workRecords.list()` to browse a Project and `store.workRecords.read(r
 
 ### Plan lifecycle
 
-Open `openProjectPlanLifecycle(projectId)` with the same Project and owner options as the store.
-Use `lifecycle.applyEvent(planId, request)` for a named transition. Basic events require the current revision.
-Approval and feedback require the Plan or Sequence version that Plans retained for the displayed review.
-
-TUI and Workspace actions pass their observed Plan revision to the lifecycle. The checkout adapter also verifies
-that revision for an original retained Plan. Execution and validation hosts keep their private event operation
-for checkpoints and recovery steps that read evidence inside the owning transition.
-The archive command adapters pass observed revisions and support physical archive paths and bulk archive.
-Canonical catalog writes use the Plans package lifecycle policy.
-
-`lifecycle.archive(planId, { expectedRevision, reason, force })` moves the saved Plan out of the active catalog.
-`lifecycle.restore(planId, expectedRevision)` returns the archived Plan to the active catalog with its saved name and ID.
-Use `store.readArchived(planId)` to read the archived document and its revision.
+Open `openProjectPlanLifecycle(projectId, options?)` from `@runwield/plans/project-lifecycle` with the same
+Project and owner options as the store. Checkout commands and Workflow use `checkoutPlanLifecycle` from that
+entry point to observe and change their selected Plan. Basic events use the observed revision. Approval and
+feedback use the exact retained display. Read an archived Plan and its revision through
+`store.readArchived(planId)`.
+[Project and checkout Plan lifecycle](../../docs/plans/runwield-package-architecture/project-plan-lifecycle.md)
 
 ### Plan milestone history
 
@@ -62,7 +55,7 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 | Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
 | Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
 | Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
-| Persist events and evidence | `lifecycle.applyEvent`, `applyWorkflowPlanEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
+| Persist events and evidence | `lifecycle.applyEvent`, `checkoutPlanLifecycle.applyWorkflowEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
 | Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
 | Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
 | Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |

@@ -2,7 +2,7 @@
 
 Use `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents` for operational reads from a checkout. The returned `CheckoutPlanDocuments` holds the admitted Project and personal owner, and an explicitly selected retained attempt. Reopen the reader when the authority changes. Opening can fail through the same asynchronous result as a document read.
 
-Use this interface for Markdown, paths, revisions and controller evidence in Workflow, Session Runtime, ACP, Connect, the TUI and Workspace. Registered applications continue to use `openProjectPlanStore` and `openProjectPlanLifecycle` for their public Project contracts. Their operational views can open checkout documents inside the registered read scope.
+Use this interface for Markdown, paths, revisions and controller evidence in Workflow, Session Runtime, ACP, Connect, the TUI and Workspace. Registered applications use `openProjectPlanStore` and the [Project Plan lifecycle](project-plan-lifecycle.md#project-lifecycle). Their operational views can open checkout documents inside the registered read scope.
 
 Workspace's body editor imports `PlanBodyResource` from the same Plans entry point. The Plan boundary checks named imports of moved checkout document members, including type imports in TSX and Astro frontmatter. Run `workspace:check` to type-check the Workspace consumers.
 

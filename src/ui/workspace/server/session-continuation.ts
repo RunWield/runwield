@@ -34,7 +34,7 @@ export interface CodeReviewRefreshContext {
     targetBranch: string;
     targetBaseRef?: string;
 }
-import { openPlanLifecycleForCheckout } from "../../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     createPlanReviewSubmission,
     getPlanReviewSubmissionSource,
@@ -2640,7 +2640,7 @@ export class WorkspaceSessionContinuationService {
                     if (sequence && !submission) {
                         await validatePlanReviewSequence(root, displayedVersion, decision);
                     } else {
-                        const lifecycle = openPlanLifecycleForCheckout(root);
+                        const lifecycle = checkoutPlanLifecycle.open(root);
                         if (!lifecycle) throw new Error("The review Project is no longer available.");
                         if (submission) {
                             const approvalImages = sequence

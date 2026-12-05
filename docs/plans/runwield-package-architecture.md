@@ -395,16 +395,12 @@ authoring. Workspace uses the lifecycle rules to show the actions available for 
 
 ### Project-bound Plan lifecycle
 
-Apps bind the lifecycle and the store to the same Project. Use `openProjectPlanLifecycle(projectId)` for Plan
-transitions and `openProjectPlanStore(projectId)` for ordinary reads and content edits. Workflow owns its execution
-attempts and publication receipts. It asks Plans to change a Plan. [Lifecycle contract](../../packages/plans/lifecycle.ts) · [Project binding](../../src/plan-store/project-lifecycle.ts)
-
-| Lifecycle method | Caller input | Result |
-| --- | --- | --- |
-| `applyEvent` | Plan ID, event, observed revision and applicable evidence | The Plan ID and committed revision. |
-| `applyEvent` for approval or feedback | Plan ID, event, displayed review version, user decision fields and edits | The review outcome and committed revision when applicable. |
-| `archive` | Plan ID, observed revision and archive options | The Plan ID and committed archive revision. |
-| `restore` | Plan ID and observed revision | The original Plan ID and committed restore revision. The saved name is preserved. |
+Apps bind the lifecycle and store to the same Project. Use `openProjectPlanLifecycle(projectId, options?)`
+from `@runwield/plans/project-lifecycle` for named events, decisions, archive, and restore.
+Commands and Workflow use `checkoutPlanLifecycle` from the same Plans entry point for a checkout-bound
+handle, passive observation, and transitions. Workflow owns execution attempts and publication receipts.
+[Project and checkout Plan lifecycle](runwield-package-architecture/project-plan-lifecycle.md) ·
+[TypeScript entry point](../../packages/plans/project-lifecycle.ts)
 
 An acknowledgement identifies the generation the store committed. Replaying a retained operation after losing its
 reply returns its original outcome, even if another writer has since changed the Plan. A fresh transition checks its

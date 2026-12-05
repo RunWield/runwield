@@ -817,7 +817,7 @@ ${outcome.feedback || ""}`,
             const prepared = await this.runWorkflowOperation(session, "prepareExecutePlan", options, async () => {
                 session.getManagedOperationCapability?.()?.assertLive();
                 const { executePlan } = await import("../../../src/shared/workflow/workflow.ts");
-                const { applyWorkflowPlanEvent } = await import("../../../src/plan-store/project-lifecycle.ts");
+                const { checkoutPlanLifecycle } = await import("@runwield/plans/project-lifecycle");
                 const location = await checkoutPlanLocations.inspect(session.cwd, options.planName || "");
                 if (options.triageMeta?.planId && location.plan?.attrs.planId !== options.triageMeta.planId) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
@@ -832,7 +832,7 @@ ${outcome.feedback || ""}`,
                 if (interrupted && !acceptedPreparation && location.plan) {
                     // Resume the saved attempt in this segment. The execution runner restores
                     // its worktree and tools; an ordinary user turn cannot establish that context.
-                    await applyWorkflowPlanEvent({
+                    await checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: location.documentRoot,
                         planName: options.planName || "",
                         event: "recovery_continue",

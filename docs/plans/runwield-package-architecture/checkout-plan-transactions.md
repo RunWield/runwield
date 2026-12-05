@@ -20,7 +20,7 @@ Qualified tests can call the real runner and inspect its journal paths when arra
 | Operation | Inputs and result | Caller |
 | --- | --- | --- |
 | `runExecutionPreparationTransition` | Checkout, Plan name and expected revision, optional attempt and target ref, bounded preparation effect and typed verification evidence. Returns the prepared execution or planning value. | Native execution start, planning-worktree preparation and target refresh. |
-| [`checkoutPlanArchive`](checkout-plan-archive.md) | Checkout with an observed Plan, Epic family or prepared bulk selection. The Project lifecycle adapter supplies the admitted Plan ID and revision. | Native archive, restore and Project lifecycle. |
+| [`checkoutPlanArchive`](checkout-plan-archive.md) | Checkout with an observed Plan, Epic family or prepared bulk selection. The Project lifecycle supplies the admitted Plan ID and revision. | Native archive, restore and Project lifecycle. |
 | `runRecoveryTransition` | Checkout, Plan name and revision, optional exact attempt, action (recover, reset, recreate, or abandon), and the bounded recovery effect. Returns the action receipt with the typed recovery value. | The native recovery, hold, and User Verification flows, and the Plans handoff for an accepted document. |
 | `recordPlanHumanReview` | Checkout, Plan name and the review mode, decision, and time. Returns after the update commits. | Workflow Code Review settlement. |
 | `writePlanDocumentAndController` | Checkout, Plan name, collaboration update or clear operation, Markdown and controller updates, and both observed revisions. Returns after both writes commit. | The native collaboration storage adapter. |
@@ -31,7 +31,7 @@ Qualified tests can call the real runner and inspect its journal paths when arra
 
 | Operation | Inputs and result | Caller |
 | --- | --- | --- |
-| `recordPlanEvent` | `RecordPlanEventRequest` includes checkout, Plan name, event, and optional expected status, revision, Plan ID and admitted package selection. Returns the committed Plan Front Matter. | Native authoring, review, and Workflow lifecycle adapters. |
+| `recordPlanEvent` | `RecordPlanEventRequest` includes checkout, Plan name, event, and optional expected status, revision, Plan ID and admitted package selection. Returns the committed Plan Front Matter. | The Plans lifecycle, authoring, and review owners. |
 | `recordProjectPlanEvent` | The same event request with a required admitted Plan ID. Returns the committed Project lifecycle receipt. | The Project lifecycle and checkout Plan approval owner. |
 | `stageValidationPassedInExecutionWorktree` | Project root, execution checkout, Plan name and validation details. Returns committed attributes and affected paths. | Workflow publication stages the exact execution copy before publishing. |
 | `findCompletionSiblings`, `prepareCompletionSiblings` | Checkout and parent Plan name. Return eligible sibling documents. The preparation action first reconciles publication evidence. | Plans checks family completion when advancing an Epic. |
@@ -47,7 +47,8 @@ Qualified tests can call the real runner and inspect its journal paths when arra
 | `getTransitionJournalDir` | Checkout. Returns the journal directory for diagnostics without entering or modifying the checkout. | Plan Doctor displays the path when reporting interrupted operations. |
 | `recoverAcceptedSequenceReview`, `recoverOwnerReviewAnswer` | Admitted Project owner and saved Sequence intent or bound review submission. Return the recovered decision or receipt when the saved evidence proves it. | Native review replay. |
 
-[Plan Event types](../../../packages/plans/checkout-lifecycle-events.ts) ·
+[Project and checkout lifecycle](project-plan-lifecycle.md) ·
+[Internal Plan event types](../../../packages/plans/checkout-lifecycle-events.ts) ·
 [Family evidence](../../../packages/plans/checkout-completion-family.ts) ·
 [Implementation types](../../../packages/plans/checkout-implementation.ts) ·
 [Individual review](../../../packages/plans/individual-review.ts) ·
