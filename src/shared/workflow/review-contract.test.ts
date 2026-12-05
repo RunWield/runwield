@@ -4,12 +4,13 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { parseDiffFiles } from "@runwield/workflow/review";
-import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import { hostedValidationAgents, sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import {
     ReviewInspection,
     applyRoundFindings,
     claimReviewFixes,
     createLedger,
+    makeValidationCheckpoint,
     normalizeLedger,
     openItems,
 } from "@runwield/workflow/state";
@@ -342,6 +343,85 @@ test("normal session binding enforces coverage and supplies the Plan without los
         if (result.outcome === "completed") assertExists(result.reviewOutcome);
     } finally {
         hostedSession.dispose();
+    }
+});
+
+test("accepted Reviewer completion clears live continuation for the same candidate", async () => {
+    const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: ROOT });
+    const generation = crypto.randomUUID();
+    const checkpoint = makeValidationCheckpoint({
+        attemptId: "in-place",
+        generation,
+        status: "validated_ci",
+        phase: "semantic",
+        state: "paused",
+    });
+    hostedSession.setActiveExecutionWorkflow({
+        planName: "p",
+        triageMeta: { classification: "QUICK_FIX", status: "validated_ci", validationCheckpoint: checkpoint },
+        executionAgent: "engineer",
+        validationGeneration: generation,
+    });
+    const request = {
+        kind: "reviewer",
+        agentName: "reviewer",
+        reviewerMode: "discovery",
+        round: 1,
+        userRequest: "Inspect the candidate.",
+        cwd: ROOT,
+        ledger: createLedger(),
+    } as const;
+    const makeReview = () => ({
+        requiredScope: "full" as const,
+        fullDiff: DIFF,
+        repairDiff: "",
+        inspection: new ReviewInspection(
+            parseDiffFiles(DIFF).map((file) => ({ scope: "full", path: file.path, byteLength: file.byteLength })),
+        ),
+    });
+    const reviewerCalls: string[] = [];
+    const options = {
+        semanticReviewPort: {
+            runIsolatedAgentSession: async (
+                turn: import("@runwield/session-runtime/agent-workflow-step").IsolatedAgentSessionOptions,
+            ) => {
+                const manager = turn.sessionManager;
+                assertExists(manager);
+                reviewerCalls.push(manager.getSessionId());
+                if (reviewerCalls.length === 1) {
+                    assertEquals(hostedValidationAgents.reviewer.isPaused(hostedSession), true);
+                    await executeWorkflowTestTools(turn, [
+                        { name: "review_diff", arguments: { command: "show", path: "a.ts" } },
+                        { name: "review_diff", arguments: { command: "show", path: "b.ts" } },
+                        { name: "review_complete", arguments: { approved: true } },
+                    ]);
+                } else {
+                    assertEquals(turn.userRequest, request.userRequest);
+                }
+                return [];
+            },
+        },
+    };
+    try {
+        const first = await createValidationSessionPort(hostedSession, options).runIsolatedAgentSession({
+            ...request,
+            review: makeReview(),
+        });
+        assertEquals(first.outcome, "completed");
+        if (first.outcome === "completed") assertExists(first.reviewOutcome);
+        assertEquals(hostedValidationAgents.reviewer.isPaused(hostedSession), false);
+
+        const review = makeReview();
+        const second = await createValidationSessionPort(hostedSession, options).runIsolatedAgentSession({
+            ...request,
+            review,
+        });
+        assertEquals(second.outcome, "completed");
+        assertEquals(reviewerCalls.length, 2);
+        assertEquals(reviewerCalls[1] === reviewerCalls[0], false);
+        assertEquals(review.inspection.recorded(), []);
+    } finally {
+        await hostedSession.dispose();
     }
 });
 

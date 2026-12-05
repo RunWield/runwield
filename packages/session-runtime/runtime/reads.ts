@@ -10,7 +10,7 @@ import {
 } from "../plan-session-lookup.ts";
 import type { RemotePlanSessionQuery } from "../remote/protocol.ts";
 import { agentRegistry } from "@runwield/agents";
-import { hasPausedReviewer } from "../../../src/shared/workflow/validation-session-adapter.ts";
+import { hostedValidationAgents } from "../validation-feedback.ts";
 import {
     getRootSessionContextProjection,
     getRootSessionStaticContextTokens,
@@ -254,7 +254,7 @@ export class RuntimeReads {
         const reviewerInfo =
             foregroundAgent?.agentName === agentRegistry.ids.primary.REVIEWER
                 ? foregroundAgent
-                : hasPausedReviewer(session)
+                : hostedValidationAgents.reviewer.isPaused(session)
                   ? { displayName: "Reviewer", model: "", provider: "", agentName: agentRegistry.ids.primary.REVIEWER }
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;

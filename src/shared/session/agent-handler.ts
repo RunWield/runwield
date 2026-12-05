@@ -39,6 +39,7 @@ import {
     emitSystemStatus,
     requestHostedSessionInteraction,
 } from "@runwield/session-runtime/host";
+import { hostedValidationAgents } from "@runwield/session-runtime/validation-feedback";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
@@ -54,7 +55,6 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
-import { hasPausedReviewer } from "../workflow/validation-session-adapter.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
@@ -336,7 +336,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
         }
         let rootWorkflowEvent: WorkflowToolEvent | null = null;
-        const pausedReviewer = hasPausedReviewer(hostedSession);
+        const pausedReviewer = hostedValidationAgents.reviewer.isPaused(hostedSession);
         if (!taskCompletion && (resumeCommand || pausedReviewer)) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {

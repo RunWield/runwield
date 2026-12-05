@@ -62,7 +62,7 @@ re-exports. Session Runtime had 62 production references and Workflow had 18. Bo
 references. The largest groups were `src/shared/workflow/` (31 Runtime and 11 Workflow references),
 `src/shared/session/` (18 Runtime references), and `src/plan-store/` (six Runtime and four Workflow references).
 
-At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and Session Runtime had 50. The mounted-store and recording extraction removes one of the Session Runtime references. Plans, Pi-AI and ACP had zero direct production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move into `apps/` are still open.
+At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and Session Runtime had 50. The mounted-store and recording extraction removed one Session Runtime reference. Session Runtime now owns [isolated Reviewer and Repair continuation](runwield-package-architecture/session-validation-feedback.md#isolated-reviewer-and-repair-continuation), which removes the dependency on the root validation adapter and brings Session Runtime to 48 direct production references. Workflow has 14. Plans, Pi-AI and ACP have zero direct production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move into `apps/` are still open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It

@@ -5,6 +5,7 @@ Use `sessionValidationFeedback` from `@runwield/session-runtime/validation-feedb
 | Operation | Input and result |
 | --- | --- |
 | `createReviewDiffTool(diffs, options?)` | Takes patch text or full and optional repair patches plus an optional Hosted Session and review inspection. Returns a Pi tool that reports the text, details, and error state from Workflow. The adapter records only the returned scope, resolved path, and byte range. A `list` observation can describe a diff without supplying coverage. |
+| `createValidationReviewDiffTool(session, review)` | Binds a validation request's full and optional repair patches and inspection to the same Pi diff tool. |
 | `getProgress(session)`, `setProgress(session, progress)` | Read or update the visible progress for one live Session. Existing saved workflow context supplies the initial record after resume. A new workflow context clears an old run's progress, including terminal progress. |
 | `emitStatus(session, text, level?, progress?)` | Publishes the status and a detached progress snapshot in the same event. Session Runtime validates an explicit update before caching and persisting it. Ordinary status messages omit delivery reports. |
 | `presentTaskCompletion`, `presentReviewResult` | Publish the existing workflow presentation events. Task completion uses the same Markdown in live display and transcript replay. Review results retain their approved state and tool-call identity. |
@@ -12,4 +13,17 @@ Use `sessionValidationFeedback` from `@runwield/session-runtime/validation-feedb
 
 Accepted workflow events, usage handoffs, and persisted completion receipts still drive orchestration. A presentation event or replayed assistant message is display data. The live Session adapter supplies progress and diff tools to the validation loop and the native semantic-repair continuation. Authenticated hosts still establish their own admission before reading review data. Attached validation uses the neutral reader with its own worker authorization and coverage. Workspace, TUI, ACP, and the CLI keep their existing event and result rendering. [Validation host contract](workflow-validation.md#interactive-host-operations) · [Session event contract](../../../packages/session-runtime/events.ts)
 
-The application still composes Agent turns, review and publication transitions, Work Record generation, and tool acceptance. Frontend formatting and the authenticated Attached host's orchestration stay with their existing applications.
+## Isolated Reviewer and Repair continuation
+
+Use `hostedValidationAgents` from the same entry point. Each live Hosted Session owns its Reviewer and Repair histories independently. Workflow still owns the durable checkpoints and phase advancement. The application provides the external Agent runner and binds its existing completion tools and repair checkpoint operations.
+
+| Operation | Input and result |
+| --- | --- |
+| `reviewer.forValidationRequest(session, agentPort, input?)` | Returns a runner for the validation call. Pass each Reviewer request and its bound `review_complete` tool to the runner. Optional user text and images go to its first Reviewer turn. The runner returns the review outcome and any messages the host needs to classify a provider failure. |
+| `reviewer.isPaused(session)` | Reads the active root Workflow checkpoint. The pending Reviewer is visible only for the same Plan and validation generation at a paused Semantic Review checkpoint. Native Session snapshots and ordinary follow-up routing share this check. |
+| `repair.run(session, request, execute)` | Selects the isolated Repair turn for the requested checkout, Agent and text. A validation or publication retry can reuse a pending manager for the same checkout and request. A conversational turn starts fresh. The execution callback receives the selected manager, checkout, Agent, prompt and request replay flag. The result determines whether to retain the last validation turn and whether to clear the pending request. |
+| `repair.continueLast(session, userRequest, execute)` | Continues the last Repair Session when it belongs to the active Plan. Otherwise it starts an isolated Repair turn in the execution checkout, with context from the saved Plan and review state when available. The execution callback accepts completion through the existing Workflow path. |
+
+Reviewer nudges in a single validation call use the same inspection and manager. A new call reuses pending history and copies recorded diff ranges only when the same Plan, generation, round, mode, checkout, diff patches and ledger match. Accepted `review_complete` settles the tool event and clears the pending history. Cancelled or interrupted turns keep eligible live context. Closing the process discards the in-memory histories. Workflow recovery still follows the durable checkpoint.
+
+The application still composes review and publication transitions, Work Record generation, and tool acceptance. Frontend formatting and authenticated Attached orchestration stay with their existing applications. [Native host entry](../../../packages/session-runtime/validation-feedback.ts) · [Reviewer continuation](../../../packages/session-runtime/hosted-reviewer.ts) · [Repair continuation](../../../packages/session-runtime/hosted-repair.ts)
