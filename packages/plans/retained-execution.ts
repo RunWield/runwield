@@ -22,7 +22,7 @@ import {
     type PendingControllerRepair,
 } from "./checkout-controller.ts";
 import { effectivePlanLifecycleAttrs } from "./controller-state.ts";
-import { readMissingExecutionPlan } from "./execution-git-snapshot.ts";
+import { readImportedExecutionPlanSnapshot } from "./execution-git-snapshot.ts";
 import {
     canonicalizeStoredPlanName,
     parsePlanTextStrict,
@@ -233,7 +233,7 @@ export async function projectRetainedExecutionPlan(
                 throw error;
             }
         } else {
-            plan = await readMissingExecutionPlan(layout.primary.checkoutRoot, live);
+            plan = await readImportedExecutionPlanSnapshot(layout.primary.checkoutRoot, live);
         }
         if (plan?.kind === "malformed") throw plan.error;
         if (!plan) unavailable();

@@ -27,7 +27,7 @@ import { getSlashCommandDefinition } from "../../../cmd/registry.ts";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { CatalogDiagnostic } from "@runwield/session-runtime/persistence";
 import type { RuntimeToolStartEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
-import type { recordSlashCommandMetric } from "../../../shared/workflow/command-metrics.ts";
+import type { SlashCommandObservationInput } from "@runwield/workflow/metrics";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";
 
 type SessionService = WorkspaceSessionContinuationService;
@@ -76,12 +76,14 @@ interface WorkflowHandoffError {
 
 type WorkflowHandoffResult = Awaited<ReturnType<SessionService["startPlanWorkflowHandoff"]>> & WorkflowHandoffError;
 
-type CommandMetric = Parameters<typeof recordSlashCommandMetric>[0];
-type CommandObservation = Pick<CommandMetric, "kind" | "command" | "alias" | "invocationId" | "sessionId"> &
+type CommandObservation = Pick<
+    SlashCommandObservationInput,
+    "kind" | "command" | "alias" | "invocationId" | "sessionId"
+> &
     (CommandProgressObservation | CommandFinishObservation);
 
 interface CommandProgressObservation {
-    phase: Exclude<CommandMetric["phase"], "finish">;
+    phase: Exclude<SlashCommandObservationInput["phase"], "finish">;
     outcome?: never;
     durationMs?: never;
     dispatched?: never;
@@ -89,7 +91,7 @@ interface CommandProgressObservation {
 
 interface CommandFinishObservation {
     phase: "finish";
-    outcome: NonNullable<CommandMetric["outcome"]>;
+    outcome: NonNullable<SlashCommandObservationInput["outcome"]>;
     durationMs: number;
     dispatched?: boolean;
 }
@@ -764,14 +766,14 @@ export async function ownerProjectCommandMetricsApi(ctx: OwnerRouteContext<Owner
                 throw new Error("Session does not belong to this Project.");
             }
         }
-        const { recordSlashCommandMetric } = await import("../../../shared/workflow/command-metrics.ts");
+        const { workflowMetrics } = await import("@runwield/workflow/metrics");
         const submittedAlias =
             typeof payload.alias === "string" &&
             getSlashCommandDefinition(payload.alias, "workspace")?.name === command &&
             payload.alias !== command
                 ? payload.alias
                 : undefined;
-        await recordSlashCommandMetric({
+        await workflowMetrics.commands.record({
             invocationId: id,
             command,
             alias: submittedAlias || (definition && submittedName !== command ? submittedName : undefined),

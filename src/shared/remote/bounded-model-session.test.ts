@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { selectInvocationModel } from "../session/invocation-model-selection.ts";
+import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { expandPromptTemplate, listPromptTemplates } from "@runwield/session-runtime/native-commands";
 import { expandSkillRecord, listSkills } from "@runwield/session-runtime/native-commands";
 import { createBoundedRemoteModelSession, resolveBoundedRemoteModelSelection } from "./bounded-model-session.ts";
@@ -246,7 +246,7 @@ test("bounded remote Pi session reads its project through a tool and sends the r
             assertThrows(() => getModelRegistry(), Error, "explicit control connection");
             assertThrows(() => getModelRuntime(), Error, "explicit control connection");
             const resolveFromPackage = (modelOverride?: string) =>
-                selectInvocationModel({
+                hostedInvocationModel.select({
                     projectRoot: project,
                     agent: { name: "engineer" },
                     agentName: "engineer",

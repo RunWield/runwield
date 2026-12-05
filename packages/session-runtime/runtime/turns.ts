@@ -1,3 +1,4 @@
+import { workflowMetrics, type SlashCommandInvocation } from "@runwield/workflow/metrics";
 import { restoreSteering } from "./images.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
@@ -13,7 +14,7 @@ import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segme
 import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
-} from "../../../src/shared/session/prompt-template-settings.ts";
+} from "../native-commands/prompt-template-settings.ts";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { RuntimeInteractionTypes } from "../interactions.ts";
@@ -32,7 +33,6 @@ import type {
     RuntimeSteeringResult,
 } from "./types.ts";
 import type { TaskTranscriptEntry } from "./types.ts";
-import { SlashCommandMetricsTracker } from "../../../src/shared/workflow/command-metrics.ts";
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
@@ -267,7 +267,7 @@ export class RuntimeTurns {
     private async promptUserTurnWithCommand(
         sessionId: string,
         options: PromptSessionOptions,
-        parentCommandTracker: SlashCommandMetricsTracker | null,
+        parentCommandTracker: SlashCommandInvocation | null,
     ): Promise<UserPromptResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
@@ -391,11 +391,11 @@ export class RuntimeTurns {
 
         const expectedGenerationSource = managed.acknowledgedGeneration ?? managed.generation;
         const expectedGeneration = Number.isSafeInteger(expectedGenerationSource) ? expectedGenerationSource : null;
-        let commandTracker: SlashCommandMetricsTracker | null = null;
+        let commandTracker: SlashCommandInvocation | null = null;
         if (!parentCommandTracker && (namedInvocation.kind === "prompt_template" || namedInvocation.kind === "skill")) {
             const rawSurface = options.inputSurface || this.services.ownerProcessKind || "cli";
             const surface = rawSurface === "acp" ? "acp" : rawSurface === "workspace" ? "workspace" : "tui";
-            commandTracker = new SlashCommandMetricsTracker({
+            commandTracker = workflowMetrics.commands.track({
                 command: namedInvocation.name,
                 alias: (namedInvocation as { alias?: string }).alias || undefined,
                 kind: namedInvocation.kind === "prompt_template" ? "template" : "skill",

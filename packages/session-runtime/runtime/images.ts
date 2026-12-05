@@ -3,8 +3,8 @@ import { agentTurnControl, type AgentTurnTarget } from "../agent-turn-control.ts
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
 import { readPersistedManualModelState, resolveResumeAgentName } from "../session-agent-selection.ts";
-import { selectInvocationModel } from "../../../src/shared/session/invocation-model-selection.ts";
-import { resolvePromptTemplateSettings } from "../../../src/shared/session/prompt-template-settings.ts";
+import { hostedInvocationModel } from "../invocation-model-host.ts";
+import { resolvePromptTemplateSettings } from "../native-commands/prompt-template-settings.ts";
 import { resolveNamedInvocation } from "../native-commands.ts";
 import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 
@@ -17,7 +17,7 @@ import type { ManagedOperationFailure, PromptSessionOptions } from "./types.ts";
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 
-type ResolvedModel = Awaited<ReturnType<typeof selectInvocationModel>>["model"];
+type ResolvedModel = Awaited<ReturnType<typeof hostedInvocationModel.select>>["model"];
 interface RuntimeImageModel extends Partial<Pick<ResolvedModel, "provider" | "id" | "input" | "executionBackend">> {
     model?: string;
 }
@@ -290,7 +290,7 @@ export class RuntimeImages {
                         : persistedManualModel.model
                     : persistedModel;
             }
-            const { model: activeModel } = await selectInvocationModel(
+            const { model: activeModel } = await hostedInvocationModel.select(
                 {
                     projectRoot: cwd,
                     agent: agentDef,

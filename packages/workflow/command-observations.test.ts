@@ -1,19 +1,18 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { assertEquals } from "../../testing/assertions.ts";
+import { workflowMetrics } from "./metrics.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { openNativeFileLock } from "../native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordSlashCommandMetric, SlashCommandMetricsTracker } from "./command-metrics.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/workflow-metrics-fixture.ts";
 
-test("recordSlashCommandMetric records direct start and finish observations", async () => {
+test("host-reported start and finish observations preserve timing and identity", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         const invocationId = "inv-direct-1";
 
         // Record start
-        await recordSlashCommandMetric({
+        await workflowMetrics.commands.record({
             invocationId,
             command: "plan-review",
             kind: "builtin",
@@ -24,7 +23,7 @@ test("recordSlashCommandMetric records direct start and finish observations", as
         });
 
         // Record finish
-        await recordSlashCommandMetric({
+        await workflowMetrics.commands.record({
             invocationId,
             command: "plan-review",
             kind: "builtin",
@@ -60,9 +59,9 @@ test("recordSlashCommandMetric records direct start and finish observations", as
     });
 });
 
-test("SlashCommandMetricsTracker measures duration and emits linked start/finish events", async () => {
+test("tracked commands measure duration and link start and finish", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const tracker = new SlashCommandMetricsTracker({
+        const tracker = workflowMetrics.commands.track({
             command: "tdd",
             alias: "test-driven-dev",
             kind: "skill",
@@ -102,9 +101,9 @@ test("SlashCommandMetricsTracker measures duration and emits linked start/finish
     });
 });
 
-test("SlashCommandMetricsTracker records failures with reason codes", async () => {
+test("tracked command failures retain their reason codes", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const tracker = new SlashCommandMetricsTracker({
+        const tracker = workflowMetrics.commands.track({
             command: "unknown-cmd",
             kind: "builtin",
             surface: "acp",
@@ -134,7 +133,7 @@ for (const api of ["tracker", "direct"] as const) {
             const lock = openNativeFileLock(join(dirname(file), ".journal.guard"));
             lock.lockSync(true);
             const invocationId = `bounded-${api}`;
-            const tracker = new SlashCommandMetricsTracker({
+            const tracker = workflowMetrics.commands.track({
                 invocationId,
                 projectRoot,
                 command: "share",
@@ -145,7 +144,7 @@ for (const api of ["tracker", "direct"] as const) {
                 const started = performance.now();
                 await (api === "tracker"
                     ? tracker.recordFinish({ outcome: "failed" })
-                    : recordSlashCommandMetric({
+                    : workflowMetrics.commands.record({
                           projectRoot,
                           invocationId,
                           command: "share",
@@ -161,7 +160,11 @@ for (const api of ["tracker", "direct"] as const) {
             }
             await workflowMetrics.recording.drain();
             assertEquals(await readMetrics(), [], "Releasing the lock must not replay the failed observation");
-            await recordSlashCommandMetric({
+            if (api === "tracker") {
+                await tracker.recordFinish({ outcome: "succeeded" });
+                assertEquals(await readMetrics(), [], "A repeated finish must not retry the failed observation");
+            }
+            await workflowMetrics.commands.record({
                 projectRoot,
                 invocationId: "after-contention",
                 command: "share",
@@ -181,3 +184,55 @@ for (const api of ["tracker", "direct"] as const) {
         });
     });
 }
+
+test("picker cancellation has one opened command and no dispatch", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const tracker = workflowMetrics.commands.track({
+            command: "agent",
+            kind: "builtin",
+            surface: "tui",
+            projectRoot,
+        });
+        await tracker.recordStart("opened");
+        await tracker.recordFinish({ outcome: "canceled" });
+        await tracker.recordDispatched();
+        await tracker.recordFinish({ outcome: "succeeded" });
+        const rows = await readMetrics();
+        assertEquals(
+            rows.map((row) => [row.event, row.phase, row.outcome]),
+            [
+                ["command_started", "opened", undefined],
+                ["command_finished", "finish", "canceled"],
+            ],
+        );
+        assertEquals(new Set(rows.map((row) => row.commandId)).size, 1);
+    });
+});
+
+test("one selected picker command tracks dispatch and failed settlement", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const invocationId = "picker-model-selection";
+        const tracker = workflowMetrics.commands.track({
+            invocationId,
+            command: "model",
+            kind: "builtin",
+            surface: "acp",
+            projectRoot,
+        });
+        assertEquals(tracker.invocationId, invocationId);
+        await tracker.recordStart("opened");
+        await tracker.recordDispatched();
+        await tracker.recordDispatched();
+        await tracker.recordFinish({ outcome: "failed", errorReason: "failed" });
+        const rows = await readMetrics();
+        assertEquals(
+            rows.map((row) => [row.event, row.phase, row.outcome, row.seq]),
+            [
+                ["command_started", "opened", undefined, 0],
+                ["command_dispatched", "dispatched", undefined, 1],
+                ["command_finished", "finish", "failed", 2],
+            ],
+        );
+        assertEquals([...new Set(rows.flatMap((row) => [row.commandId, row.recorderId]))], [invocationId]);
+    });
+});

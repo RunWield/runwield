@@ -485,7 +485,7 @@ async function writeVisionModelConfig(tempHome: string) {
     );
 }
 
-test("Engineer model fallback is one regular system message per Agent", async () => {
+test("Engineer model fallback emits one regular system message for each model used by the Agent", async () => {
     await withProcessGlobalTestLock(async () => {
         const originalHome = process.env["HOME"];
         const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-agent-model-fallback-"));
@@ -494,11 +494,6 @@ test("Engineer model fallback is one regular system message per Agent", async ()
         try {
             process.env["HOME"] = tempHome;
             await writeVisionModelConfig(tempHome);
-            await fsWriteFile(
-                join(tempHome, ".wld", "settings.json"),
-                `${JSON.stringify({ agents: { engineer: { model: "test/model" } } }, null, 4)}\n`,
-            );
-            __resetSettingsForTests();
             const eventSink = {
                 emit(event: SessionRuntimeEvent) {
                     events.push(event);
@@ -510,20 +505,30 @@ test("Engineer model fallback is one regular system message per Agent", async ()
                 eventSink,
             });
 
-            for (let index = 0; index < 2; index++) {
-                const built = await buildAgentSession({
-                    hostedSession,
-                    agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-                    subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
-                });
-                sessions.push(built.session);
+            for (const model of ["test/model", "test/text"]) {
+                await fsWriteFile(
+                    join(tempHome, ".wld", "settings.json"),
+                    JSON.stringify({ agents: { engineer: { model } } }),
+                );
+                __resetSettingsForTests();
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    const built = await buildAgentSession({
+                        hostedSession,
+                        agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
+                        subAgentDefinition: { id: isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER },
+                    });
+                    sessions.push(built.session);
+                }
             }
 
             const notices = events.filter((event) => event.type === "system_status");
-            assertEquals(notices.length, 1);
-            assertEquals(notices[0].header, "RunWield");
-            assertEquals(notices[0].level, "info");
-            assertEquals(notices[0].message, "The repair Engineer is using the Engineer model: test/model.");
+            assertEquals(
+                notices.map(({ header, level, message }) => [header, level, message]),
+                [
+                    ["RunWield", "info", "The repair Engineer is using the Engineer model: test/model."],
+                    ["RunWield", "info", "The repair Engineer is using the Engineer model: test/text."],
+                ],
+            );
         } finally {
             for (const session of sessions) session.dispose();
             __resetSettingsForTests();

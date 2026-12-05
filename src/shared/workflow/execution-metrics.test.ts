@@ -12,7 +12,6 @@ import { openNativeFileLock } from "../native-file-lock.ts";
 import { parseClaudeCliStream } from "../session/backends/claude-cli/stream-parser.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { SlashCommandMetricsTracker } from "./command-metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "./execution-metrics.ts";
 
 test("saved command observations retain safe command structure and reject ambiguous shell input", async () => {
@@ -597,7 +596,7 @@ test("each new metric family obeys opt-out and omits private tool and command co
                 delayMs: 4,
             });
             await recorder.settleExecution();
-            const command = new SlashCommandMetricsTracker({
+            const command = workflowMetrics.commands.track({
                 projectRoot,
                 command: "export",
                 kind: "builtin",

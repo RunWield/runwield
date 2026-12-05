@@ -1,11 +1,11 @@
 import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
-import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
+import { readPersistedActiveAgentName, readPersistedManualModelState } from "../session-agent-selection.ts";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
-import { selectInvocationModel } from "./invocation-model-selection.ts";
+import { hostedInvocationModel } from "../invocation-model-host.ts";
 import { formatProviderModelReference } from "@runwield/pi-ai";
-import type { HostedSession, ThinkingLevel } from "@runwield/session-runtime/host";
-import type { PromptTemplateInvocation } from "@runwield/session-runtime/native-commands";
+import type { HostedSession, ThinkingLevel } from "../hosted-session.ts";
+import type { PromptTemplateInvocation } from "./named-invocation.ts";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -43,7 +43,7 @@ export async function resolvePromptTemplateSettings(
     const modelOverride =
         invocation.model || (inheritedModel?.model ? formatProviderModelReference(inheritedModel) : undefined);
     const agentDef = await agentRegistry.get(agentName, cwd);
-    const { model } = await selectInvocationModel(
+    const { model } = await hostedInvocationModel.select(
         { projectRoot: cwd, agent: agentDef, agentName, modelOverride },
         session,
         true,
