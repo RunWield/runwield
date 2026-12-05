@@ -1,6 +1,4 @@
 /**
- * @module tools/docs-file-tools
- *
  * Markdown-restricted adapters for file mutation tools. These tools preserve the
  * native write/edit interfaces while validating the target path before any
  * filesystem mutation is delegated to the underlying tool implementation.

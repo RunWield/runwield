@@ -14,7 +14,7 @@ import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths"
 import { checkPackagedCodemode } from "./codemode.ts";
 import { checkPackagedImageResize } from "./image-resize.ts";
 import { checkPackagedRemoteSessionSave } from "./remote-session-save.ts";
-import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
+import { createRunWieldBashToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
 import { checkPackagedMetricsExport } from "./metrics-export.ts";
 import { checkPackagedAgents } from "./agents.ts";
 import { checkPackagedSkills } from "./skills.ts";

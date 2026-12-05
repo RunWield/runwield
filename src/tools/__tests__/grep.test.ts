@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { createRunWieldGrepToolDefinition, type RunWieldGrepParams } from "../grep.ts";
+import { createRunWieldGrepToolDefinition, type RunWieldGrepParams } from "@runwield/session-runtime/host/native-file-shell-tools";
 
 type GrepTool = ReturnType<typeof createRunWieldGrepToolDefinition>;
 type GrepToolContext = Parameters<GrepTool["execute"]>[4];
