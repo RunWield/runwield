@@ -8,6 +8,7 @@ import {
     resolveApprovedMetricsExporters,
 } from "../extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
+import { isStandaloneExecutable } from "../runtime-identity.ts";
 import { MeasurementProjectUnavailableError } from "./metrics.ts";
 import { resolveCollectionEpoch, withWorkflowMetricJournalLock } from "./metrics-journal.ts";
 import {
@@ -176,7 +177,16 @@ function code(value?: string): string | undefined {
 }
 /** A pre-spawned worker has no authority until the locked dispatch hands it a request. */
 export class PreparedMetricsExportRequest {
-    private worker = new Worker(new URL("./metrics-exporter-worker.ts", import.meta.url).href, { type: "module" });
+    // The compiled entry URL is at the bundle root, and the worker retains its repository path.
+    private worker = new Worker(
+        new URL(
+            isStandaloneExecutable()
+                ? "./src/shared/workflow/metrics-exporter-worker.ts"
+                : "./metrics-exporter-worker.ts",
+            import.meta.url,
+        ),
+        { type: "module" },
+    );
     private stop = () => this.worker.terminate();
     private dispatched = false;
     private canceled = false;
