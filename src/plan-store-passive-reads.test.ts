@@ -1,4 +1,5 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
@@ -15,8 +16,9 @@ import {
     planArtifactReference,
     PlanFrontMatterParseError,
 } from "@runwield/plans/format";
+import { projects } from "@runwield/projects";
+import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-database";
 import { PlanNotFoundError } from "@runwield/plans/store";
-import { openPlanStoreForCheckout } from "./plan-store/index.ts";
 
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { defineGitFixture, git } from "./shared/git-test-fixture.ts";
@@ -72,6 +74,29 @@ const fixture = defineGitFixture(async (root) => {
         "epic",
         "---\nplanId: epic-id\nclassification: PROJECT\ntargetBranch: target\n---\n# Epic\n",
     );
+});
+
+test("opening a fresh checkout is passive and authoring admission opens its local owner", async () => {
+    const root = await fixture.checkout();
+    try {
+        const before = await snapshot(root);
+        const personalRuntime = dirname(getOwnerCoordinationDatabasePath());
+        const beforeOwner = await tree(personalRuntime);
+        const inspection = projects.checkout.inspect(root);
+        strictEqual(checkoutPlanStore.open(root), undefined);
+        deepStrictEqual(projects.checkout.inspect(root), inspection);
+        deepStrictEqual(await snapshot(root), before);
+        deepStrictEqual(await tree(personalRuntime), beforeOwner);
+
+        const admitted = await checkoutPlanStore.admit(root);
+        const reopened = checkoutPlanStore.open(root);
+        ok(reopened);
+        strictEqual(reopened.projectId, admitted.projectId);
+        const plan = await admitted.author({ planName: "canonical-proposal", contextMarkdown: "# Canonical\n" });
+        deepStrictEqual(await reopened.read(plan.planId), plan);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });
 
 test("fresh catalog ignores unimported checkout documents and creates no runtime", async () => {
@@ -223,7 +248,7 @@ test("the bound retained store reads target-only Plans and requires their exact 
             await writeDocument(root, "first-prefixed", document("01-prefixed-id", "", "# First prefixed\n"));
             strictEqual((await checkoutPlanDocuments.open(root).byId("prefixed-id")).planId, "01-prefixed-id");
             await writeDocument(root, "second-prefixed", document("02-prefixed-id", "", "# Second prefixed\n"));
-            const store = openPlanStoreForCheckout(root);
+            const store = checkoutPlanStore.open(root);
             ok(store);
             const childId = normalizePlanId("child-id");
             const firstId = normalizePlanId("01-prefixed-id");
@@ -326,7 +351,7 @@ test("passive resources keep archive exclusion and reject duplicate identities",
             await writeDocument(root, "duplicate", document("ordinary-id"));
             const before = await snapshot(root);
             await rejects(() => checkoutPlanDocuments.open(root).resources(), /Duplicate planId/);
-            const store = openPlanStoreForCheckout(root);
+            const store = checkoutPlanStore.open(root);
             const ordinaryId = normalizePlanId("ordinary-id");
             ok(store && ordinaryId);
             await rejects(() => store.read(ordinaryId), /Duplicate planId values found/);
@@ -401,7 +426,7 @@ test("pending archived catalogs retain local documents with their read availabil
             strictEqual(archived.length, 1);
             strictEqual(archived[0].readAvailability?.kind, "pending");
             strictEqual((await checkoutPlanDocuments.open(root).archived("old"))?.readAvailability?.kind, "pending");
-            const store = openPlanStoreForCheckout(root)!;
+            const store = checkoutPlanStore.open(root)!;
             const bound = await store.readArchived(id);
             const { name, planId, relativePath, readAvailability } = bound;
             deepStrictEqual(

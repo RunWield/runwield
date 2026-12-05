@@ -1,9 +1,10 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { planFixtureJournalPath } from "../shared/testing/plan-state-fixture.ts";
 import { seedPlanState, seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 
-import { openPlanLifecycleForCheckout, openPlanStoreForCheckout, renamePlan, runPlansDoctor } from "./index.ts";
+import { openPlanLifecycleForCheckout, renamePlan, runPlansDoctor } from "./index.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from "node:fs";
 import { test } from "node:test";
@@ -280,7 +281,7 @@ for (const reapprove of [false, true]) {
                     };
                     if (reapprove) {
                         const lifecycle = openPlanLifecycleForCheckout(cwd)!;
-                        const store = openPlanStoreForCheckout(cwd)!;
+                        const store = checkoutPlanStore.open(cwd)!;
                         const childId = plans.identity.parse(documents[1].planId)!;
                         const original = await lifecycle.applyEvent(displayedVersion.planId, {
                             ...sequenceDecision,

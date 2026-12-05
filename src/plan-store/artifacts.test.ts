@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
@@ -14,7 +15,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../testing/as
 import { join } from "node:path";
 
 import { moveCheckoutEpicArtifacts } from "@runwield/plans/artifact-files";
-import { openPlanLifecycleForCheckout, openPlanStoreForCheckout } from "./index.ts";
+import { openPlanLifecycleForCheckout } from "./index.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import { plans } from "@runwield/plans";
@@ -116,8 +117,8 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
     const fixture = await packageFixture();
     const other = await packageFixture();
     try {
-        const store = openPlanStoreForCheckout(fixture.root)!;
-        const foreign = openPlanStoreForCheckout(other.root)!;
+        const store = checkoutPlanStore.open(fixture.root)!;
+        const foreign = checkoutPlanStore.open(other.root)!;
         const epic = await store.create({
             planName: "epic",
             contextMarkdown: "# Epic",
@@ -140,7 +141,7 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
         assertEquals(first.relativePath, `plans/${epic.planId}/integration-report.md`);
         assertEquals(
             first,
-            await openPlanStoreForCheckout(fixture.root)!.artifacts.read(epic.planId, "integration-report.md"),
+            await checkoutPlanStore.open(fixture.root)!.artifacts.read(epic.planId, "integration-report.md"),
         );
         assertEquals(first.body, "\ufeff# First report\n");
 
@@ -193,7 +194,7 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
 test("retained artifact revisions reject edits from a stale checkout read", async () => {
     await withEpicFixture(async (root) => {
         const id = plans.identity.parse((await checkoutPlanDocuments.open(root).load("epic"))?.attrs.planId)!;
-        const { artifacts } = openPlanStoreForCheckout(root)!;
+        const { artifacts } = checkoutPlanStore.open(root)!;
         const saved = await artifacts.save(id, "integration-report.md", "\ufeff# First report\n");
         assertEquals((await artifacts.read(id, "integration-report.md"))?.body, saved.body);
         const physicalPath = join(root, "docs", "plans", "epic", "integration-report.md");
@@ -212,7 +213,7 @@ test("bound retained Manual QA uses exact Plan IDs and leaves absent artifacts u
     const childAlias = plans.identity.parse("retained.child")!;
     await withEpicFixture(
         async (root) => {
-            const { artifacts } = openPlanStoreForCheckout(root)!;
+            const { artifacts } = checkoutPlanStore.open(root)!;
             const relativePath = `plans/${epicId}/manual-qa.md`;
             assertEquals(await artifacts.findManualQaSection(epicId, childId), { exists: false, relativePath });
             await assertRejects(() => artifacts.findManualQaSection(epicId, childAlias), PlanNotFoundError);

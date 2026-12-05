@@ -1,4 +1,5 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { create as createPlanPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 import {
@@ -58,7 +59,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { putPlanOnHold } from "./plan-hold.ts";
-import { openPlanLifecycleForCheckout, openPlanStoreForCheckout } from "../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -1462,7 +1463,7 @@ test("direct review never starts work from a different revision after approval",
                 if (request.type !== "plan_review") return { outcome: "canceled" };
                 const displayedVersion = request._meta?.displayedVersion;
                 const lifecycle = openPlanLifecycleForCheckout(projectRoot);
-                const store = openPlanStoreForCheckout(projectRoot);
+                const store = checkoutPlanStore.open(projectRoot);
                 if (!displayedVersion || !lifecycle || !store) throw new Error("Fixture Plan review is unavailable.");
                 const decision = await lifecycle.applyEvent(displayedVersion.planId, {
                     displayedVersion,
@@ -1521,7 +1522,7 @@ test("direct review Run keeps the readiness generation across affected-path conf
         await writePlan(projectRoot, planName, { status: "draft", affectedPaths: ["affected.ts"] });
         const { runtime, sessionId } = await createRuntime(projectRoot);
         const lifecycle = openPlanLifecycleForCheckout(projectRoot);
-        const store = openPlanStoreForCheckout(projectRoot);
+        const store = checkoutPlanStore.open(projectRoot);
         if (!lifecycle || !store) throw new Error("Fixture Plan Store is unavailable.");
         const run = {
             event: "review_approved" as const,
@@ -1592,7 +1593,7 @@ test("load-plan rejects a replayed Sequence Run after the first child is edited 
                 if (request.type !== "plan_review") return { outcome: "canceled" };
                 const displayedVersion = request._meta?.displayedVersion;
                 const documents = request._meta?.sequenceDocuments;
-                const store = openPlanStoreForCheckout(projectRoot);
+                const store = checkoutPlanStore.open(projectRoot);
                 if (!displayedVersion || !documents || !store)
                     throw new Error("Fixture Sequence review is unavailable.");
                 const sequenceDecision = {

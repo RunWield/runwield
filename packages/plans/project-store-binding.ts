@@ -1,3 +1,4 @@
+import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import {
     parseProjectId,
     projects,
@@ -8,8 +9,27 @@ import {
 } from "@runwield/projects";
 import { currentPackageProject, currentPackageSelection, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource, validatedRetainedCheckoutSource } from "./retained-checkout.ts";
-import { PlanAccessMismatchError } from "./store-errors.ts";
+import { PlanAccessMismatchError, StalePlanWriteError } from "./store-errors.ts";
 import type { ProjectPlanStoreOptions } from "./store.ts";
+
+/** Preconditions shared by bound store operations and the host lifecycle adapters. */
+export const planStorePreconditions = {
+    /** Accept only an exact durable Plan ID. */
+    requireId(planId: string): PlanId {
+        if (!isPlanId(planId)) throw new Error("Plan access requires a durable Plan ID.");
+        return planId;
+    },
+
+    /** Require the observed revision before a mutation. */
+    requireRevision(revision: string): void {
+        if (!revision) throw new Error("Plan mutation requires an expected revision.");
+    },
+
+    /** Refuse a write or readback when the observed generation changed. */
+    checkRevision(expected: string, actual: string): void {
+        if (expected !== actual) throw new StalePlanWriteError(expected, actual);
+    },
+} as const;
 
 type RegistrationMode = "passive-registration" | "default";
 

@@ -303,7 +303,7 @@
     "src/plan-store/operations.test.ts",
     "src/plan-store/plan-question-approval.test.ts",
     "src/plan-store/plan-review-actions.test.ts",
-    "src/plan-store/project-plans.test.ts",
+    "src/plan-store/checkout-plan-store.test.ts",
     "src/plan-store/project-work-records.test.ts",
     "src/plan-store/publication-policy.test.ts",
     "src/plan-store/retained-review-receipts.test.ts",

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { enter } from "@runwield/project-runtime";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { isPlanId, normalizePlanId } from "@runwield/plan-storage-format";
+import { normalizePlanId } from "@runwield/plan-storage-format";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import type { PlanFrontMatter, PlanFrontMatterInput } from "./document.ts";
 import {
@@ -37,6 +37,7 @@ import {
 import { readProjectArchivedPlan } from "./project-plan-catalog.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
+import { planStorePreconditions } from "./project-store-binding.ts";
 import { bindProjectPlanStoreCollections } from "./project-store-collections.ts";
 import { currentPackageProject, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
@@ -347,11 +348,6 @@ export function saveLocalPulledPlan(
     });
 }
 
-function requireBoundPlanId(planId: string) {
-    if (!isPlanId(planId)) throw new Error("Plan access requires a durable Plan ID.");
-    return planId;
-}
-
 function boundLocalPlanFiles() {
     const owner = currentPackageProject();
     if (!owner) throw new Error("Plan authoring requires an admitted Project.");
@@ -374,18 +370,17 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
 
     function revise(id: string, input: ReviseProjectPlan): Promise<ProjectPlanDocument> {
         return run(async (cwd) => {
-            const planId = requireBoundPlanId(id);
+            const planId = planStorePreconditions.requireId(id);
             const { expectedRevision } = input;
-            if (!expectedRevision) throw new Error("Plan mutation requires an expected revision.");
+            planStorePreconditions.requireRevision(expectedRevision);
             const current = await boundLocalPlanFiles().read(planId);
-            if (expectedRevision !== current.revision)
-                throw new StalePlanWriteError(expectedRevision, current.revision);
+            planStorePreconditions.checkRevision(expectedRevision, current.revision);
             return await authorPackagePlan(cwd, { ...input, planName: current.name }, planId);
         });
     }
 
     function editBody(id: string, input: EditProjectPlanBody): Promise<ProjectPlanDocument> {
-        return editBodyWithHash(requireBoundPlanId(id), input);
+        return editBodyWithHash(planStorePreconditions.requireId(id), input);
     }
 
     function editBodyWithHash(
@@ -394,7 +389,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         expectedBodyHash?: string,
     ): Promise<ProjectPlanDocument> {
         return run(async () => {
-            if (!input.expectedRevision) throw new Error("Plan mutation requires an expected revision.");
+            planStorePreconditions.requireRevision(input.expectedRevision);
             return (await boundLocalPlanDocuments().editBody(planId, input, expectedBodyHash)).plan;
         });
     }
@@ -404,7 +399,7 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         expectedPlanId?: string,
     ): Promise<ProjectPlanDocument | undefined> {
         const { name } = canonicalizeStoredPlanName(reference);
-        const planId = expectedPlanId === undefined ? undefined : requireBoundPlanId(expectedPlanId);
+        const planId = expectedPlanId === undefined ? undefined : planStorePreconditions.requireId(expectedPlanId);
         return await run(async () => {
             if (planId !== undefined) {
                 const plan = await boundLocalPlanFiles().read(planId);
@@ -435,8 +430,8 @@ export function bindProjectPlanStoreOperations(projectId: ProjectId, options: Pr
         workRecords: binding.workRecords,
         publicationCopies: binding.publicationCopies,
         list: () => run(readProjectPlanDisplayCatalog, "read"),
-        read: (id) => run((cwd) => readActiveProjectPlan(cwd, requireBoundPlanId(id)), "read"),
-        readArchived: (id) => run((cwd) => readProjectArchivedPlan(cwd, requireBoundPlanId(id)), "read"),
+        read: (id) => run((cwd) => readActiveProjectPlan(cwd, planStorePreconditions.requireId(id)), "read"),
+        readArchived: (id) => run((cwd) => readProjectArchivedPlan(cwd, planStorePreconditions.requireId(id)), "read"),
         create,
         revise,
         editBody,

@@ -1,9 +1,9 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { versions } from "node:process";
 import { mkdir as fsMkdir, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
-import { openPlanStoreForCheckout } from "../../plan-store/index.ts";
 import { planArtifactReference } from "@runwield/plans/format";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { loadOwnerSessionArtifact } from "./server/astro-owner-data.ts";
@@ -71,7 +71,7 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
             );
             assertEquals(wrongSession.status, 404);
             if (kind === "plan") {
-                const plan = await openPlanStoreForCheckout(fixture.projectRoot)!.create({
+                const plan = await checkoutPlanStore.open(fixture.projectRoot)!.create({
                     planName: "saved-plan",
                     contextMarkdown: "# Plan in the owner store\n",
                 });

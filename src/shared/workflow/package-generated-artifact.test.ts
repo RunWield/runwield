@@ -1,9 +1,9 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { test } from "node:test";
 import { strictEqual, deepStrictEqual, ok, rejects } from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
-import { openPlanStoreForCheckout } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { plans } from "@runwield/plans";
@@ -25,7 +25,7 @@ async function generatedChecklistFixture() {
     const input = child.metadata.workflow!.attempt!.input;
     const epicId = plans.identity.parse(parent.metadata.planId)!;
     const childId = plans.identity.parse(child.metadata.planId)!;
-    const artifacts = openPlanStoreForCheckout(root)!.artifacts;
+    const artifacts = checkoutPlanStore.open(root)!.artifacts;
     const section = {
         childHeading: "Check delivery",
         checklistMarkdown: "Manual verification steps for child\n\n- [ ] Check delivered behavior",

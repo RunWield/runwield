@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { test } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { readSessionArtifact } from "../shared/session/read-session-artifact.ts";
 import { create, documents } from "../shared/testing/plan-package-fixture.ts";
-import { openPlanLifecycleForCheckout, openPlanStoreForCheckout, renamePlan } from "../plan-store/index.ts";
+import { openPlanLifecycleForCheckout, renamePlan } from "../plan-store/index.ts";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 
@@ -145,7 +146,7 @@ test("artifact_written saves Plan and Epic references that survive rename, name 
             await runtime.closeAllSessionsWhenIdle();
         }
 
-        const store = openPlanStoreForCheckout(projectRoot)!;
+        const store = checkoutPlanStore.open(projectRoot)!;
         const original = await store.read(plans.identity.parse("release%20notes")!);
         await renamePlan(projectRoot, original.planId, "original-release", original.revision);
         await create(admitted.identity, {
