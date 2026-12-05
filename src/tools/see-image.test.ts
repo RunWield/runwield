@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
-import { persistImageAttachment } from "../shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { createSeeImageTool } from "./see-image.ts";
 
 import { fauxAssistantMessage, fauxText, fauxThinking } from "@earendil-works/pi-ai";
@@ -209,7 +209,7 @@ test("see_image resolves attachment refs from the session image directory", asyn
             await writeVisionModelConfig(tempHome);
             await writeVisionFallbackSetting(cwd);
             const sessionManager = SessionManager.create(cwd, join(tempHome, "sessions"));
-            const attachment = await persistImageAttachment(
+            const attachment = await sessionImageAttachments.persist(
                 { base64: btoa("img"), mimeType: "image/png" },
                 sessionManager,
                 cwd,

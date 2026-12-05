@@ -1,4 +1,4 @@
-import type { RemoteSessionResponse } from "./protocol.ts";
+import type { RemoteSessionResponse } from "./save-protocol.ts";
 
 import type { SessionWorkerRequest } from "./session-save-bridge.ts";
 

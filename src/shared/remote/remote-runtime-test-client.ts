@@ -28,7 +28,7 @@ import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-a
 import { buildAgentSession, runRootTurn } from "../session/session.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
-import { readImageRef, readPlanReviewImages } from "../session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { Buffer } from "node:buffer";
@@ -723,7 +723,7 @@ async function runCommands() {
                         };
                         let providerImageDigest: string | undefined;
                         if (command.reviewImageTurn === "run") {
-                            const images = readPlanReviewImages(command.planReviewImages, {
+                            const images = sessionImageAttachments.readPlanReview(command.planReviewImages, {
                                 runwieldSessionId: command.sessionId || "",
                                 manager,
                             });
@@ -794,7 +794,7 @@ async function runCommands() {
                         await control.checkpoint(operation);
                         console.log(JSON.stringify({ kind: "image-read", providerImageDigest, savedImageDigest }));
                     } else if (command.planReviewImages) {
-                        const images = readPlanReviewImages(command.planReviewImages, {
+                        const images = sessionImageAttachments.readPlanReview(command.planReviewImages, {
                             runwieldSessionId: command.sessionId || "",
                             manager,
                         });
@@ -809,7 +809,7 @@ async function runCommands() {
                             }),
                         );
                     } else {
-                        const image = await readImageRef(command.ref || "", {
+                        const image = await sessionImageAttachments.read(command.ref || "", {
                             cwd: input.cwd,
                             sessionManager: manager,
                         });

@@ -1100,6 +1100,26 @@ test("native Session command discovery does not depend on root host or enter the
     ]);
 });
 
+test("Session image attachment hosts stay independent through private runtime modules", async (context) => {
+    const entry = "@runwield/session-runtime/host/image-attachments";
+    const images = "packages/session-runtime/image-attachments.ts";
+    const owner = "packages/session-runtime/attachment-owner.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/image-attachments": "./image-attachments.ts" },
+        }),
+        [images]: 'export { sessionImageAttachments } from "./attachment-owner.ts";',
+        [owner]:
+            'import type { LegacyAttachment } from "../../src/legacy-attachment.ts";\nexport const sessionImageAttachments: LegacyAttachment = 1;',
+        "src/legacy-attachment.ts": "export type LegacyAttachment = number;",
+        "src/native.ts": `import "${entry}";`,
+    });
+    assert(
+        lintRepository().some(({ message }) => message.includes(`${images} -> ${owner} -> src/legacy-attachment.ts`)),
+    );
+});
+
 test("Workflow metrics stay independent through private storage modules and out of the Workspace browser", async (context) => {
     const entry = "@runwield/workflow/metrics";
     const metrics = "packages/workflow/metrics.ts";

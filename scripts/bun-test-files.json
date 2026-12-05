@@ -522,7 +522,7 @@
     "src/shared/session/file-session-store-owner.test.ts",
     "src/shared/session/file-session-store.test.ts",
     "src/shared/session/hosted-session.test.ts",
-    "src/shared/session/image-attachments.test.ts",
+    "packages/session-runtime/image-attachments.test.ts",
     "src/shared/session/legacy-workflow-replay.test.ts",
     "src/shared/session/local-project-visibility.test.ts",
     "src/shared/session/managed-operation-boundary.test.ts",

@@ -1,6 +1,6 @@
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { parseRemoteSessionTranscript, serializeSessionManagerTranscript } from "../persistence/session-jsonl.ts";
-import type { RemoteSessionConnection } from "./protocol.ts";
+import type { RemoteSessionConnection } from "./save-protocol.ts";
 import { RemoteSessionSaveBridge } from "./session-save-bridge.ts";
 
 const remoteSessionBridges = new WeakMap<SessionManager, RemoteSessionSaveBridge>();

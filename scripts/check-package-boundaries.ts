@@ -1063,6 +1063,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         root,
                         rootSource,
                         boundary,
+                        files.filter((file) => file === join(boundary.directory, "image-attachments.ts")),
+                        fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
                         files.filter((file) => contains(join(boundary.directory, "mcp"), file)),
                         fileDependencies,
                     ),

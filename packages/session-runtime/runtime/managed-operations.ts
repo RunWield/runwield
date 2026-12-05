@@ -469,9 +469,9 @@ export class RuntimeManagedOperations {
                 },
                 async readPlanReviewImages(source) {
                     this.assertLive();
-                    const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
+                    const { sessionImageAttachments } = await import("../image-attachments.ts");
                     const manager = session.getRootSessionManager();
-                    return readPlanReviewImages(source, {
+                    return sessionImageAttachments.readPlanReview(source, {
                         runwieldSessionId: managed.runwieldSessionId,
                         manager: isRuntimeRootSessionManager(manager) ? manager : undefined,
                     });

@@ -9,7 +9,7 @@ import {
     getRemoteSessionSaveBridge,
     type RemoteSessionSaveBridge,
 } from "@runwield/session-runtime/remote/save";
-import { persistImageAttachment, readImageRef, resolveImageRef } from "../session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 
 interface Input {
@@ -30,7 +30,7 @@ try {
     if (input.mode === "fault") {
         let failed = false;
         try {
-            await readImageRef(input.ref ?? "", { cwd: input.cwd, sessionManager: manager });
+            await sessionImageAttachments.read(input.ref ?? "", { cwd: input.cwd, sessionManager: manager });
         } catch {
             failed = true;
         }
@@ -44,13 +44,23 @@ try {
     } else {
         const image =
             input.mode === "upload"
-                ? await persistImageAttachment({ base64: "AQIDBA==", mimeType: "image/png" }, manager, input.cwd)
-                : await readImageRef(input.ref ?? "", { cwd: input.cwd, sessionManager: manager });
+                ? await sessionImageAttachments.persist(
+                      { base64: "AQIDBA==", mimeType: "image/png" },
+                      manager,
+                      input.cwd,
+                  )
+                : await sessionImageAttachments.read(input.ref ?? "", { cwd: input.cwd, sessionManager: manager });
         if (input.mode === "upload") manager.appendCustomEntry("runwield.image", image);
-        const attachment = await readImageRef(image.ref ?? "", { cwd: input.cwd, sessionManager: manager });
+        const attachment = await sessionImageAttachments.read(image.ref ?? "", {
+            cwd: input.cwd,
+            sessionManager: manager,
+        });
         let pathDenied = false;
         try {
-            await resolveImageRef(image.ref ?? "", { cwd: input.cwd, sessionManager: manager });
+            await sessionImageAttachments.resolveLocalPath(image.ref ?? "", {
+                cwd: input.cwd,
+                sessionManager: manager,
+            });
         } catch {
             pathDenied = true;
         }
@@ -84,7 +94,7 @@ try {
             {},
         ]);
         assertEquals(result.details, { ok: true });
-        const local = await readImageRef("project.png", { cwd: input.cwd, sessionManager: manager });
+        const local = await sessionImageAttachments.read("project.png", { cwd: input.cwd, sessionManager: manager });
         const localResult = await Reflect.apply(tool.execute, tool, [
             "local",
             { imageRef: "project.png" },

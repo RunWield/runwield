@@ -16,7 +16,7 @@ import { spawnNativeProcess } from "@runwield/resources/process";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { startWorkspaceServer } from "./server.ts";
-import { readPlanReviewImages } from "../../shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -211,7 +211,7 @@ for (const variant of [
                     );
 
                     if (imagePath) {
-                        const saved = readPlanReviewImages(beforeRestart.approvalImages, {
+                        const saved = sessionImageAttachments.readPlanReview(beforeRestart.approvalImages, {
                             runwieldSessionId,
                             store,
                         });

@@ -11,7 +11,7 @@ import { getPromptTemplatePaths } from "@runwield/session-runtime/native-command
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
-import { modelSupportsImageInput, resolveVisionFallbackModel } from "../session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSeeImageTool } from "../../tools/see-image.ts";
@@ -142,11 +142,11 @@ export async function createBoundedRemoteModelSession(options: {
     const customTools = [...(options.customTools ?? [])];
     const sessionManager = SessionManager.inMemory(options.cwd);
     if (
-        !modelSupportsImageInput(model) &&
+        !sessionImageAttachments.modelSupportsImages(model) &&
         modelPreferences.visionFallback(options.cwd) &&
         !customTools.some((tool) => tool.name === "see_image")
     ) {
-        const fallback = await resolveVisionFallbackModel(registry, options.cwd);
+        const fallback = await sessionImageAttachments.resolveVisionFallback(registry, options.cwd);
         if (fallback) {
             customTools.push(
                 createSeeImageTool({

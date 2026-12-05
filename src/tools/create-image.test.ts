@@ -35,7 +35,7 @@ import { getCwd, getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { __resetSettingsForTests } from "../shared/settings.ts";
 import { createImage } from "../shared/image-generation.ts";
-import { persistImageAttachment } from "../shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { buildAgentSession, composeClaudeCliBridgedTools } from "../shared/session/session.ts";
 import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "../shared/session/backends/claude-cli/mcp-bridge.ts";
 import { resolveImageGenerationSettings, type ImageGenerationSettings } from "../shared/image-generation-settings.ts";
@@ -399,7 +399,11 @@ test("create_image refuses a destination created while generation was in flight"
 test("Claude receives create_image through the real MCP bridge with Session references and image results", () =>
     withFixture(async (f) => {
         const sessionManager = SessionManager.inMemory(f.cwd);
-        const attachment = await persistImageAttachment({ base64: PNG, mimeType: "image/png" }, sessionManager, f.cwd);
+        const attachment = await sessionImageAttachments.persist(
+            { base64: PNG, mimeType: "image/png" },
+            sessionManager,
+            f.cwd,
+        );
         const tools = await composeClaudeCliBridgedTools({
             agentDef: { ...AGENT, tools: ["create_image"] },
             agentName: "fixture",

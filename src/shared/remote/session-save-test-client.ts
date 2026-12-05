@@ -20,7 +20,7 @@ import { MAX_SESSION_BYTES, sessionDigest } from "@runwield/session-runtime/pers
 import { type RemotePlanReviewAttachmentQuery, type RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import type { RemoteModelConnection } from "@runwield/pi-ai/remote-models";
 import { makeSaveAgent } from "./session-save-agent-fixture.ts";
-import { persistImageAttachment } from "../session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 
 interface ClientInput {
     connection: RemoteSessionConnection;
@@ -350,7 +350,11 @@ try {
             if (input.mode !== "agent-fault") session.dispose();
         }
     } else if (input.mode === "attachment") {
-        const image = await persistImageAttachment({ base64: "AQIDBA==", mimeType: "image/png" }, manager, input.cwd);
+        const image = await sessionImageAttachments.persist(
+            { base64: "AQIDBA==", mimeType: "image/png" },
+            manager,
+            input.cwd,
+        );
         manager.appendCustomEntry("runwield.image", image);
         bridge.request("checkpoint");
         console.log(JSON.stringify(image));
