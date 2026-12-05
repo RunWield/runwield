@@ -2,66 +2,76 @@ import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import type { ExtensionAPI, ContextEvent, SessionCompactEvent } from "@earendil-works/pi-coding-agent";
-import reAnchorExtension from "./index.ts";
-import type { ReAnchorOptions } from "./index.ts";
+import { SessionManager, type SessionCompactEvent } from "@earendil-works/pi-coding-agent";
+import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import {
+    createNativePiExtensions,
+    type NativePiExtensionOptions,
+} from "@runwield/session-runtime/host/native-pi-hooks";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { getCwd } from "../../constants.ts";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { approvePlanForExecution } from "../../shared/testing/ready-plan-fixture.ts";
+import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 interface ContextResult {
     messages?: AgentMessage[];
 }
-type Handler = (
-    event: ContextEvent | SessionCompactEvent,
-    ctx?: { getSystemPrompt: () => string },
-) => ContextResult | void | Promise<ContextResult | void>;
-
 interface Harness {
-    compact: (event?: { willRetry?: boolean; reason?: string }) => void;
+    compact: (event?: { willRetry?: boolean; reason?: string }) => Promise<void>;
     /** Drive one provider request and return the messages it would carry. */
     context: (messages?: AgentMessage[]) => Promise<AgentMessage[]>;
     /** Text of the last message a `context` request carried, or "" when nothing was injected. */
     injected: (messages?: AgentMessage[]) => Promise<string>;
 }
 
-function setup(options: ReAnchorOptions, systemPrompt = ""): Harness {
-    const handlers = new Map<string, Handler>();
-    const pi = {
-        on(event: string, handler: Handler) {
-            handlers.set(event, handler);
-        },
-    } as ExtensionAPI;
+function setup(options: Pick<NativePiExtensionOptions, "agentName" | "hostedSession">, systemPrompt = ""): Harness {
+    const cwd = options.hostedSession?.cwd ?? getCwd();
+    const resources = codingAgent.loadResources({
+        cwd,
+        agentDir: cwd,
+        noExtensions: true,
+        noContextFiles: true,
+        noPromptTemplates: true,
+        noSkills: true,
+        extensionFactories: createNativePiExtensions({
+            ...options,
+            sessionManager: SessionManager.inMemory(cwd),
+            snipEnabled: false,
+        }),
+    });
 
-    reAnchorExtension(pi, options);
-
-    const require = (event: string): Handler => {
-        const handler = handlers.get(event);
-        if (!handler) throw new Error(`re-anchor did not register a "${event}" handler`);
-        return handler;
+    const require = async (event: string) => {
+        const { extensions, errors } = (await resources).getExtensions();
+        assertEquals(errors, []);
+        const handlers = extensions.flatMap((extension) => extension.handlers.get(event) ?? []);
+        assertEquals(handlers.length, 1, `re-anchor should register one "${event}" handler`);
+        return handlers[0];
     };
 
     const context = async (messages: AgentMessage[] = [baseMessage()]): Promise<AgentMessage[]> => {
-        const result = await require("context")({ type: "context", messages }, { getSystemPrompt: () => systemPrompt });
+        const handle = await require("context");
+        const result = (await handle({ type: "context", messages }, { getSystemPrompt: () => systemPrompt })) as
+            ContextResult | undefined;
         return result?.messages ?? messages;
     };
 
     return {
-        compact: (event = {}) => {
-            void require("session_compact")({
+        compact: async (event = {}) => {
+            const handle = await require("session_compact");
+            await handle({
                 type: "session_compact",
                 willRetry: false,
                 ...event,
@@ -106,7 +116,7 @@ test("compacted context gets the active system reminder without changing saved h
     // A restored summary needs no session_compact event to recover the reminder.
     assertEquals(await guide.context(source), expected);
     assertEquals(await guide.context(source), expected);
-    guide.compact();
+    await guide.compact();
     assertEquals(await guide.context(source), expected);
     assertEquals(await engineer.context(source), [
         { ...summary, summary: "Keep the task decisions.\n\n## Compaction reminder\n\nEngineer reminder." },
@@ -207,7 +217,7 @@ test("a settled compaction injects the Plan body without Front Matter", async ()
         agentName: "plan-engineer",
         hostedSession: await hostedSession({ planName: "some-plan" }),
     });
-    harness.compact({ reason: "threshold" });
+    await harness.compact({ reason: "threshold" });
 
     const text = await harness.injected();
 
@@ -223,7 +233,7 @@ test("execution re-anchor keeps the reviewed documents after the live Plan chang
     assert(before);
     await checkoutPlanUpdates.saveProse(session.cwd, "frozen-plan", "# Later unreviewed body", before.revision);
     const harness = setup({ agentName: "plan-engineer", hostedSession: session });
-    harness.compact();
+    await harness.compact();
     const text = await harness.injected();
     assertStringIncludes(text, "# Approved body for frozen-plan");
     assertStringIncludes(text, "validation.md");
@@ -245,12 +255,12 @@ test("re-anchor reads a saved Plan without an execution reservation at the admit
         projectRoot: session.cwd,
     });
     const harness = setup({ agentName: "plan-engineer", hostedSession: session });
-    harness.compact();
+    await harness.compact();
     assertStringIncludes(await harness.injected(), "# Saved body");
     assert((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision === before.revision);
 
     await recordPlanEvent({ cwd: session.cwd, planName, event: "review_approved", currentStatus: "draft" });
-    harness.compact();
+    await harness.compact();
     assertEquals(await harness.injected(), "");
 });
 
@@ -277,12 +287,12 @@ test("unfinished retained in-place work can reread its Plan before a report exis
         };
         session.setActiveExecutionWorkflow(workflow);
         const harness = setup({ agentName: "plan-engineer", hostedSession: session });
-        harness.compact();
+        await harness.compact();
         assertStringIncludes(await harness.injected(), "# Original retained Plan");
         assertEquals((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision, before.revision);
 
         session.setActiveExecutionWorkflow({ ...workflow, triageMeta: { ...workflow.triageMeta, revision: "old" } });
-        harness.compact();
+        await harness.compact();
         assert(!(await harness.injected()).includes("Original retained Plan"));
     });
 });
@@ -312,7 +322,7 @@ test("a revisionless Session withholds a retained Plan that acquired an in-place
             executionMode: "non_git_in_place",
         });
         const harness = setup({ agentName: "plan-engineer", hostedSession: session });
-        harness.compact();
+        await harness.compact();
         assert(!(await harness.injected()).includes("New reserved Plan body"));
         assertEquals((await checkoutPlanDocuments.open(session.cwd).load(planName))?.revision, persisted?.revision);
     });
@@ -324,7 +334,7 @@ test("the injected message is appended without disturbing existing history", asy
         hostedSession: await hostedSession({ planName: "some-plan" }),
     });
     const messages: AgentMessage[] = [baseMessage(), fauxAssistantMessage("working")];
-    harness.compact();
+    await harness.compact();
 
     const returned = await harness.context(messages);
 
@@ -337,7 +347,7 @@ test("one compaction boundary re-anchors exactly once", async () => {
         agentName: "plan-engineer",
         hostedSession: await hostedSession({ planName: "some-plan" }),
     });
-    harness.compact();
+    await harness.compact();
 
     assert((await harness.injected()) !== "", "the first request after compaction must carry the re-anchor");
     assertEquals(await harness.injected(), "", "the following request must be left alone");
@@ -351,10 +361,10 @@ test("an overflow-retried compaction does not arm the re-anchor", async () => {
 
     // Overflow recovery compacts, then retries the aborted turn. Only the
     // settled boundary should produce a re-anchor, or one overflow injects twice.
-    harness.compact({ reason: "overflow", willRetry: true });
+    await harness.compact({ reason: "overflow", willRetry: true });
     assertEquals(await harness.injected(), "");
 
-    harness.compact({ reason: "overflow", willRetry: false });
+    await harness.compact({ reason: "overflow", willRetry: false });
     assert((await harness.injected()) !== "");
 });
 
@@ -363,7 +373,7 @@ test("the active execution Plan wins over the planning workflow context", async 
         agentName: "plan-engineer",
         hostedSession: await hostedSession({ planName: "executing-plan" }, "stale-planning-plan"),
     });
-    harness.compact();
+    await harness.compact();
 
     const text = await harness.injected();
 
@@ -376,7 +386,7 @@ test("a planning turn re-anchors from the recorded workflow Plan name", async ()
         agentName: "planner",
         hostedSession: await hostedSession(null, "docs/plans/drafted-plan.md"),
     });
-    harness.compact({ reason: "manual" });
+    await harness.compact({ reason: "manual" });
 
     const text = await harness.injected();
 
@@ -386,7 +396,7 @@ test("a planning turn re-anchors from the recorded workflow Plan name", async ()
 
 test("an Architect re-anchors on its Epic", async () => {
     const harness = setup({ agentName: "architect", hostedSession: await hostedSession(null, "some-epic") });
-    harness.compact();
+    await harness.compact();
 
     const text = await harness.injected();
 
@@ -420,7 +430,7 @@ test("Reviewer-Feedback Engineer carries the open Review Issue Ledger", async ()
         agentName: "reviewer-feedback-engineer",
         hostedSession: await hostedSession({ planName: "repairing-plan", reviewLedger: ledger }),
     });
-    harness.compact();
+    await harness.compact();
 
     const text = await harness.injected();
 
@@ -432,7 +442,7 @@ test("Reviewer-Feedback Engineer carries the open Review Issue Ledger", async ()
 
 test("a Delegated Agent Session is never re-anchored", async () => {
     const harness = setup({ agentName: "delegated", hostedSession: await hostedSession({ planName: "some-plan" }) });
-    harness.compact();
+    await harness.compact();
 
     assertEquals(await harness.injected(), "");
 });
@@ -440,7 +450,7 @@ test("a Delegated Agent Session is never re-anchored", async () => {
 test("agents without a durable Plan artifact are not re-anchored", async () => {
     for (const agentName of ["reviewer", "slicer", "router", "guide"]) {
         const harness = setup({ agentName, hostedSession: await hostedSession({ planName: "some-plan" }) });
-        harness.compact();
+        await harness.compact();
 
         assertEquals(await harness.injected(), "", `${agentName} must not receive a Plan pointer`);
     }
@@ -448,14 +458,14 @@ test("agents without a durable Plan artifact are not re-anchored", async () => {
 
 test("no resolvable Plan name means no injection", async () => {
     const harness = setup({ agentName: "plan-engineer", hostedSession: await hostedSession(null, null) });
-    harness.compact();
+    await harness.compact();
 
     assertEquals(await harness.injected(), "");
 });
 
 test("a missing hostedSession leaves the request untouched", async () => {
     const harness = setup({ agentName: "plan-engineer", hostedSession: null });
-    harness.compact();
+    await harness.compact();
 
     assertEquals(await harness.injected(), "");
 });

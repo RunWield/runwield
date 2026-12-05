@@ -1,7 +1,7 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
- * @module extensions/re-anchor
+ * @module native-pi-hooks/re-anchor
  * Re-anchors the active agent on its durable artifact after context compaction.
  *
  * Compaction is where drift becomes invisible: the instruction to reread the
@@ -17,11 +17,12 @@ import { workflowPrompts, type ReAnchorContext } from "@runwield/workflow/prompt
 import { AGENTS } from "@runwield/agents/role-ids";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { normalizeWorkflowPlanName, readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
+import { readRetainedExecutionAssociation } from "../execution-workflow-session.ts";
+import { normalizeWorkflowPlanName } from "../workflow-context-session.ts";
 import { normalizeLedger, renderOpenItems, recordedExecutionAttemptId } from "@runwield/workflow/state";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { HostedSession } from "../hosted-session.ts";
 
-export interface ReAnchorOptions {
+interface ReAnchorOptions {
     /** The agent this session was built for. Decides which artifact, if any, is re-anchored. */
     agentName: string;
     hostedSession?: HostedSession | null;
@@ -91,12 +92,14 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                     const id = recorded ?? approval?.reviewAttemptId;
                     const planId = activeWorkflow.triageMeta.planId;
                     if ((id || approval) && planId) {
-                        const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
-                        const workflow = await openCheckoutWorkflow({ cwd: executionCwd, planName, planId });
-                        const progress = await workflow.readProgress({
-                            attemptId: id,
-                            retainedReviewOperationId: recorded ? undefined : approval?.reviewOperationId,
-                        });
+                        const { readCheckoutWorkflowProgress } = await import("@runwield/workflow/checkout-progress");
+                        const progress = await readCheckoutWorkflowProgress(
+                            { cwd: executionCwd, planName, planId },
+                            {
+                                attemptId: id,
+                                retainedReviewOperationId: recorded ? undefined : approval?.reviewOperationId,
+                            },
+                        );
                         if (progress?.attemptId) planBody = await readBody();
                     } else if (
                         planId &&

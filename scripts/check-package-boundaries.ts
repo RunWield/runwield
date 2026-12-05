@@ -608,6 +608,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             "shared/session/backends/claude-cli/capability-tools",
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
+    const retiredNativePiHookPaths = new Set(
+        [
+            "shared/session/codemode",
+            "extensions/codemode/worker",
+            "extensions/re-anchor",
+            "extensions/re-anchor/index",
+            "extensions/snip",
+            "extensions/snip/index",
+            "extensions/snip/leading-simple-command",
+        ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
+    );
     const retiredClaudeCliPaths = new Set(
         [
             "external-cli-conversation",
@@ -657,6 +668,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const isNativeCapabilityFile = (file: string) =>
         nativeCapabilityEntries.has(file) ||
         Boolean(nativeCapabilityDirectory && contains(nativeCapabilityDirectory, file));
+    const nativePiHookEntry = session && join(session.directory, "native-pi-hooks.ts");
+    const nativePiHookDirectory = session && join(session.directory, "native-pi-hooks");
+    const isNativePiHookFile = (file: string) =>
+        file === nativePiHookEntry || Boolean(nativePiHookDirectory && contains(nativePiHookDirectory, file));
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -830,6 +845,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Use the Session Runtime native capability or Memory host entry.",
                 });
             }
+            if ((direct && retiredNativePiHookPaths.has(direct)) || (actual && retiredNativePiHookPaths.has(actual))) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Use the Session Runtime native Pi hooks host entry.",
+                });
+            }
             if (
                 (direct && retiredWorkflowPromptPaths.has(direct)) ||
                 (actual && retiredWorkflowPromptPaths.has(actual))
@@ -897,10 +919,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             }
             if (
                 typeOnly &&
-                isClaudeCliFile(importer) &&
+                (isClaudeCliFile(importer) || isNativePiHookFile(importer)) &&
                 ((actual && contains(rootSource, actual)) || (direct && contains(rootSource, direct)))
             ) {
-                diagnostics.push({ file, line, message: "Native Claude CLI execution cannot import root src/." });
+                const label = isClaudeCliFile(importer) ? "Native Claude CLI execution" : "Built-in Pi hooks";
+                diagnostics.push({ file, line, message: `${label} cannot import root src/.` });
             }
             if (
                 owner?.name === "@runwield/session-runtime" &&
@@ -1060,6 +1083,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Helper tools and Memory execution are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some(isNativePiHookFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Built-in Pi hooks are available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1183,6 +1213,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !nativeSettingsFiles.has(target) &&
                     !nativeSystemPromptFiles.has(target) &&
                     !isNativeCapabilityFile(target) &&
+                    !isNativePiHookFile(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1337,6 +1368,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter(isNativeCapabilityFile),
                         fileDependencies,
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => isNativePiHookFile(file) && !isTestFile(file)),
+                        runtimeDependencies,
+                    ),
+                    ...[nativePiHookEntry, nativePiHookDirectory].flatMap((target) =>
+                        target
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  "built-in native Pi hooks",
+                              )
+                            : [],
+                    ),
                     ...(nativeCapabilityDirectory
                         ? [nativeCapabilityDirectory, ...nativeCapabilityEntries].flatMap((target) =>
                               checkRootSourceDependencies(
@@ -1416,6 +1467,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             }
             if (boundary.name === "@runwield/workflow") {
                 const independentEntries = [
+                    "checkout-progress.ts",
                     "execution-preferences.ts",
                     "execution-setup.ts",
                     "implementation-checkpoint.ts",

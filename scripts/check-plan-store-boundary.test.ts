@@ -1280,10 +1280,14 @@ test("checkout Plan publication has one owner entry point", async () => {
     ]);
 });
 
-test("only the Workflow checkout entry resolves the Plan binding", () => {
+test("only Workflow checkout adapters resolve the Plan binding", () => {
     const entry = "@runwield/plans/checkout-workflow-reference";
     const source = `import { resolveCheckoutWorkflowReference, type CheckoutWorkflowReference } from "${entry}";`;
-    equal(inspectPlanStoreImports("packages/workflow/checkout.ts", source).length, 0);
+    for (const adapter of ["packages/workflow/checkout.ts", "packages/workflow/checkout-progress.ts"]) {
+        equal(inspectPlanStoreImports(adapter, source).length, 0);
+        equal(inspectPlanStoreImports(adapter, `await import("${entry}");`).length, 1);
+        equal(inspectPlanStoreImports(adapter, `import { otherOperation } from "${entry}";`).length, 1);
+    }
+    equal(inspectPlanStoreImports("packages/workflow/progress.ts", source).length, 1);
     equal(inspectPlanStoreImports("src/cmd/load-plan/plan-execution.ts", source).length, 1);
-    equal(inspectPlanStoreImports("packages/workflow/checkout.ts", `await import("${entry}");`).length, 1);
 });

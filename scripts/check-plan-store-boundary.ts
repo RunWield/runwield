@@ -338,6 +338,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
     },
     [checkoutWorkflowReference]: {
+        "packages/workflow/checkout-progress.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
         "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
     },
     [checkoutPlanWrites]: {

@@ -1692,3 +1692,37 @@ import "../${implementation}";`,
     assert(diagnostics.some(({ message }) => message.includes(`${implementation} -> src/native.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${worker} -> ${tools}`)));
 });
+
+test("built-in Pi hooks stay in the native Session host", async (context) => {
+    const runtime = "packages/session-runtime";
+    const specifier = "@runwield/session-runtime/host/native-pi-hooks";
+    const entry = `${runtime}/native-pi-hooks.ts`;
+    const helper = `${runtime}/native-pi-hooks/re-anchor.ts`;
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/pi-hooks.ts";
+    const host = "src/agent-host.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-pi-hooks": "./native-pi-hooks.ts" },
+        }),
+        [entry]: 'import "./native-pi-hooks/re-anchor.ts"; export interface Hooks {}',
+        [helper]: 'import "../../../src/plan.ts";',
+        [worker]: 'import "../native-pi-hooks.ts";',
+        "src/plan.ts": "export {};",
+        [browser]: `import type { Hooks } from "${specifier}";\nimport "${specifier}";`,
+        [host]: `import "${specifier}";\nimport "./extensions/re-anchor/index.ts";\nimport "../${helper}";`,
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [{ file: browser, line: 2, message: "Built-in Pi hooks are available only to native Session hosts." }],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line }) => line),
+        [2, 3],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${helper} -> src/plan.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${worker} -> ${entry}`)));
+});
