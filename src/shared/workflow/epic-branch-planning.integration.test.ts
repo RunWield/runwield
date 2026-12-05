@@ -35,9 +35,9 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-continuation.ts";
 
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
+import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { executePlan } from "./plan-executor.ts";
 import { executePlanAction } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -240,7 +240,7 @@ test("Starting an anonymous Epic child session creates a durable identity and re
                 const unstarted = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
                 assertEquals(Boolean(unstarted.plan?.attrs.planId), false);
                 assertEquals(await listEntries(repo), []);
-                const first = await prepareSessionPlanningWorktree(repo, "epic/02-next");
+                const first = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
                 assert(first.plan?.attrs.planId);
                 assertStringIncludes(first.plan.markdown, "TARGET NEXT BODY");
                 const second = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
@@ -267,8 +267,8 @@ test("Concurrent preparation assigns one identity to an anonymous target child",
         await git(repo, ["switch", "main"]);
 
         const [first, second] = await Promise.all([
-            preparePlanningWorktreeForPlan(repo, "epic/02-next", { targetBranch: "epic-target" }),
-            preparePlanningWorktreeForPlan(repo, "epic/02-next", { targetBranch: "epic-target" }),
+            prepareRetainedPlanningFixture(repo, "epic/02-next", { targetBranch: "epic-target" }),
+            prepareRetainedPlanningFixture(repo, "epic/02-next", { targetBranch: "epic-target" }),
         ]);
         assert(first.plan.attrs.planId);
         assertEquals(second.plan.attrs.planId, first.plan.attrs.planId);
@@ -280,7 +280,7 @@ test("Concurrent preparation assigns one identity to an anonymous target child",
         await git(repo, ["add", "."]);
         await git(repo, ["commit", "-m", "new target code before identity publication"]);
         await git(repo, ["switch", "main"]);
-        const refreshed = await preparePlanningWorktreeForPlan(repo, "epic/02-next", { targetBranch: "epic-target" });
+        const refreshed = await prepareRetainedPlanningFixture(repo, "epic/02-next", { targetBranch: "epic-target" });
         assertEquals(refreshed.plan.attrs.planId, first.plan.attrs.planId);
         assertEquals(refreshed.entry.id, first.entry.id);
         assertStringIncludes(
@@ -293,7 +293,7 @@ test("Concurrent preparation assigns one identity to an anonymous target child",
 test("Epic child selection excludes a saved planning name removed from the Epic branch", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const planning = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
+        const planning = await prepareRetainedPlanningFixture(repo, "epic/02-next", {
             planId: "plan-child-02",
             targetBranch: "epic-target",
         });
@@ -309,7 +309,7 @@ test("Epic child selection excludes a saved planning name removed from the Epic 
         const snapshot = await checkoutPlanLocations.inspect(repo, "epic/03-next");
         assertEquals(snapshot.plan?.attrs.planId, "plan-child-02");
         assertEquals((await listEntries(repo))[0].planName, "epic/02-next");
-        const renamed = await prepareSessionPlanningWorktree(repo, "epic/03-next");
+        const renamed = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/03-next" });
         assertEquals(renamed.plan?.attrs.planId, "plan-child-02");
         assertStringIncludes(renamed.plan?.markdown || "", "TARGET NEXT BODY");
         assertStringIncludes(renamed.plan?.markdown || "", "SAVED PLANNING EDIT");
@@ -396,7 +396,7 @@ test("Loading an Epic does not publish stale primary children back to its branch
 test("Epic branch collaboration uses the session-started child document", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        await prepareSessionPlanningWorktree(repo, "epic/02-next");
+        await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         const updated = await updatePlanCollaborationMetadata(
             repo,
             "epic/02-next",
@@ -474,7 +474,7 @@ test("Epic branch manual load uses target child documents and saved planning edi
         const plansBefore = await checkoutPlanDocuments.open(repo).list();
         assert(plansBefore.some((plan) => plan.name === "epic/02-next"));
 
-        const planning = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
+        const planning = await prepareRetainedPlanningFixture(repo, "epic/02-next", {
             planId: "plan-child-02",
             targetBranch: "epic-target",
         });
@@ -497,7 +497,7 @@ test("Epic branch manual load uses target child documents and saved planning edi
 test("Epic branch execution promotion rollback restores planning state", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const planning = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
+        const planning = await prepareRetainedPlanningFixture(repo, "epic/02-next", {
             planId: "plan-child-02",
             targetBranch: "epic-target",
         });
@@ -533,7 +533,7 @@ test("Epic branch execution promotion rollback restores planning state", async (
 test("Epic branch execution promotes the saved planning worktree", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const planning = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
+        const planning = await prepareRetainedPlanningFixture(repo, "epic/02-next", {
             planId: "plan-child-02",
             targetBranch: "epic-target",
         });
@@ -684,7 +684,7 @@ test("Epic continuation refreshes a preplanned child before execution promotion"
             await git(remote, ["init", "--bare", "--initial-branch=main"]);
             await git(repo, ["remote", "add", "origin", remote]);
             await git(repo, ["push", "origin", "main", "epic-target"]);
-            const first = await preparePlanningWorktreeForPlan(repo, "epic/02-next", {
+            const first = await prepareRetainedPlanningFixture(repo, "epic/02-next", {
                 planId: "plan-child-02",
                 targetBranch: "epic-target",
             });
@@ -991,7 +991,7 @@ test("Plan location reads do not fetch an advanced remote into project refs", as
         assertEquals(await git(repo, ["show-ref"]), refs);
         assertEquals(await git(repo, ["worktree", "list", "--porcelain"]), worktrees);
         assertEquals(await listEntries(repo), []);
-        const started = await prepareSessionPlanningWorktree(repo, "epic/02-next");
+        const started = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         assertEquals((await listEntries(repo))[0].baseCommit, published);
         assert(started.documentRoot !== repo);
     });
@@ -1031,7 +1031,7 @@ for (const parentDocument of [false, true]) {
         const repo = await journeyFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
             if (parentDocument) {
-                await preparePlanningWorktreeForPlan(repo, "epic", {
+                await prepareRetainedPlanningFixture(repo, "epic", {
                     planId: "plan-epic",
                     targetBranch: "epic-target",
                 });
@@ -1195,7 +1195,7 @@ test("load-plan can cancel missing checkout recovery then continue from the save
 test("Epic child session start does not replace published scope with a stale parent planning copy", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
-        const parent = await preparePlanningWorktreeForPlan(repo, "epic", {
+        const parent = await prepareRetainedPlanningFixture(repo, "epic", {
             planId: "plan-epic",
             targetBranch: "epic-target",
         });
@@ -1214,7 +1214,7 @@ test("Epic child session start does not replace published scope with a stale par
         await git(repo, ["commit", "-m", "publish newer child scope"]);
         await git(repo, ["switch", "main"]);
 
-        const prepared = await prepareSessionPlanningWorktree(repo, "epic/02-next");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         assertStringIncludes(prepared.plan?.markdown || "", "PUBLISHED CHILD SCOPE");
         assertEquals(prepared.plan?.markdown.includes("STALE PARENT SCOPE"), false);
         assertStringIncludes(await fsReadFile(parentChild, "utf8"), "STALE PARENT SCOPE");
@@ -1241,7 +1241,7 @@ test("anonymous Sequence child keeps its prepared identity when importing the re
         await git(repo, ["add", "."]);
         await git(repo, ["commit", "-m", "anonymous Sequence child"]);
         await git(repo, ["switch", "main"]);
-        const parent = await preparePlanningWorktreeForPlan(repo, "epic", {
+        const parent = await prepareRetainedPlanningFixture(repo, "epic", {
             planId: "plan-epic",
             targetBranch: "epic-target",
         });
@@ -1251,14 +1251,14 @@ test("anonymous Sequence child keeps its prepared identity when importing the re
             (await fsReadFile(parentChild, "utf8")).replace("TARGET NEXT BODY", "REVIEWED SEQUENCE SCOPE"),
         );
 
-        const prepared = await prepareSessionPlanningWorktree(repo, "epic/02-next");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         assert(prepared.plan?.attrs.planId);
         assertStringIncludes(prepared.plan.markdown, "REVIEWED SEQUENCE SCOPE");
         const child = (await listEntries(repo)).find((entry) => entry.planName === "epic/02-next");
         assertEquals(prepared.plan.attrs.planId, child?.planId);
         const loaded = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
         assertEquals(loaded.plan.attrs.planId, prepared.plan.attrs.planId);
-        const resumed = await prepareSessionPlanningWorktree(repo, "epic/02-next");
+        const resumed = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         assertEquals(resumed.documentRoot, prepared.documentRoot);
         assertEquals(resumed.plan?.attrs.planId, prepared.plan.attrs.planId);
     });

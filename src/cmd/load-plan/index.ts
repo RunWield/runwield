@@ -81,7 +81,7 @@ import type { UiAPI } from "../../ui/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "@runwield/session-runtime/transcript";
-import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -541,7 +541,7 @@ export async function runLoadPlanCommand(
         let planDocumentRoot = projectRoot;
         const planId = typeof plan.attrs.planId === "string" ? plan.attrs.planId : "";
         const prepareSession = async () => {
-            const location = await prepareSessionPlanningWorktree(projectRoot, plan.planName);
+            const location = await checkoutPlanning.prepareSession({ projectRoot, planName: plan.planName });
             if (options.slashSurface !== "acp" && !(await confirmProjectDirectory(location.documentRoot))) {
                 throw new DirectoryStartupCanceled("Project startup canceled");
             }

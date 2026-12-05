@@ -36,7 +36,7 @@ import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanica
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -285,7 +285,10 @@ export async function runEpicChildContinuation({
 }: RunEpicChildContinuationOptions): Promise<WorkflowValidationResult | null> {
     if (!["plan", "readiness_execute", "execute"].includes(resolution.kind) || !resolution.childPlanName) return null;
     const planName = resolution.childPlanName;
-    const { documentRoot: planRoot } = await prepareSessionPlanningWorktree(hostedSession.cwd, planName);
+    const { documentRoot: planRoot } = await checkoutPlanning.prepareSession({
+        projectRoot: hostedSession.cwd,
+        planName,
+    });
     const plan = await presentEpicChildPlan(hostedSession, planName, planRoot);
     if (!plan) return null;
 

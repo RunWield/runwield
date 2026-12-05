@@ -10,7 +10,7 @@ import {
 } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 
-import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { bashFixtureExecutable } from "../../../scripts/bash-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
@@ -3014,7 +3014,7 @@ test("Epic send-back uses the registered ready parent instead of a stale primary
             await git(projectRoot, ["add", "."]);
             await git(projectRoot, ["commit", "-m", "Primary draft"]);
             await git(projectRoot, ["branch", "epic/epic"]);
-            const location = await prepareSessionPlanningWorktree(projectRoot, "epic");
+            const location = await checkoutPlanning.prepareSession({ projectRoot, planName: "epic" });
             assertEquals(location.documentRoot === projectRoot, false);
             const saved = await checkoutPlanDocuments.open(location.documentRoot).load("epic");
             if (!saved) throw new Error("Registered parent missing");

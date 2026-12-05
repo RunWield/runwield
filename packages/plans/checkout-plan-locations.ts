@@ -1,16 +1,11 @@
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
-import {
-    currentPackageSelection,
-    currentPackageProject,
-    packageWorkflowLocks,
-    withPackageProject,
-} from "./project-workflow-scope.ts";
+import { currentPackageSelection, currentPackageProject, withPackageProject } from "./project-workflow-scope.ts";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { PlanPackageError } from "./package-data.ts";
 import type { PlanPackageMetadata } from "./package-storage.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
-import { checkoutPlanAccess, retainLocalPlanAccess, type PlanAccess } from "./checkout-workflow-access.ts";
+import { retainLocalPlanAccess, type PlanAccess } from "./checkout-workflow-access.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
@@ -19,7 +14,6 @@ import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
     readMissingExecutionPlan,
     recoverMissingExecutionCheckout,
-    recoverMissingExecutionCheckoutForPlanning,
     requiresTargetCheckout,
     resolveRetainedPlanLocation,
     type MissingExecutionCheckoutAttempt,
@@ -177,43 +171,6 @@ async function hasActiveExecutionCheckout(location: CheckoutPlanLocation): Promi
     );
 }
 
-/** Choose what the host must prepare to continue planning from this location. */
-function planningPreparation(location: CheckoutPlanLocation): "session" | "workflow" | undefined {
-    if (!location.access) return "session";
-    return location.planningNotStarted === undefined ? undefined : "workflow";
-}
-
-/** Recheck the inspected Plan under its workflow locks before the host prepares a checkout. */
-async function withPlanningWorkflow<T>(
-    cwd: string,
-    planName: string,
-    location: CheckoutPlanLocation,
-    prepare: (plan: LoadedPlan) => Promise<T>,
-): Promise<T> {
-    const { access, plan: observed } = location;
-    if (!access || !observed?.attrs.planId) throw new Error("The selected Plan is unavailable for preparation.");
-    return await checkoutPlanAccess.withAccess(
-        cwd,
-        access,
-        () =>
-            packageWorkflowLocks([planName], async () => {
-                const admitted = await findCheckoutPlanLocationInScope(cwd, planName, { readOnly: true });
-                const current = admitted.plan;
-                if (
-                    !admitted.access ||
-                    !current ||
-                    current.attrs.planId !== observed.attrs.planId ||
-                    current.revision !== observed.revision
-                )
-                    throw new Error(
-                        "The selected Plan changed after inspection. Reload it before preparing a checkout.",
-                    );
-                return await prepare(current);
-            }),
-        planName,
-    );
-}
-
 /** Checkout-bound location and planning authority for Workflow Plans. */
 export const checkoutPlanLocations = {
     /** Inspect a Plan passively, allowing read-only snapshots and unstarted planning. */
@@ -226,9 +183,6 @@ export const checkoutPlanLocations = {
     },
     readMissingExecutionPlan,
     recoverMissingExecutionCheckout,
-    recoverMissingExecutionCheckoutForPlanning,
     hasActiveExecutionCheckout,
-    planningPreparation,
-    withPlanningWorkflow,
     needsSessionPlanningWorktree,
 } as const;

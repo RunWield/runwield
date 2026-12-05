@@ -1,7 +1,7 @@
 import type { PlanningWorktreeResult } from "./planning-worktree.ts";
-import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
+import { runExecutionPreparationTransition } from "./checkout-transitions.ts";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
-import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import { transitionRecovery } from "./transition-recovery.ts";
 
 /** Import published code before resuming an unstarted child's planning checkout. */
 export async function refreshPlanningWorktree(

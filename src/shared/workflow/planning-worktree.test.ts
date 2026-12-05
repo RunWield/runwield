@@ -26,11 +26,11 @@ import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
+import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 
 type PlanFixtureAttribute = string | number | boolean | string[];
@@ -114,10 +114,39 @@ function testRetainedPlanning(name: string, run: (repo: string) => Promise<void>
     });
 }
 
+testRetainedPlanning(
+    "session planning rejects a stale displayed revision before creating the checkout",
+    async (repo) => {
+        const planName = "epic/01-child";
+        const displayed = await checkoutPlanLocations.inspect(repo, planName);
+        const expectedRevision = displayed.plan?.revision;
+        assertEquals(displayed.planningNotStarted, true);
+        if (!expectedRevision) throw new Error("Expected the planning document to be readable.");
+
+        const path = join(repo, "docs/plans", planName + ".md");
+        await fsWriteFile(path, (await fsReadFile(path, "utf8")) + "\nNew saved Plan text.\n");
+        const updated = await checkoutPlanLocations.inspect(repo, planName);
+        assertEquals(updated.plan?.revision === expectedRevision, false);
+
+        await assertRejects(
+            () =>
+                checkoutPlanning.prepareSession({
+                    projectRoot: repo,
+                    planName,
+                    expectedRevision,
+                }),
+            Error,
+            "Plan revision changed after approval.",
+        );
+        assertEquals(await listEntries(repo), []);
+        assertEquals((await checkoutPlanLocations.inspect(repo, planName)).planningNotStarted, true);
+    },
+);
+
 testRetainedPlanning("planning worktree starts from the target branch and is not execution", async (repo) => {
     await fsWriteFile(join(repo, "primary-dirty.txt"), "do not touch\n");
 
-    const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -155,7 +184,7 @@ testRetainedPlanning("planning identity checkpoint works before hook dependencie
     await fsChmod(join(hooks, "pre-commit"), 0o755);
     await git(repo, ["config", "core.hooksPath", hooks]);
 
-    const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", { targetBranch: "epic-target" });
+    const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", { targetBranch: "epic-target" });
     assertEquals(result.entry.status, "planning");
     assertEquals(Boolean(result.plan.attrs.planId), true);
     assertEquals(await git(result.entry.path, ["status", "--porcelain"]), "");
@@ -187,7 +216,7 @@ testRetainedPlanning(
         await git(repo, ["config", "core.hooksPath", ".checks"]);
         const primaryHead = await git(repo, ["rev-parse", "HEAD"]);
 
-        const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", { targetBranch: "epic-target" });
+        const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", { targetBranch: "epic-target" });
         assertEquals(result.entry.status, "planning");
         assertEquals(Boolean(result.plan.attrs.planId), true);
         assertEquals(await git(result.entry.path, ["config", "--get", "core.hooksPath"]), ".checks");
@@ -204,7 +233,7 @@ testRetainedPlanning(
 testRetainedPlanning(
     "planning refresh preserves edits and imports publication before hook dependencies are installed",
     async (repo) => {
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -220,7 +249,7 @@ testRetainedPlanning(
         await fsChmod(join(hooks, "pre-commit"), 0o755);
         await git(repo, ["config", "core.hooksPath", hooks]);
 
-        const refreshed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const refreshed = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -247,7 +276,7 @@ for (const legacyAuthority of [false, true]) {
             await git(repo, ["config", "gpg.program", "runwield-test-signing-program-does-not-exist"]);
             await git(repo, ["config", "commit.gpgSign", "true"]);
             await assertRejects(
-                () => preparePlanningWorktreeForPlan(repo, "epic/01-child", { targetBranch: "epic-target" }),
+                () => prepareRetainedPlanningFixture(repo, "epic/01-child", { targetBranch: "epic-target" }),
                 Error,
                 "gpg failed to sign",
             );
@@ -268,7 +297,7 @@ for (const legacyAuthority of [false, true]) {
             const snapshot = await checkoutPlanLocations.inspect(repo, "epic/01-child", { loadFromTarget: true });
             assertEquals(snapshot.documentRoot, repo);
             assertEquals((await listEntries(repo)).filter((entry) => entry.status === "planning").length, 0);
-            const loaded = await prepareSessionPlanningWorktree(repo, "epic/01-child");
+            const loaded = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" });
             assertEquals(Boolean(loaded.plan?.attrs.planId), true);
             assertEquals(loaded.documentRoot === repo, false);
             assertEquals(loaded.documentRoot === failed.path, false);
@@ -281,7 +310,7 @@ for (const legacyAuthority of [false, true]) {
 testRetainedPlanning(
     "explicit loading keeps the created planning document when its target copy is removed",
     async (repo) => {
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -303,7 +332,7 @@ testRetainedPlanning(
 );
 
 testRetainedPlanning("a missing established document is not replaced by the source after retirement", async (repo) => {
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -319,14 +348,14 @@ testRetainedPlanning("a missing established document is not replaced by the sour
 });
 
 testRetainedPlanning("planning worktree resume reuses saved Plan edits", async (repo) => {
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
     const planPath = join(first.entry.path, "docs", "plans", "epic", "01-child.md");
     await fsWriteFile(planPath, (await fsReadFile(planPath, "utf8")).replace("TARGET PLAN BODY", "SAVED PLANNER EDIT"));
 
-    const second = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const second = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -373,7 +402,7 @@ testRetainedPlanning(
         await fsWriteFile(parentPath, dirtyParent);
         const primaryHead = await git(repo, ["rev-parse", "HEAD"]);
 
-        const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -389,7 +418,7 @@ testRetainedPlanning(
     "reused child planning imports remote publication and preserves its saved Plan status and scope",
     async (repo) => {
         const publisher = await remotePublication(repo);
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -407,7 +436,7 @@ testRetainedPlanning(
         );
         const published = await publishPreviousChild(publisher);
 
-        const second = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const second = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -420,7 +449,7 @@ testRetainedPlanning(
         assertStringIncludes(second.plan.markdown, "SAVED PLANNER EDIT");
         assertStringIncludes(await fsReadFile(parentPath, "utf8"), "implemented");
         await git(second.entry.path, ["merge-base", "--is-ancestor", published, "HEAD"]);
-        const again = await preparePlanningWorktreeForPlan(repo, "epic/01-child", second.plan.attrs);
+        const again = await prepareRetainedPlanningFixture(repo, "epic/01-child", second.plan.attrs);
         assertEquals(again.entry.baseCommit, published);
         assertEquals(again.plan.attrs.status, "approved");
     },
@@ -428,14 +457,14 @@ testRetainedPlanning(
 
 testRetainedPlanning("reused planning stops on fetch failure without changing saved work", async (repo) => {
     await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
     const head = await git(first.entry.path, ["rev-parse", "HEAD"]);
     await git(repo, ["remote", "set-url", "origin", join(repo, "unavailable.git")]);
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "Could not refresh target branch",
     );
@@ -447,7 +476,7 @@ testRetainedPlanning(
     "planning refresh preserves incompatible scope edits without leaving a conflicted checkout",
     async (repo) => {
         const publisher = await remotePublication(repo);
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -463,7 +492,7 @@ testRetainedPlanning(
         );
         const published = await publishPreviousChild(publisher);
         await assertRejects(
-            () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+            () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
             Error,
             "planning scope conflicts",
         );
@@ -476,7 +505,7 @@ testRetainedPlanning(
 
 testRetainedPlanning("planning refresh accepts saved changes already published on the target", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -491,7 +520,7 @@ testRetainedPlanning("planning refresh accepts saved changes already published o
     await fsWriteFile(planPath, (await fsReadFile(planPath, "utf8")).replace("TARGET PLAN BODY", "SAVED PLANNER EDIT"));
     const published = await publishPreviousChild(publisher);
 
-    const second = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+    const second = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
 
     assertEquals(second.entry.id, first.entry.id);
     assertEquals(second.entry.baseCommit, published);
@@ -502,7 +531,7 @@ testRetainedPlanning("planning refresh accepts saved changes already published o
 
 testRetainedPlanning("planning refresh preserves unpublished committed implementation", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -513,7 +542,7 @@ testRetainedPlanning("planning refresh preserves unpublished committed implement
     await publishPreviousChild(publisher);
 
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "already contains implementation changes",
     );
@@ -524,7 +553,7 @@ testRetainedPlanning("planning refresh preserves unpublished committed implement
 
 testRetainedPlanning("planning refresh does not overwrite implementation already in the checkout", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -532,7 +561,7 @@ testRetainedPlanning("planning refresh does not overwrite implementation already
     await fsWriteFile(path, "saved implementation\n");
     await publishPreviousChild(publisher);
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "already contains implementation changes",
     );
@@ -550,7 +579,7 @@ async function rewritePublishedTarget(publisher: string) {
 
 testRetainedPlanning("planning refresh replants saved edits after the target branch is rewritten", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -563,7 +592,7 @@ testRetainedPlanning("planning refresh replants saved edits after the target bra
     await fsWriteFile(join(publisher, ".gitignore"), await fsReadFile(join(first.entry.path, ".gitignore")));
     const published = await rewritePublishedTarget(publisher);
 
-    const second = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+    const second = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
 
     assertEquals(second.entry.id, first.entry.id);
     assertEquals(second.entry.baseCommit, published);
@@ -582,7 +611,7 @@ testRetainedPlanning("planning refresh replants saved edits after the target bra
 
 testRetainedPlanning("rewritten target with a conflicting Plan edit refuses without changes", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -601,7 +630,7 @@ testRetainedPlanning("rewritten target with a conflicting Plan edit refuses with
     const refs = await git(repo, ["for-each-ref", `refs/runwield/planning-replaced/${first.entry.id}`]);
 
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         `Cannot refresh ${relativePath}: planning scope conflicts`,
     );
@@ -616,7 +645,7 @@ testRetainedPlanning("rewritten target with a conflicting Plan edit refuses with
 
 testRetainedPlanning("rewritten target keeps implementation and explains the rewrite", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -626,7 +655,7 @@ testRetainedPlanning("rewritten target keeps implementation and explains the rew
     const head = await git(first.entry.path, ["rev-parse", "HEAD"]);
 
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "branch was rewritten after planning started",
     );
@@ -637,15 +666,15 @@ testRetainedPlanning("rewritten target keeps implementation and explains the rew
 
 testRetainedPlanning("preparing twice after a target rewrite reuses the same planning commit", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
     await rewritePublishedTarget(publisher);
-    const second = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+    const second = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
     const head = await git(second.entry.path, ["rev-parse", "HEAD"]);
 
-    const again = await preparePlanningWorktreeForPlan(repo, "epic/01-child", second.plan.attrs);
+    const again = await prepareRetainedPlanningFixture(repo, "epic/01-child", second.plan.attrs);
 
     assertEquals(again.entry, second.entry);
     assertEquals(await git(again.entry.path, ["rev-parse", "HEAD"]), head);
@@ -655,14 +684,14 @@ testRetainedPlanning(
     "replanted planning history settles an interrupted registry update without another commit",
     async (repo) => {
         const publisher = await remotePublication(repo);
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
         const path = join(first.entry.path, "docs/plans/epic/01-child.md");
         await fsWriteFile(path, (await fsReadFile(path, "utf8")).replace("TARGET PLAN BODY", "SAVED PLANNER EDIT"));
         const published = await rewritePublishedTarget(publisher);
-        const refreshed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+        const refreshed = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
         const head = await git(refreshed.entry.path, ["rev-parse", "HEAD"]);
         // Recreate the durable boundary: the new Git commit exists, but the registry still has the old base.
         await refreshPlanningWorktreeBase(repo, first.entry.id, published, {
@@ -671,7 +700,7 @@ testRetainedPlanning(
             baseTree: await git(repo, ["rev-parse", `${first.entry.baseCommit}^{tree}`]),
         });
 
-        const resumed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", refreshed.plan.attrs);
+        const resumed = await prepareRetainedPlanningFixture(repo, "epic/01-child", refreshed.plan.attrs);
 
         assertEquals(resumed.entry.baseCommit, published);
         assertEquals(await git(resumed.entry.path, ["rev-parse", "HEAD"]), head);
@@ -681,7 +710,7 @@ testRetainedPlanning(
 
 testRetainedPlanning("rewritten planning branch refuses without touching saved state", async (repo) => {
     const publisher = await remotePublication(repo);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -695,7 +724,7 @@ testRetainedPlanning("rewritten planning branch refuses without touching saved s
     const saved = await fsReadFile(join(first.entry.path, "docs/plans/epic/01-child.md"), "utf8");
 
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "planning branch history no longer contains its recorded base",
     );
@@ -709,7 +738,7 @@ testRetainedPlanning(
     "replant carries new drafts, deleted Plans, and binary planning assets without replaying old target code",
     async (repo) => {
         const publisher = await remotePublication(repo);
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -721,7 +750,7 @@ testRetainedPlanning(
         await fsRm(join(first.entry.path, "docs/plans/epic.md"));
         const published = await rewritePublishedTarget(publisher);
 
-        const refreshed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+        const refreshed = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
 
         assertEquals(await fsReadFile(join(refreshed.entry.path, draft), "utf8"), "# New draft\n");
         assertEquals(new Uint8Array(await fsReadFile(join(refreshed.entry.path, binary))), bytes);
@@ -738,7 +767,7 @@ testRetainedPlanning("replant does not overwrite ignored local files with rewrit
     const publisher = await remotePublication(repo);
     await fsWriteFile(join(publisher, ".gitignore"), "local-cache.txt\n");
     await publishPreviousChild(publisher);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -748,7 +777,7 @@ testRetainedPlanning("replant does not overwrite ignored local files with rewrit
     await rewritePublishedTarget(publisher);
     const head = await git(first.entry.path, ["rev-parse", "HEAD"]);
 
-    await assertRejects(() => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs));
+    await assertRejects(() => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs));
 
     assertEquals(await fsReadFile(join(first.entry.path, "local-cache.txt"), "utf8"), "valuable ignored content\n");
     assertEquals(await git(first.entry.path, ["rev-parse", "HEAD"]), head);
@@ -760,7 +789,7 @@ for (const afterRegistryUpdate of [false, true]) {
         `replant resumes through a real interrupted transition journal ${afterRegistryUpdate ? "after" : "before"} registry settlement`,
         async (repo) => {
             const publisher = await remotePublication(repo);
-            const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+            const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
                 planId: "plan-child-01",
                 targetBranch: "epic-target",
             });
@@ -780,7 +809,7 @@ for (const afterRegistryUpdate of [false, true]) {
                     "SAVED LOCAL SCOPE",
                 ),
             );
-            const refreshed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+            const refreshed = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
             const beforeHead = await git(repo, ["rev-parse", `refs/runwield/planning-replaced/${first.entry.id}`]);
             const afterHead = await git(first.entry.path, ["rev-parse", "HEAD"]);
             await git(first.entry.path, ["reset", "--keep", beforeHead]);
@@ -820,7 +849,7 @@ for (const afterRegistryUpdate of [false, true]) {
             assertEquals(interrupted.status, "needs_recovery");
             assertEquals((await transitionRecovery.list(first.entry.path)).length, 1);
 
-            const resumed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", refreshed.plan.attrs);
+            const resumed = await prepareRetainedPlanningFixture(repo, "epic/01-child", refreshed.plan.attrs);
 
             assertEquals(resumed.entry.baseCommit, target);
             assertEquals(resumed.plan.attrs.complexity, "HIGH");
@@ -836,7 +865,7 @@ testRetainedPlanning("an editor save during replant is kept and used on retry", 
     const relativePath = "docs/plans/epic/01-child.md";
     await fsWriteFile(join(publisher, ".gitattributes"), `${relativePath} filter=editor\n`);
     await publishPreviousChild(publisher);
-    const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -863,14 +892,14 @@ testRetainedPlanning("an editor save during replant is kept and used on retry", 
     await git(repo, ["config", "filter.editor.required", "true"]);
 
     await assertRejects(
-        () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+        () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
         Error,
         "saved files changed during refresh",
     );
 
     assertStringIncludes(await fsReadFile(path, "utf8"), "EDITOR SAVE DURING REFRESH");
     assertEquals((await listEntries(repo))[0].baseCommit, first.entry.baseCommit);
-    const resumed = await preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs);
+    const resumed = await prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs);
     assertStringIncludes(resumed.plan.markdown, "EDITOR SAVE DURING REFRESH");
 });
 
@@ -878,7 +907,7 @@ testRetainedPlanning(
     "unreadable recorded ancestry preserves the planning worktree instead of treating it as a rewrite",
     async (repo) => {
         const publisher = await remotePublication(repo);
-        const first = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const first = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -893,7 +922,7 @@ testRetainedPlanning(
         const saved = await fsReadFile(join(first.entry.path, "docs/plans/epic/01-child.md"), "utf8");
 
         await assertRejects(
-            () => preparePlanningWorktreeForPlan(repo, "epic/01-child", first.plan.attrs),
+            () => prepareRetainedPlanningFixture(repo, "epic/01-child", first.plan.attrs),
             Error,
             "Could not check planning branch history",
         );
@@ -912,7 +941,7 @@ testRetainedPlanning("first Epic child planning starts from a new target branch"
     await git(repo, ["push", "origin", "main"]);
     const mainCommit = await git(repo, ["rev-parse", "main"]);
 
-    const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "new-target",
     });
@@ -935,7 +964,7 @@ testRetainedPlanning("first Epic child uses the remote default branch, not local
     const defaultCommit = await git(repo, ["rev-parse", "trunk"]);
     await git(repo, ["switch", "main"]);
 
-    const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "new-target",
     });
@@ -945,7 +974,7 @@ testRetainedPlanning("first Epic child uses the remote default branch, not local
 });
 
 testRetainedPlanning("target child catalog uses saved planning documents over target branch copies", async (repo) => {
-    const planning = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const planning = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -962,7 +991,7 @@ testRetainedPlanning("target child catalog uses saved planning documents over ta
 testRetainedPlanning("target document is selected before stale primary copy", async (repo) => {
     await assertRejects(() => checkoutPlanLocations.resolve(repo, "epic/01-child"), PlanningNotStartedError);
     assertEquals(await listEntries(repo), []);
-    await prepareSessionPlanningWorktree(repo, "epic/01-child");
+    await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" });
     const location = await checkoutPlanLocations.resolve(repo, "epic/01-child");
 
     assertStringIncludes(location.plan?.markdown || "", "TARGET PLAN BODY");
@@ -970,7 +999,7 @@ testRetainedPlanning("target document is selected before stale primary copy", as
 });
 
 testRetainedPlanning("planning document is selected by load and catalog", async (repo) => {
-    const planning = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const planning = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -992,7 +1021,7 @@ testRetainedPlanning("planning preparation stops when target fetch fails", async
 
     await assertRejects(
         () =>
-            preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+            prepareRetainedPlanningFixture(repo, "epic/01-child", {
                 planId: "plan-child-01",
                 targetBranch: "epic-target",
             }),
@@ -1004,7 +1033,7 @@ testRetainedPlanning("planning preparation stops when target fetch fails", async
 });
 
 testRetainedPlanning("execution evidence and catalog reads do not fetch Epic branches", async (repo) => {
-    const planning = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const planning = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -1056,11 +1085,11 @@ testRetainedPlanning("planning preparation serializes duplicate callers", async 
     await enterProjectRuntime(repo);
 
     const [first, second] = await Promise.all([
-        preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         }),
-        preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         }),
@@ -1071,13 +1100,13 @@ testRetainedPlanning("planning preparation serializes duplicate callers", async 
 });
 
 testRetainedPlanning("planning preparation returns live execution instead of registering twice", async (repo) => {
-    const planning = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const planning = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
     await updateEntry(repo, planning.entry.id, { status: "active" });
 
-    const result = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    const result = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -1132,7 +1161,7 @@ test("unfinished standalone without an attempt recovers planning from its record
         assertEquals(readOnly.planningNotStarted, true);
         await assertRejects(() => checkoutPlanLocations.resolve(repo, "standalone"), PlanningNotStartedError);
         assertEquals(await listEntries(repo), []);
-        const recovered = await prepareSessionPlanningWorktree(repo, "standalone");
+        const recovered = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "standalone" });
         assertEquals((await listEntries(repo))[0].baseBranch, "plan/standalone");
         assertEquals((await listEntries(repo))[0].status, "planning");
         assertEquals(recovered.plan?.attrs.targetBranch, "main");
@@ -1157,7 +1186,7 @@ test("session preparation fetches a recorded standalone landing absent from loca
         const snapshot = await checkoutPlanLocations.inspect(repo, "standalone");
         assertEquals(snapshot.planningNotStarted, true);
         assertEquals(await git(repo, ["show-ref"]), refs);
-        const prepared = await prepareSessionPlanningWorktree(repo, "standalone");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "standalone" });
         assertStringIncludes(prepared.plan?.body || "", "LANDING BODY");
         assertEquals((await listEntries(repo)).length, 1);
     });
@@ -1208,7 +1237,7 @@ for (const remote of ["delivery", "."]) {
             await git(repo, ["remote", "add", "delivery", delivery]);
         }
         await git(repo, ["config", "branch.epic-target.remote", remote]);
-        const prepared = await prepareSessionPlanningWorktree(repo, "epic/01-child");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" });
         const [entry] = await listEntries(repo);
         const expected = remote === "." ? "refs/heads/epic-target" : "refs/remotes/delivery/epic-target";
         assertEquals(entry.baseRef, expected);
@@ -1288,7 +1317,7 @@ testRetainedPlanning(
 testRetainedPlanning(
     "registered child order status and body stay consistent between catalog and selection",
     async (repo) => {
-        const planning = await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+        const planning = await prepareRetainedPlanningFixture(repo, "epic/01-child", {
             planId: "plan-child-01",
             targetBranch: "epic-target",
         });
@@ -1311,7 +1340,7 @@ testRetainedPlanning(
 );
 
 testRetainedPlanning("target checkout deletion cannot restore a saved planning child in the picker", async (repo) => {
-    await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -1338,7 +1367,7 @@ testRetainedPlanning("off-target reads retain remote snapshot authority without 
 });
 
 testRetainedPlanning("local target identity mismatch cannot be hidden by a registered document", async (repo) => {
-    await preparePlanningWorktreeForPlan(repo, "epic/01-child", {
+    await prepareRetainedPlanningFixture(repo, "epic/01-child", {
         planId: "plan-child-01",
         targetBranch: "epic-target",
     });
@@ -1377,8 +1406,8 @@ testRetainedPlanning(
         const targetHead = await git(repo, ["rev-parse", "epic-target"]);
         const status = await git(repo, ["status", "--porcelain"]);
         const [prepared, concurrent] = await Promise.all([
-            prepareSessionPlanningWorktree(repo, "epic/production05b"),
-            prepareSessionPlanningWorktree(repo, "epic/production05b"),
+            checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/production05b" }),
+            checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/production05b" }),
         ]);
         assertEquals(concurrent.documentRoot, prepared.documentRoot);
         assertEquals(concurrent.plan?.attrs.planId, prepared.plan?.attrs.planId);
@@ -1400,7 +1429,7 @@ testRetainedPlanning(
             (await git(prepared.documentRoot, ["diff", "--name-only", targetHead.trim(), "HEAD"])).trim(),
             "docs/plans/epic/production05b.md",
         );
-        const resumed = await prepareSessionPlanningWorktree(repo, "epic/production05b");
+        const resumed = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/production05b" });
         assertEquals(resumed.documentRoot, prepared.documentRoot);
         assertEquals(resumed.plan?.attrs.planId, prepared.plan?.attrs.planId);
     },
@@ -1426,7 +1455,7 @@ testRetainedPlanning(
         await fsWriteFile(join(repo, "src-target-only.js"), "uncommitted code must not transfer\n");
         const targetHead = await git(repo, ["rev-parse", "epic-target"]);
         const status = await git(repo, ["status", "--porcelain"]);
-        const prepared = await prepareSessionPlanningWorktree(repo, "epic/01-child");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" });
         assertStringIncludes(prepared.plan?.body || "", "LOCAL EDITED BODY");
         assertEquals(prepared.plan?.attrs.order, 7);
         assertEquals(
@@ -1455,7 +1484,7 @@ testRetainedPlanning(
         const path = join(repo, "docs/plans/epic/01-child.md");
         const source = (await fsReadFile(path, "utf8")).replace('planId: "plan-child-01"\n', "");
         await fsWriteFile(path, source);
-        const prepared = await prepareSessionPlanningWorktree(repo, "epic/01-child");
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" });
         assertEquals(prepared.plan?.attrs.planId, "plan-child-01");
         assertEquals(await fsReadFile(path, "utf8"), source);
     },
@@ -1468,7 +1497,11 @@ testRetainedPlanning(
         const path = join(repo, "docs/plans/epic/01-child.md");
         const source = (await fsReadFile(path, "utf8")).replace("plan-child-01", "replacement-id");
         await fsWriteFile(path, source);
-        await assertRejects(() => prepareSessionPlanningWorktree(repo, "epic/01-child"), Error, "different Plan ID");
+        await assertRejects(
+            () => checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/01-child" }),
+            Error,
+            "different Plan ID",
+        );
         assertEquals(await listEntries(repo), []);
         assertEquals(await fsReadFile(path, "utf8"), source);
     },
@@ -1489,7 +1522,7 @@ testRetainedPlanning("Resume planning rejects an off-target untracked draft with
     const path = join(repo, "docs/plans/epic/unrelated.md");
     const source = await fsReadFile(path, "utf8");
     await assertRejects(
-        () => prepareSessionPlanningWorktree(repo, "epic/unrelated"),
+        () => checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/unrelated" }),
         Error,
         "does not exist on target",
     );

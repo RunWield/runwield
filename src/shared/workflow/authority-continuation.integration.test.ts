@@ -27,7 +27,7 @@ import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { findCompletionSiblings, prepareCompletionSiblings } from "@runwield/plans/checkout-completion-family";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// app\n" });
@@ -124,7 +124,7 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
         const snapshot = await resolvePlanWithPrimaryRecovery(root, "demo");
         assertEquals(snapshot.plan.markdown, primary.markdown);
         assertEquals(await fsReaddir(directory), []);
-        await prepareSessionPlanningWorktree(root, "demo");
+        await checkoutPlanning.prepareSession({ projectRoot: root, planName: "demo" });
         assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.path, join(tree, "docs/plans/demo.md"));
         assertEquals((await checkoutPlanDocuments.open(root).bodyById("demo")).body, body.body);
         await savePlanBodyById(root, "demo", "# Recovered execution copy\n", body.bodyHash, {

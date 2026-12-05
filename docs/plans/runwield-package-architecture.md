@@ -602,6 +602,12 @@ Committed archive copies without pending attempts stay historical. Unclaimed Git
 records remain available for inspection. [Plan Doctor](../../packages/plans/maintenance.ts) ·
 [Target preparation](../../packages/plans/planning-target.ts)
 
+### Retained planning and Session preparation
+
+CLI, Session Runtime, Workflow, and attached callers use [checkout planning](runwield-package-architecture/checkout-planning.md)
+to prepare the selected Plan document. Plans owns document source selection, stable identity, retained checkout
+preparation and refresh, and recovery. Project Runtime manages Git and the worktree registry.
+
 ### Checkout planning target
 
 Planning and deliberate Doctor repair use `checkoutPlanningTarget` from `@runwield/plans/planning-target`.

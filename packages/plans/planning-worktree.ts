@@ -1,27 +1,27 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { transitionRecovery } from "@runwield/plans/transition-recovery";
+import { transitionRecovery } from "./transition-recovery.ts";
 import {
     readInspectedWorktreeRegistry,
     type WorktreeRegistryEntry,
 } from "@runwield/project-runtime/registry-inspection";
-import { plans } from "@runwield/plans";
+import { plans } from "./index.ts";
 import { projects } from "@runwield/projects";
-import { checkoutPlanningTarget, type PlanningPlanAttributes } from "@runwield/plans/planning-target";
-import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
+import { checkoutPlanningTarget, type PlanningPlanAttributes } from "./planning-target.ts";
+import type { LoadedPlan } from "./project-plan-catalog.ts";
 import {
     loadPlanningTargetForPreparation,
     withPlanningPlanIdentity,
     assertPlanningDocumentAvailable,
     bindPlanningDocument,
     installPlanningDocument,
-} from "../../plan-store/index.ts";
+} from "./planning-source.ts";
 
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
-import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
+import { runExecutionPreparationTransition } from "./checkout-transitions.ts";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
 

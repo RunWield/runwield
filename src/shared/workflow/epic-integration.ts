@@ -31,7 +31,7 @@ import { rm as fsRm } from "node:fs/promises";
  */
 
 import { join } from "node:path";
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { compareChildPlansByOrder, parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
 import { saveChildFeaturePlans } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -82,7 +82,7 @@ import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemot
 async function preparePlanRepairDraft(projectRoot: string, name: string) {
     const draft = await checkoutWorkflowPreparation.observeRepairDraft(projectRoot, name);
     if (!draft.location.planningNotStarted) return draft.location;
-    const writable = await prepareSessionPlanningWorktree(projectRoot, name);
+    const writable = await checkoutPlanning.prepareSession({ projectRoot, planName: name });
     return await draft.preserve(writable);
 }
 

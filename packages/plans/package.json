@@ -5,6 +5,7 @@
     "exports": {
         "./execution-recovery-evidence": "./execution-recovery-evidence.ts",
         "./testing/work-record-index": "./testing/work-record-index.ts",
+        "./testing/retained-planning": "./testing/retained-planning.ts",
         "./testing/retained-review": "./testing/retained-review.ts",
         ".": "./index.ts",
         "./format": "./format.ts",
@@ -15,6 +16,7 @@
         "./authoring": "./authoring.ts",
         "./maintenance": "./maintenance.ts",
         "./retention": "./retention.ts",
+        "./checkout-planning": "./checkout-planning.ts",
         "./planning-target": "./planning-target.ts",
         "./execution": "./execution.ts",
         "./sharing": "./sharing.ts",

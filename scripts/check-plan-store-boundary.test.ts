@@ -991,7 +991,7 @@ test("CLI and validation import Plan Doctor directly from the Plans entry point"
 });
 
 test("planning uses the grouped checkout target entry point", () => {
-    const file = "src/shared/workflow/planning-worktree.ts";
+    const file = "src/cmd/plans/doctor.test.ts";
     const entry = "@runwield/plans/planning-target";
     equal(
         inspectPlanStoreImports(file, `import { checkoutPlanningTarget, type PlanningPlanAttributes } from "${entry}";`)
@@ -1001,7 +1001,28 @@ test("planning uses the grouped checkout target entry point", () => {
     for (const source of [
         `import { prepareExistingTargetSnapshot } from "${entry}";`,
         `export { checkoutPlanningTarget } from "${entry}";`,
-        'import { checkoutPlanningTarget } from "./planning-target.ts";',
+        'import { checkoutPlanningTarget } from "../../../packages/plans/planning-target.ts";',
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
+});
+
+test("checkout planning exports only deliberate operations to hosts", () => {
+    const file = "src/shared/attached/planning.ts";
+    const entry = "@runwield/plans/checkout-planning";
+    equal(
+        inspectPlanStoreImports(file, `import { checkoutPlanning, type SessionPlanningRequest } from "${entry}";`)
+            .length,
+        0,
+    );
+    for (const source of [
+        `export { checkoutPlanning } from "${entry}";`,
+        `import { preparePlanningWorktreeForPlan } from "${entry}";`,
+        'import { checkoutPlanning } from "../../../packages/plans/checkout-planning.ts";',
+        'import { preparePlanningWorktreeForPlan } from "../../../packages/plans/planning-worktree.ts";',
+        'import { bindPlanningDocument } from "../../../packages/plans/planning-source.ts";',
+        'import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";',
+        'import { prepareSessionPlanningWorktree } from "../workflow/session-planning-worktree.ts";',
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }

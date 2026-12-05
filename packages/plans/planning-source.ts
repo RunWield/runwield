@@ -1,19 +1,19 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
-import { isPrimaryTargetCheckout, loadTargetPlan } from "@runwield/plans/project-plan-catalog";
-import { mergeFrontMatterText } from "@runwield/plans/format";
-import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import type { LoadedPlan } from "./project-plan-catalog.ts";
+import { isPrimaryTargetCheckout, loadTargetPlan } from "./project-plan-catalog.ts";
+import { mergeFrontMatterText } from "./format.ts";
+import { withPlanCatalogLock } from "./checkout-locks.ts";
 
-import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { readCheckoutWorktree, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
-import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
+import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
 import {
     assertControllerDocumentAvailable,
     inspectControllerDocumentWorktrees,
     writeControllerState,
-} from "@runwield/plans/workflow-controller";
+} from "./workflow-controller.ts";
 
-import { checkoutPlanningTarget, type PlanningPlanAttributes } from "@runwield/plans/planning-target";
+import { checkoutPlanningTarget, type PlanningPlanAttributes } from "./planning-target.ts";
 
 type LoadedCanonicalPlanSource = {
     kind: "loaded";
@@ -67,7 +67,6 @@ export async function withPlanningPlanIdentity<T>(
 }
 
 export async function assertPlanningDocumentAvailable(cwd: string, attemptId: string): Promise<void> {
-    const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
     const entry = await readCheckoutWorktree(cwd, attemptId);
     if (!entry) throw new Error("Planning execution is no longer registered.");
     const [checked] = await inspectControllerDocumentWorktrees(cwd, [entry]);
@@ -80,7 +79,6 @@ export async function bindPlanningDocument(
     planId: string,
     attemptId: string,
 ): Promise<void> {
-    const { readCheckoutWorktree } = await import("@runwield/project-runtime/retained-worktrees");
     const entry = await readCheckoutWorktree(cwd, attemptId);
     if (!entry || entry.planId !== planId || entry.planName !== name || entry.status !== "planning")
         throw new Error("Planning document execution identity changed.");

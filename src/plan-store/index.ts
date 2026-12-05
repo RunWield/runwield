@@ -52,15 +52,6 @@ export {
     type MaterializePlanChildrenOptions,
 } from "./decomposition.ts";
 
-export {
-    withPlanningPlanIdentity,
-    assertPlanningDocumentAvailable,
-    bindPlanningDocument,
-    installPlanningDocument,
-} from "./planning-source.ts";
-
-export { loadPlanningTargetForPreparation } from "./planning-source.ts";
-
 export { renamePlan } from "./names.ts";
 
 export { savePlanBodyById } from "./checkout-mutations.ts";

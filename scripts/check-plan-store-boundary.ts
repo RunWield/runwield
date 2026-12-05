@@ -109,6 +109,24 @@ const workRecordSearch = "packages/plans/work-records/search.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
 const planMaintenance = "packages/plans/maintenance.ts";
 const planningTarget = "packages/plans/planning-target.ts";
+const retainedPlanningFixture = "packages/plans/testing/retained-planning.ts";
+const retainedPlanningFixtureTests = new Set([
+    "src/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
+    "src/shared/workflow/epic-branch-planning.integration.test.ts",
+    "src/shared/workflow/planning-worktree.test.ts",
+]);
+const checkoutPlanning = "packages/plans/checkout-planning.ts";
+const privatePlanningPreparation = [
+    "packages/plans/planning-source.ts",
+    "packages/plans/planning-worktree.ts",
+    "packages/plans/planning-worktree-refresh.ts",
+];
+const retiredPlanningPreparation = new Set([
+    "src/plan-store/planning-source.ts",
+    "src/shared/workflow/planning-worktree.ts",
+    "src/shared/workflow/planning-worktree-refresh.ts",
+    "src/shared/workflow/session-planning-worktree.ts",
+]);
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
@@ -190,6 +208,7 @@ const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
         "PackageWorkflowSelection",
     ],
     [projectPlanArtifacts]: ["currentPackageProject", "currentPackageSelection", "preparePackageWorkflow"],
+    [checkoutPlanning]: ["packageWorkflowLocks"],
     "packages/plans/checkout-locks.ts": ["currentPackageProject", "packageWorkflowLocks"],
     "packages/plans/lifecycle-metadata.ts": familyLockMembers,
     "packages/plans/transition-journal.ts": [...familyLockMembers, "preparePackageWorkflow"],
@@ -377,10 +396,10 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutDocumentCatalog]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
     },
     [projectPlanCatalog]: {
+        "packages/plans/planning-source.ts": ["isPrimaryTargetCheckout", "loadTargetPlan"],
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
         [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
-        "src/plan-store/planning-source.ts": ["isPrimaryTargetCheckout", "loadTargetPlan"],
         [planMaintenance]: ["getArchivedPlansDir", "inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         [planningTarget]: ["isPrimaryTargetCheckout", "readTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
@@ -480,12 +499,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
+        [checkoutPlanning]: ["recoverMissingExecutionCheckoutForPlanning"],
         [checkoutPlanLocations]: [
             "MissingExecutionCheckoutAttempt",
             "MissingExecutionCheckoutRecovery",
             "readMissingExecutionPlan",
             "recoverMissingExecutionCheckout",
-            "recoverMissingExecutionCheckoutForPlanning",
             "requiresTargetCheckout",
             "resolveRetainedPlanLocation",
         ],
@@ -554,8 +573,6 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/project-lifecycle.ts": ["runArchiveTransition"],
     "src/plan-store/decomposition.ts": ["runEpicDecompositionFinalizeTransition"],
     "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/planning-worktree.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/planning-worktree-refresh.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
     "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
     "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
@@ -615,6 +632,8 @@ const privateMembers = new Set([
     checkoutWorkflowAccess,
     checkoutPlanLocations,
     checkoutWorkflowPreparation,
+    checkoutPlanning,
+    ...privatePlanningPreparation,
     checkoutPlanUpdates,
     planSessionArtifacts,
     checkoutAccessHost,
@@ -1477,7 +1496,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 target === checkoutWorkflowAccess &&
                 file === checkoutPlanLocations &&
-                isAllowedNamedImport(node, ["checkoutPlanAccess", "retainLocalPlanAccess", "PlanAccess"])
+                isAllowedNamedImport(node, ["retainLocalPlanAccess", "PlanAccess"])
             )
                 return;
             if (
@@ -1546,6 +1565,42 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import checkout Plan reads directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (target === retainedPlanningFixture) {
+            if (
+                !retainedPlanningFixtureTests.has(file) ||
+                specifier !== "@runwield/plans/testing/retained-planning" ||
+                !isAllowedNamedImport(node, ["prepareRetainedPlanningFixture"])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Retained planning fixtures are private to their named integration tests.",
+                });
+            return;
+        }
+        if (
+            target === checkoutPlanning ||
+            privatePlanningPreparation.includes(target) ||
+            retiredPlanningPreparation.has(target)
+        ) {
+            if (
+                retiredPlanningPreparation.has(target) ||
+                (!file.startsWith("packages/plans/") &&
+                    (target !== checkoutPlanning ||
+                        specifier !== "@runwield/plans/checkout-planning" ||
+                        !isAllowedNamedImport(node, [
+                            "checkoutPlanning",
+                            "SessionPlanningRequest",
+                            "SelectedPlanningRequest",
+                        ])))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout planning preparation directly from the Plans entry point.",
                 });
             return;
         }

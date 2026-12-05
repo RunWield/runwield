@@ -13,7 +13,7 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
     writePlan,
@@ -274,7 +274,7 @@ test("preserving a repair draft refuses edits made after its checkout was prepar
         assertEquals(observed.location.planningNotStarted, true);
         assertEquals(observed.location.publishedSnapshot, false);
 
-        const prepared = await prepareSessionPlanningWorktree(repo, repairName);
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: repairName });
         const plan = prepared.plan;
         if (!plan) throw new Error("Expected the repair draft in its planning checkout.");
         const edited = plan.markdown + "\nPreserve my latest edit.\n";
@@ -292,7 +292,7 @@ test("a started repair in its registered document blocks retry despite a draft o
         await git(repo, ["add", `docs/plans/${repairName}.md`]);
         await git(repo, ["commit", "-m", "Repair draft"]);
         await git(repo, ["switch", "main"]);
-        await prepareSessionPlanningWorktree(repo, repairName);
+        await checkoutPlanning.prepareSession({ projectRoot: repo, planName: repairName });
         await recordPlanEvent({ cwd: repo, planName: repairName, event: "review_approved", currentStatus: "draft" });
         assertEquals((await reconcileEpicDelivery(repo, "epic")).gateRetryReady, false);
     });

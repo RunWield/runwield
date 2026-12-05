@@ -5,8 +5,7 @@ import {
     assertNotReservedEpicArtifactPlanName,
 } from "@runwield/plans/format";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
-import { preparePlanningWorktreeForPlan } from "../workflow/planning-worktree.ts";
-import { prepareSessionPlanningWorktree } from "../workflow/session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import type { ExistingPlanningPlan } from "./operations.ts";
 
 interface ResolvedPlanningSelection {
@@ -40,19 +39,10 @@ export async function resolvePlanningSelection(
 
 /** The same planning boundary used by Core sessions, with explicit identity checks on both sides. */
 export async function prepareAttachedPlanning(projectRoot: string, selected: ResolvedPlanningSelection) {
-    const preparation = checkoutPlanLocations.planningPreparation(selected.location);
-    if (preparation === "workflow") {
-        await checkoutPlanLocations.withPlanningWorkflow(
-            projectRoot,
-            selected.plan.planName,
-            selected.location,
-            (plan) => preparePlanningWorktreeForPlan(projectRoot, selected.plan.planName, plan.attrs),
-        );
-    }
-    if (preparation !== "session") return selected.plan;
-    const prepared = await prepareSessionPlanningWorktree(projectRoot, selected.plan.planName);
-    if (!prepared.plan || prepared.plan.attrs.planId !== selected.plan.planId || prepared.planningNotStarted) {
-        throw new Error("Core planning preparation did not preserve the selected Plan identity. Retry planning.");
-    }
+    await checkoutPlanning.prepareSelected({
+        projectRoot,
+        planName: selected.plan.planName,
+        location: selected.location,
+    });
     return selected.plan;
 }
