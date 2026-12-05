@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -5,7 +6,7 @@ import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
 test("one Pi execution links usage from successive model turns to its own turn", async () => {
@@ -22,7 +23,7 @@ test("one Pi execution links usage from successive model turns to its own turn",
             await runtime.switchAgent(sessionId, { agentName: "engineer" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Read fixture." })).ok, true);
             await drainWorkflowMetrics();
-            const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+            const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line));
@@ -61,7 +62,7 @@ test("Pi assistant usage keeps observed message timing before settlement", async
             await runtime.switchAgent(sessionId, { agentName: "engineer" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Read fixture." })).ok, true);
             await drainWorkflowMetrics();
-            const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+            const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line));

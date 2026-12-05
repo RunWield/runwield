@@ -3,22 +3,10 @@
  * Local-only workflow metrics recording helpers.
  */
 
-import { ProjectIdentityEntryRequired, projects, type ProjectId, type ProjectIdentity } from "@runwield/projects";
-import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { getHomeDir } from "../../constants.ts";
-import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
+import { workflowMetrics, type JournalResult } from "@runwield/workflow/metrics";
+import { projects } from "@runwield/projects";
+import { isAbsolute } from "node:path";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import {
-    adoptLegacyWorkflowMetricJournal,
-    appendWorkflowMetric,
-    hasWorkflowMetricsEnablementOverride,
-    isWorkflowMetricsEnabled,
-    resolveCollectionEpoch,
-    type JournalResult,
-} from "./metrics-journal.ts";
-export { isWorkflowMetricsEnabled } from "./metrics-journal.ts";
 
 export type WorkflowMetricCategory =
     | "routing"
@@ -70,7 +58,6 @@ export type WorkflowMetricsSettings = {
     enabled?: boolean;
 };
 
-const METRICS_DIR_NAME = "workflow-metrics";
 const MAX_STRING_LENGTH = 240;
 const MAX_ARRAY_LENGTH = 40;
 const MAX_OBJECT_KEYS = 80;
@@ -103,105 +90,7 @@ const PAIR_CHECKPOINT_REASONS = new Set([
 const FRONTEND_COMPLETION_PHASES = new Set(["implementation", "validation_repair"]);
 const BROWSER_PREFLIGHT_OUTCOMES = new Set(["succeeded", "failed", "externally_blocked"]);
 
-const cwdHashCache = new Map<string, string>();
 const activeToolCalls = new Map<string, ActiveToolCall>();
-
-export type MeasurementProject = {
-    root: string;
-    projectId: ProjectId;
-    journalPath: string;
-};
-
-/** A report can retain the canonical identity while withholding unavailable history. */
-export class MeasurementProjectUnavailableError extends Error {
-    declare project: MeasurementProject;
-
-    constructor(project: MeasurementProject) {
-        super("measurement_project_unavailable");
-        this.project = project;
-    }
-}
-
-/**
- * One identity for the primary checkout, including symlink and worktree aliases.
- */
-function measurementProject(root: string, identity: ProjectIdentity): MeasurementProject {
-    const canonical = realpathSync(projects.checkout.primaryRoot(identity.checkoutRoot));
-    const projectId = identity.projectId;
-    const directory = metricsDirectory();
-    const project = { root: canonical, projectId, journalPath: join(directory, projectId, "metrics.jsonl") };
-    if (existsSync(project.journalPath) || !existsSync(directory)) return project;
-    try {
-        const spellings = new Set([
-            canonical,
-            resolve(projects.checkout.primaryRoot(root)),
-            ...projects.checkout.historicalRoots(identity),
-        ]);
-        const hashes = [...spellings].map((value) => createHash("sha256").update(value).digest("hex"));
-        for (const spelling of spellings) {
-            const label =
-                basename(spelling)
-                    .replace(/[^a-zA-Z0-9_-]/g, "_")
-                    .slice(0, 40) || "project";
-            const hash = createHash("sha256").update(spelling).digest("hex");
-            const hashed = join(directory, `${label}-${hash}`, "metrics.jsonl");
-            const shared = join(directory, projects.directory.sessionKey(spelling), "metrics.jsonl");
-            if (
-                (existsSync(hashed) || existsSync(join(dirname(hashed), "state.json")) || existsSync(shared)) &&
-                !projects.checkout.isOtherProjectRoot(identity, spelling)
-            ) {
-                adoptLegacyWorkflowMetricJournal(project.journalPath, hashed, hashes, hash, true);
-                adoptLegacyWorkflowMetricJournal(project.journalPath, shared, hashes, hash);
-            }
-        }
-    } catch {
-        throw new MeasurementProjectUnavailableError(project);
-    }
-    return project;
-}
-
-function metricsDirectory(): string {
-    return join(getHomeDir() || "~", RUNWIELD_DIR_NAME, METRICS_DIR_NAME);
-}
-
-/** Passive lookup may adopt existing history for an admitted Project. */
-export function inspectMeasurementProject(root: string, expectedId?: ProjectId): MeasurementProject | undefined {
-    const inspected = projects.checkout.inspect(root);
-    if (inspected.kind !== "existing" || (expectedId && inspected.identity.projectId !== expectedId)) return undefined;
-    return measurementProject(root, inspected.identity);
-}
-
-/** Explicit measurement entry can wait for a concurrent first writer's admission. */
-export async function admitMeasurementProject(root: string): Promise<MeasurementProject> {
-    const inspected = inspectMeasurementProject(root);
-    if (inspected) return inspected;
-    const admitted = await projects.checkout.admit(root);
-    if (admitted.kind !== "existing") throw new ProjectIdentityEntryRequired(admitted);
-    return measurementProject(root, admitted.identity);
-}
-
-/** A recorder can capture the initial epoch before any writer admits the checkout. */
-export function getWorkflowMetricsCapturePath(root: string): string | undefined {
-    return inspectMeasurementProject(root)?.journalPath;
-}
-
-export function getWorkflowMetricsFilePath(cwd: string): string {
-    return (inspectMeasurementProject(cwd) ?? measurementProject(cwd, projects.checkout.admitForStorage(cwd)))
-        .journalPath;
-}
-
-export async function hashMetricCwd(value: string): Promise<string> {
-    if (!value) throw new Error("hashMetricCwd: value is required");
-    const cached = cwdHashCache.get(value);
-    if (cached) return cached;
-    const bytes = new TextEncoder().encode(value);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const hash = Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-    cwdHashCache.set(value, hash);
-    return hash;
-}
 
 function isPlainObject(value: unknown): value is MetricFields {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -259,18 +148,6 @@ function isString(value: unknown): value is string {
 
 function allowEnum(value: unknown, allowed: Set<string>): string | undefined {
     return isString(value) && allowed.has(value) ? value : undefined;
-}
-
-export function normalizeObservedTime(value: string): string | null {
-    const parts =
-        /^(\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,3}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
-            value,
-        );
-    if (!parts) return null;
-    const local = `${parts[1]}.${(parts[2] ?? "").padEnd(3, "0")}Z`;
-    if (!Number.isFinite(Date.parse(local)) || new Date(local).toISOString() !== local) return null;
-    const time = Date.parse(value);
-    return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
 function allowNonNegativeInteger(value: unknown): number | undefined {
@@ -876,7 +753,7 @@ function sanitizeV2MetricRecord(metric: MetricFields, cwdHash: string): Workflow
         const value = metric[key];
         if (key === "startedAt" || key === "endedAt") {
             // Observed UTC ISO instants only. Invalid or missing edges are unavailable, not write time.
-            record[key] = typeof value === "string" ? normalizeObservedTime(value) : null;
+            record[key] = typeof value === "string" ? workflowMetrics.export.normalizeObservedTime(value) : null;
         } else if (V2_LINKS.has(key)) {
             if (typeof value === "string" && V2_IDENTIFIER.test(value)) record[key] = value;
             else if (value === null) record[key] = null;
@@ -936,30 +813,29 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
         if (!cwd) throw new Error("recordWorkflowMetric: cwd is required");
         // Git and Plan storage can load without booting the agent package.
         // Actual metric writes still read the real settings and honor opt-out.
-        const { getMergedCustomSetting } = await import("../settings.ts");
-        const { getCustomSetting } = await import("@runwield/pi-ai/settings");
-        const inspected = inspectMeasurementProject(cwd);
+        const { getCustomSetting, getMergedCustomSetting } = await import("@runwield/pi-ai/settings");
+        const inspected = workflowMetrics.projects.inspect(cwd);
         const candidateRoot = inspected?.root ?? projects.checkout.primaryRoot(cwd);
         if (
             !inspected &&
             metric.collectionEnabledAtCall !== true &&
-            !isWorkflowMetricsEnabled(getMergedCustomSetting("workflowMetrics", candidateRoot))
+            !workflowMetrics.journal.isEnabled(getMergedCustomSetting("workflowMetrics", candidateRoot))
         )
             return { persisted: false, reason: "disabled" };
-        const project = inspected ?? (await admitMeasurementProject(cwd));
+        const project = inspected ?? (await workflowMetrics.projects.admit(cwd));
         const projectRoot = project.root;
         const resolvedSetting = getMergedCustomSetting("workflowMetrics", projectRoot);
         const filePath = project.journalPath;
-        const epochState = resolveCollectionEpoch(
+        const epochState = workflowMetrics.journal.resolveEpoch(
             filePath,
-            isWorkflowMetricsEnabled(resolvedSetting),
-            hasWorkflowMetricsEnablementOverride(getCustomSetting("workflowMetrics", "project", projectRoot)),
+            workflowMetrics.journal.isEnabled(resolvedSetting),
+            workflowMetrics.journal.hasEnablementOverride(getCustomSetting("workflowMetrics", "project", projectRoot)),
         );
         const invocation = {
             enabled:
                 typeof metric.collectionEnabledAtCall === "boolean"
                     ? metric.collectionEnabledAtCall
-                    : isWorkflowMetricsEnabled(resolvedSetting),
+                    : workflowMetrics.journal.isEnabled(resolvedSetting),
             epoch: typeof metric.collectionEpoch === "string" ? metric.collectionEpoch : epochState.collectionEpoch.id,
             historyEpoch: typeof metric.historyEpoch === "string" ? metric.historyEpoch : epochState.historyEpoch,
             deadline:
@@ -967,7 +843,7 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
                     ? Math.min(Date.now() + 1000, metric.persistenceDeadline)
                     : Date.now() + 1000,
         };
-        const cwdHash = await hashMetricCwd(projectRoot);
+        const cwdHash = await workflowMetrics.projects.hashRoot(projectRoot);
 
         let record: WorkflowMetricRecord | WorkflowMetricV2Record | null;
         if (metric.v === 2) {
@@ -999,7 +875,9 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
             };
         }
 
-        const pending = metricsWriteQueue.then(() => appendWorkflowMetric(filePath, projectRoot, record, invocation));
+        const pending = metricsWriteQueue.then(() =>
+            workflowMetrics.journal.append(filePath, projectRoot, record, invocation),
+        );
         metricsWriteQueue = pending.then(
             () => {},
             () => {},

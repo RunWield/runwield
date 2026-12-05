@@ -1,10 +1,11 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
 import { setExactProjectCustomSetting } from "../../src/shared/settings.ts";
 import { ExecutionMetricsRecorder } from "../../src/shared/workflow/execution-metrics.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../../src/shared/workflow/metrics.ts";
 import { readReviewMeasurements } from "./measurements.ts";
 
 interface TestObservation {
@@ -148,7 +149,9 @@ test("the production recorder's native turn and alternative records yield one us
         await child.settleExecution();
         await recorder.settleExecution();
         await drainWorkflowMetrics();
-        const result = readReviewMeasurements(await readFile(getWorkflowMetricsFilePath(projectRoot), "utf8"));
+        const result = readReviewMeasurements(
+            await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"),
+        );
         assert.deepEqual(result.tokens, { input: 20, output: 4, cacheRead: 6, cacheWrite: 2 });
         assert.equal(result.toolCallCount, 0);
         assert.equal(result.model, "claude");

@@ -1,14 +1,19 @@
 import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from "node:fs";
-import { openNativeFileLock, type NativeFileLock } from "../native-file-lock.ts";
-import { syncParentDirectory, writeTextAtomically } from "../private-json-file.ts";
+import {
+    openNativeFileLock,
+    syncParentDirectory,
+    writeTextAtomically,
+    type NativeFileLock,
+} from "@runwield/resources/fs";
 import { readFileSync, truncateSync, rmSync, mkdirSync, statSync, existsSync, renameSync } from "node:fs";
 /** Durable, content-free Project measurement journal. */
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import lockfile from "proper-lockfile";
 import { metricsDeliveryInFlightForJournal } from "./metrics-export-ledger.ts";
 
-interface JournalInvocation {
+/** Recording consent and epoch captured before an observation enters the write queue. */
+export interface JournalInvocation {
     enabled: boolean;
     epoch: string;
     historyEpoch?: string;
@@ -25,6 +30,15 @@ interface JournalCoverageGap {
     corruptLines: number[];
 }
 
+/** Minimum fields of a sanitized v1 or v2 observation. A caller can retain additional measurement fields. */
+export interface JournalObservation {
+    v: 1 | 2;
+    event: string;
+    eventId?: string;
+    ts?: string;
+}
+
+/** Persisted outcome or retry evidence for a journal operation. */
 export type JournalResult = {
     persisted: boolean;
     reason?: string;
@@ -36,7 +50,8 @@ export type JournalResult = {
     deliveryInFlight?: boolean;
 };
 
-interface JournalEpochState {
+/** Local checkpoint for the active history, collection consent, and journal recovery. */
+export interface JournalEpochState {
     v: number;
     collectionEpoch: { id: string; enabled: boolean };
     historyEpoch: string;
@@ -74,6 +89,7 @@ export function hasWorkflowMetricsEnablementOverride<T>(setting: T): boolean {
     );
 }
 
+/** Durable proof retained after adoption of a legacy journal. */
 export interface WorkflowMetricLegacyAdoption {
     legacyHistoryEpoch?: string;
     sourceRootHash?: string;
@@ -91,7 +107,8 @@ export function readWorkflowMetricLegacyAdoption(filePath: string): WorkflowMetr
     }
 }
 
-interface WorkflowMetricLegacySource {
+/** Original path hash and history boundary of a renamed legacy journal. */
+export interface WorkflowMetricLegacySource {
     rootHash: string;
     historyEpoch: string;
     journalBytes: number;
@@ -166,8 +183,7 @@ async function acquireRecordingLock(exclusive: boolean, deadline: number): Promi
 export async function setWorkflowMetricsRecording(enabled: boolean): Promise<void> {
     const guard = await acquireRecordingLock(true, Date.now() + 1000);
     try {
-        const { setCustomSetting } = await import("../settings.ts");
-        const { getCustomSetting } = await import("@runwield/pi-ai/settings");
+        const { getCustomSetting, setCustomSetting } = await import("@runwield/pi-ai/settings");
         const saved = getCustomSetting("workflowMetrics", "global");
         const previous = readRecordingState();
         const boundary = { generation: crypto.randomUUID(), ts: new Date().toISOString(), enabled };
@@ -214,6 +230,26 @@ function readJournalState(filePath: string): JournalEpochState {
     return diskState?.v === 1 && diskState.collectionEpoch?.id && diskState.historyEpoch
         ? diskState
         : { v: 1, collectionEpoch: { id: "initial", enabled: false }, historyEpoch: "initial" };
+}
+
+/** Read the report checkpoint without completing a clear or replaying the journal. */
+export function readWorkflowMetricReportEpoch(filePath: string): string {
+    const directory = dirname(filePath);
+    try {
+        statSync(join(directory, "clear.json"));
+        throw new Error("history_clear_pending");
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    try {
+        const state: Pick<JournalEpochState, "historyEpoch"> = JSON.parse(
+            readFileSync(join(directory, "state.json"), "utf8"),
+        );
+        return state.historyEpoch || "initial";
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        return "initial";
+    }
 }
 
 function scanJournalLines(bytes: Uint8Array, state: JournalEpochState): number[] {
@@ -643,6 +679,27 @@ export async function withWorkflowMetricJournalLock<T>(
     }
 }
 
+/** Journal position captured with an export grant under the journal lock. */
+export interface MetricsExportJournalStart {
+    historyEpoch: string;
+    offset: number;
+    legacyAdoptionEpoch?: string;
+}
+
+/** Capture the consent boundary after recovery, while the journal lock prevents concurrent appends and clears. */
+export function captureMetricsExportJournalStart(filePath: string): Promise<MetricsExportJournalStart> {
+    return withWorkflowMetricJournalLock(filePath, (historyEpoch) => {
+        let offset = 0;
+        try {
+            offset = statSync(filePath).size;
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        }
+        const adoption = readWorkflowMetricLegacyAdoption(filePath);
+        return { historyEpoch, offset, ...(adoption ? { legacyAdoptionEpoch: adoption.historyEpoch } : {}) };
+    });
+}
+
 const journalRecoveries = new Map<string, Promise<void>>();
 
 function resumeJournalRecovery(filePath: string): void {
@@ -695,7 +752,7 @@ export async function clearWorkflowMetricJournal(filePath: string, projectRoot: 
 }
 
 /** The observation and its epoch are captured once by the caller and reused on retry. */
-export async function appendWorkflowMetric<T>(
+export async function appendWorkflowMetric<T extends JournalObservation>(
     filePath: string,
     projectRoot: string,
     record: T,
@@ -708,11 +765,19 @@ export async function appendWorkflowMetric<T>(
         collectionEnabledAtCall: invocation.enabled,
         historyEpoch: invocation.historyEpoch,
     };
+    if (
+        !record ||
+        typeof record !== "object" ||
+        Array.isArray(record) ||
+        (record.v !== 1 && record.v !== 2) ||
+        typeof record.event !== "string"
+    ) {
+        return { ...failedRecord, persisted: false, reason: "invalid_record" };
+    }
     let lock: JournalLock | undefined;
     let recordingLock: NativeFileLock | undefined;
     try {
-        const { getMergedCustomSetting } = await import("../settings.ts");
-        const { getCustomSetting } = await import("@runwield/pi-ai/settings");
+        const { getCustomSetting, getMergedCustomSetting } = await import("@runwield/pi-ai/settings");
         // Do not create a journal for an opt-out installation.
         if (!invocation.enabled && (invocation.epoch === "initial" || !existsSync(filePath))) {
             return { ...failedRecord, persisted: false, reason: "disabled" };
@@ -813,23 +878,13 @@ export async function appendWorkflowMetric<T>(
         if (
             !initialAlias &&
             state.historyStartedAt &&
-            record !== null &&
-            typeof record === "object" &&
-            "ts" in record &&
             typeof record.ts === "string" &&
             Date.parse(record.ts) < Date.parse(state.historyStartedAt)
         ) {
             return { ...failedRecord, persisted: false, reason: "history_boundary" };
         }
         const outcomeIdentity =
-            record !== null &&
-            typeof record === "object" &&
-            "v" in record &&
-            record.v === 2 &&
-            "event" in record &&
-            "eventId" in record &&
-            typeof record.eventId === "string" &&
-            record.eventId.startsWith(`${record.event}:`)
+            record.v === 2 && typeof record.eventId === "string" && record.eventId.startsWith(`${record.event}:`)
                 ? record.eventId
                 : undefined;
         const previousOffset = outcomeIdentity ? state.outcomeEventOffsets?.[outcomeIdentity] : undefined;

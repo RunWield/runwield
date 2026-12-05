@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { Editor } from "@earendil-works/pi-tui";
 import { getEditorTheme } from "../theme/theme.ts";
@@ -12,7 +13,7 @@ import {
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { createGenerationGuard } from "./generation-guard.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../../shared/workflow/metrics.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { handleSlashCommand, type SlashContext } from "./slash-dispatch.ts";
 
@@ -136,7 +137,7 @@ test("TUI picker cancellation and unavailable init persist truthful command life
         unavailable.initCommandAvailable = false;
         assertEquals(await handleSlashCommand(unavailable), true);
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line))
@@ -161,7 +162,7 @@ test("TUI caught export write error settles the built-in as failed", async () =>
         await fsWriteFile(join(projectRoot, "not-a-directory"), "Preserve this file");
         await handleSlashCommand(context("/export not-a-directory/session.jsonl"));
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
@@ -214,7 +215,7 @@ test("handleSlashCommand shows expanded prompt template text from the Core runti
         assertEquals(await handleSlashCommand(context("/review-fixture focus on tests")), true);
         assertEquals(submittedRequests, ["Review the fixture carefully.\n\nfocus on tests"]);
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line))
@@ -246,7 +247,7 @@ test("handleSlashCommand submits skill slash text through the active runtime", a
         assertEquals(await handleSlashCommand(context("/skill:diagnose-fixture inspect the failure")), true);
         assertEquals(submittedRequests, ["/skill:diagnose-fixture inspect the failure"]);
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line))

@@ -616,6 +616,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflow = byName.get("@runwield/workflow");
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
+    const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
     const plans = byName.get("@runwield/plans");
     const projectRuntime = byName.get("@runwield/project-runtime");
@@ -890,6 +891,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                             "Mechanical Validation commands and their Session host are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowMetrics)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow metrics storage is available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowPreferences)) {
                     nativeImports.push({
                         file,
@@ -1118,6 +1126,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             if (boundary.name === "@runwield/workflow") {
                 const independentEntries = [
                     "execution-preferences.ts",
+                    "metrics.ts",
                     "plan-actions.ts",
                     "segment-handoff.ts",
                     "validation-command.ts",

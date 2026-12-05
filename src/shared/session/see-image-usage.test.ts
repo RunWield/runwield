@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
 import type { RuntimeCommandFixture as VisionFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import type { MeasurementAvailability, ModelUsageObservation } from "../workflow/execution-metrics.ts";
@@ -20,7 +21,7 @@ import { getModelRuntime } from "@runwield/pi-ai/models";
 import { buildAgentSession, runIsolatedAgentSession } from "./session.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 
 interface VisionCoverage {
     usage: MeasurementAvailability;
@@ -149,7 +150,7 @@ async function configureVision(fixture: VisionFixture, scenario: VisionScenario 
 
 async function readMetrics(fixture: VisionFixture): Promise<VisionMetric[]> {
     await drainWorkflowMetrics();
-    const contents = await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8");
+    const contents = await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8");
     return contents
         .trim()
         .split("\n")

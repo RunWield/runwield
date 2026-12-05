@@ -532,6 +532,37 @@ export function getCustomSetting(
     return readCustomSettings(scope, projectRoot, options)[key];
 }
 
+/**
+ * Merged custom key lookup: reads a key from both global and project scopes
+ * and returns the value with project scope taking precedence.
+ *
+ * For object-valued keys, project values override global values at the top level.
+ * For scalar keys, project value wins if present.
+ * Merged value from global + project scopes, or undefined if neither has it.
+ */
+export function getMergedCustomSetting(key: string, projectRoot: string = getCwd()): JsonValue | undefined {
+    const globalVal = getCustomSetting(key, "global", projectRoot);
+    const projectVal = getCustomSetting(key, "project", projectRoot);
+
+    if (globalVal === undefined && projectVal === undefined) return undefined;
+    if (globalVal === undefined) return projectVal;
+    if (projectVal === undefined) return globalVal;
+
+    // Both present: merge if both are plain objects, otherwise project wins.
+    if (
+        typeof globalVal === "object" &&
+        globalVal !== null &&
+        !Array.isArray(globalVal) &&
+        typeof projectVal === "object" &&
+        projectVal !== null &&
+        !Array.isArray(projectVal)
+    ) {
+        return { ...globalVal, ...projectVal };
+    }
+
+    return projectVal;
+}
+
 /** Read a scoped custom settings snapshot without creating a Pi manager. */
 export function readCustomSettings(
     scope: SettingsScope,

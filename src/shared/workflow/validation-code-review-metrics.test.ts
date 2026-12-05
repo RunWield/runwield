@@ -1,9 +1,10 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
 import { setCustomSetting } from "../settings.ts";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import {
     makeRecordedSession,
@@ -77,7 +78,7 @@ async function decisionMetrics(projectRoot: string): Promise<MetricRecord[]> {
     await drainWorkflowMetrics();
     let serialized: string;
     try {
-        serialized = await readFile(getWorkflowMetricsFilePath(projectRoot), "utf8");
+        serialized = await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
         throw error;
@@ -119,7 +120,7 @@ for (const approved of [true, false]) {
             hasFeedback: true,
             annotationCount: 1,
         });
-        const serialized = await readFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8");
+        const serialized = await readFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8");
         for (const content of [
             "private feedback text",
             "private annotation",

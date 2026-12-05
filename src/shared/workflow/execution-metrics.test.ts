@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
@@ -5,13 +6,12 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { UsageReporter } from "./usage-reporting.ts";
 import { ok as assert } from "node:assert/strict";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { getWorkflowMetricsFilePath, recordWorkflowMetric } from "./metrics.ts";
+import { recordWorkflowMetric } from "./metrics.ts";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { parseClaudeCliStream } from "../session/backends/claude-cli/stream-parser.ts";
 import { join } from "node:path";
-import { setWorkflowMetricsRecording } from "./metrics-journal.ts";
 import { setCustomSetting } from "../settings.ts";
 import { SlashCommandMetricsTracker } from "./command-metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "./execution-metrics.ts";
@@ -763,11 +763,11 @@ test("execution created while recording is off cannot record model work after en
 test("enabled execution cannot settle model work into a newer recording generation", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await rm(join(projectRoot, ".wld", "settings.json"));
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(true);
         const recorder = new ExecutionMetricsRecorder({ projectRoot });
         await recorder.recordExecutionStart();
-        await setWorkflowMetricsRecording(false);
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(false);
+        await workflowMetrics.journal.setRecording(true);
         await recorder.recordModelUsage({ inputTokens: 7, outputTokens: 2 });
         await recorder.settleExecution();
         assertEquals(
@@ -811,12 +811,12 @@ test("Session context observations retain disabled start consent after enablemen
 test("Session context observations cannot cross a recording generation", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await rm(join(projectRoot, ".wld", "settings.json"));
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(true);
         const recorder = new SessionContextMetricsRecorder(projectRoot, "context", "compact");
         await recorder.start({ samplingPoint: "before_compaction", currentUsage: 10 });
         const before = await readMetrics();
-        await setWorkflowMetricsRecording(false);
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(false);
+        await workflowMetrics.journal.setRecording(true);
         await recorder.retryStart(1, 2, 20);
         await recorder.finish("success", 10, 5, 100, [], new Set());
         assertEquals(await readMetrics(), before);
@@ -945,7 +945,7 @@ for (const savedBeforeFailure of [false, true]) {
                 };
                 if (savedBeforeFailure) await recorder.recordModelUsage({ ...usage, sourceId: "saved" });
                 const guard = openNativeFileLock(
-                    join(dirname(getWorkflowMetricsFilePath(projectRoot)), ".journal.guard"),
+                    join(dirname(workflowMetrics.projects.journalPath(projectRoot)), ".journal.guard"),
                 );
                 guard.lockSync(true);
                 try {

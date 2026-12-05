@@ -65,7 +65,8 @@ export interface LiveCodeReviewOptions {
 import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
-import { clearMascotEnabledCache, getMergedCustomSetting, isMascotEnabled } from "../../../shared/settings.ts";
+import { clearMascotEnabledCache, isMascotEnabled } from "../../../shared/settings.ts";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     applyUserAgentSelection,

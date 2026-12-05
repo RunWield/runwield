@@ -1,6 +1,7 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../../src/shared/workflow/metrics.ts";
 import { runStandaloneReviewerRound } from "../../src/shared/workflow/standalone-reviewer.ts";
 import type { StandaloneReviewerResult } from "../../src/shared/workflow/standalone-reviewer.ts";
 import type { ReviewerConfigurationOptions } from "../../src/shared/workflow/reviewer-configuration.ts";
@@ -19,7 +20,7 @@ export interface FixtureReviewResult extends ReviewMeasurements, StandaloneRevie
 
 async function readJournal(cwd: string): Promise<string> {
     try {
-        return await readFile(getWorkflowMetricsFilePath(cwd), "utf8");
+        return await readFile(workflowMetrics.projects.journalPath(cwd), "utf8");
     } catch {
         return "";
     }

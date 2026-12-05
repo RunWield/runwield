@@ -1,12 +1,7 @@
+import { workflowMetrics, type MetricsExportKind, type MetricsJournalRow } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
-import {
-    buildMetricsExportObservation,
-    isExportableMetric,
-    type MetricsExportKind,
-    type MetricsJournalRow,
-} from "./metrics-export-record.ts";
 
 const identity = { ownerRef: "owner-local-id", referenceKey: "ab".repeat(32) };
 const row: MetricsJournalRow = {
@@ -42,13 +37,19 @@ for (const kind of [
     "workflow_abandoned",
 ] as MetricsExportKind[]) {
     test(`contract 1 ${kind} contains only its fields and opaque stable references`, async () => {
-        const observation = await buildMetricsExportObservation({ ...row, event: kind }, "/private/project", identity);
+        const observation = await workflowMetrics.export.buildObservation(
+            { ...row, event: kind },
+            "/private/project",
+            identity,
+        );
         assert(observation);
         assertEquals(observation.contract, 1);
         assertEquals(observation.kind, kind);
         assertEquals(
             JSON.stringify(observation),
-            JSON.stringify(await buildMetricsExportObservation({ ...row, event: kind }, "/private/project", identity)),
+            JSON.stringify(
+                await workflowMetrics.export.buildObservation({ ...row, event: kind }, "/private/project", identity),
+            ),
         );
         assert(Object.isFrozen(observation) && Object.isFrozen(observation.fields));
         for (const reference of [
@@ -71,7 +72,7 @@ for (const kind of [
     });
 }
 test("legacy and non-exportable rows produce no export observation", async () => {
-    assertEquals(await buildMetricsExportObservation({ ...row, v: 1 }, "root", identity), null);
+    assertEquals(await workflowMetrics.export.buildObservation({ ...row, v: 1 }, "root", identity), null);
     for (const event of [
         "execution_started",
         "context_snapshot",
@@ -79,13 +80,13 @@ test("legacy and non-exportable rows produce no export observation", async () =>
         "command_finished",
         "response_latency",
     ]) {
-        assertEquals(await buildMetricsExportObservation({ ...row, event }, "root", identity), null);
+        assertEquals(await workflowMetrics.export.buildObservation({ ...row, event }, "root", identity), null);
     }
 });
 test("references differ across Projects and host keys without exposing local names", async () => {
-    const first = await buildMetricsExportObservation(row, "first", identity);
-    const second = await buildMetricsExportObservation(row, "second", identity);
-    const host = await buildMetricsExportObservation(row, "first", {
+    const first = await workflowMetrics.export.buildObservation(row, "first", identity);
+    const second = await workflowMetrics.export.buildObservation(row, "second", identity);
+    const host = await workflowMetrics.export.buildObservation(row, "first", {
         ...identity,
         referenceKey: "cd".repeat(32),
     });
@@ -95,20 +96,24 @@ test("references differ across Projects and host keys without exposing local nam
 });
 
 test("namespaced model identity is retained without accepting absolute paths", async () => {
-    const observation = await buildMetricsExportObservation(
+    const observation = await workflowMetrics.export.buildObservation(
         { ...row, model: "anthropic/claude-sonnet-4-5", provider: "openrouter" },
         "project",
         identity,
     );
     assertEquals(observation?.fields.model, "anthropic/claude-sonnet-4-5");
-    const path = await buildMetricsExportObservation({ ...row, model: "/private/model" }, "project", identity);
+    const path = await workflowMetrics.export.buildObservation(
+        { ...row, model: "/private/model" },
+        "project",
+        identity,
+    );
     assertEquals(path?.fields.model, undefined);
 });
 
 test("model export preserves observed edges and reasoning without changing output", async () => {
     const startedAt = "2026-01-01T00:00:00.001Z";
     const endedAt = "2026-01-01T00:00:01.002Z";
-    const observation = await buildMetricsExportObservation(
+    const observation = await workflowMetrics.export.buildObservation(
         { ...row, startedAt, endedAt, outputTokens: 20, reasoningTokens: 7 },
         "project",
         identity,
@@ -121,7 +126,7 @@ test("model export preserves observed edges and reasoning without changing outpu
 });
 
 test("old model rows export null measurement fields without borrowing the journal write time", async () => {
-    const observation = await buildMetricsExportObservation(row, "project", identity);
+    const observation = await workflowMetrics.export.buildObservation(row, "project", identity);
     assertEquals(
         [observation?.fields.startedAt, observation?.fields.endedAt, observation?.fields.reasoningTokens],
         [null, null, null],
@@ -138,7 +143,7 @@ test("model export rejects altered timestamp text and invalid reasoning while re
         42,
         null,
     ]) {
-        const observation = await buildMetricsExportObservation(
+        const observation = await workflowMetrics.export.buildObservation(
             { ...row, startedAt: value, endedAt: value },
             "project",
             identity,
@@ -146,19 +151,19 @@ test("model export rejects altered timestamp text and invalid reasoning while re
         assertEquals([observation?.fields.startedAt, observation?.fields.endedAt], [null, null]);
     }
     for (const value of ["secret", -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, null]) {
-        const observation = await buildMetricsExportObservation(
+        const observation = await workflowMetrics.export.buildObservation(
             { ...row, reasoningTokens: value },
             "project",
             identity,
         );
         assertEquals(observation?.fields.reasoningTokens, null);
     }
-    const zero = await buildMetricsExportObservation({ ...row, reasoningTokens: 0 }, "project", identity);
+    const zero = await workflowMetrics.export.buildObservation({ ...row, reasoningTokens: 0 }, "project", identity);
     assertEquals(zero?.fields.reasoningTokens, 0);
 });
 
 test("model export normalizes valid ISO edges with offsets and keeps an unmeasured edge null", async () => {
-    const observation = await buildMetricsExportObservation(
+    const observation = await workflowMetrics.export.buildObservation(
         { ...row, startedAt: "2026-01-01T00:00:00-05:00", endedAt: null },
         "project",
         identity,
@@ -168,12 +173,12 @@ test("model export normalizes valid ISO edges with offsets and keeps an unmeasur
 });
 
 test("nested execution reference identifies the exported parent execution", async () => {
-    const parent = await buildMetricsExportObservation(
+    const parent = await workflowMetrics.export.buildObservation(
         { ...row, event: "execution_finished", executionId: "raw-parent" },
         "project",
         identity,
     );
-    const child = await buildMetricsExportObservation(row, "project", identity);
+    const child = await workflowMetrics.export.buildObservation(row, "project", identity);
     assert(parent && child);
     assertEquals(child.parentExecutionRef, parent.executionRef);
 });
@@ -185,11 +190,17 @@ test("Core excludes redundant alternatives for every backend without changing lo
             backend,
             aggregationBasis: "alternative",
         };
-        assertEquals(isExportableMetric(alternative), false);
-        assertEquals(await buildMetricsExportObservation(alternative, "project", identity), null);
+        assertEquals(workflowMetrics.export.isExportable(alternative), false);
+        assertEquals(await workflowMetrics.export.buildObservation(alternative, "project", identity), null);
         assertEquals(alternative.inputTokens, 7);
         for (const aggregationBasis of ["turn", "request"]) {
-            assert(await buildMetricsExportObservation({ ...alternative, aggregationBasis }, "project", identity));
+            assert(
+                await workflowMetrics.export.buildObservation(
+                    { ...alternative, aggregationBasis },
+                    "project",
+                    identity,
+                ),
+            );
         }
     }
 });

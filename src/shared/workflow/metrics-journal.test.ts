@@ -1,3 +1,10 @@
+import {
+    workflowMetrics,
+    type JournalEpochState,
+    type JournalInvocation,
+    type JournalObservation,
+    type JournalResult,
+} from "@runwield/workflow/metrics";
 import { getCwd } from "../../constants.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
@@ -18,16 +25,7 @@ import lockfile from "proper-lockfile";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { setCustomSetting } from "../settings.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { getWorkflowMetricsFilePath, recordWorkflowMetric } from "./metrics.ts";
-import {
-    appendWorkflowMetric,
-    clearWorkflowMetricJournal,
-    resolveCollectionEpoch,
-    setWorkflowMetricsRecording,
-    withWorkflowMetricJournalLock,
-} from "./metrics-journal.ts";
-
-import type { JournalResult } from "./metrics-journal.ts";
+import { recordWorkflowMetric } from "./metrics.ts";
 
 interface ObservedJournalRow {
     v: number;
@@ -38,7 +36,6 @@ interface ObservedJournalRow {
     reason?: string;
     corruptLines?: number[];
 }
-type JournalEpochState = ReturnType<typeof resolveCollectionEpoch>;
 interface CheckpointedJournalState extends Omit<JournalEpochState, "journalLines"> {
     journalLines: number;
 }
@@ -47,7 +44,14 @@ interface ReportedMetricResult extends JournalResult {
     seq: number;
 }
 
-const metric = { v: 2, category: "command", event: "command_started", recorderId: "test", seq: 0, command: "help" };
+const metric = {
+    v: 2 as const,
+    category: "command",
+    event: "command_started",
+    recorderId: "test",
+    seq: 0,
+    command: "help",
+};
 
 async function readJournal(path: string): Promise<ObservedJournalRow[]> {
     return (await fsReadFile(path, "utf8"))
@@ -56,8 +60,12 @@ async function readJournal(path: string): Promise<ObservedJournalRow[]> {
         .map((line): ObservedJournalRow => JSON.parse(line));
 }
 
-function invocation(path: string, enabled = true) {
-    return { enabled, epoch: resolveCollectionEpoch(path, enabled).collectionEpoch.id, deadline: Date.now() + 1000 };
+function invocation(path: string, enabled = true): JournalInvocation {
+    return {
+        enabled,
+        epoch: workflowMetrics.journal.resolveEpoch(path, enabled).collectionEpoch.id,
+        deadline: Date.now() + 1000,
+    };
 }
 
 test("journal preserves opt-in and project-over-global precedence", async () => {
@@ -75,20 +83,44 @@ test("journal preserves opt-in and project-over-global precedence", async () => 
     });
 });
 
+test("journal rejects non-observations from dynamically decoded callers", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        await setCustomSetting("workflowMetrics", true, "project", projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
+        for (const json of ['"abc"', "null", "[]", '{"v":3,"event":"command_started"}', '{"v":2}']) {
+            const record: JournalObservation = JSON.parse(json);
+            const result = await workflowMetrics.journal.append(path, projectRoot, record, invocation(path));
+            assertEquals(result.persisted, false);
+            assertEquals(result.reason, "invalid_record");
+        }
+        const saved = await workflowMetrics.journal.append(path, projectRoot, metric, invocation(path));
+        assertEquals(saved.persisted, true);
+        assertEquals((await readMetrics()).length, 1);
+    });
+});
+
 test("journal excludes invocations across disable and re-enable without replay", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         const startedEnabled = invocation(path);
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
-        const rejected = await appendWorkflowMetric(path, projectRoot, { ...metric, eventId: "old" }, startedEnabled);
+        const rejected = await workflowMetrics.journal.append(
+            path,
+            projectRoot,
+            { ...metric, eventId: "old" },
+            startedEnabled,
+        );
         assertEquals(rejected.persisted, false);
         assertEquals(rejected.reason, "disabled");
         const startedDisabled = invocation(path, false);
         await recordWorkflowMetric(metric, projectRoot);
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
-        assertEquals((await appendWorkflowMetric(path, projectRoot, metric, startedDisabled)).persisted, false);
-        const stale = await appendWorkflowMetric(path, projectRoot, metric, startedEnabled);
+        assertEquals(
+            (await workflowMetrics.journal.append(path, projectRoot, metric, startedDisabled)).persisted,
+            false,
+        );
+        const stale = await workflowMetrics.journal.append(path, projectRoot, metric, startedEnabled);
         assertEquals(stale.reason, "collection_boundary");
         await recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot);
         assertEquals((await readMetrics()).length, 2);
@@ -101,7 +133,7 @@ test("journal excludes invocations across disable and re-enable without replay",
 
 test("upgrade keeps v1 bytes and unknown history without transcript replay", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await fsMkdir(dirname(path), { recursive: true });
         const old = '{"v":1,"event":"old","details":{"safe":true}}\n';
         await fsWriteFile(path, old);
@@ -132,7 +164,7 @@ test("upgrade keeps v1 bytes and unknown history without transcript replay", asy
 
 test("contended journal skips within its budget and retry keeps observation identity", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         const script = join(projectRoot, "lock-holder.js");
         await fsWriteFile(
@@ -228,7 +260,9 @@ console.log(JSON.stringify(results));`,
             .filter((outcome) => outcome.persisted)
             .map(({ persisted: _persisted, ...record }) => record);
         assert(saved.length > 0);
-        const observations = (await readJournal(getWorkflowMetricsFilePath(projectRoot))).filter((row) => row.v === 2);
+        const observations = (await readJournal(workflowMetrics.projects.journalPath(projectRoot))).filter(
+            (row) => row.v === 2,
+        );
         assertEquals(observations.length, saved.length);
         for (const record of saved)
             assertEquals(
@@ -240,7 +274,7 @@ console.log(JSON.stringify(results));`,
 
 test("kill and restart repairs incomplete final evidence without losing earlier records", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const first = await recordWorkflowMetric(metric, projectRoot);
         const script = join(projectRoot, "torn.js");
         await fsWriteFile(
@@ -274,7 +308,7 @@ fsyncSync(file); console.log("ready"); await new Promise(() => {});`,
 
 test("interior corruption stays isolated with an explicit coverage gap", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         await fsWriteFile(path, 'broken-interior\n{"v":1,"event":"legacy"}\n', { flag: "a" });
         const result = await recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot);
@@ -289,10 +323,10 @@ test("interior corruption stays isolated with an explicit coverage gap", async (
 
 test("disk failure returns not-persisted evidence and never throws", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await fsMkdir(dirname(path), { recursive: true });
         await fsMkdir(path);
-        const result = await appendWorkflowMetric(path, projectRoot, metric, {
+        const result = await workflowMetrics.journal.append(path, projectRoot, metric, {
             enabled: true,
             epoch: "initial",
             deadline: Date.now() + 1000,
@@ -304,7 +338,7 @@ test("disk failure returns not-persisted evidence and never throws", async () =>
 
 test("pending recorder rechecks settings after acquiring the journal lock", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         const release = lockfile.lockSync(join(dirname(path), ".journal.lock"), { realpath: false });
         const pending = recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot);
@@ -330,10 +364,15 @@ test("pending recorder rechecks settings after acquiring the journal lock", asyn
 
 test("first enabled invocation that settles disabled creates a rejecting boundary", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const started = invocation(path);
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
-        const failed = await appendWorkflowMetric(path, projectRoot, { ...metric, eventId: "first" }, started);
+        const failed = await workflowMetrics.journal.append(
+            path,
+            projectRoot,
+            { ...metric, eventId: "first" },
+            started,
+        );
         assertEquals(failed.persisted, false);
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         const retried = await recordWorkflowMetric(failed, projectRoot);
@@ -348,7 +387,7 @@ test("first enabled invocation that settles disabled creates a rejecting boundar
 
 test("first post-enable batch persists without accepting earlier epoch retries", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const old = await recordWorkflowMetric(metric, projectRoot);
         assert(typeof old.collectionEpoch === "string");
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
@@ -360,7 +399,7 @@ test("first post-enable batch persists without accepting earlier epoch retries",
             [true, true, true],
         );
         assertEquals(new Set(batch.map((row) => row.collectionEpoch)).size, 1);
-        const stale = await appendWorkflowMetric(path, projectRoot, metric, {
+        const stale = await workflowMetrics.journal.append(path, projectRoot, metric, {
             enabled: true,
             epoch: old.collectionEpoch,
             deadline: Date.now() + 1000,
@@ -372,7 +411,7 @@ test("first post-enable batch persists without accepting earlier epoch retries",
 
 test("large checkpointed history does not delay enabled or disabled observations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         const statePath = join(dirname(path), "state.json");
         const state: CheckpointedJournalState = JSON.parse(await fsReadFile(statePath, "utf8"));
@@ -386,7 +425,7 @@ test("large checkpointed history does not delay enabled or disabled observations
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
         assertEquals((await recordWorkflowMetric(metric, projectRoot)).reason, "disabled");
         assert(Date.now() - start < 1400);
-        const disabledEpoch = resolveCollectionEpoch(path).collectionEpoch.id;
+        const disabledEpoch = workflowMetrics.journal.resolveEpoch(path).collectionEpoch.id;
         // Each bounded recovery call advances the checkpoint without replaying activity.
         await fsRm(statePath);
         let recovered;
@@ -408,7 +447,7 @@ test("large checkpointed history does not delay enabled or disabled observations
 
 test("large legacy journal builds a checkpoint and resumes enabled recording", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await fsMkdir(dirname(path), { recursive: true });
         // One row also spans a recovery chunk, including a multibyte character.
         const retained = JSON.stringify({ v: 1, event: "legacy", padding: "é".repeat(300000) }) + "\n";
@@ -433,7 +472,7 @@ test("large legacy journal builds a checkpoint and resumes enabled recording", a
 
 test("behind checkpoint recovers distant boundaries and gaps without accepting old retries", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const old = await recordWorkflowMetric(metric, projectRoot);
         const statePath = join(dirname(path), "state.json");
         const behind = await fsReadFile(statePath, "utf8");
@@ -485,7 +524,7 @@ test("behind checkpoint recovers distant boundaries and gaps without accepting o
 test("paused OS-lock owner cannot be displaced by an expired lease", async () => {
     if ((process.platform === "win32" ? "windows" : process.platform) === "windows") return;
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await recordWorkflowMetric(metric, projectRoot);
         const lockPath = join(dirname(path), ".journal.lock");
         const script = join(projectRoot, "paused-lock.js");
@@ -540,7 +579,7 @@ release(); guard.close();`,
 
 test("interrupted tail repair retains its gap and earlier observations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const first = await recordWorkflowMetric(metric, projectRoot);
         const end = (await fsStat(path)).size;
         const gap =
@@ -549,7 +588,7 @@ test("interrupted tail repair retains its gap and earlier observations", async (
                 event: "measurement_gap",
                 reason: "incomplete_append",
                 tornBytes: 12,
-                historyEpoch: resolveCollectionEpoch(path).historyEpoch,
+                historyEpoch: workflowMetrics.journal.resolveEpoch(path).historyEpoch,
             }) + "\n";
         await fsWriteFile(join(dirname(path), "repair.json"), JSON.stringify({ end, gap }));
         // The original writer stopped after removing the torn bytes, before appending the gap.
@@ -564,13 +603,13 @@ test("interrupted tail repair retains its gap and earlier observations", async (
 
 test("first-ever pending append with an earlier timestamp is rejected after empty-history clear", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
-        const state = resolveCollectionEpoch(path, true);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
+        const state = workflowMetrics.journal.resolveEpoch(path, true);
         assertEquals(state.historyEpoch, "initial");
         const pending = { ...metric, ts: "2020-01-01T00:00:00Z", eventId: "command_started:first" };
-        const cleared = await clearWorkflowMetricJournal(path, projectRoot);
+        const cleared = await workflowMetrics.journal.clear(path, projectRoot);
         assertEquals(cleared.persisted, true);
-        const result = await appendWorkflowMetric(path, projectRoot, pending, {
+        const result = await workflowMetrics.journal.append(path, projectRoot, pending, {
             enabled: true,
             epoch: state.collectionEpoch.id,
             historyEpoch: state.historyEpoch,
@@ -585,16 +624,19 @@ test("first-ever pending append with an earlier timestamp is rejected after empt
 test("recording control rejects an old capture across unobserved off and on generations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
         await fsRm(join(projectRoot, ".wld", "settings.json"));
-        await setWorkflowMetricsRecording(true);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        await workflowMetrics.journal.setRecording(true);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         assertEquals((await recordWorkflowMetric(metric, projectRoot)).persisted, true);
         const old = invocation(path);
-        await setWorkflowMetricsRecording(false);
-        await setWorkflowMetricsRecording(true);
-        assertEquals((await appendWorkflowMetric(path, projectRoot, metric, old)).reason, "collection_boundary");
+        await workflowMetrics.journal.setRecording(false);
+        await workflowMetrics.journal.setRecording(true);
+        assertEquals(
+            (await workflowMetrics.journal.append(path, projectRoot, metric, old)).reason,
+            "collection_boundary",
+        );
         const fresh = invocation(path);
         assertEquals(fresh.epoch === old.epoch, false);
-        assertEquals((await appendWorkflowMetric(path, projectRoot, metric, fresh)).persisted, true);
+        assertEquals((await workflowMetrics.journal.append(path, projectRoot, metric, fresh)).persisted, true);
         assertEquals((await readJournal(path)).filter((row) => row.event === "collection_epoch").length, 3);
     });
 });
@@ -602,8 +644,8 @@ test("recording control rejects an old capture across unobserved off and on gene
 test("global recording changes leave an explicit Project collection epoch current", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
         const first = await recordWorkflowMetric(metric, projectRoot);
-        await setWorkflowMetricsRecording(false);
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(false);
+        await workflowMetrics.journal.setRecording(true);
         const result = await recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot);
         assertEquals(result.persisted, true);
         assertEquals(result.collectionEpoch, first.collectionEpoch);
@@ -613,8 +655,8 @@ test("global recording changes leave an explicit Project collection epoch curren
 test("opt-out recording generations create no Project journal", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
         await fsRm(join(projectRoot, ".wld", "settings.json"));
-        await setWorkflowMetricsRecording(false);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        await workflowMetrics.journal.setRecording(false);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         assertEquals((await recordWorkflowMetric(metric, projectRoot)).reason, "disabled");
         assertEquals(
             await fsStat(dirname(path)).then(
@@ -628,14 +670,14 @@ test("opt-out recording generations create no Project journal", async () => {
 
 test("recording control is bounded while a shared recording guard protects an append", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir }) => {
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(true);
         const guard = openNativeFileLock(join(homeDir, ".wld", "workflow-metrics", "recording.guard"));
         guard.lockSync(false);
         const started = Date.now();
         try {
             let reason;
             try {
-                await setWorkflowMetricsRecording(false);
+                await workflowMetrics.journal.setRecording(false);
             } catch (error) {
                 reason = error instanceof Error ? error.message : "unexpected_error";
             }
@@ -644,7 +686,7 @@ test("recording control is bounded while a shared recording guard protects an ap
         } finally {
             guard.close();
         }
-        await setWorkflowMetricsRecording(false);
+        await workflowMetrics.journal.setRecording(false);
     });
 });
 
@@ -673,15 +715,15 @@ test("append is bounded behind an exclusive recording guard and shared readers c
 for (const materialization of ["append", "authorization", "repair"]) {
     test(`two initial captures survive ${materialization} materialization and checkpoint rebuild`, async () => {
         await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-            const path = getWorkflowMetricsFilePath(projectRoot);
-            const state = resolveCollectionEpoch(path, true);
+            const path = workflowMetrics.projects.journalPath(projectRoot);
+            const state = workflowMetrics.journal.resolveEpoch(path, true);
             const captured = { enabled: true, epoch: state.collectionEpoch.id, historyEpoch: state.historyEpoch };
-            if (materialization === "authorization") await withWorkflowMetricJournalLock(path, () => undefined);
+            if (materialization === "authorization") await workflowMetrics.journal.withLock(path, () => undefined);
             if (materialization === "repair") {
                 await fsMkdir(dirname(path), { recursive: true });
                 await fsWriteFile(path, '{"torn":');
             }
-            const first = await appendWorkflowMetric(
+            const first = await workflowMetrics.journal.append(
                 path,
                 projectRoot,
                 { ...metric, seq: 1 },
@@ -689,7 +731,7 @@ for (const materialization of ["append", "authorization", "repair"]) {
             );
             assertEquals(first.persisted, true);
             await fsRm(join(dirname(path), "state.json"));
-            const second = await appendWorkflowMetric(
+            const second = await workflowMetrics.journal.append(
                 path,
                 projectRoot,
                 { ...metric, seq: 2 },
@@ -697,10 +739,10 @@ for (const materialization of ["append", "authorization", "repair"]) {
             );
             assertEquals(second.persisted, true);
             assertEquals(second.historyEpoch, first.historyEpoch);
-            const cleared = await clearWorkflowMetricJournal(path, projectRoot);
+            const cleared = await workflowMetrics.journal.clear(path, projectRoot);
             assertEquals(cleared.persisted, true);
             await fsRm(join(dirname(path), "state.json"));
-            const stale = await appendWorkflowMetric(
+            const stale = await workflowMetrics.journal.append(
                 path,
                 projectRoot,
                 { ...metric, seq: 3 },
@@ -713,18 +755,18 @@ for (const materialization of ["append", "authorization", "repair"]) {
 
 test("another process cannot settle an initial history capture after a populated-history clear", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const script = join(projectRoot, "initial-writer.js");
         await fsWriteFile(
             script,
             `
-const {appendWorkflowMetric, resolveCollectionEpoch} = await import(${JSON.stringify(new URL("./metrics-journal.ts", import.meta.url).href)});
+const { workflowMetrics } = await import(${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))});
 // Finish cold module loading before the stale-write attempt starts its deadline.
 await import(${JSON.stringify(new URL("../settings.ts", import.meta.url).href)});
-const state = resolveCollectionEpoch(${JSON.stringify(path)}, true);
+const state = workflowMetrics.journal.resolveEpoch(${JSON.stringify(path)}, true);
 console.log(state.historyEpoch);
 await (await import("node:events")).once(process.stdin, "data");
-console.log(JSON.stringify(await appendWorkflowMetric(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)}, ${JSON.stringify(metric)}, {
+console.log(JSON.stringify(await workflowMetrics.journal.append(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)}, ${JSON.stringify(metric)}, {
     enabled: true, epoch: state.collectionEpoch.id, historyEpoch: state.historyEpoch, deadline: Date.now() + 1000
 })));`,
         );
@@ -740,7 +782,7 @@ console.log(JSON.stringify(await appendWorkflowMetric(${JSON.stringify(path)}, $
         try {
             assertEquals(new TextDecoder().decode((await reader.read()).value).trim(), "initial");
             assertEquals((await recordWorkflowMetric(metric, projectRoot)).persisted, true);
-            assertEquals((await clearWorkflowMetricJournal(path, projectRoot)).persisted, true);
+            assertEquals((await workflowMetrics.journal.clear(path, projectRoot)).persisted, true);
             const writer = child.stdin.getWriter();
             await writer.write(new Uint8Array([10]));
             await writer.close();

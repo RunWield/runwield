@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -6,7 +7,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { recordSlashCommandMetric, SlashCommandMetricsTracker } from "./command-metrics.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 
 test("recordSlashCommandMetric records direct start and finish observations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
@@ -129,7 +130,7 @@ test("SlashCommandMetricsTracker records failures with reason codes", async () =
 for (const api of ["tracker", "direct"] as const) {
     test(`${api} command finish stays bounded under journal contention without replay`, async () => {
         await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-            const file = getWorkflowMetricsFilePath(projectRoot);
+            const file = workflowMetrics.projects.journalPath(projectRoot);
             await mkdir(dirname(file), { recursive: true });
             const lock = openNativeFileLock(join(dirname(file), ".journal.guard"));
             lock.lockSync(true);

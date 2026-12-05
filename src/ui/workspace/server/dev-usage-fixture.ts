@@ -1,9 +1,9 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
-import { getWorkflowMetricsFilePath } from "../../../shared/workflow/metrics.ts";
 import { loadOwnerUsageReport } from "./owner-usage.ts";
 import { devUsageSettings } from "./dev-usage-settings-fixture.ts";
 
@@ -19,7 +19,7 @@ async function createFixture() {
             store.projects.setStatus(project.projectId, "inactive");
             continue;
         }
-        const path = getWorkflowMetricsFilePath(store.projects.requireActiveRoot(project.projectId));
+        const path = workflowMetrics.projects.journalPath(store.projects.requireActiveRoot(project.projectId));
         await fsMkdir(dirname(path), { recursive: true });
         const now = Date.now();
         const rows = [

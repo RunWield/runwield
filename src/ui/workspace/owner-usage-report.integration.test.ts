@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
@@ -20,7 +21,6 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname, join } from "node:path";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { queryUsageReport } from "../../shared/workflow/usage-reporting.ts";
-import { getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
@@ -58,7 +58,7 @@ function usage(fields: Record<string, string | number | boolean> = {}) {
     });
 }
 async function journal(root: string, rows: FixtureRow[]) {
-    const path = getWorkflowMetricsFilePath(root);
+    const path = workflowMetrics.projects.journalPath(root);
     await fsMkdir(dirname(path), { recursive: true });
     await fsWriteFile(
         path,
@@ -395,7 +395,7 @@ test("owner usage explains a pending history clear and reads again after recover
         const root = store.projects.requireActiveRoot(project.projectId);
         await journal(root, [usage()]);
         await setCustomSetting("workflowMetrics", false, "project", root);
-        const marker = join(dirname(getWorkflowMetricsFilePath(root)), "clear.json");
+        const marker = join(dirname(workflowMetrics.projects.journalPath(root)), "clear.json");
         const historyMarker =
             JSON.stringify({
                 v: 1,
@@ -469,7 +469,7 @@ test(
             const root = store.projects.requireActiveRoot(unstable.projectId);
             await journal(root, [usage()]);
             await journal(store.projects.requireActiveRoot(stable.projectId), [usage()]);
-            const statePath = join(dirname(getWorkflowMetricsFilePath(root)), "state.json");
+            const statePath = join(dirname(workflowMetrics.projects.journalPath(root)), "state.json");
             const pipes = Array.from({ length: 9 }, (_, index) => `${statePath}.${index}`);
             assertEquals((await captureForegroundProcess("mkfifo", { args: pipes, cwd: getCwd() })).code, 0);
             await fsSymlink(pipes[0], statePath);

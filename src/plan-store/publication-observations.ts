@@ -1,8 +1,7 @@
+import { workflowMetrics, type JournalResult } from "@runwield/workflow/metrics";
 import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
-import { resolveCollectionEpoch, type JournalResult } from "../shared/workflow/metrics-journal.ts";
-import { getWorkflowMetricsCapturePath } from "../shared/workflow/metrics.ts";
 import { workflowOutcomeEventId } from "../shared/workflow/outcome-observations.ts";
 export type RetainedPublicationCompletion = {
     observation: WorkflowControllerState["publicationObservation"];
@@ -38,7 +37,9 @@ export async function retainPublicationCompletion(
     let historyEpoch = observed?.attemptId === attempt.attemptId ? observed.historyEpoch : undefined;
     if (!historyEpoch) {
         try {
-            historyEpoch = resolveCollectionEpoch(getWorkflowMetricsCapturePath(projectRoot)).historyEpoch;
+            historyEpoch = workflowMetrics.journal.resolveEpoch(
+                workflowMetrics.projects.capturePath(projectRoot),
+            ).historyEpoch;
         } catch {
             historyEpoch = "unavailable";
         }

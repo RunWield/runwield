@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { join } from "node:path";
 import process from "node:process";
@@ -16,11 +17,7 @@ import {
 import { resolveInstalledWldExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../../shared/settings.ts";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
-import {
-    grantMetricsExportDestination,
-    setMetricsExportCredentials,
-} from "../../shared/workflow/metrics-export-grants.ts";
-import { readMetricsExportLedger } from "../../shared/workflow/metrics-export-ledger.ts";
+import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import {
@@ -169,7 +166,7 @@ test("real absolute-directory install, owner approval, grant, journal, and worke
                     grantInput.exporterSource = approved[0].source; // The installer normalizes local source identity.
                     const grant = await grantMetricsExportDestination(grantInput);
                     assert(grant.projects[0].offset > 0);
-                    await setMetricsExportCredentials("langfuse", context.credentials);
+                    await workflowMetrics.export.setCredentials("langfuse", context.credentials);
                     await record();
                     await runMetricsExportCycle({ deadlineMs: 5000 });
                     assertEquals((await readMetricsExportStatus())[0].counts.confirmed, 1);
@@ -196,14 +193,14 @@ test("real absolute-directory install, owner approval, grant, journal, and worke
                     await runMetricsExportCycle({ deadlineMs: 5000 });
                     assertEquals(requests.filter((r) => r.method === "POST").length, 2);
                     assertEquals(
-                        [...readMetricsExportLedger("langfuse").values()].map((item) => item.state),
+                        workflowMetrics.export.readDeliveries("langfuse").map((item) => item.state),
                         ["confirmed", "confirmed"],
                     );
                 },
                 (wire) => {
                     if (wire.method === "POST") {
                         assert(
-                            [...readMetricsExportLedger("langfuse").values()].some((item) => item.state === "sending"),
+                            workflowMetrics.export.readDeliveries("langfuse").some((item) => item.state === "sending"),
                         );
                         const s = span(wire);
                         rows.set(s.spanId, readback(s));

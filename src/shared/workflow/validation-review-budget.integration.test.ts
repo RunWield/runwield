@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { LOOP_GUARD_MAX_MODEL_TURNS } from "../session/runaway-loop-guard.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
@@ -116,7 +117,7 @@ function requestText(messages: AgentMessage[]): string {
 async function readExecutionRecords(projectRoot: string): Promise<ExecutionRecord[]> {
     // Metrics writes queue in-process; flush before reading the real file.
     await drainWorkflowMetrics();
-    const text = await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8");
+    const text = await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
     return text
         .trim()
         .split("\n")

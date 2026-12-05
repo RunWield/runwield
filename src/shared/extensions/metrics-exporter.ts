@@ -1,9 +1,9 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 import { realpathSync, readFileSync } from "node:fs";
 /** Host-approved metrics exporter inventory. This module never imports package code. */
 import { DefaultPackageManager, SettingsManager, type PackageSource } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join, relative } from "node:path";
-import { withExportConfigurationLock } from "../workflow/metrics-export-storage.ts";
 import { getCwd } from "../../constants.ts";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { PackagePromptResourceOptions } from "@runwield/pi-ai/package-resources";
@@ -226,7 +226,7 @@ export function metricsExporterStillApproved(exporter: InstalledMetricsExporter)
 }
 
 export async function approveMetricsExporter(exporter: InstalledMetricsExporter): Promise<void> {
-    await withExportConfigurationLock(async () => {
+    await workflowMetrics.export.withConfigurationLock(async () => {
         const record: MetricsExporterApproval = {
             id: exporter.id,
             source: exporter.source,
@@ -246,7 +246,7 @@ export async function approveMetricsExporter(exporter: InstalledMetricsExporter)
 }
 
 export async function removeMetricsExporterApprovals(source: string): Promise<void> {
-    await withExportConfigurationLock(async () => {
+    await workflowMetrics.export.withConfigurationLock(async () => {
         const saved = approvals();
         if (!saved.some((record) => record.source === source)) return;
         await setCustomSetting(

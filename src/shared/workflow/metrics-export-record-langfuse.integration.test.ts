@@ -1,10 +1,10 @@
+import { workflowMetrics, type MetricsJournalRow } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
-import { buildMetricsExportObservation, type MetricsJournalRow } from "./metrics-export-record.ts";
 import { deliver } from "../../../packages/langfuse-exporter/exporter.ts";
 import { span, withServer } from "../../../test-support/langfuse-exporter-fixture.ts";
 
@@ -24,8 +24,8 @@ test("Core nested execution references link exported spans in one trace", async 
             outcome: "succeeded",
             elapsedMs: 10,
         };
-        const parent = await buildMetricsExportObservation(row, root, identity);
-        const child = await buildMetricsExportObservation(
+        const parent = await workflowMetrics.export.buildObservation(row, root, identity);
+        const child = await workflowMetrics.export.buildObservation(
             {
                 ...row,
                 eventId: "child-finished",

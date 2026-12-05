@@ -1,3 +1,4 @@
+import { workflowMetrics, type MetricsExportObservation } from "@runwield/workflow/metrics";
 import { serveHttp } from "../shared/http-server.ts";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
@@ -14,8 +15,6 @@ import {
     type MetricsExportDestinationGrant,
 } from "../shared/workflow/metrics-export-grants.ts";
 import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
-import { readMetricsExportLedger } from "../shared/workflow/metrics-export-ledger.ts";
-import type { MetricsExportObservation } from "../shared/workflow/metrics-export-record.ts";
 
 export const FIXTURE_EXPORTER = `
 export async function deliver(o, c) {
@@ -102,7 +101,7 @@ export async function withMetricsExportFixture(run: (fixture: MetricsExportFixtu
                 }
                 // This is a durability acceptance check, not a replacement for Core's ledger.
                 assert(
-                    [...readMetricsExportLedger("fixture").values()].some((item) => item.state === "sending"),
+                    workflowMetrics.export.readDeliveries("fixture").some((item) => item.state === "sending"),
                     "intent must exist before I/O",
                 );
                 requests.push(body);

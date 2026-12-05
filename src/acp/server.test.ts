@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
@@ -47,7 +48,7 @@ import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixtur
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../shared/settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../shared/workflow/metrics.ts";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
@@ -1527,7 +1528,7 @@ test("ACP /plan-review reports when this Session has no saved review", async () 
             assertStringIncludes(joinedAgentText(result.messages), "no previous Plan review");
             assertEquals(result.response.result!.stopReason, "end_turn");
             await drainWorkflowMetrics();
-            const rows = (await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8"))
+            const rows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line): JsonRecord => JSON.parse(line))
@@ -1637,7 +1638,7 @@ test("ACP /plan-review returns the live Plan Review URL while the original promp
             assertEquals(original.response.result!.stopReason, "end_turn");
             assertEquals(modelTurns, 1);
             await drainWorkflowMetrics();
-            const commandRows = (await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8"))
+            const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line): JsonRecord => JSON.parse(line))
@@ -1758,7 +1759,7 @@ test("ACP /plan-review does not replace a prompt whose response is still pending
                 "Original prompt must finish.",
             );
             await drainWorkflowMetrics();
-            const commandRows = (await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8"))
+            const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line): JsonRecord => JSON.parse(line))
@@ -3594,7 +3595,7 @@ for (const cancellation of ["cancel", "session/cancel", "Cancel option"]) {
                 const { sessionId } = await createSession(handle, fixture.projectRoot);
                 await chatPrompt(handle, sessionId, "/load-plan");
                 await drainWorkflowMetrics();
-                const metricsPath = getWorkflowMetricsFilePath(fixture.projectRoot);
+                const metricsPath = workflowMetrics.projects.journalPath(fixture.projectRoot);
                 const openedMetrics = await fsReadFile(metricsPath, "utf8");
                 assert(!openedMetrics.includes('"command_finished"'));
                 if (cancellation === "Cancel option") {
@@ -3814,7 +3815,7 @@ test("ACP no-form model selection records opened and dispatched and changes the 
                     "The selected model answered.",
                 );
                 await drainWorkflowMetrics();
-                const rows = (await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8"))
+                const rows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                     .trim()
                     .split("\n")
                     .map((line): JsonRecord => JSON.parse(line))

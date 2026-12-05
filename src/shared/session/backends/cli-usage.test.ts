@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { writeRuntimeExecutableFixture } from "../../../testing/runtime-executable-fixture.ts";
 import { writeFile as fsWriteFile, mkdir as fsMkdir, rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
 import process from "node:process";
@@ -13,7 +14,6 @@ import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { setCustomSetting } from "../../settings.ts";
-import { getWorkflowMetricsFilePath } from "../../workflow/metrics.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import type { RuntimeUsage, SessionRuntimeEvent } from "@runwield/session-runtime/events";
@@ -230,7 +230,7 @@ for (const fixture of fixtures) {
                 const afterTurn = Date.now();
                 assertEquals(observed, [fixture.runtime]);
                 if (fixture.journal) {
-                    const metrics = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+                    const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
                         .trim()
                         .split("\n")
                         .map((line) => JSON.parse(line));
@@ -276,7 +276,7 @@ for (const fixture of fixtures) {
                     }
                 }
                 if (fixture.alternatives) {
-                    const metrics = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+                    const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
                         .trim()
                         .split("\n")
                         .map((line) => JSON.parse(line));

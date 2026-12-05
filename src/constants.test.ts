@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { toolRegistry } from "@runwield/tools";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,7 +20,6 @@ import {
     SKILLS_DIR,
     SNIP_FILTERS_DIR,
 } from "./constants.ts";
-import { getWorkflowMetricsFilePath } from "./shared/workflow/metrics.ts";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 
 test("bundled resource constants point to file-readable assets", async () => {
@@ -49,7 +49,7 @@ test("home-derived paths follow a swapped HOME rather than a stale snapshot", as
             await Promise.all([fsMkdir(tempHome), fsMkdir(projectRoot)]);
             process.env["HOME"] = tempHome;
             // Workflow metrics leaked into the real ~/.wld, so assert it concretely.
-            const metricsPath = getWorkflowMetricsFilePath(projectRoot);
+            const metricsPath = workflowMetrics.projects.journalPath(projectRoot);
             assertEquals(metricsPath.startsWith(tempHome), true, `Expected ${metricsPath} under ${tempHome}.`);
             if (originalHome) assertEquals(metricsPath.startsWith(join(originalHome, ".wld")), false);
         } finally {

@@ -1,15 +1,12 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { statSync, readFileSync } from "node:fs";
-import type { ProjectId } from "@runwield/projects";
-/** Read-only reporting over collected Project measurements. No Session or Plan reads. */
-import { dirname, join } from "node:path";
 import {
-    inspectMeasurementProject,
+    workflowMetrics,
     type MeasurementProject,
     MeasurementProjectUnavailableError,
-    readLegacyWorkflowMetric,
-} from "./metrics.ts";
-import { clearWorkflowMetricJournal } from "./metrics-journal.ts";
+} from "@runwield/workflow/metrics";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import type { ProjectId } from "@runwield/projects";
+/** Read-only reporting over collected Project measurements. No Session or Plan reads. */
+import { readLegacyWorkflowMetric } from "./metrics.ts";
 
 export interface UsagePeriod {
     /** Inclusive local calendar date, YYYY-MM-DD. */
@@ -154,7 +151,7 @@ interface MeasurementJournal extends MeasurementProject {
 /** Resolve an authorized root to the opaque identity used by report rows and links. */
 export function usageProjectIdentityForRoot(root: string): ProjectId {
     try {
-        const project = inspectMeasurementProject(root);
+        const project = workflowMetrics.projects.inspect(root);
         if (!project) throw new Error("Usage requires an admitted Project");
         return project.projectId;
     } catch (error) {
@@ -169,7 +166,7 @@ function journalPaths(roots: string[]): MeasurementJournal[] {
     for (const root of roots) {
         let project: MeasurementJournal | undefined;
         try {
-            project = inspectMeasurementProject(root);
+            project = workflowMetrics.projects.inspect(root);
         } catch (error) {
             if (!(error instanceof MeasurementProjectUnavailableError)) throw error;
             project = { ...error.project, unavailable: true };
@@ -327,24 +324,8 @@ export class UsageReporter {
         return { bytesRead: this.bytesRead, linesParsed: this.linesParsed };
     }
 
-    private epoch(path: string): string {
-        const directory = dirname(path);
-        try {
-            statSync(join(directory, "clear.json"));
-            throw new Error("history_clear_pending");
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-        try {
-            return JSON.parse(readFileSync(join(directory, "state.json"), "utf8")).historyEpoch || "initial";
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-            return "initial";
-        }
-    }
-
     private refresh(path: string): JournalCache {
-        const epoch = this.epoch(path);
+        const epoch = workflowMetrics.journal.readReportEpoch(path);
         const file = openSync(path, "r");
         try {
             const size = fstatSync(file).size;
@@ -412,7 +393,7 @@ export class UsageReporter {
             }
             cache.oversizedLine = oversizedLine;
             cache.incompleteTail = pending.length > 0 || oversizedLine;
-            if (this.epoch(path) !== epoch) {
+            if (workflowMetrics.journal.readReportEpoch(path) !== epoch) {
                 this.journals.delete(path);
                 throw new Error("history_changed");
             }
@@ -756,7 +737,7 @@ export class UsageReporter {
             const cache = this.journals.get(path);
             if (!cache) continue;
             try {
-                if (this.epoch(path) === cache.epoch) continue;
+                if (workflowMetrics.journal.readReportEpoch(path) === cache.epoch) continue;
             } catch (error) {
                 if (!(error instanceof Error && error.message === "history_clear_pending")) throw error;
             }
@@ -792,7 +773,7 @@ export class UsageReporter {
             const path = project.journalPath;
             const result = project.unavailable
                 ? { persisted: false, reason: "storage_failure" }
-                : await clearWorkflowMetricJournal(path, project.root);
+                : await workflowMetrics.journal.clear(path, project.root);
             this.journals.delete(path);
             results.push({ projectId: project.projectId, ...result });
         }

@@ -1,7 +1,6 @@
 /** Failure-isolated package call. This entry is used only by the export scheduler. */
+import { type MetricsExportCredentials, type MetricsExportObservation } from "@runwield/workflow/metrics";
 import { pathToFileURL as toFileUrl } from "node:url";
-import type { MetricsExportCredentials } from "./metrics-export-grants.ts";
-import type { MetricsExportObservation } from "./metrics-export-record.ts";
 
 export interface MetricsExportContext {
     endpoint: string;

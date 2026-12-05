@@ -1,10 +1,11 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { Buffer } from "node:buffer";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath, recordWorkflowMetric } from "./metrics.ts";
+import { drainWorkflowMetrics, recordWorkflowMetric } from "./metrics.ts";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -115,7 +116,7 @@ test("two local producers preserve saved observations and report lock budget ski
         const saved = outcomes.filter((outcome) => outcome.persisted).map(({ persisted: _persisted, ...row }) => row);
         assertEquals(saved.length > 0, true);
         const rows = await readMetrics().catch(async (error) => {
-            const raw = await readFile(getWorkflowMetricsFilePath(projectRoot), "utf8");
+            const raw = await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
             const lines = raw.trim().split("\n");
             const invalid = lines.findIndex((line) => {
                 try {
@@ -141,7 +142,7 @@ test("two local producers preserve saved observations and report lock budget ski
 
 test("metrics remain bounded under an external writer lock and resume after release", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const filePath = getWorkflowMetricsFilePath(projectRoot);
+        const filePath = workflowMetrics.projects.journalPath(projectRoot);
         await mkdir(dirname(filePath), { recursive: true });
         const lock = openNativeFileLock(join(dirname(filePath), ".journal.guard"));
         lock.lockSync(true);

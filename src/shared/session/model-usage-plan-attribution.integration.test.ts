@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
@@ -11,7 +12,7 @@ import { SessionHost } from "@runwield/session-runtime/host";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { setCustomSetting } from "../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime as SessionRuntime,
@@ -28,7 +29,7 @@ interface UsageRow {
 
 async function readUsage(projectRoot: string): Promise<UsageRow[]> {
     await drainWorkflowMetrics();
-    const rows: UsageRow[] = (await readFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+    const rows: UsageRow[] = (await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));

@@ -1,7 +1,13 @@
-import { closeSync, fstatSync, openSync, readSync, readdirSync } from "node:fs";
-import { readFileSync } from "node:fs";
 /** Journal discovery, serialized authorization, bounded delivery, and public status. */
-import { join } from "node:path";
+import {
+    workflowMetrics,
+    MeasurementProjectUnavailableError,
+    type MetricsExportDestination,
+    type MetricsDeliveryItem,
+    type MetricsExportObservation,
+    type MetricsExportPosition,
+    type MetricsJournalRow,
+} from "@runwield/workflow/metrics";
 import {
     type InstalledMetricsExporter,
     metricsExporterStillApproved,
@@ -9,61 +15,17 @@ import {
 } from "../extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import { isStandaloneExecutable } from "../runtime-identity.ts";
-import { MeasurementProjectUnavailableError } from "./metrics.ts";
-import { resolveCollectionEpoch, withWorkflowMetricJournalLock } from "./metrics-journal.ts";
 import {
     grantMatchesExporter,
     measurementProjectForExport,
     type MetricsExportDestinationGrant,
     type MetricsExportProjectStart,
-    readMetricsExportCredentials,
     readMetricsExportGrants,
-    readMetricsExportHostIdentity,
 } from "./metrics-export-grants.ts";
-import {
-    appendMetricsExportLedger,
-    type MetricsDeliveryItem,
-    readMetricsExportLedger,
-} from "./metrics-export-ledger.ts";
-import {
-    buildMetricsExportObservation,
-    isExportableMetric,
-    type MetricsExportObservation,
-    metricsExportReference,
-    type MetricsJournalRow,
-} from "./metrics-export-record.ts";
-import {
-    exportDestinationDirectory,
-    metricsExportDirectory,
-    replaceExportFile,
-    tryExportLock,
-    withExportConfigurationLock,
-} from "./metrics-export-storage.ts";
 import type { MetricsExportContext, MetricsExporterRequest } from "./metrics-exporter-worker.ts";
 
 export const METRICS_EXPORT_INTERVAL_MS = 60_000;
 export const METRICS_EXPORT_DEADLINE_MS = 30_000;
-interface PendingPosition {
-    offset: number;
-    eventId: string;
-}
-interface ProjectCursor {
-    grantId: string;
-    startEpoch: string;
-    startOffset: number;
-    historyEpoch: string;
-    offset: number;
-    startedExecutions?: string[];
-    pending: PendingPosition[];
-}
-interface CursorFile {
-    [projectRef: string]: ProjectCursor;
-}
-interface PositionedRow {
-    offset: number;
-    end: number;
-    row: MetricsJournalRow;
-}
 interface CycleOptions {
     signal?: AbortSignal;
     deadlineMs?: number;
@@ -75,99 +37,6 @@ interface WorkerResult {
     status?: string;
 }
 
-function readCursor(destinationId: string): CursorFile {
-    try {
-        return JSON.parse(readFileSync(join(exportDestinationDirectory(destinationId), "cursor.json"), "utf8"));
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
-        throw error;
-    }
-}
-function readRows(path: string, offset: number, firstOnly = false, endOffset?: number): PositionedRow[] {
-    let file;
-    try {
-        file = openSync(path, "r");
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
-        throw error;
-    }
-    let bytes;
-    try {
-        const size = Math.min(fstatSync(file).size, endOffset ?? Infinity);
-        bytes = new Uint8Array(Math.max(0, firstOnly ? Math.min(16_384, size - offset) : size - offset));
-        let read = 0;
-        while (read < bytes.length) {
-            const n = readSync(file, bytes, read, bytes.length - read, offset + read);
-            if (n === 0) break;
-            read += n;
-        }
-        bytes = bytes.subarray(0, read);
-    } finally {
-        closeSync(file);
-    }
-    const rows: PositionedRow[] = [];
-    let start = 0;
-    for (let i = 0; i < bytes.length; i++) {
-        if (bytes[i] !== 10) continue;
-        try {
-            rows.push({
-                offset: offset + start,
-                end: offset + i + 1,
-                row: JSON.parse(new TextDecoder().decode(bytes.subarray(start, i))),
-            });
-        } catch {
-            /* Invalid journal rows are never candidates. */
-        }
-        start = i + 1;
-        if (firstOnly) break;
-    }
-    return rows;
-}
-function scanProject(
-    grant: MetricsExportDestinationGrant,
-    project: MetricsExportProjectStart,
-    path: string,
-    previous: ProjectCursor | undefined,
-    epoch: string,
-): ProjectCursor {
-    const cursor: ProjectCursor =
-        previous &&
-        previous.grantId === grant.grantId &&
-        previous.startEpoch === project.historyEpoch &&
-        previous.startOffset === project.offset &&
-        previous.historyEpoch === epoch &&
-        previous.startedExecutions
-            ? structuredClone(previous)
-            : {
-                  grantId: grant.grantId,
-                  startEpoch: project.historyEpoch,
-                  startOffset: project.offset,
-                  historyEpoch: epoch,
-                  offset: epoch === project.historyEpoch ? project.offset : 0,
-                  pending: [],
-              };
-    cursor.startedExecutions ??= [];
-    const startedExecutions = new Set(cursor.startedExecutions);
-    for (const positioned of readRows(path, cursor.offset)) {
-        cursor.offset = positioned.end;
-        const row = positioned.row;
-        if (row.v !== 2 || row.historyEpoch !== epoch) continue;
-        if (row.event === "execution_started" && row.executionId) startedExecutions.add(row.executionId);
-        if (isExportableMetric(row) && (!row.executionId || startedExecutions.has(row.executionId))) {
-            cursor.pending.push({ offset: positioned.offset, eventId: row.eventId });
-        }
-    }
-    cursor.startedExecutions = [...startedExecutions];
-    return cursor;
-}
-function rowAt(path: string, position: PendingPosition, epoch: string): MetricsJournalRow | null {
-    const positioned = readRows(path, position.offset, true)[0];
-    return positioned?.offset === position.offset &&
-        positioned.row.eventId === position.eventId &&
-        positioned.row.historyEpoch === epoch
-        ? positioned.row
-        : null;
-}
 function code(value?: string): string | undefined {
     return value === undefined
         ? undefined
@@ -279,10 +148,11 @@ export class PreparedMetricsExportRequest {
 
 interface DispatchOptions {
     prepared: PreparedMetricsExportRequest;
+    destination: MetricsExportDestination;
     grant: MetricsExportDestinationGrant;
     project: MetricsExportProjectStart;
     path: string;
-    position: PendingPosition;
+    position: MetricsExportPosition;
     historyEpoch: string;
     projectRef: string;
     journalRef: string;
@@ -293,7 +163,7 @@ interface DispatchOptions {
 /** Caller holds configuration and journal locks. Never await pending until both locks are released. */
 export function authorizeAndDispatchMetricsExport(options: DispatchOptions, epoch: string) {
     const { prepared, grant, project, path, position, previous } = options;
-    const row = rowAt(path, position, epoch);
+    const row = workflowMetrics.export.readRow(path, position, epoch);
     if (
         epoch !== options.historyEpoch ||
         options.signal?.aborted ||
@@ -307,7 +177,7 @@ export function authorizeAndDispatchMetricsExport(options: DispatchOptions, epoc
         prepared.cancel();
         return null;
     }
-    const credentials = readMetricsExportCredentials(grant.destinationId);
+    const credentials = workflowMetrics.export.readCredentials(grant.destinationId);
     const intent: MetricsDeliveryItem =
         prepared.method === "confirm" && previous
             ? { ...previous, confirming: true, confirmations: previous.confirmations + 1 }
@@ -325,7 +195,7 @@ export function authorizeAndDispatchMetricsExport(options: DispatchOptions, epoc
                   attempts: (previous?.attempts ?? 0) + 1,
                   confirmations: 0,
               };
-    appendMetricsExportLedger(grant.destinationId, intent);
+    options.destination.appendDelivery(intent);
     const pending = prepared.dispatch({
         endpoint: grant.endpoint,
         externalProject: grant.externalProject,
@@ -390,47 +260,9 @@ function retainPending(item: MetricsDeliveryItem): boolean {
     return item.state === "pending" || (item.state === "rejected" && item.retry === "needs_correction");
 }
 
-function recoverAbandonedDeliveries(destinationId: string) {
-    const ledger = readMetricsExportLedger(destinationId);
-    for (const [key, item] of ledger) {
-        if (item.state !== "sending" && !item.confirming) continue;
-        const lost: MetricsDeliveryItem =
-            item.state === "sending"
-                ? {
-                      ...item,
-                      state: "unconfirmed",
-                      code: "process_lost",
-                      at: new Date().toISOString(),
-                  }
-                : { ...item, confirming: false };
-        appendMetricsExportLedger(destinationId, lost);
-        ledger.set(key, lost);
-    }
-    return ledger;
-}
-function recoverAllDestinations(): void {
-    let entries;
-    try {
-        entries = readdirSync(join(metricsExportDirectory(), "destinations"), { withFileTypes: true });
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
-        throw error;
-    }
-    for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const lock = tryExportLock(join(exportDestinationDirectory(entry.name), ".send.lock"));
-        if (!lock) continue;
-        try {
-            recoverAbandonedDeliveries(entry.name);
-        } finally {
-            lock.close();
-        }
-    }
-}
-
 export async function runMetricsExportCycle(options: CycleOptions = {}): Promise<void> {
     if (remotePersonalResourcesActive() || options.signal?.aborted) return;
-    recoverAllDestinations();
+    workflowMetrics.export.recoverDestinations();
     let grants: MetricsExportDestinationGrant[];
     try {
         grants = readMetricsExportGrants();
@@ -441,44 +273,44 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
         throw error;
     }
     if (!grants.length) return;
-    const identity = await readMetricsExportHostIdentity();
+    const identity = await workflowMetrics.export.hostIdentity();
     for (const grant of grants) {
         if (options.signal?.aborted) break;
-        const directory = exportDestinationDirectory(grant.destinationId);
-        const lock = tryExportLock(join(directory, ".send.lock"));
-        if (!lock) continue;
+        const destination = workflowMetrics.export.tryOpenDestination(grant.destinationId);
+        if (!destination) continue;
         try {
-            const ledger = recoverAbandonedDeliveries(grant.destinationId);
-            const cursors = readCursor(grant.destinationId);
+            destination.recover();
             for (const project of grant.projects) {
                 if (options.signal?.aborted || !currentProject(grant, project)) break;
                 const measurement = measurementProjectForExport(project);
                 if (!measurement) continue;
                 const path = measurement.journalPath;
-                const projectRef = await metricsExportReference(identity, "project", project.projectRoot);
-                const journalRef = await metricsExportReference(identity, "journal", path);
-                const cursor = await withWorkflowMetricJournalLock(
-                    path,
-                    (epoch) => scanProject(grant, project, path, cursors[projectRef], epoch),
+                const projectRef = await workflowMetrics.export.reference(identity, "project", project.projectRoot);
+                const journalRef = await workflowMetrics.export.reference(identity, "journal", path);
+                const delivery = await destination.scanProject(
+                    {
+                        path,
+                        projectRef,
+                        grantId: grant.grantId,
+                        historyEpoch: project.historyEpoch,
+                        offset: project.offset,
+                    },
                     options.signal,
                 );
-                cursors[projectRef] = cursor;
-                replaceExportFile(join(directory, "cursor.json"), JSON.stringify(cursors));
-                for (const position of [...cursor.pending]) {
+                for (const position of delivery.pending()) {
                     if (options.signal?.aborted) break;
-                    const key = `${projectRef}:${cursor.historyEpoch}:${position.eventId}`;
-                    const previous = ledger.get(key);
-                    if (!shouldSend(previous, readMetricsExportCredentials(grant.destinationId).revision)) {
+                    const previous = delivery.delivery(position.eventId);
+                    if (!shouldSend(previous, workflowMetrics.export.readCredentials(grant.destinationId).revision)) {
                         if (previous && !retainPending(previous)) {
-                            cursor.pending = cursor.pending.filter((p) => p.eventId !== position.eventId);
+                            delivery.acknowledge(position.eventId);
                         }
                         continue;
                     }
                     const exporter = await findApprovedExporter(grant, options.signal);
                     if (!exporter || options.signal?.aborted) continue;
-                    const candidate = rowAt(path, position, cursor.historyEpoch);
+                    const candidate = workflowMetrics.export.readRow(path, position, delivery.historyEpoch);
                     const observation = candidate
-                        ? await buildMetricsExportObservation(candidate, project.projectRoot, identity)
+                        ? await workflowMetrics.export.buildObservation(candidate, project.projectRoot, identity)
                         : null;
                     if (!candidate || !observation) continue;
                     const prepared = new PreparedMetricsExportRequest(
@@ -492,19 +324,20 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                     try {
                         // Lock order: send -> configuration -> journal. Dispatch is synchronous;
                         // only the returned object's pending field waits for network I/O.
-                        authorized = await withExportConfigurationLock(
+                        authorized = await workflowMetrics.export.withConfigurationLock(
                             () =>
-                                withWorkflowMetricJournalLock(
+                                workflowMetrics.journal.withLock(
                                     path,
                                     (epoch) =>
                                         authorizeAndDispatchMetricsExport(
                                             {
                                                 prepared,
+                                                destination,
                                                 grant,
                                                 project,
                                                 path,
                                                 position,
-                                                historyEpoch: cursor.historyEpoch,
+                                                historyEpoch: delivery.historyEpoch,
                                                 projectRef,
                                                 journalRef,
                                                 previous,
@@ -521,7 +354,6 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         throw new Error("Export authorization failed");
                     }
                     if (!authorized) continue;
-                    ledger.set(key, authorized.intent);
                     const result = await authorized.pending;
                     const settlement: MetricsDeliveryItem = {
                         ...authorized.intent,
@@ -543,29 +375,24 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         settlement.nextAttemptAt =
                             Date.now() + Math.min(3_600_000, 60_000 * 2 ** Math.min(settlement.attempts - 1, 6));
                     }
-                    appendMetricsExportLedger(grant.destinationId, settlement);
-                    ledger.set(key, settlement);
+                    destination.appendDelivery(settlement);
                     if (!retainPending(settlement)) {
-                        cursor.pending = cursor.pending.filter((p) => p.eventId !== position.eventId);
+                        delivery.acknowledge(position.eventId);
                     }
                 }
-                replaceExportFile(join(directory, "cursor.json"), JSON.stringify(cursors));
-                for (const [key, item] of ledger) {
+                delivery.saveAcknowledgements();
+                for (const item of delivery.deliveries()) {
                     if (options.signal?.aborted || !currentProject(grant, project)) break;
-                    if (
-                        item.grantId !== grant.grantId ||
-                        item.projectRef !== projectRef ||
-                        item.historyEpoch !== cursor.historyEpoch ||
-                        (item.historyEpoch === project.historyEpoch && item.offset < project.offset) ||
-                        !["accepted", "unconfirmed"].includes(item.state) ||
-                        item.confirmations >= 3
-                    )
-                        continue;
+                    if (!["accepted", "unconfirmed"].includes(item.state) || item.confirmations >= 3) continue;
                     const exporter = await findApprovedExporter(grant, options.signal);
                     if (!exporter || options.signal?.aborted) continue;
-                    const candidate = rowAt(path, { offset: item.offset, eventId: item.eventId }, item.historyEpoch);
+                    const candidate = workflowMetrics.export.readRow(
+                        path,
+                        { offset: item.offset, eventId: item.eventId },
+                        item.historyEpoch,
+                    );
                     const observation = candidate
-                        ? await buildMetricsExportObservation(candidate, project.projectRoot, identity)
+                        ? await workflowMetrics.export.buildObservation(candidate, project.projectRoot, identity)
                         : null;
                     if (!observation) continue;
                     const prepared = new PreparedMetricsExportRequest(
@@ -577,14 +404,15 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                     );
                     let authorized;
                     try {
-                        authorized = await withExportConfigurationLock(
+                        authorized = await workflowMetrics.export.withConfigurationLock(
                             () =>
-                                withWorkflowMetricJournalLock(
+                                workflowMetrics.journal.withLock(
                                     path,
                                     (epoch) =>
                                         authorizeAndDispatchMetricsExport(
                                             {
                                                 prepared,
+                                                destination,
                                                 grant,
                                                 project,
                                                 path,
@@ -606,7 +434,6 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         throw new Error("Export authorization failed");
                     }
                     if (!authorized) continue;
-                    ledger.set(key, authorized.intent);
                     const result = await authorized.pending;
                     const confirmation: MetricsDeliveryItem = {
                         ...authorized.intent,
@@ -614,14 +441,13 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         state: result.status === "present" ? "confirmed" : item.state,
                         confirmations: result.status === "unsupported" ? 3 : authorized.intent.confirmations,
                     };
-                    appendMetricsExportLedger(grant.destinationId, confirmation);
-                    ledger.set(key, confirmation);
+                    destination.appendDelivery(confirmation);
                 }
             }
         } catch {
             /* Local collection and workflows do not depend on export storage or transport. */
         } finally {
-            lock.close();
+            destination.close();
         }
     }
 }
@@ -667,13 +493,12 @@ export function startMetricsExportScheduler(options: CycleOptions = {}): () => P
 export async function readMetricsExportStatus() {
     const grants = readMetricsExportGrants();
     if (!grants.length) return [];
-    const identity = await readMetricsExportHostIdentity();
+    const identity = await workflowMetrics.export.hostIdentity();
     const exporters: InstalledMetricsExporter[] = await resolveApprovedMetricsExporters();
     const statuses = [];
     for (const grant of grants) {
         const counts = { pending: 0, accepted: 0, confirmed: 0, unconfirmed: 0, rejected: 0 };
-        const ledger = readMetricsExportLedger(grant.destinationId);
-        const cursors = readCursor(grant.destinationId);
+        const destination = workflowMetrics.export.readDestination(grant.destinationId);
         const currentItems: MetricsDeliveryItem[] = [];
         const availableRoots: string[] = [];
         for (const project of grant.projects) {
@@ -681,17 +506,15 @@ export async function readMetricsExportStatus() {
             if (!measurement) continue;
             const path = measurement.journalPath;
             availableRoots.push(measurement.root);
-            const epoch = resolveCollectionEpoch(path).historyEpoch;
-            const projectRef = await metricsExportReference(identity, "project", project.projectRoot);
-            const cursor = scanProject(grant, project, path, cursors[projectRef], epoch);
-            const credential = readMetricsExportCredentials(grant.destinationId);
-            const items = [...ledger.values()].filter(
-                (item) =>
-                    item.grantId === grant.grantId &&
-                    item.historyEpoch === epoch &&
-                    item.projectRef === projectRef &&
-                    (epoch !== project.historyEpoch || item.offset >= project.offset),
-            );
+            const projectRef = await workflowMetrics.export.reference(identity, "project", project.projectRoot);
+            const { pending, deliveries: items } = destination.inspectProject({
+                path,
+                projectRef,
+                grantId: grant.grantId,
+                historyEpoch: project.historyEpoch,
+                offset: project.offset,
+            });
+            const credential = workflowMetrics.export.readCredentials(grant.destinationId);
             currentItems.push(...items);
             for (const item of items) {
                 if (
@@ -703,7 +526,7 @@ export async function readMetricsExportStatus() {
                     counts.pending++;
                 else counts[item.state]++;
             }
-            counts.pending += cursor.pending.filter((p) => !items.some((item) => item.eventId === p.eventId)).length;
+            counts.pending += pending.filter((p) => !items.some((item) => item.eventId === p.eventId)).length;
         }
         currentItems.sort((a, b) => a.at.localeCompare(b.at));
         statuses.push({
@@ -713,7 +536,8 @@ export async function readMetricsExportStatus() {
             externalProject: grant.externalProject,
             projects: availableRoots,
             credentials: {
-                configured: Object.keys(readMetricsExportCredentials(grant.destinationId).credentials).length > 0,
+                configured:
+                    Object.keys(workflowMetrics.export.readCredentials(grant.destinationId).credentials).length > 0,
             },
             exporterApproved: exporters.some((e) => grantMatchesExporter(grant, e)),
             counts,

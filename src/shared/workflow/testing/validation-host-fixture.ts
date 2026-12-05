@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -39,7 +40,6 @@ import {
 import { runHostValidation } from "./run-host-validation.ts";
 import { recordedExecutionAttemptId } from "@runwield/workflow/state";
 import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-import { getWorkflowMetricsFilePath } from "../metrics.ts";
 
 import process from "node:process";
 
@@ -235,10 +235,10 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             return (await fsReadFile(join(cwd, "ci-count"), "utf8").catch(() => "")).match(/ci/g)?.length || 0;
         },
         async metrics() {
-            return await fsReadFile(getWorkflowMetricsFilePath(root), "utf8").catch(() => "");
+            return await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8").catch(() => "");
         },
         async lifecycle() {
-            const text = await fsReadFile(getWorkflowMetricsFilePath(root), "utf8").catch(() => "");
+            const text = await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8").catch(() => "");
             return text
                 .trim()
                 .split("\n")

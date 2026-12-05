@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
@@ -13,7 +14,6 @@ import { loadOwnerUsage } from "./server/owner-usage.ts";
 import { UsageReport } from "./react/UsageReport.tsx";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { UsageTrend } from "../design-system/components/react/UsageTrend.tsx";
@@ -43,7 +43,7 @@ test("usage page renders daily costs and completeness from the real report and r
     await withWorkflowMetricsFixture(async ({ homeDir }) => {
         const cwd = join(homeDir, "primary");
         await rename(await defineCommittedGitFixture().checkout(), cwd);
-        const journal = getWorkflowMetricsFilePath(cwd);
+        const journal = workflowMetrics.projects.journalPath(cwd);
         await mkdir(dirname(journal), { recursive: true });
         await writeFile(
             journal,

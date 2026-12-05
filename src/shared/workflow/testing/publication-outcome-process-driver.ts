@@ -1,10 +1,10 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { planFixtureControllerPath } from "../../testing/plan-state-fixture.ts";
 import type { spawn } from "bun";
 import fsPromises from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { mock } from "bun:test";
 
-import { getWorkflowMetricsFilePath } from "../metrics.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import process from "node:process";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -63,7 +63,7 @@ const readFileWithFault = async (...args: Parameters<typeof nativeReadFile>) => 
     if (args[0] === controllerPath && boundary.startsWith("coverage-")) {
         let recorded = false;
         try {
-            recorded = readFileSync(getWorkflowMetricsFilePath(projectRoot), "utf8").includes(
+            recorded = readFileSync(workflowMetrics.projects.journalPath(projectRoot), "utf8").includes(
                 '"event":"publication_confirmed"',
             );
         } catch {

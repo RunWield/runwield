@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { mock, setSystemTime } from "bun:test";
 import fs from "node:fs";
@@ -9,7 +10,6 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { setCustomSetting } from "../settings.ts";
 
 // Bun snapshots built-in named imports. Load the reporter after controlling this
@@ -53,7 +53,7 @@ for (const clears of [1, 3]) {
                 await record(other, 31, 0.75);
                 const reporter = new UsageReporter();
                 const stableBefore = reporter.query([other], period, zone).projects[0];
-                const path = getWorkflowMetricsFilePath(projectRoot);
+                const path = workflowMetrics.projects.journalPath(projectRoot);
                 const inode = fs.statSync(path).ino;
                 let races = 0;
                 afterRead = (fd) => {
@@ -61,10 +61,10 @@ for (const clears of [1, 3]) {
                         races++;
                         const script = `
                             import { setSystemTime } from "bun:test";
-                            import { clearWorkflowMetricJournal } from ${JSON.stringify(new URL("./metrics-journal.ts", import.meta.url).href)};
+                            import { workflowMetrics } from ${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))};
                             import { ExecutionMetricsRecorder } from ${JSON.stringify(new URL("./execution-metrics.ts", import.meta.url).href)};
                             setSystemTime(new Date("2026-11-02T16:01:00Z"));
-                            const result = await clearWorkflowMetricJournal(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
+                            const result = await workflowMetrics.journal.clear(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
                             if (!result.persisted) throw new Error(JSON.stringify(result));
                             await new ExecutionMetricsRecorder({projectRoot:${JSON.stringify(projectRoot)}}).recordModelUsage({
                                 inputTokens:7, outputTokens:0, cacheReadTokens:0, cacheWriteTokens:0,
@@ -110,7 +110,7 @@ test("a real interrupted clear stays read-only until explicit retry", async () =
             await recorder.recordModelUsage({ inputTokens: 19, outputTokens: 0 });
             const reporter = new UsageReporter();
             assertEquals(reporter.query([projectRoot], period, zone).totals.tokens.value, 19);
-            const path = getWorkflowMetricsFilePath(projectRoot);
+            const path = workflowMetrics.projects.journalPath(projectRoot);
             const script = `
                 import { mock } from "bun:test";
                 import fs from "node:fs";
@@ -121,8 +121,8 @@ test("a real interrupted clear stays read-only until explicit retry", async () =
                     }
                     return open(...args);
                 }}));
-                const { clearWorkflowMetricJournal } = await import(${JSON.stringify(new URL("./metrics-journal.ts", import.meta.url).href)});
-                const result = await clearWorkflowMetricJournal(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
+                const { workflowMetrics } = await import(${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))});
+                const result = await workflowMetrics.journal.clear(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
                 if (result.persisted || result.reason !== "storage_failure") throw new Error(JSON.stringify(result));
             `;
             const child = spawnSync(process.execPath, runtimeSourceArgs(["eval", script]), {
