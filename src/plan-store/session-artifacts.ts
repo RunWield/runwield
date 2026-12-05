@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -15,7 +16,6 @@ import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
 
-import { openPlanStoreForCheckout } from "./project-plans.ts";
 import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
 
 type PlanSessionArtifactKind = "plan" | "epic-artifact";
@@ -118,7 +118,7 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
             if (currentPackageProject()) {
                 const planId = plans.identity.parse(plan.planId);
                 if (!planId) throw new Error("Epic artifacts require a durable Plan ID.");
-                markdown = (await openPlanStoreForCheckout(cwd)?.artifacts.read(planId, artifactName))?.body;
+                markdown = (await checkoutPlanStore.open(cwd)?.artifacts.read(planId, artifactName))?.body;
             } else {
                 markdown = await readCheckoutEpicArtifact(cwd, plan.name, artifactName);
             }

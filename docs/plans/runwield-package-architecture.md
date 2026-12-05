@@ -467,9 +467,23 @@ the Project and personal owner. Mutations run their existing admission and prepa
 | `workRecords.list()`, `workRecords.read(recordId)`, `workRecords.create(input)` | All Work Record documents, one document or `null`, or the persisted record with its assigned ID and filename. |
 | `publicationCopies.read(reference)` | The exact Markdown and destinations frozen for a sealed publication reference. |
 
-Checkout commands use the application adapter to enter the workflow or admit a checkout on the execution host. The adapter adds workflow entry and command compatibility methods to the package store. The store's
-Plan and artifact operations use the same package implementation from either entry point.
-[Checkout adapter](../../src/plan-store/project-plans.ts)
+Checkout hosts import `checkoutPlanStore` from `@runwield/plans/checkout-plan-store`. Both entry points return
+the same [checkout handle](../../packages/plans/checkout-plan-store.ts) and reuse the Project store's operation
+binding. Applications that already have a Project ID continue to open the [Project store](../../packages/plans/store.ts).
+
+| Checkout operation | Contract |
+| ------------------ | -------- |
+| `open(cwd: string): CheckoutPlanStore \| undefined` | Inspect the checkout or current personal owner. An unadmitted checkout returns `undefined`. Opening does not register, migrate, repair, or write Project state. |
+| `admit(cwd: string): Promise<CheckoutPlanStore>` | Run ordinary local Project admission for a deliberate authoring request, then open the resulting owner. |
+| `editBodyWithHash(planId: PlanId, input: EditProjectPlanBody, expectedBodyHash: string): Promise<ProjectPlanDocument>` | Check the observed revision and body hash in the canonical edit and return the committed generation. |
+| `resolveHistoryPlan(reference: string): Promise<PlanId>` | Resolve the history command's exact ID or Plan name in the bound Project. |
+| `resolveAuthoredPlan(reference: string, expectedPlanId?: string): Promise<ProjectPlanDocument \| undefined>` | Find active authored content by name, using the exact observed ID when supplied. |
+| `author(input: PlanAuthoringInput, expectedPlanId?: string): Promise<ProjectPlanDocument>` | Create new content or revise the expected authored Plan at its observed revision. |
+| `withWorkflow<Result>(planId: PlanId, name: string, operation: (cwd: string) => Promise<Result>): Promise<Result>` | Check the active Plan's ID and name before entering its workflow under the bound Project owner. |
+
+The checkout entry is limited to command, authoring, and presentation hosts and their tests. Workflow admission and
+canonical edits share the same durable ID and revision checks as the Project store. Retained checkout review and
+body edits continue to use their checked retained source. Managed owner entry supplies the same personal store binding.
 
 Plans resolves both active reads inside that binding. Canonical reads use package files under the selected personal root. Explicit retained executions can browse earlier checkout documents and use checked registry
 entries to follow the current execution document. Target-only children come from locally available Git snapshots.

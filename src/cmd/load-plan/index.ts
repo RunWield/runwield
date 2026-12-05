@@ -1,4 +1,5 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
@@ -33,12 +34,7 @@ import {
 import { parseArgs } from "../../shared/cli-args.ts";
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import {
-    archiveObservedPlan,
-    observeCheckoutPlan,
-    openPlanStoreForCheckout,
-    onboardExternalPlan,
-} from "../../plan-store/index.ts";
+import { archiveObservedPlan, observeCheckoutPlan, onboardExternalPlan } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
@@ -309,10 +305,7 @@ export async function runLoadPlanCommand(
 
     try {
         if (!epicReview) {
-            if (
-                selectedPlan?.projectId &&
-                openPlanStoreForCheckout(projectRoot)?.projectId !== selectedPlan.projectId
-            ) {
+            if (selectedPlan?.projectId && checkoutPlanStore.open(projectRoot)?.projectId !== selectedPlan.projectId) {
                 throw new PlanAccessMismatchError("The selected Plan belongs to another Project.");
             }
             const catalog = planCatalog ?? (await checkoutPlanDocuments.open(projectRoot).selectable("canonical"));

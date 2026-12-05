@@ -1,9 +1,9 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { plans } from "@runwield/plans";
 import { hashPlanBody } from "@runwield/plans/format";
 import { readProjectPlanDisplayCatalog } from "@runwield/plans/project-plan-catalog";
-import { openPlanStoreForCheckout } from "./project-plans.ts";
 import { savePlanBodyById } from "./checkout-mutations.ts";
 import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
@@ -20,7 +20,7 @@ function usesRetainedCheckout(cwd: string): boolean {
 /** Browse the selected Plan source without admitting a new Project. */
 export async function readCheckoutPlanDisplayCatalog(cwd: string) {
     if (usesRetainedCheckout(cwd)) return await readProjectPlanDisplayCatalog(cwd);
-    const store = openPlanStoreForCheckout(cwd);
+    const store = checkoutPlanStore.open(cwd);
     return store ? await store.list() : { resources: [], diagnostics: [] };
 }
 
@@ -32,7 +32,7 @@ export async function editCheckoutPlanBody(cwd: string, planId: string, edit: Ch
         const resource = await savePlanBodyById(cwd, planId, body, expectedBodyHash, { expectedRevision });
         return { resource, resources: await checkoutPlanDocuments.open(cwd).resources() };
     }
-    const store = openPlanStoreForCheckout(cwd);
+    const store = checkoutPlanStore.open(cwd);
     if (!store) throw new PlanNotFoundError(planId);
     if (!plans.identity.isValid(planId)) throw new Error("Plan body save requires a durable Plan ID.");
     const saved = await store.editBodyWithHash(planId, { body, expectedRevision }, expectedBodyHash);

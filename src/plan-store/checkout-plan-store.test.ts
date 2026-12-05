@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
 import {
@@ -19,7 +20,6 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
     openPlanLifecycleForCheckout,
-    openPlanStoreForCheckout,
     readPlanDocuments,
     savePlanProse,
     withPlanSubmission,
@@ -378,7 +378,7 @@ test("a checkout-bound Plan store repairs missing registration only on authoring
         const registration = join(executionAccountHome, ".wld", "projects", projectId, "project.wld.json");
         await unlink(registration);
 
-        const store = openPlanStoreForCheckout(fixture.root)!;
+        const store = checkoutPlanStore.open(fixture.root)!;
         equal(store.projectId, projectId);
         equal((await store.list()).resources.length, 0);
         await rejects(lstat(registration), { code: "ENOENT" });
@@ -467,7 +467,7 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
         equal(ready.attrs.status, "ready_for_work");
         deepEqual(approved, { planId: ready.planId, revision: ready.revision });
         equal((await store.read(alias.planId)).attrs.status, "draft");
-        const byReference = openPlanStoreForCheckout(fixture.root)!;
+        const byReference = checkoutPlanStore.open(fixture.root)!;
         equal(await byReference.resolveHistoryPlan(alias.name), created.planId);
         equal((await store.history.list(created.planId)).milestones.length, 1);
         equal((await store.history.list(alias.planId)).milestones.length, 0);
@@ -541,8 +541,8 @@ test("an admitted submodule and its linked checkout select their own Plan instea
         notEqual(admitted.identity.repositoryId, fixture.identity.repositoryId);
         equal(projects.checkout.primaryRoot(child), child);
 
-        const parentStore = openPlanStoreForCheckout(fixture.root)!;
-        const childStore = openPlanStoreForCheckout(child)!;
+        const parentStore = checkoutPlanStore.open(fixture.root)!;
+        const childStore = checkoutPlanStore.open(child)!;
         const parent = await parentStore.create({ planName: "proposal", contextMarkdown: "# Superproject" });
         const own = await childStore.create({ planName: "proposal", contextMarkdown: "# Submodule" });
         const linked = join(fixture.root, ".linked-component");
@@ -585,7 +585,7 @@ test("a checkout reader and picker keep the Project that admitted the Plan", asy
     const first = await packageFixture();
     const second = await packageFixture();
     try {
-        const owner = openPlanStoreForCheckout(first.root)!;
+        const owner = checkoutPlanStore.open(first.root)!;
         const other = openProjectPlanStore(second.identity.projectId, { admitted: second.identity });
         const saved = await owner.create({ planName: "proposal", contextMarkdown: "First" });
         const foreign = await other.create({ planName: "proposal", contextMarkdown: "Second" });
@@ -604,6 +604,33 @@ test("a checkout reader and picker keep the Project that admitted the Plan", asy
     }
 });
 
+test("workflow entry rejects an ID paired with another active Plan's name", async () => {
+    const fixture = await packageFixture();
+    try {
+        const owner = checkoutPlanStore.open(fixture.root);
+        ok(owner);
+        const first = await owner.create({ planName: "first-proposal", contextMarkdown: "# First Plan\n" });
+        const second = await owner.create({ planName: "second-proposal", contextMarkdown: "# Second Plan\n" });
+        const readBoth = () => Promise.all([owner.read(first.planId), owner.read(second.planId)]);
+        const before = await readBoth();
+        let entered = false;
+
+        await rejects(
+            () =>
+                owner.withWorkflow(first.planId, second.name, () => {
+                    entered = true;
+                    return Promise.resolve();
+                }),
+            /The bound Plan identity changed/,
+        );
+
+        equal(entered, false);
+        deepEqual(await readBoth(), before);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
 test("a prose save rechecks its checkout when another Project has the same Plan", async () => {
     const first = await packageFixture();
     const second = await packageFixture();
@@ -612,8 +639,8 @@ test("a prose save rechecks its checkout when another Project has the same Plan"
         ok(planId);
         const name = "proposal";
         await Promise.all([first, second].map(({ identity }) => create(identity, { planId, name })));
-        const owner = openPlanStoreForCheckout(first.root)!;
-        const other = openPlanStoreForCheckout(second.root)!;
+        const owner = checkoutPlanStore.open(first.root)!;
+        const other = checkoutPlanStore.open(second.root)!;
         notEqual(owner.projectId, other.projectId);
         const readBoth = () => Promise.all([owner.read(planId), other.read(planId)]);
         const before = await readBoth();

@@ -15,8 +15,9 @@ and enter the selected workflow for review or submission. The selected workflow 
 and reopen review in its verified retained checkout. A request already admitted to that checkout requires
 the canonical owner to author prose. Core workflows read richer execution documents through
 `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
-Other hosts can open the same store with an identity admitted by Projects. The checkout adapter handles command
-workflow entry and distinguishes passive inspection from deliberate admission. The runtime selects the owner and
+Checkout hosts use `checkoutPlanStore` from `@runwield/plans/checkout-plan-store` for passive opening, deliberate
+Project admission and checkout command operations. [Checkout store contract](../../docs/plans/runwield-package-architecture.md#project-bound-plan-store).
+The runtime selects the owner and
 `@runwield/plans/file-snapshots` retains workflow inputs. Plans saves child authoring results before publishing
 the family and replays them from the completed receipt.
 

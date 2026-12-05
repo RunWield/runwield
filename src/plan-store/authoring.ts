@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -8,7 +9,6 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import type { PlanAuthoringInput } from "@runwield/plans/store";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
-import { admitPlanStoreForCheckout, openPlanStoreForCheckout } from "./project-plans.ts";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 type SubmissionPlan = NonNullable<CheckoutPlanLocation["plan"]>;
@@ -41,7 +41,7 @@ export async function withPlanSubmission<Result>(
 ): Promise<Result | undefined> {
     const { name } = canonicalizeStoredPlanName(reference);
     const retained = validatedRetainedCheckoutSource(cwd);
-    let store = retained ? undefined : openPlanStoreForCheckout(cwd);
+    let store = retained ? undefined : checkoutPlanStore.open(cwd);
     const { expectedPlanId, expectedProjectId } = options;
     if (expectedProjectId && expectedProjectId !== (retained?.projectId ?? store?.projectId))
         throw new Error("Plan authoring belongs to another Session Project.");
@@ -62,7 +62,7 @@ export async function withPlanSubmission<Result>(
     if (options.prepareAuthor) {
         const input = options.prepareAuthor();
         if (retained) throw new Error("Plan authoring requires the canonical Project owner.");
-        store ??= await admitPlanStoreForCheckout(cwd);
+        store ??= await checkoutPlanStore.admit(cwd);
         current = await store.author({ ...input, planName: name }, current?.planId ?? expectedPlanId);
     } else if (!options.requirePlanningStarted) {
         current = await store?.resolveAuthoredPlan(name, expectedPlanId);

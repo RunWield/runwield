@@ -10,6 +10,26 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.sys.readFile);
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
+const checkoutPlanStore = "packages/plans/checkout-plan-store.ts";
+const checkoutPlanStoreHosts = new Set([
+    "src/cmd/load-plan/index.integration.test.ts",
+    "src/cmd/load-plan/index.ts",
+    "src/cmd/plans/history.ts",
+    "src/plan-store-passive-reads.test.ts",
+    "src/plan-store/artifacts.test.ts",
+    "src/plan-store/authoring.ts",
+    "src/plan-store/checkout-plan-store.test.ts",
+    "src/plan-store/checkout-presentation.ts",
+    "src/plan-store/project-lifecycle.ts",
+    "src/plan-store/sequence-review.test.ts",
+    "src/plan-store/session-artifacts.ts",
+    "src/shared/testing/plan-query-fixture.ts",
+    "src/shared/workflow/package-generated-artifact.test.ts",
+    "src/shared/workflow/plan-executor.integration.test.ts",
+    "src/shared/workflow/validation-loop-delivery.test.ts",
+    "src/tools/artifact-written.test.ts",
+    "src/ui/workspace/session-artifact-route.integration.test.ts",
+]);
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
 const executionRecoveryEvidence = "packages/plans/execution-recovery-evidence.ts";
@@ -211,7 +231,6 @@ const projectPlanAuthoring = "packages/plans/project-plan-authoring.ts";
 const checkoutPlanReadAccess = "packages/plans/project-plan-read-access.ts";
 const transitionRecovery = "packages/plans/transition-recovery.ts";
 const localPlanOwner = "packages/plans/local-plan-owner.ts";
-const projectPlansAdapter = "src/plan-store/project-plans.ts";
 const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
@@ -334,7 +353,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [projectPlanCatalog]: {
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
         [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
-        [projectPlansAdapter]: ["readActiveProjectPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
         "src/plan-store/planning-source.ts": [
             "isPrimaryTargetCheckout",
@@ -544,6 +562,7 @@ const privateMembers = new Set([
     "packages/plans/retained-publication-completion.ts",
     "packages/plans/package-publication-coverage.ts",
     projectStoreSurface,
+    checkoutPlanStore,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
     "packages/plans/retained-plan-review.ts",
@@ -596,7 +615,7 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanWrites]: ["saveLocalPlan"],
-    [projectPlansAdapter]: ["bindProjectPlanStoreOperations"],
+    [checkoutPlanStore]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
     "src/plan-store/children.ts": ["authoredPackageDefinition"],
@@ -617,7 +636,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
-    [projectPlansAdapter]: ["withLocalProjectAction"],
+    [checkoutPlanStore]: ["withLocalProjectAction"],
     "src/cmd/wr/index.test.ts": ["withLocalProjectAction"],
     "src/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkflowAccess]: ["inspectLocalHomeStore", "readLocalHomeStore"],
@@ -1327,6 +1346,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Private checkout workflow binding; import the checkout access operations.",
+                });
+            return;
+        }
+        if (target === checkoutPlanStore) {
+            if (
+                !checkoutPlanStoreHosts.has(file) ||
+                specifier !== "@runwield/plans/checkout-plan-store" ||
+                !isAllowedNamedImport(node, ["checkoutPlanStore", "CheckoutPlanStore"])
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Only named checkout hosts can import the checkout Plan store.",
                 });
             return;
         }

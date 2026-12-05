@@ -5,10 +5,9 @@ import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readPlanRecordingContinuation } from "./continuation.ts";
 import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
-import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
+import { bindProjectPlanStore, planStorePreconditions } from "@runwield/plans/project-store-binding";
 
 import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
-import { requirePlanId } from "./project-plans.ts";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 
 interface RegisteredDocumentEdit {
@@ -20,7 +19,8 @@ interface RegisteredDocumentEdit {
 async function readRegisteredDocument(planId: string, name: string) {
     const owner = currentPackageProject();
     if (owner && name === "context.md") {
-        return (await readLocalPlanEditor(owner, requirePlanId(planId), { activeOnly: false })).document;
+        return (await readLocalPlanEditor(owner, planStorePreconditions.requireId(planId), { activeOnly: false }))
+            .document;
     }
     return await readPlanDocuments(planId, name);
 }
@@ -28,7 +28,7 @@ async function readRegisteredDocument(planId: string, name: string) {
 async function saveRegisteredDocument(planId: string, name: string, edit: RegisteredDocumentEdit) {
     const owner = currentPackageProject();
     if (owner && name === "context.md") {
-        const id = requirePlanId(planId);
+        const id = planStorePreconditions.requireId(planId);
         return (await projectPlanDocuments.forOwner(owner).editBody(id, edit, edit.expectedBodyHash)).document;
     }
     return await savePlanDocument(planId, name, edit.expectedRevision, edit.body);

@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 export { archiveSavedPlan, restoreSavedPlan, archivePlansByStatus } from "../../plan-store/archiving.ts";
 import { plans } from "@runwield/plans";
 
@@ -14,25 +15,24 @@ export { applySequenceReviewDecision, type SequenceDocumentDecision } from "../.
 
 export { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
 
-async function fixturePlanStore(cwd: string) {
-    const { openPlanStoreForCheckout } = await import("../../plan-store/index.ts");
-    const store = openPlanStoreForCheckout(cwd);
+function fixturePlanStore(cwd: string) {
+    const store = checkoutPlanStore.open(cwd);
     if (!store) throw new Error("Plan history requires an admitted Plan.");
     return store;
 }
 
 export async function listFixturePlanHistory(cwd: string, reference: string) {
-    const store = await fixturePlanStore(cwd);
+    const store = fixturePlanStore(cwd);
     return await store.history.list(await store.resolveHistoryPlan(reference));
 }
 
 export async function readFixtureMilestone(cwd: string, reference: string, version: string) {
-    const store = await fixturePlanStore(cwd);
+    const store = fixturePlanStore(cwd);
     return await store.history.read(await store.resolveHistoryPlan(reference), version);
 }
 
 export async function restoreFixtureMilestone(cwd: string, planId: string, version: string, expectedRevision: string) {
     if (!plans.identity.isValid(planId)) throw new Error("Plan history requires an admitted Plan.");
-    const store = await fixturePlanStore(cwd);
+    const store = fixturePlanStore(cwd);
     return await store.history.restore(planId, version, expectedRevision);
 }

@@ -102,7 +102,7 @@ test("applications import Plan catalog types through the package entry", () => {
 });
 
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
-    const store = "src/plan-store/project-plans.ts";
+    const store = "src/plan-store/checkout-presentation.ts";
     const reads = "src/cmd/wr/index.ts";
     const collections = "@runwield/plans/project-store-collections";
     for (const [adapter, entry, member] of [[reads, collections, "workRecordCollections"]]) {
@@ -281,7 +281,7 @@ test("only the designated Plan document adapters can import the canonical docume
     for (const file of ["agent-files.ts", "documents.ts", "registered-documents.ts"])
         equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", `await import("${entry}");`).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", driver).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
 });
@@ -294,7 +294,7 @@ test("the package composes bound artifacts and legacy workflow callers use the n
     equal(inspectPlanStoreImports(composition, binder).length, 0);
     equal(inspectPlanStoreImports(composition, 'import * as artifacts from "./project-plan-artifacts.ts";').length, 1);
     const appBinder = binder.replace("./project-plan-artifacts.ts", "../../packages/plans/project-plan-artifacts.ts");
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", appBinder).length, 1);
     equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", workflow).length, 0);
     equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", appBinder).length, 1);
     equal(inspectPlanStoreImports("src/ui/workspace/example.ts", workflow).length, 1);
@@ -309,15 +309,11 @@ test("Plan authoring adapters import only their named operations", async () => {
     const unbound = `import { saveCanonicalPlan, canonicalPlanAuthoring } from "${entry}";`;
     const binder = `import { bindProjectPlanStoreOperations as bind } from "${entry}";`;
     const hostFile = "src/plan-store/project-service.ts";
-    const storeFile = "src/plan-store/project-plans.ts";
+    const storeFile = "packages/plans/checkout-plan-store.ts";
     equal(inspectPlanStoreImports(hostFile, driver).length, 1);
     equal(inspectPlanStoreImports(hostFile, binder).length, 1);
-    equal(inspectPlanStoreImports(storeFile, binder).length, 0);
-    equal(
-        inspectPlanStoreImports(storeFile, binder.replace(entry, "../../packages/plans/project-plan-authoring.ts"))
-            .length,
-        1,
-    );
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", binder).length, 1);
+    equal(inspectPlanStoreImports(storeFile, binder.replace(entry, "./project-plan-authoring.ts")).length, 0);
     equal(inspectPlanStoreImports(storeFile, driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store.ts", legacy).length, 0);
     equal(inspectPlanStoreImports("src/tools/plan-written.test.ts", checkout).length, 0);
@@ -393,7 +389,7 @@ test("local Plan owner operations are limited to their named adapters", () => {
     const inspection = `import { inspectLocalHomeStore as inspect } from "${entry}";`;
     const mutation = `import { withLocalProjectAction as act } from "${entry}";`;
     const reads = "packages/plans/checkout-plan-documents.ts";
-    const store = "src/plan-store/project-plans.ts";
+    const store = "packages/plans/checkout-plan-store.ts";
     for (const file of ["src/plan-store/access.ts", reads, "packages/plans/project-plan-authoring.ts"])
         equal(inspectPlanStoreImports(file, inspection).length, 0, file);
     equal(inspectPlanStoreImports(store, mutation).length, 0);
@@ -501,10 +497,27 @@ test("the public Project Plan store excludes driver values", async () => {
     equal("PlanNotFoundError" in (await import("@runwield/plans")), false);
 });
 
+test("only named checkout hosts can import the grouped checkout Plan store", async () => {
+    const entry = "@runwield/plans/checkout-plan-store";
+    const source = `import { checkoutPlanStore } from "${entry}";`;
+    const host = "src/plan-store/authoring.ts";
+    equal(inspectPlanStoreImports(host, source).length, 0);
+    equal(inspectPlanStoreImports("src/cmd/plans/history.ts", source).length, 0);
+    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", source).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/store.ts", source).length, 1);
+    equal(
+        inspectPlanStoreImports(host, source.replace(entry, "../../packages/plans/checkout-plan-store.ts")).length,
+        1,
+    );
+    equal(inspectPlanStoreImports(host, source.replace("import", "export")).length, 1);
+    equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1);
+    deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-store")), ["checkoutPlanStore"]);
+});
+
 test("only the Plan store can bind a Project's Plan owner", async () => {
     const entry = "@runwield/plans/project-store-binding";
     const source = `import { bindProjectPlanStore } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", source).length, 0);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", source).length, 0);
     equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", `export * from "${entry}";`).length, 1);
     const facade = "src/plan-store/index.ts";
@@ -519,7 +532,7 @@ test("only the Plan store can bind a Project's Plan owner", async () => {
 test("only named Plan adapters can prepare or clear a package workflow scope", () => {
     const entry = "@runwield/plans/project-workflow-scope";
     const workflow = "packages/plans/checkout-workflow-access.ts";
-    const store = "src/plan-store/project-plans.ts";
+    const store = "src/plan-store/checkout-presentation.ts";
     const journal = "packages/plans/transition-journal.ts";
     const readers = `import { currentPackageProject } from "${entry}";`;
     equal(inspectPlanStoreImports(store, readers).length, 0);
@@ -558,11 +571,11 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     equal(inspectPlanStoreImports("src/shared/work-records/package-store.test.ts", source).length, 1);
     const requireOwner = `import { requireOwnedWorkRecordFiles as getFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", requireOwner).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", requireOwner).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", requireOwner).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", requireOwner).length, 1);
     const driver = `import { workRecordFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", driver).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/project-plans.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", driver).length, 1);
     const consumer = "src/tools/example.ts";
     for (const name of [
         "currentWorkRecordOwner",

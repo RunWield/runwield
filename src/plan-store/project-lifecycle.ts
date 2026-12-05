@@ -1,3 +1,4 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
@@ -22,7 +23,11 @@ import { isRecoverableWorktreeStatus } from "@runwield/plans/format";
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { runArchiveTransition } from "./transitions.ts";
 import { archiveProjectCatalogPlan, committedArchive } from "./archiving.ts";
-import { bindCheckoutPlanLifecycle, bindProjectPlanStore } from "@runwield/plans/project-store-binding";
+import {
+    bindCheckoutPlanLifecycle,
+    bindProjectPlanStore,
+    planStorePreconditions,
+} from "@runwield/plans/project-store-binding";
 import { recordPlanEvent, recordProjectPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import {
     applyProjectPlanReviewEvent,
@@ -33,7 +38,6 @@ import {
 } from "./lifecycle-review.ts";
 import { planReviewDocumentRevision, refreshPlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { type InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
-import { checkRevision, openPlanStoreForCheckout, requirePlanId, requireRevision } from "./project-plans.ts";
 
 type ReviewEvent = ApplyProjectPlanReviewEvent["event"];
 export interface WorkflowPlanEvent extends Omit<RecordPlanEventRequest, "event" | "packageSelection"> {
@@ -92,7 +96,7 @@ export async function observeCheckoutPlan(cwd: string, plan: LoadedCheckoutPlan)
         revision = current.revision;
         planId = current.attrs.planId;
     }
-    requireRevision(revision);
+    planStorePreconditions.requireRevision(revision);
     return { planName: plan.planName, planId, revision, status: plan.attrs.status };
 }
 
@@ -112,7 +116,13 @@ export async function applyObservedPlanEventCommit(
     observed: ObservedCheckoutPlan,
     event: BasicPlanEvent,
 ): Promise<ProjectPlanLifecycleResult> {
-    const result = await applyCheckoutPlanEvent(cwd, observed, event, undefined, requirePlanId(observed.planId ?? ""));
+    const result = await applyCheckoutPlanEvent(
+        cwd,
+        observed,
+        event,
+        undefined,
+        planStorePreconditions.requireId(observed.planId ?? ""),
+    );
     if (result.kind === "retained") throw new Error("Plan event did not return its committed generation.");
     return result.committed;
 }
@@ -126,10 +136,10 @@ export async function applyObservedPlanEventAndRead(
 ): Promise<PlanFrontMatter> {
     const result = await applyCheckoutPlanEvent(cwd, observed, event, details);
     if (result.kind === "retained") return result.attrs;
-    const store = openPlanStoreForCheckout(cwd);
+    const store = checkoutPlanStore.open(cwd);
     if (!store) throw new Error("The selected Plan Store is no longer available.");
     const current = await store.read(result.committed.planId);
-    checkRevision(result.committed.revision, current.revision);
+    planStorePreconditions.checkRevision(result.committed.revision, current.revision);
     return current.attrs;
 }
 
@@ -143,7 +153,7 @@ async function applyCheckoutPlanEvent(
     details: PlanEventDetails | undefined,
     resultPlanId?: PlanId,
 ): Promise<CheckoutPlanEventOutcome> {
-    requireRevision(observed.revision);
+    planStorePreconditions.requireRevision(observed.revision);
     const planId = plans.identity.parse(observed.planId);
     const apply = async (): Promise<CheckoutPlanEventOutcome> => {
         const lifecycle = checkoutPlanAccess.hasCanonicalAccess() && openPlanLifecycleForCheckout(cwd);
@@ -183,7 +193,8 @@ function applyBoundReviewEvent(
     disposition?: "prepare_execution",
 ) {
     return run(
-        (cwd) => applyProjectPlanReviewEvent(projectId, cwd, requirePlanId(planId), request, disposition),
+        (cwd) =>
+            applyProjectPlanReviewEvent(projectId, cwd, planStorePreconditions.requireId(planId), request, disposition),
         "retained",
     );
 }
@@ -237,7 +248,10 @@ async function observeLocalCatalogPlan(planId: PlanId, expectedRevision: string,
     if (activeArchive !== archived) throw new PlanNotFoundError(planId);
     // Workflow observations still carry the legacy document byte revision.
     if (expectedRevision !== retained?.revision)
-        checkRevision(expectedRevision, retained?.projectRevision ?? packageWorkflowRevision(plan));
+        planStorePreconditions.checkRevision(
+            expectedRevision,
+            retained?.projectRevision ?? packageWorkflowRevision(plan),
+        );
     return { owner, name: plan.metadata.name, retained };
 }
 
@@ -287,9 +301,9 @@ function projectPlanLifecycle(
         if (isReviewRequest(request)) {
             return presentPlanReviewResult(await applyBoundReviewEvent(projectId, run, id, request));
         }
-        const planId = requirePlanId(id);
+        const planId = planStorePreconditions.requireId(id);
         return await run(async (cwd) => {
-            requireRevision(request.expectedRevision);
+            planStorePreconditions.requireRevision(request.expectedRevision);
 
             const { owner, name, retained } = await observeLocalCatalogPlan(planId, request.expectedRevision);
             const committed = await recordProjectPlanEvent({
@@ -310,15 +324,15 @@ function projectPlanLifecycle(
         applyEvent,
         archive: (id, options) =>
             run(async (cwd) => {
-                const planId = requirePlanId(id);
-                requireRevision(options.expectedRevision);
+                const planId = planStorePreconditions.requireId(id);
+                planStorePreconditions.requireRevision(options.expectedRevision);
 
                 return await moveLocalCatalogPlan(cwd, planId, "archive", options);
             }),
         restore: (id, expectedRevision) =>
             run(async (cwd) => {
-                const planId = requirePlanId(id);
-                requireRevision(expectedRevision);
+                const planId = planStorePreconditions.requireId(id);
+                planStorePreconditions.requireRevision(expectedRevision);
 
                 return await moveLocalCatalogPlan(cwd, planId, "restore", { expectedRevision });
             }),

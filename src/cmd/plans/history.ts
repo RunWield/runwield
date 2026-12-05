@@ -1,5 +1,5 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { getCwd } from "../../constants.ts";
-import { openPlanStoreForCheckout } from "../../plan-store/index.ts";
 
 export async function runPlansHistoryCommand(args: string[]): Promise<void> {
     const usage =
@@ -10,7 +10,7 @@ export async function runPlansHistoryCommand(args: string[]): Promise<void> {
     }
     const [action, reference, version] = args;
     if (args.length !== 1 && (args.length !== 3 || !["show", "restore"].includes(action))) throw new Error(usage);
-    const store = openPlanStoreForCheckout(getCwd());
+    const store = checkoutPlanStore.open(getCwd());
     if (!store) throw new Error("Plan history requires an admitted Plan.");
     const planId = await store.resolveHistoryPlan(args.length === 1 ? action : reference);
     if (args.length === 1) {

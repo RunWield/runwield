@@ -1,10 +1,10 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { openPlanStoreForCheckout } from "../../plan-store/index.ts";
 import { plans } from "@runwield/plans";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -179,7 +179,7 @@ test("Epic child delivery commits its Manual QA artifact with verified metadata"
     assertEquals(result.epicContinuation?.projectRoot, projectRoot);
     assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/01-one"))?.attrs.status, "verified");
     const epicId = plans.identity.parse((await checkoutPlanDocuments.open(projectRoot).load("epic"))?.attrs.planId)!;
-    const artifact = (await openPlanStoreForCheckout(projectRoot)!.artifacts.read(epicId, "manual-qa.md"))!.body;
+    const artifact = (await checkoutPlanStore.open(projectRoot)!.artifacts.read(epicId, "manual-qa.md"))!.body;
     assertStringIncludes(artifact, "# Manual QA for epic");
     assertStringIncludes(artifact, "This checklist is advisory. It does not change RunWield verification status.");
     assertStringIncludes(
