@@ -1135,6 +1135,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "execution-preferences.ts",
                     "metrics.ts",
                     "plan-actions.ts",
+                    "publication-runtime.ts",
                     "segment-handoff.ts",
                     "validation-command.ts",
                     "validation-host-evidence.ts",

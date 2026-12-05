@@ -42,6 +42,7 @@ import {
 import { MetricsExportDestination, readMetricsExportDestination } from "./metrics-export-destination.ts";
 
 import { drainWorkflowMetrics, readLegacyWorkflowMetric, recordWorkflowMetric } from "./metrics-recording.ts";
+import { recordWorkflowOutcome, workflowOutcomeEventId } from "./metrics-outcomes.ts";
 
 /** Native owner of Project journals and local metrics export bookkeeping. */
 export const workflowMetrics = {
@@ -52,6 +53,12 @@ export const workflowMetrics = {
         drain: drainWorkflowMetrics,
         /** Read permitted reporting fields from a legacy journal row. */
         readLegacy: readLegacyWorkflowMetric,
+    },
+    outcomes: {
+        /** Record outcome facts and any already resolved Plan or Session attribution. */
+        record: recordWorkflowOutcome,
+        /** Derive the stable journal identity for a committed operation. */
+        eventId: workflowOutcomeEventId,
     },
     projects: {
         /** Admit a checkout and find its Project journal. */
@@ -127,6 +134,7 @@ export const workflowMetrics = {
     },
 } as const;
 
+export type { WorkflowOutcome } from "./metrics-outcomes.ts";
 export type { MetricsDeliveryItem } from "./metrics-export-ledger.ts";
 export type {
     JournalAppendResult,

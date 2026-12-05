@@ -1,0 +1,64 @@
+import { createHash } from "node:crypto";
+import { recordWorkflowMetric, type WorkflowMetricV2Input } from "./metrics-recording.ts";
+import type { JournalResult } from "./metrics-journal.ts";
+
+/** Content-free outcome facts and already resolved attribution. */
+export interface WorkflowOutcome {
+    event: WorkflowMetricV2Input["event"];
+    category: "validation" | "recovery" | "execution";
+    operationId: string;
+    outcome: string;
+    planId?: string;
+    planKind?: string;
+    historyEpoch?: string;
+    attemptId?: string;
+    transitionId?: string;
+    operation?: string;
+    roundId?: string;
+    attempt?: number;
+    round?: number;
+    phase?: string;
+    initialFindingCount?: number;
+    missedOriginalCount?: number;
+    repairRegressionCount?: number;
+    unclassifiedNewCount?: number;
+    existingStillOpenCount?: number;
+    fixConfirmedCount?: number;
+    findingCount?: number;
+    advisoryCount?: number;
+    elapsedMs?: number;
+    managedSessionId?: string;
+    segmentId?: string;
+    planName?: never;
+    session?: never;
+    ts?: string;
+    persistenceDeadline?: number;
+}
+
+/** Same committed operation has the same identity after restart. */
+export function workflowOutcomeEventId(event: string, operationId: string): string {
+    const identity = `${event}:${operationId}`;
+    return identity.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(identity)
+        ? identity
+        : `${event}:${createHash("sha256").update(operationId).digest("hex")}`;
+}
+
+/** Record a Workflow outcome under the existing Project consent and history rules. */
+export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOutcome): Promise<JournalResult> {
+    const ts = observation.ts || new Date().toISOString();
+    if (observation.persistenceDeadline && Date.now() >= observation.persistenceDeadline) {
+        return { persisted: false, reason: "lock_timeout" };
+    }
+    const eventId = workflowOutcomeEventId(observation.event, observation.operationId);
+    return await recordWorkflowMetric(
+        {
+            ...observation,
+            ts,
+            v: 2,
+            eventId,
+            recorderId: createHash("sha256").update(eventId).digest("hex"),
+            seq: 0,
+        },
+        cwd,
+    );
+}

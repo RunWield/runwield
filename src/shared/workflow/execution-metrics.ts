@@ -9,12 +9,8 @@
 
 import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
-import {
-    estimateContextTextTokens,
-    planAssociationAtTime,
-    type AssociationTimeScope,
-} from "@runwield/session-runtime/transcript";
+import { readCommittedSessionPlanIdAtTime } from "@runwield/session-runtime/persistence";
+import { estimateContextTextTokens, type AssociationTimeScope } from "@runwield/session-runtime/transcript";
 import { classifyToolSubUsage } from "./tool-call-metrics.ts";
 
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
@@ -1212,27 +1208,7 @@ export class ExecutionMetricsRecorder {
             managed?.projectId &&
             managed.runwieldSessionId === this.managedSessionId
         ) {
-            try {
-                const store = openLocalFileSessionStore();
-                try {
-                    // The Project locator avoids scanning other Session catalogs.
-                    const associations = store.listSessionPlanAssociations(
-                        managed.runwieldSessionId,
-                        managed.projectId,
-                    );
-                    if (associations.length > 0) {
-                        planId = planAssociationAtTime(
-                            associations,
-                            store.listSessionTranscriptSegments(managed.runwieldSessionId),
-                            scope,
-                        )?.planId;
-                    }
-                } finally {
-                    store.close();
-                }
-            } catch {
-                // Missing committed evidence is not an inferred Plan relationship.
-            }
+            planId = readCommittedSessionPlanIdAtTime(managed.runwieldSessionId, scope, managed.projectId);
         }
         const costAmount = usage.costAmount ?? usage.costUsd ?? null;
         const result = await workflowMetrics.recording

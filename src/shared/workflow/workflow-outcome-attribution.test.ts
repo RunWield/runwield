@@ -1,4 +1,7 @@
 import { projects } from "@runwield/projects";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import {
     realpath as fsRealpath,
@@ -101,6 +104,21 @@ test("outcomes use only the committed Plan association in their observation time
                 recordedAt: "2026-01-01T00:00:30.000Z",
             });
             const metadata = { runwieldSessionId: session.runwieldSessionId, currentSegmentId: segment.segmentId };
+            const attemptId = "registered-attempt";
+            await addEntry(metrics.projectRoot, {
+                id: attemptId,
+                planId: "plan-attempt",
+                planName: "beta",
+                baseBranch: "main",
+                baseRef: "refs/heads/main",
+                baseCommit: "a".repeat(40),
+                branch: "worktree/beta",
+                path: join(metrics.projectRoot, "execution"),
+                status: "completed",
+                createdAt: "2026-01-01T00:00:10.000Z",
+                updatedAt: "2026-01-01T00:00:10.000Z",
+            });
+            assertEquals((await readCheckoutWorktree(metrics.projectRoot, attemptId))?.planId, "plan-attempt");
             const cases = [
                 { second: "05", planName: "alpha", expected: undefined },
                 { second: "15", planName: "alpha", expected: "plan-alpha" },
@@ -111,25 +129,51 @@ test("outcomes use only the committed Plan association in their observation time
                 { second: "35", planName: "pending", expected: undefined },
                 { second: "35", planName: "beta", expected: "plan-beta" },
             ];
-            for (const [index, item] of cases.entries()) {
+            const withoutSegment = { runwieldSessionId: session.runwieldSessionId };
+            const fallbackCases = [
+                { second: "05", planName: "beta", expected: undefined },
+                { second: "15", planName: "beta", expected: "plan-attempt" },
+                { second: "15", planName: "alpha", expected: undefined },
+                { second: "15", planName: undefined, expected: "plan-attempt" },
+            ];
+            for (const [index, item] of [...cases, ...fallbackCases].entries()) {
                 await recordWorkflowOutcome(metrics.projectRoot, {
                     event: "validation_attempt",
                     category: "validation",
                     operationId: `operation-${index}`,
                     outcome: "failed",
                     planName: item.planName,
-                    session: metadata,
+                    session: index < cases.length ? metadata : withoutSegment,
+                    attemptId,
                     ts: `2026-01-01T00:00:${item.second}.000Z`,
                     attempt: 1,
                 });
             }
+            await recordWorkflowOutcome(metrics.projectRoot, {
+                category: "validation",
+                event: "validation_attempt",
+                operationId: "explicit-plan",
+                outcome: "failed",
+                planId: "plan-explicit",
+                planName: "beta",
+                session: metadata,
+                attemptId,
+                ts: "2026-01-01T00:00:15.000Z",
+            });
             const rows = await metrics.readMetrics();
-            assertEquals(rows.length, cases.length);
+            assertEquals(rows.length, cases.length + fallbackCases.length + 1);
             assertEquals(
                 rows.map((row) => row.planId),
-                cases.map((item) => item.expected),
+                [...[...cases, ...fallbackCases].map((item) => item.expected), "plan-explicit"],
             );
             assertEquals(rows.filter((row) => row.outcome === "abandoned").length, 0);
+            assertEquals(
+                rows.every((row) => !row.planName),
+                true,
+            );
+            assertEquals(rows[0].managedSessionId, session.runwieldSessionId);
+            assertEquals(rows[0].segmentId, segment.segmentId);
+            assertEquals(rows[cases.length].segmentId, undefined);
             assertEquals(rows[5].planId, undefined); // General discussion is not an undelivered Plan.
             store.close();
             const reopened = openFileSessionStore();
@@ -160,5 +204,35 @@ test("outcomes use only the committed Plan association in their observation time
         } finally {
             store.close();
         }
+    });
+});
+
+test("Workflow owns stable outcome and recorder IDs across repeated writes", async () => {
+    await withWorkflowMetricsFixture(async (metrics) => {
+        const operationId = "recovery step/".repeat(12);
+        const expectedEventId = `validation_attempt:${createHash("sha256").update(operationId).digest("hex")}`;
+        const observation = {
+            category: "validation",
+            event: "validation_attempt",
+            operationId,
+            outcome: "failed",
+            ts: "2026-01-01T00:00:00.000Z",
+        } as const;
+        const first = await workflowMetrics.outcomes.record(metrics.projectRoot, observation);
+        const retry = await workflowMetrics.outcomes.record(metrics.projectRoot, observation);
+        assert(first.persisted);
+        assert(retry.persisted);
+        const expired = await workflowMetrics.outcomes.record(metrics.projectRoot, {
+            ...observation,
+            operationId: "expired",
+            persistenceDeadline: Date.now() - 1,
+        });
+        assertEquals(expired, { persisted: false, reason: "lock_timeout" });
+        const rows = await metrics.readMetrics();
+        assertEquals(rows.length, 1);
+        assertEquals(workflowMetrics.outcomes.eventId(observation.event, operationId), expectedEventId);
+        assertEquals(rows[0].eventId, expectedEventId);
+        assertEquals(rows[0].recorderId, createHash("sha256").update(expectedEventId).digest("hex"));
+        assertEquals(rows[0].ts, observation.ts);
     });
 });

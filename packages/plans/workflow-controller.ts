@@ -19,7 +19,7 @@ import { packageWorkflowLocks, selectedPackage, updatePackageWorkflowMetadata } 
 import { openNativeFileLock, recoverWindowsRename } from "@runwield/resources/fs";
 import { platform } from "node:process";
 import { open as fsOpen } from "node:fs/promises";
-import { realpathSync as fsRealpathSync } from "node:fs";
+import { realpathSync as fsRealpathSync, renameSync as fsRenameSync } from "node:fs";
 import {
     lstat as fsLstat,
     mkdir as fsMkdir,
@@ -156,7 +156,7 @@ export async function findRecordingControllerByName(cwd: string, planName: strin
     return match;
 }
 
-async function atomicWrite(path: string, record: ControllerRecord): Promise<void> {
+async function atomicWrite(path: string, record: ControllerRecord, deadline?: number): Promise<boolean> {
     const temporary = `${path}.${crypto.randomUUID()}.tmp`;
     const data = new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`);
     try {
@@ -167,9 +167,13 @@ async function atomicWrite(path: string, record: ControllerRecord): Promise<void
         } finally {
             await file.close();
         }
+        if (deadline !== undefined && Date.now() >= deadline) return false;
         try {
-            await fsRename(temporary, path);
+            // A bounded rename must start before the deadline, without waiting in an I/O queue.
+            if (deadline === undefined) await fsRename(temporary, path);
+            else fsRenameSync(temporary, path);
         } catch (error) {
+            if (deadline !== undefined && Date.now() >= deadline) return false;
             if (!(error instanceof Error && recoverWindowsRename(error, temporary, path))) throw error;
         }
         // Windows cannot fsync a directory; the file was flushed before atomic rename.
@@ -181,6 +185,7 @@ async function atomicWrite(path: string, record: ControllerRecord): Promise<void
                 await directory.close();
             }
         }
+        return true;
     } finally {
         await fsRm(temporary).catch((error) => {
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
@@ -220,9 +225,37 @@ export async function writeControllerState(
     updates: WorkflowControllerState,
     options: ControllerWriteOptions = {},
 ): Promise<ControllerRecord> {
+    return (await writeControllerStateUntil(cwd, identity, updates, options))!;
+}
+
+/** Apply measured publication coverage using the same guard and expected revision as other writes. */
+export async function writeRetainedPublicationCoverage(
+    cwd: string,
+    identity: WorkflowIdentity,
+    observation: NonNullable<WorkflowControllerState["publicationObservation"]>,
+    expectedRevision: number,
+    deadline: number,
+): Promise<void> {
+    await writeControllerStateUntil(
+        cwd,
+        identity,
+        { publicationObservation: observation },
+        { expectedRevision },
+        deadline,
+    );
+}
+
+async function writeControllerStateUntil(
+    cwd: string,
+    identity: WorkflowIdentity,
+    updates: WorkflowControllerState,
+    options: ControllerWriteOptions,
+    deadline?: number,
+): Promise<ControllerRecord | null> {
     if (currentPackageSelection()) {
         return await packageWorkflowLocks([identity.planName], async () => {
             const before = await readControllerRecord(cwd, identity);
+            if (deadline !== undefined && Date.now() >= deadline) return null;
             if (options.expectedRevision !== undefined && options.expectedRevision !== before?.revision)
                 throw new StaleControllerWriteError();
             if (options.initializeOnly) return before!;
@@ -238,10 +271,20 @@ export async function writeControllerState(
         // inode while an existing waiter still owns the original one.
         const lock = openNativeFileLock(`${path}.lock`);
         try {
-            await lock.lock(true);
+            if (deadline === undefined) {
+                await lock.lock(true);
+            } else {
+                while (Date.now() < deadline && !lock.tryLockSync(true)) {
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, Math.min(10, Math.max(0, deadline - Date.now()))),
+                    );
+                }
+                if (Date.now() >= deadline) return null;
+            }
             // Runtime entry precedes the inode lock. Re-entering migration here
             // could recover an old write and wait for the very lock we own.
             const before = await readControllerRecordAtPath(dirname(path), identity);
+            if (deadline !== undefined && Date.now() >= deadline) return null;
             if (options.expectedRevision !== undefined && (before?.revision || 0) !== options.expectedRevision) {
                 throw new StaleControllerWriteError();
             }
@@ -260,7 +303,7 @@ export async function writeControllerState(
                 JSON.stringify(before.recovery) === JSON.stringify(record.recovery)
             )
                 return before;
-            await atomicWrite(path, record);
+            if (!(await atomicWrite(path, record, deadline))) return null;
             if (!options.initializeOnly) {
                 for (let scope = currentControllerWriteTracking(); scope; scope = scope.parent) {
                     scope.revisions.set(path, record.revision);

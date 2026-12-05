@@ -42,6 +42,11 @@ import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-w
 import type { PackagePublicationManifest } from "./store.ts";
 import { decodePackageMarkdown } from "./format.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
+import {
+    hasRetainedPublicationReceipt,
+    openRetainedPublicationCompletion,
+    settleRetainedPublicationObservation,
+} from "./retained-publication-completion.ts";
 import { workRecordFiles } from "./work-record-files.ts";
 import { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
@@ -1046,4 +1051,9 @@ export const checkoutPlanPublication = {
     prepareRecording: preparePlanPublicationRecording,
     prepareInPlace: preparePlanInPlacePublication,
     settleInPlace: settlePackageInPlace,
+    retainedCompletion: {
+        hasReceipt: hasRetainedPublicationReceipt,
+        open: openRetainedPublicationCompletion,
+        settleObservation: settleRetainedPublicationObservation,
+    },
 } as const;

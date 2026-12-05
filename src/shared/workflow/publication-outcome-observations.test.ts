@@ -1,5 +1,11 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { inspectPlanFixtureController, seedPlanController } from "../testing/plan-state-fixture.ts";
+import {
+    inspectPlanFixtureController,
+    planFixtureControllerPath,
+    seedPlanController,
+} from "../testing/plan-state-fixture.ts";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import lockfile from "proper-lockfile";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
@@ -10,6 +16,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
     readFile as fsReadFile,
+    readdir as fsReaddir,
     mkdir as fsMkdir,
     writeFile as fsWriteFile,
     rename as fsRename,
@@ -24,7 +31,6 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 import { UsageReporter } from "./usage-reporting.ts";
-import { workflowOutcomeEventId } from "./outcome-observations.ts";
 import { openPublication, type PublicationCleanupResult } from "@runwield/workflow/publication-runtime";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
 import { git } from "../git-test-fixture.ts";
@@ -225,7 +231,7 @@ for (const early of [false, true]) {
                     assertEquals(publications[0].v, 2);
                     assertEquals(
                         publications[0].eventId,
-                        workflowOutcomeEventId("publication_confirmed", attempt.attemptId),
+                        workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
                     );
                     assertEquals(publications[0].planId, "plan-demo");
                     const before = await fsReadFile(workflowMetrics.projects.journalPath(metrics.projectRoot), "utf8");
@@ -626,7 +632,7 @@ test("legacy unverified coverage is incomplete after restart without backfilling
                     {
                         publicationObservation: {
                             attemptId: attempt.attemptId,
-                            eventId: workflowOutcomeEventId("publication_confirmed", attempt.attemptId),
+                            eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
                             coverage: "unverified",
                         },
                     },
@@ -648,5 +654,199 @@ test("legacy unverified coverage is incomplete after restart without backfilling
                 await fixture.dispose();
             }
         });
+    });
+});
+
+test("delayed retention keeps completed coverage, newer attempts, and unrelated controller updates", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot);
+        try {
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const attempt = await fixture.confirm();
+                const store = checkoutPlanPublication.retainedCompletion;
+                const delayed = await store.open(projectRoot, attempt);
+                const initial = await store.open(projectRoot, attempt);
+                const concurrent = await store.open(projectRoot, attempt);
+                assert(delayed && initial && concurrent);
+                const eventId = workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId);
+                const pending = { eventId, historyEpoch: "initial-epoch" };
+                const retained = await Promise.all([initial.retain(pending), concurrent.retain(pending)]);
+                assertEquals(
+                    retained.map((result) => result.historyEpoch),
+                    ["initial-epoch", "initial-epoch"],
+                );
+                assertEquals(retained.filter((result) => result.shouldObserve).length, 1);
+                await store.settleObservation(
+                    projectRoot,
+                    attempt,
+                    { ...pending, coverage: "complete" },
+                    Date.now() + 5000,
+                );
+                const identity = { planId: attempt.planId, planName: attempt.planName };
+                await seedPlanController(projectRoot, identity, { executionReport: "Later implementation report" });
+                assertEquals(await delayed.retain({ ...pending, historyEpoch: "later-epoch" }), {
+                    shouldObserve: false,
+                    historyEpoch: "initial-epoch",
+                });
+                const settled = await inspectPlanFixtureController(projectRoot, identity);
+                assertEquals(settled?.state.publicationObservation, {
+                    ...pending,
+                    attemptId: attempt.attemptId,
+                    coverage: "complete",
+                });
+                const next = {
+                    ...attempt,
+                    attemptId: "newer-attempt",
+                    verifiedAt: new Date(Date.parse(attempt.verifiedAt!) + 1000).toISOString(),
+                };
+                const newer = await store.open(projectRoot, next);
+                assert(newer);
+                assert((await newer.retain({ eventId: "publication_confirmed:newer-attempt" })).shouldObserve);
+                const beforeDelayedReuse = await inspectPlanFixtureController(projectRoot, identity);
+                assertEquals((await delayed.retain(pending)).shouldObserve, false);
+                assertEquals(await inspectPlanFixtureController(projectRoot, identity), beforeDelayedReuse);
+                assertEquals(beforeDelayedReuse?.state.executionReport, "Later implementation report");
+                assertEquals(beforeDelayedReuse?.state.verifiedAt, next.verifiedAt);
+                assertEquals(beforeDelayedReuse?.state.publicationObservation?.attemptId, next.attemptId);
+            });
+        } finally {
+            await fixture.dispose();
+        }
+    });
+});
+
+for (const order of ["older first", "newer first", "same time"] as const) {
+    test(`retention keeps the newest proven verification when two attempts open together (${order})`, async () => {
+        await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+            const fixture = await makePublicationOutcomeFixture(projectRoot);
+            try {
+                await withRetainedPlanFixture(projectRoot, async () => {
+                    await git(fixture.executionCwd, [
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        "Revise the validated candidate",
+                    ]);
+                    const attempt = await fixture.confirm();
+                    assert(attempt.verifiedAt && attempt.publishedCommit);
+                    const olderCommit = attempt.targetHeadAtSeal;
+                    assert(olderCommit !== attempt.validatedCommit && olderCommit !== attempt.publishedCommit);
+                    const other = {
+                        ...attempt,
+                        attemptId: "competing-attempt",
+                        validatedCommit: olderCommit,
+                        publishedCommit: olderCommit,
+                        verifiedAt:
+                            order === "same time"
+                                ? attempt.verifiedAt
+                                : new Date(Date.parse(attempt.verifiedAt) - 1000).toISOString(),
+                    };
+                    const [first, second] = order === "older first" ? [other, attempt] : [attempt, other];
+                    const store = checkoutPlanPublication.retainedCompletion;
+                    const firstCompletion = await store.open(projectRoot, first);
+                    const secondCompletion = await store.open(projectRoot, second);
+                    assert(firstCompletion && secondCompletion);
+
+                    const firstEvent = workflowMetrics.outcomes.eventId("publication_confirmed", first.attemptId);
+                    const secondEvent = workflowMetrics.outcomes.eventId("publication_confirmed", second.attemptId);
+                    assert((await firstCompletion.retain({ eventId: firstEvent })).shouldObserve);
+                    assert(await store.hasReceipt(projectRoot, first));
+                    assertEquals(
+                        (await secondCompletion.retain({ eventId: secondEvent })).shouldObserve,
+                        order === "older first",
+                    );
+                    if (order === "same time") {
+                        const retry = await store.open(projectRoot, other);
+                        assert(retry);
+                        assertEquals((await retry.retain({ eventId: secondEvent })).shouldObserve, false);
+                    }
+                    if (order === "older first") {
+                        const cleanup = await openPublication(projectRoot).resume(attempt).cleanup();
+                        assert(cleanup.complete);
+                        assertEquals(await findById(projectRoot, attempt.attemptId), null);
+                        const recovery = await runCleanupProcess(projectRoot, cleanup.attempt);
+                        assert(recovery.success, new TextDecoder().decode(recovery.stderr));
+                        const result: CleanupProcessResult = JSON.parse(
+                            new TextDecoder().decode(recovery.stdout).trim().split("\n").at(-1)!,
+                        );
+                        assert(result.complete);
+                    }
+                    assert(await store.hasReceipt(projectRoot, attempt));
+                    assertEquals(await store.hasReceipt(projectRoot, other), false);
+                });
+            } finally {
+                await fixture.dispose();
+            }
+        });
+    });
+}
+
+test("publication coverage cannot settle after waiting on the controller write lock past its deadline", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot);
+        try {
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const attempt = await fixture.confirm();
+                const store = checkoutPlanPublication.retainedCompletion;
+                const completion = await store.open(projectRoot, attempt);
+                assert(completion);
+                const eventId = workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId);
+                await completion.retain({ eventId, historyEpoch: "retained-epoch" });
+                const identity = { planId: attempt.planId, planName: attempt.planName };
+                const before = await inspectPlanFixtureController(projectRoot, identity);
+                const lock = openNativeFileLock(`${planFixtureControllerPath(projectRoot, identity)}.lock`, false);
+                await lock.lock(true);
+                const deadline = Date.now() + 1000;
+                const settlement = store.settleObservation(
+                    projectRoot,
+                    attempt,
+                    { eventId, historyEpoch: "retained-epoch", coverage: "complete" },
+                    deadline,
+                );
+                try {
+                    const finishedWhileLocked = await Promise.race([
+                        settlement.then(() => true),
+                        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+                    ]);
+                    assert(finishedWhileLocked, "coverage settlement waited beyond its deadline");
+                } finally {
+                    lock.close();
+                    await settlement;
+                }
+                assertEquals(await inspectPlanFixtureController(projectRoot, identity), before);
+            });
+        } finally {
+            await fixture.dispose();
+        }
+    });
+});
+
+test("publication coverage leaves the original controller when its deadline expires after the temporary file is flushed", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot);
+        try {
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const attempt = await fixture.confirm();
+                const store = checkoutPlanPublication.retainedCompletion;
+                const completion = await store.open(projectRoot, attempt);
+                assert(completion);
+                await completion.retain({
+                    eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
+                    historyEpoch: "retained-epoch",
+                });
+                const controllerPath = planFixtureControllerPath(projectRoot, {
+                    planId: attempt.planId,
+                    planName: attempt.planName,
+                });
+                const before = await fsReadFile(controllerPath, "utf8");
+                const files = await fsReaddir(dirname(controllerPath));
+                const output = await runCleanupProcess(projectRoot, attempt, "settlement-after-flush");
+                assert(output.success, new TextDecoder().decode(output.stderr));
+                assertEquals(await fsReadFile(controllerPath, "utf8"), before);
+                assertEquals((await fsReaddir(dirname(controllerPath))).sort(), files.sort());
+            });
+        } finally {
+            await fixture.dispose();
+        }
     });
 });

@@ -95,11 +95,15 @@ follow the remaining production imports.
 [Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
 [SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
 
-Workflow owns observation redaction, the local write queue, the Project metrics journal, its recording and history
-boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Publication takes its journal result
-type from Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application
-owns capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report. Installation, journal, Claude CLI, and Workspace integration
-tests run from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
+Workflow owns outcome identity, observation redaction, the local write queue, the Project metrics journal, its
+recording and history boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Confirmed
+publication writes the outcome through Workflow and retains its receipt and coverage through the Plans controller.
+Session Runtime reads committed Plan evidence for native outcome and model usage capture. The boundary check traces
+the metrics, publication runtime, and Langfuse exporter entry points independently. The application owns capture
+adapters that coordinate multiple packages, package approval, destination consent, scheduling, worker dispatch, and
+the Usage report. Installation, journal, Claude CLI, and Workspace integration tests run from their application
+owners. [Workflow metrics](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
+· [Workflow outcomes](runwield-package-architecture/langfuse-exporter.md#workflow-outcomes)
 · [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
 
 For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with

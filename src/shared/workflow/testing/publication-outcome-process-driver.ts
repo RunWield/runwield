@@ -1,4 +1,5 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { planFixtureControllerPath } from "../../testing/plan-state-fixture.ts";
 import type { spawn } from "bun";
 import fsPromises from "node:fs/promises";
@@ -14,6 +15,46 @@ const attempt: PublicationAttempt | null = supplied
     ? JSON.parse(supplied)
     : await openPublication(projectRoot).attempt("attempt-demo").load();
 if (!attempt) throw new Error("Publication fixture is missing");
+
+if (boundary === "settlement-after-flush") {
+    const store = checkoutPlanPublication.retainedCompletion;
+    const completion = await store.open(projectRoot, attempt);
+    if (!completion) throw new Error("Publication fixture is unverified");
+    const controllerPath = planFixtureControllerPath(projectRoot, {
+        planId: attempt.planId,
+        planName: attempt.planName,
+    });
+    const nativeOpen = fsPromises.open;
+    const now = Date.now;
+    const deadline = now() + 5000;
+    let flushed = false;
+    const openWithExpiryOnFlush = async (...args: Parameters<typeof nativeOpen>) => {
+        const file = await nativeOpen(...args);
+        const [path] = args;
+        if (typeof path === "string" && path.startsWith(`${controllerPath}.`) && path.endsWith(".tmp")) {
+            const sync = file.sync.bind(file);
+            file.sync = async () => {
+                await sync();
+                flushed = true;
+            };
+        }
+        return file;
+    };
+    mock.module("node:fs/promises", () => ({ ...fsPromises, open: openWithExpiryOnFlush }));
+    Date.now = () => (flushed ? deadline : now());
+    await store.settleObservation(
+        projectRoot,
+        attempt,
+        {
+            eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
+            historyEpoch: completion.historyEpoch,
+            coverage: "complete",
+        },
+        deadline,
+    );
+    if (!flushed) throw new Error("The controller temporary file was never flushed");
+    process.exit(0);
+}
 
 // Interrupt at the real Git subprocess boundary, without replacing publication
 // storage, transition logic, or journal writes.

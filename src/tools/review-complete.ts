@@ -10,7 +10,8 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
-import { recordWorkflowOutcome, workflowOutcomeEventId } from "../shared/workflow/outcome-observations.ts";
+import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import type { ReviewInspection } from "@runwield/workflow/state";
@@ -82,7 +83,7 @@ export function createReviewCompletedTool({
             await recordWorkflowOutcome(hostedSession.cwd, {
                 category: "validation",
                 event: "review_complete",
-                operationId: workflowOutcomeEventId("review", `${hostedSession.id}:${event.eventId}`),
+                operationId: workflowMetrics.outcomes.eventId("review", `${hostedSession.id}:${event.eventId}`),
                 outcome,
                 findingCount: findings.length,
                 advisoryCount: advisories.length,
