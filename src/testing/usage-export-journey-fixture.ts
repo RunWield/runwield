@@ -16,7 +16,7 @@ import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.t
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "../shared/session/backends/claude-cli/execution-session.ts";
-import { ExecutionMetricsRecorder } from "../shared/workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import {
     cleanupReviewAgentState,
     createReviewAgentState,
@@ -124,7 +124,7 @@ console.log(${JSON.stringify(vendor)});
 
 /** Insert measurements in the format already written by released Antigravity backends. */
 export async function recordJourneyHistoricalAgyUsage(root: string) {
-    const recorder = new ExecutionMetricsRecorder({
+    const recorder = sessionExecutionRecording.create({
         projectRoot: root,
         sessionId: "historical-agy-usage",
         agent: "Guide",

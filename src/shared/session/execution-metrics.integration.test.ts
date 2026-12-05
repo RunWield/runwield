@@ -1,21 +1,17 @@
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
-import {
-    drainSessionCompactionMetrics,
-    ensureRootAgentSession,
-    runIsolatedAgentSession,
-    runRootTurn,
-} from "./session.ts";
+import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
 
 async function readMetrics(projectRoot: string) {
     await workflowMetrics.recording.drain();
@@ -76,13 +72,23 @@ test("real mixed-tool turn reconstructs ordered calls and batch children from sh
             const child = rows.find((row) => row.event === "execution_started" && row.executionKind === "delegated");
             assert(parent && child);
             const ordered = rows.filter((row) => row.executionId === parent.executionId).sort((a, b) => a.seq - b.seq);
-            const context = ordered.filter(
-                (row) =>
-                    row.event === "context_snapshot" &&
-                    ["execution_start", "turn_start", "turn_end"].includes(row.samplingPoint),
+            const context = ordered.filter((row) => row.event === "context_snapshot");
+            const latencies = ordered.filter((row) => row.event === "response_latency");
+            assert(latencies.length > 0);
+            assertEquals(
+                context.map((row) => row.samplingPoint),
+                ["execution_start", ...latencies.flatMap(() => ["turn_start", "turn_end"]), "execution_end"],
             );
-            assert(context.length >= 3);
             assert(context.every((row) => typeof row.staticCategoryCounts?.toolsTokens === "number"));
+            assertEquals(new Set(latencies.map((row) => row.turnId)).size, latencies.length);
+            for (const [index, latency] of latencies.entries()) {
+                const turnStart = context[2 * index + 1];
+                const turnEnd = context[2 * index + 2];
+                assert(typeof latency.turnId === "string" && latency.turnId.length > 0);
+                assertEquals(turnStart.turnId, latency.turnId);
+                assertEquals(turnEnd.turnId, null);
+                assert(turnStart.seq < latency.seq && latency.seq < turnEnd.seq);
+            }
             const starts = ordered.filter((row) => row.event === "tool_call_started");
             const names = starts.map((row) => row.toolName);
             assertEquals(names, ["read", "memory", "code_batch", "bash", "read", "delegate_agent"]);
@@ -299,11 +305,27 @@ test("real foreground delegate preserves parent links with no background task ID
     );
 });
 
-test("manual compaction outside a model turn links context and auxiliary usage to command", async () => {
+test("manual compaction on a replacement root links context and auxiliary usage to command", async (t) => {
     await withRuntimeCommandFixture(
         "metrics-manual-compaction-",
         async ({ projectRoot, setModelResponseFactories }) => {
             await setCustomSetting("workflowMetrics", true, "project", projectRoot);
+            const activeSubscriptions = new WeakMap<AgentSession, Set<() => void>>();
+            const subscribe = AgentSession.prototype.subscribe;
+            t.mock.method(
+                AgentSession.prototype,
+                "subscribe",
+                function (this: AgentSession, listener: Parameters<typeof subscribe>[0]) {
+                    const unsubscribe = subscribe.call(this, listener);
+                    const subscriptions = activeSubscriptions.get(this) ?? new Set<() => void>();
+                    subscriptions.add(unsubscribe);
+                    activeSubscriptions.set(this, subscriptions);
+                    return () => {
+                        unsubscribe();
+                        subscriptions.delete(unsubscribe);
+                    };
+                },
+            );
             setModelResponseFactories([
                 () => fauxAssistantMessage(fauxText("Initial response with useful details. ".repeat(3500))),
                 () => fauxAssistantMessage(fauxText("A second response with more useful details.")),
@@ -326,10 +348,22 @@ test("manual compaction outside a model turn links context and auxiliary usage t
                 cwd: projectRoot,
                 sessionManager: SessionManager.inMemory(projectRoot),
             });
+            const outgoing = await ensureRootAgentSession({ hostedSession: hosted, agentName: "guide" });
             try {
-                const root = await ensureRootAgentSession({ hostedSession: hosted, agentName: "guide" });
-                assert("agent" in root);
+                assert(outgoing instanceof AgentSession);
+                assert(outgoing.compact !== AgentSession.prototype.compact);
                 await runRootTurn({ hostedSession: hosted, agentName: "guide", userRequest: "Say something useful." });
+                const outgoingSubscriptions = activeSubscriptions.get(outgoing);
+                assert(outgoingSubscriptions && outgoingSubscriptions.size >= 2);
+                const root = await ensureRootAgentSession({ hostedSession: hosted, agentName: "guide" });
+                assertEquals(outgoingSubscriptions.size, 0);
+                assert(root instanceof AgentSession);
+                assert(root !== outgoing);
+                assertEquals(outgoing.compact, AgentSession.prototype.compact);
+                const compact = root.compact;
+                hosted.setRootAgentSession(root);
+                hosted.rootAgentSession = root;
+                assertEquals(root.compact, compact);
                 await runRootTurn({
                     hostedSession: hosted,
                     agentName: "guide",
@@ -369,13 +403,17 @@ test("manual compaction outside a model turn links context and auxiliary usage t
                     "UTC",
                 );
                 assertEquals(afterCompaction.projects[0].incomplete.length, 0);
-                await drainSessionCompactionMetrics(root);
+                await sessionExecutionRecording.pi.drainCompaction(root);
                 const rows = await readMetrics(projectRoot);
-                const start = rows.find((row) => row.event === "compaction_started" && row.reason === "manual");
-                const end = rows.find(
-                    (row) => row.event === "compaction_finished" && row.recorderId === start?.recorderId,
+                const starts = rows.filter((row) => row.event === "compaction_started" && row.reason === "manual");
+                const ends = rows.filter(
+                    (row) => row.event === "compaction_finished" && row.commandId === "cmd_manual",
                 );
-                assert(start && end, "manual compaction must have matching observations");
+                assertEquals(starts.length, 1);
+                assertEquals(ends.length, 1);
+                const [start] = starts;
+                const [end] = ends;
+                assertEquals(end.recorderId, start.recorderId);
                 assertEquals(start.executionId, undefined);
                 assertEquals(end.executionId, undefined);
                 assertEquals(start.commandId, "cmd_manual");
@@ -408,6 +446,7 @@ test("manual compaction outside a model turn links context and auxiliary usage t
                 assertEquals([snapshots[1].currentUsage, snapshots[1].usageState], [null, "unknown_after_compaction"]);
             } finally {
                 await hosted.dispose();
+                await outgoing.dispose();
             }
         },
     );
@@ -440,7 +479,7 @@ test("manual compaction cancellation saves a canceled result with no invented ex
             } finally {
                 unsubscribe();
             }
-            await drainSessionCompactionMetrics(root);
+            await sessionExecutionRecording.pi.drainCompaction(root);
             const rows = await readMetrics(projectRoot);
             const start = rows.find(
                 (row) =>
@@ -520,21 +559,41 @@ test("overlapping manual compactions keep call ownership and leave no orphan sta
             release.resolve();
             await Promise.all([first, second]);
             const rows = await readMetrics(projectRoot);
-            const starts = rows.filter(
-                (row) => row.event === "execution_started" && ["compact-a", "compact-b"].includes(row.commandId),
-            );
-            assertEquals(starts.length, 2);
-            for (const start of starts) {
+            const compactions = [
+                { commandId: "compact-a", executionOutcome: "canceled", compactionOutcome: "canceled" },
+                { commandId: "compact-b", executionOutcome: "succeeded", compactionOutcome: "success" },
+            ];
+            for (const { commandId, executionOutcome, compactionOutcome } of compactions) {
+                const executions = rows.filter(
+                    (row) => row.event === "execution_started" && row.commandId === commandId,
+                );
+                const starts = rows.filter((row) => row.event === "compaction_started" && row.commandId === commandId);
+                assertEquals(executions.length, 1);
+                assertEquals(starts.length, 1);
+                assert(executions[0].executionId && starts[0].recorderId);
                 assertEquals(
-                    rows.filter((row) => row.event === "execution_finished" && row.executionId === start.executionId)
-                        .length,
-                    1,
+                    rows
+                        .filter(
+                            (row) =>
+                                row.event === "execution_finished" && row.executionId === executions[0].executionId,
+                        )
+                        .map((row) => [row.commandId, row.outcome]),
+                    [[commandId, executionOutcome]],
+                );
+                assertEquals(
+                    rows
+                        .filter((row) => row.event === "compaction_finished" && row.recorderId === starts[0].recorderId)
+                        .map((row) => [row.commandId, row.outcome]),
+                    [[commandId, compactionOutcome]],
                 );
             }
             const usage = rows.filter((row) => row.event === "model_usage" && row.usageKind === "compaction");
             assertEquals(usage.length, 1);
             assertEquals(usage[0].commandId, "compact-b");
-            assertEquals(usage[0].executionId, starts.find((row) => row.commandId === "compact-b").executionId);
+            assertEquals(
+                usage[0].executionId,
+                rows.find((row) => row.event === "execution_started" && row.commandId === "compact-b").executionId,
+            );
         } finally {
             release.resolve();
             await hosted.dispose();

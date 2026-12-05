@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
-import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 // Bun snapshots built-in named imports. Load the reporter after controlling this
@@ -37,7 +37,7 @@ for (const clears of [1, 3]) {
             setSystemTime(new Date("2026-11-02T16:00:00Z"));
             const other = join(dirname(projectRoot), "stable-project");
             const record = async (root: string, tokens: number, cost: number) => {
-                await new ExecutionMetricsRecorder({ projectRoot: root }).recordModelUsage({
+                await sessionExecutionRecording.create({ projectRoot: root }).recordModelUsage({
                     inputTokens: tokens,
                     outputTokens: 0,
                     cacheReadTokens: 0,
@@ -62,11 +62,11 @@ for (const clears of [1, 3]) {
                         const script = `
                             import { setSystemTime } from "bun:test";
                             import { workflowMetrics } from ${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))};
-                            import { ExecutionMetricsRecorder } from ${JSON.stringify(new URL("./execution-metrics.ts", import.meta.url).href)};
+                            import { sessionExecutionRecording } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/execution-recording"))};
                             setSystemTime(new Date("2026-11-02T16:01:00Z"));
                             const result = await workflowMetrics.journal.clear(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
                             if (!result.persisted) throw new Error(JSON.stringify(result));
-                            await new ExecutionMetricsRecorder({projectRoot:${JSON.stringify(projectRoot)}}).recordModelUsage({
+                            await sessionExecutionRecording.create({projectRoot:${JSON.stringify(projectRoot)}}).recordModelUsage({
                                 inputTokens:7, outputTokens:0, cacheReadTokens:0, cacheWriteTokens:0,
                                 inputCacheBasis:"excludes_cache", costAmount:0.25,
                             });
@@ -106,7 +106,7 @@ test("a real interrupted clear stays read-only until explicit retry", async () =
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
         setSystemTime(new Date("2026-11-02T16:00:00Z"));
         try {
-            const recorder = new ExecutionMetricsRecorder({ projectRoot });
+            const recorder = sessionExecutionRecording.create({ projectRoot });
             await recorder.recordModelUsage({ inputTokens: 19, outputTokens: 0 });
             const reporter = new UsageReporter();
             assertEquals(reporter.query([projectRoot], period, zone).totals.tokens.value, 19);

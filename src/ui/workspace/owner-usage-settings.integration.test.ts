@@ -17,7 +17,7 @@ import {
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
-import { ExecutionMetricsRecorder } from "../../shared/workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openNativeFileLock } from "../../shared/native-file-lock.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
 import { queryUsageReport } from "../../shared/workflow/usage-reporting.ts";
@@ -486,7 +486,7 @@ test("empty Project recording settings inherit global generations and UI attribu
         await setCustomSetting("workflowMetrics", {}, "project", f.project);
         await setCustomSetting("workflowMetrics", { enabled: false }, "global");
         assertEquals((await f.post("recording", { enabled: true })).status, 200);
-        const stale = new ExecutionMetricsRecorder({ projectRoot: f.project });
+        const stale = sessionExecutionRecording.create({ projectRoot: f.project });
         await stale.recordExecutionStart();
         assertEquals((await f.post("recording", { enabled: false })).status, 200);
         assertEquals((await f.get()).recording.projects[0].enabled, false);
@@ -500,7 +500,7 @@ test("empty Project recording settings inherit global generations and UI attribu
             cacheReadTokens: 0,
             cacheWriteTokens: 0,
         });
-        const fresh = new ExecutionMetricsRecorder({ projectRoot: f.project });
+        const fresh = sessionExecutionRecording.create({ projectRoot: f.project });
         await fresh.recordExecutionStart();
         await fresh.recordModelUsage({
             sourceId: "fresh",
@@ -521,7 +521,7 @@ test("empty Project recording settings inherit global generations and UI attribu
         let expected = 7;
         for (const override of [true, false, { enabled: true }, { enabled: false }]) {
             await setCustomSetting("workflowMetrics", override, "project", f.project);
-            const capture = new ExecutionMetricsRecorder({ projectRoot: f.project });
+            const capture = sessionExecutionRecording.create({ projectRoot: f.project });
             await capture.recordExecutionStart();
             assertEquals((await f.post("recording", { enabled: false })).status, 200);
             assertEquals((await f.post("recording", { enabled: true })).status, 200);
@@ -550,7 +550,7 @@ test("a failed settings write after generation commit rejects old captures witho
         const root = join(f.home, "ordinary");
         await mkdir(root);
         await workflowMetrics.journal.setRecording(true);
-        const stale = new ExecutionMetricsRecorder({ projectRoot: root });
+        const stale = sessionExecutionRecording.create({ projectRoot: root });
         await stale.recordExecutionStart();
         const generationPath = join(f.home, ".wld", "workflow-metrics", "recording.json");
         const before = await readFile(generationPath, "utf8");
@@ -563,7 +563,7 @@ test("a failed settings write after generation commit rejects old captures witho
         assertEquals(getCustomSetting("workflowMetrics", "global"), true);
         const observation = { inputTokens: 7, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
         await stale.recordModelUsage(observation);
-        const fresh = new ExecutionMetricsRecorder({ projectRoot: root });
+        const fresh = sessionExecutionRecording.create({ projectRoot: root });
         await fresh.recordExecutionStart();
         await fresh.recordModelUsage(observation);
         await stale.settleExecution("succeeded");

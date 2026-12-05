@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-ai";
 import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
@@ -12,11 +13,11 @@ import { openNativeFileLock } from "../native-file-lock.ts";
 import { parseClaudeCliStream } from "../session/backends/claude-cli/stream-parser.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 test("saved command observations retain safe command structure and reject ambiguous shell input", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, sessionId: "command-contract" });
+        const recorder = sessionExecutionRecording.create({ projectRoot, sessionId: "command-contract" });
         const cases = [
             { command: "git status", labels: ["git status"] },
             { command: "git commit -m 'Initial commit'", labels: ["git commit"] },
@@ -68,8 +69,8 @@ test("saved command observations retain safe command structure and reject ambigu
 });
 test("saved memory observations retain action and scope without private request content", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, sessionId: "memory-contract" });
-        const cases = [
+        const recorder = sessionExecutionRecording.create({ projectRoot, sessionId: "memory-contract" });
+        const cases: JsonObject[] = [
             { action: "recall", scope: "project", query: "private-query" },
             { action: "store", scope: "global", content: "private-content" },
             { action: "delete", scope: "project", id: "private-id" },
@@ -94,7 +95,7 @@ test("saved memory observations retain action and scope without private request 
 
 test("interrupted code_batch preserves known child results and marks unobserved children unavailable", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             sessionId: "batch-session",
             executionId: "batch-execution",
@@ -106,7 +107,7 @@ test("interrupted code_batch preserves known child results and marks unobserved 
             executionKind: "root",
             mode: "foreground",
         });
-        const args = {
+        const args: JsonObject = {
             operations: [
                 { op: "show", target: "Example" },
                 { op: "outline", file: "example.ts" },
@@ -139,7 +140,7 @@ test("interrupted code_batch preserves known child results and marks unobserved 
 
 test("ExecutionMetricsRecorder writes exposure, tool start/finish, usage, snapshots, and settlement", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             sessionId: "test-session-123",
             executionId: "exec-abc",
@@ -264,7 +265,7 @@ test("ExecutionMetricsRecorder writes exposure, tool start/finish, usage, snapsh
 
 test("ExecutionMetricsRecorder handles >40 tools with individual exposure records", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             sessionId: "test-session-45",
             executionId: "exec-45-tools",
@@ -298,7 +299,7 @@ test("ExecutionMetricsRecorder handles >40 tools with individual exposure record
 
 test("duplicate tool observations leave one start and one terminal record", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await recorder.recordToolStart("one", "read");
         await recorder.recordToolStart("one", "read");
         await recorder.recordToolFinish("one", "read", { result: "ok" });
@@ -314,7 +315,7 @@ test("duplicate tool observations leave one start and one terminal record", asyn
 
 test("Pi usage reconciliation excludes history and deduplicates entry IDs", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         const usage = {
             input: 7,
             output: 2,
@@ -350,7 +351,7 @@ test("Pi usage reconciliation excludes history and deduplicates entry IDs", asyn
 
 test("parallel v2 observations preserve complete rows and unique identities for persisted observations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await Promise.all(
             Array.from({ length: 32 }, (_, index) =>
                 recorder.recordToolStart(`call-${index}`, "read", { path: `/private/${index}` }),
@@ -447,7 +448,7 @@ test("v2 writer excludes private content in errors, links, and nested measuremen
 
 test("CLI detail usage remains explicitly non-additive and repeated sources do not change coverage", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         const detail = {
             sourceId: "msg_1",
             usageKind: "request" as const,
@@ -484,7 +485,7 @@ test("CLI detail usage remains explicitly non-additive and repeated sources do n
 
 test("reconciled Pi tool-result usage retains zero cost and observed turn identity", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, sessionId: "pi-usage" });
+        const recorder = sessionExecutionRecording.create({ projectRoot, sessionId: "pi-usage" });
         await recorder.recordResponseLatency("turn_start");
         const usage = {
             input: 30,
@@ -530,7 +531,7 @@ test("reconciled Pi tool-result usage retains zero cost and observed turn identi
 
 test("native duplicate source and bridge rejections keep one safe observation and truthful reason", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await recorder.recordNativeToolInfo({ toolName: "view_file", stepIndex: 2 });
         await recorder.recordNativeToolInfo({ toolName: "view_file", stepIndex: 2, status: "success" });
         await recorder.recordToolStart("bridge-call", "read");
@@ -571,7 +572,7 @@ test("each new metric family obeys opt-out and omits private tool and command co
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
         const emit = async () => {
-            const recorder = new ExecutionMetricsRecorder({ projectRoot, sessionId: "privacy-session" });
+            const recorder = sessionExecutionRecording.create({ projectRoot, sessionId: "privacy-session" });
             await recorder.recordExecutionStart();
             await recorder.recordToolExposure([
                 {
@@ -633,7 +634,7 @@ test("each new metric family obeys opt-out and omits private tool and command co
 
 test("known package-task labels survive the writer", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await recorder.recordToolStart("npm-call", "bash", { command: "npm run build && pnpm run lint" });
         await recorder.recordToolFinish("npm-call", "bash");
         await recorder.settleExecution();
@@ -646,7 +647,7 @@ test("known package-task labels survive the writer", async () => {
 
 test("standalone summary retry retains source, index, delay and settled outcome", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new SessionContextMetricsRecorder(projectRoot, "summary-session", null);
+        const recorder = sessionExecutionRecording.context.create(projectRoot, "summary-session", null);
         await recorder.retryStart(2, 3, 250);
         await recorder.retryFinish(2, "failed");
         const rows = await readMetrics();
@@ -679,7 +680,7 @@ test("delayed standalone Pi usage belongs to its entry day, not collection day",
                 cost: { input: 0.2, output: 0.3, cacheRead: 0, cacheWrite: 0, total: 0.5 },
             });
             setSystemTime(new Date("2026-11-02T05:01:00Z"));
-            const recorder = new ExecutionMetricsRecorder({ projectRoot });
+            const recorder = sessionExecutionRecording.create({ projectRoot });
             await recorder.reconcilePiEntries(entries.getEntries(), new Set());
             const usage = (await readMetrics()).find((row) => row.event === "model_usage");
             assertEquals(usage?.ts, entry.timestamp);
@@ -707,7 +708,7 @@ for (const live of [true, false]) {
         await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
             try {
                 setSystemTime(new Date("2026-11-02T04:59:00Z"));
-                const recorder = new ExecutionMetricsRecorder({ projectRoot });
+                const recorder = sessionExecutionRecording.create({ projectRoot });
                 const message = {
                     role: "assistant" as const,
                     api: "openai-responses" as const,
@@ -758,7 +759,7 @@ for (const live of [true, false]) {
 test("execution created while recording is off cannot record model work after enablement", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         await recorder.recordModelUsage({ sourceId: "disabled-work", inputTokens: 7, outputTokens: 2 });
         assertEquals(await readMetrics(), []);
@@ -784,7 +785,7 @@ test("enabled execution cannot settle model work into a newer recording generati
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await rm(join(projectRoot, ".wld", "settings.json"));
         await workflowMetrics.journal.setRecording(true);
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await recorder.recordExecutionStart();
         await workflowMetrics.journal.setRecording(false);
         await workflowMetrics.journal.setRecording(true);
@@ -794,7 +795,7 @@ test("enabled execution cannot settle model work into a newer recording generati
             (await readMetrics()).map((row) => row.event),
             ["execution_started"],
         );
-        const fresh = new ExecutionMetricsRecorder({ projectRoot });
+        const fresh = sessionExecutionRecording.create({ projectRoot });
         await fresh.recordExecutionStart();
         await fresh.recordModelUsage({ inputTokens: 5, outputTokens: 1 });
         assertEquals((await readMetrics()).filter((row) => row.event === "model_usage").length, 1);
@@ -803,7 +804,7 @@ test("enabled execution cannot settle model work into a newer recording generati
 
 test("first execution adopts persisted collection and history identities for later rows", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         await recorder.recordExecutionStart();
         await recorder.recordModelUsage({ inputTokens: 3, outputTokens: 1 });
         const rows = await readMetrics();
@@ -818,7 +819,7 @@ test("first execution adopts persisted collection and history identities for lat
 test("Session context observations retain disabled start consent after enablement", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
-        const recorder = new SessionContextMetricsRecorder(projectRoot, "context", "compact");
+        const recorder = sessionExecutionRecording.context.create(projectRoot, "context", "compact");
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         await recorder.start({ samplingPoint: "before_compaction", currentUsage: 10 });
         await recorder.retryStart(1, 2, 20);
@@ -832,7 +833,7 @@ test("Session context observations cannot cross a recording generation", async (
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         await rm(join(projectRoot, ".wld", "settings.json"));
         await workflowMetrics.journal.setRecording(true);
-        const recorder = new SessionContextMetricsRecorder(projectRoot, "context", "compact");
+        const recorder = sessionExecutionRecording.context.create(projectRoot, "context", "compact");
         await recorder.start({ samplingPoint: "before_compaction", currentUsage: 10 });
         const before = await readMetrics();
         await workflowMetrics.journal.setRecording(false);
@@ -845,7 +846,7 @@ test("Session context observations cannot cross a recording generation", async (
 
 test("manual compaction has an auxiliary start before usage and reports unavailable on failure", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new SessionContextMetricsRecorder(projectRoot, "manual", "compact");
+        const recorder = sessionExecutionRecording.context.create(projectRoot, "manual", "compact");
         await recorder.start({ samplingPoint: "before_compaction", currentUsage: 100 });
         const rows = await readMetrics();
         assertEquals(rows[0].event, "execution_started");
@@ -874,7 +875,7 @@ test("manual compaction has an auxiliary start before usage and reports unavaila
 
 test("two Claude results persist once each and report only turn usage and cost deltas", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, backend: "claude-cli" });
+        const recorder = sessionExecutionRecording.create({ projectRoot, backend: "claude-cli" });
         await recorder.recordExecutionStart();
         const pending: Promise<void>[] = [];
         const text = [
@@ -935,7 +936,7 @@ test("two Claude results persist once each and report only turn usage and cost d
 
 test("model usage timestamps prefer observedAt then endedAt over recording time", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         const endedAt = "2026-11-01T23:59:00.000Z";
         const observedAt = "2026-11-01T23:58:00.000Z";
         await recorder.recordModelUsage({ sourceId: "ended", inputTokens: 1, outputTokens: 2, endedAt });
@@ -952,7 +953,7 @@ for (const savedBeforeFailure of [false, true]) {
     for (const retry of [false, true]) {
         test(`failed usage append stays degraded and retryable: saved=${savedBeforeFailure}, retry=${retry}`, async () => {
             await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-                const recorder = new ExecutionMetricsRecorder({ projectRoot });
+                const recorder = sessionExecutionRecording.create({ projectRoot });
                 await recorder.recordExecutionStart();
                 const usage = {
                     sourceId: "lost",

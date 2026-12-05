@@ -12,7 +12,7 @@ import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { remotePersonalResourcesActive } from "../shared/remote/personal-resources.ts";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { RuntimeUsageTotals } from "@runwield/session-runtime/events";
-import type { ExecutionOutcome, ModelUsageObservation } from "../shared/workflow/execution-metrics.ts";
+import type { ExecutionOutcome, ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
 
 const seeImage = toolRegistry.get("see_image");
 const { definition } = seeImage;

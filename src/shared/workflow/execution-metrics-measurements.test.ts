@@ -4,11 +4,11 @@ import { ok as assert } from "node:assert/strict";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 test("saved latency, retry, compaction, and multibyte result measurements keep their sources", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             sessionId: "measurement-session",
             executionId: "measurement-turn",
@@ -113,9 +113,32 @@ test("saved latency, retry, compaction, and multibyte result measurements keep t
     });
 });
 
+test("the context recording contract rejects unsupported usage states", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const recorder = sessionExecutionRecording.create({ projectRoot });
+        await recorder.recordContextSnapshot({
+            samplingPoint: "execution_start",
+            // @ts-expect-error The context snapshot must use a journal-supported usage state.
+            usageState: "invalid",
+        });
+        await recorder.recordContextSnapshot("execution_end", {
+            // @ts-expect-error The separate sampling-point form uses the same usage state type.
+            usageState: "invalid",
+        });
+        const rows = await readMetrics();
+        assertEquals(
+            rows.map((row) => [row.event, row.samplingPoint, row.usageState]),
+            [
+                ["context_snapshot", "execution_start", undefined],
+                ["context_snapshot", "execution_end", undefined],
+            ],
+        );
+    });
+});
+
 test("model recorder retains only valid observed edges and reasoning, never default write timing", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         const startedAt = "2026-01-01T00:00:00.001Z";
         const endedAt = "2026-01-01T00:00:01.002Z";
         await recorder.recordModelUsage({
@@ -149,7 +172,7 @@ test("model recorder retains only valid observed edges and reasoning, never defa
 
 test("Pi reconciliation keeps reasoning within output and does not borrow timing for unobserved entries", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot });
+        const recorder = sessionExecutionRecording.create({ projectRoot });
         const manager = SessionManager.inMemory(projectRoot);
         const message = fauxAssistantMessage("Measured reply");
         message.usage = { ...message.usage, input: 2, output: 12, reasoning: 7 };

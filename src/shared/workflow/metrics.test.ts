@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordToolCallFinished, recordToolCallStarted } from "./tool-call-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 type SanitizedPathDetails = {
     path: string;
@@ -234,8 +234,20 @@ test("saved tool calls retain only coarse usage categories", async () => {
             { tool: "edit_docs", args: { oldText: "before", newText: "after" }, expected: "edit" },
         ];
         for (const [index, sample] of cases.entries()) {
-            await recordToolCallStarted("category-" + index, sample.tool, sample.args, projectRoot, "Engineer");
-            await recordToolCallFinished("category-" + index, sample.tool, false, projectRoot, "Engineer");
+            await sessionExecutionRecording.legacyTools.start(
+                "category-" + index,
+                sample.tool,
+                sample.args,
+                projectRoot,
+                "Engineer",
+            );
+            await sessionExecutionRecording.legacyTools.finish(
+                "category-" + index,
+                sample.tool,
+                false,
+                projectRoot,
+                "Engineer",
+            );
         }
         const rows = await readMetrics();
         assertEquals(
@@ -248,14 +260,14 @@ test("saved tool calls retain only coarse usage categories", async () => {
 
 test("tool usage metrics omit raw commands, queries, file contents, messages, and results", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        await recordToolCallStarted(
+        await sessionExecutionRecording.legacyTools.start(
             "tool-1",
             "bash",
             { command: "grep -R private-query src && cat secret.txt" },
             projectRoot,
             "Engineer",
         );
-        await recordToolCallFinished("tool-1", "bash", true, projectRoot, "Engineer");
+        await sessionExecutionRecording.legacyTools.finish("tool-1", "bash", true, projectRoot, "Engineer");
 
         const metrics = await readMetrics();
         assertEquals(metrics.length, 2);

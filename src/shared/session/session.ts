@@ -18,14 +18,12 @@ import {
     type RootAgentRebuildOptions,
     recordExecutionWorkflowSnapshot,
     type AgentHandler,
-    type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import type {
     ToolDefinition,
     AgentSession,
-    SessionEntry,
     ContextEditableContent,
     ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
@@ -38,8 +36,6 @@ import type { RequestDispatchKind } from "@runwield/session-runtime/request-atte
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ContextSnapshotObservation, ExecutionOutcome } from "../workflow/execution-metrics.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { env } from "node:process";
@@ -123,16 +119,13 @@ import {
 } from "@runwield/pi-ai/package-resources";
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { recordToolCallFinished, recordToolCallStarted } from "../workflow/tool-call-metrics.ts";
-import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
+import { sessionExecutionRecording, type ExecutionOutcome } from "@runwield/session-runtime/execution-recording";
 import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";
 import {
     nativePiRequestGuards,
     RunawayLoopGuardStoppedError,
 } from "@runwield/session-runtime/host/native-request-guards";
-
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -145,10 +138,6 @@ interface SessionModelContext {
     runWieldProjectRoot?: string;
     runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
     modelRegistry?: ReturnType<typeof getNativeModelRegistry>;
-}
-type ToolArguments = Extract<AgentSessionEvent, { type: "tool_execution_start" }>["args"];
-interface LegacyCompactionOutcome {
-    outcome?: string;
 }
 interface LegacyMessageId {
     id?: string;
@@ -295,13 +284,6 @@ export interface EnsureRootAgentSessionOptions {
     activeHandler?: AgentHandler;
     debugLogPath?: string;
     managedOperationCapability?: ManagedOperationCapability;
-}
-
-interface AssembleToolExposureDefinitionsResult {
-    name: string;
-    description?: string;
-    parameters?: ToolDefinition["parameters"];
-    residentTokens?: number;
 }
 
 interface RunRootTurnOptions {
@@ -1152,10 +1134,10 @@ export async function buildAgentSession({
                           codingAgent.complete(model, input, { ...options, runtime: modelRuntime })
                     : codingAgent.complete,
                 onModelStart: async () => {
-                    const activeRecorder = executionMetricsForSession.get(session);
+                    const activeRecorder = sessionExecutionRecording.pi.current(session);
                     const recorder =
                         activeRecorder ||
-                        new ExecutionMetricsRecorder({
+                        sessionExecutionRecording.create({
                             projectRoot: sessionCwd,
                             hostedSession: targetHostedSession || undefined,
                             sessionId: effectiveSessionManager.getSessionId(),
@@ -1946,271 +1928,6 @@ async function compactBeforePromptIfNeeded(
     await runAutoCompaction.call(session, "threshold", false);
 }
 
-// Execution observation belongs to the Agent Session, not its foreground display subscriber.
-const pendingManualCompactionMetrics: WeakMap<DisposableLike, Promise<void>> = new WeakMap();
-
-export async function drainSessionCompactionMetrics(session: DisposableLike) {
-    await pendingManualCompactionMetrics.get(session);
-    pendingManualCompactionMetrics.delete(session);
-}
-
-function attachSessionMetricsObserver(
-    session: AgentSession,
-    hostedSession: HostedSession,
-    projection: SessionContextProjection | undefined,
-) {
-    const toolStartedAt = new Map<string, number>();
-    const toolArgs = new Map<string, ToolArguments>();
-    let turnPriorEntryIds: Set<string> = new Set();
-    interface ManualCompactionMeasurement {
-        recorder: SessionContextMetricsRecorder;
-        priorIds: Set<string>;
-        retryAttempt: number | null;
-        completion: Promise<void> | null;
-    }
-    const manualCompactions: AsyncLocalStorage<ManualCompactionMeasurement> = new AsyncLocalStorage();
-    let branchSummaryRetries: SessionContextMetricsRecorder | null = null;
-    let summarizationRetryAttempt: number | null = null;
-    const snapshot = (recorder: ExecutionMetricsRecorder, point: "turn_start" | "turn_end" | "before_compaction") =>
-        recordPiExecutionContext(recorder, session, projection, point);
-    // Pi subscriptions are synchronous: returning a promise does not delay model work.
-    // Await the measurement start at the public manual-compaction boundary instead.
-    const originalCompact = session.compact;
-    function finishManualCompaction(
-        measurement: ManualCompactionMeasurement,
-        outcome: "success" | "error" | "canceled",
-        before: number | null = null,
-        after: number | null = null,
-    ) {
-        if (measurement.completion) return measurement.completion;
-        if (measurement.retryAttempt !== null) {
-            void measurement.recorder.retryFinish(
-                measurement.retryAttempt,
-                outcome === "success" ? "succeeded" : outcome === "error" ? "failed" : "canceled",
-            );
-            measurement.retryAttempt = null;
-        }
-        measurement.completion = measurement.recorder.finish(
-            outcome,
-            before,
-            after,
-            session.model?.contextWindow ?? null,
-            session.sessionManager.getEntries(),
-            measurement.priorIds,
-        );
-        const previous = pendingManualCompactionMetrics.get(session);
-        pendingManualCompactionMetrics.set(
-            session,
-            Promise.all([previous, measurement.completion]).then(() => {}),
-        );
-        return measurement.completion;
-    }
-    session.compact = async function (customInstructions) {
-        if (executionMetricsForSession.get(session)) return await originalCompact.call(session, customInstructions);
-        const measurement = {
-            recorder: new SessionContextMetricsRecorder(
-                hostedSession.cwd,
-                session.sessionManager.getSessionId(),
-                hostedSession.activeCommandInvocationId,
-                hostedSession,
-            ),
-            priorIds: new Set(session.sessionManager.getEntries().map((entry) => entry.id)),
-            retryAttempt: null,
-            completion: null,
-        };
-        return await manualCompactions.run(measurement, async () => {
-            await measurement.recorder.start(piContextSnapshot(session, projection, "before_compaction"));
-            try {
-                return await originalCompact.call(session, customInstructions);
-            } finally {
-                // SDK abort/error can precede compaction_end. Every started call settles its own recorder.
-                await finishManualCompaction(measurement, "error");
-            }
-        });
-    };
-    const unsubscribe = session.subscribe((event) => {
-        const recorder = executionMetricsForSession.get(session);
-        const manual = manualCompactions.getStore();
-        if (manual && event.type === "compaction_start" && event.reason === "manual") {
-            // The SDK has now waited for any earlier call to end. Exclude its saved entries.
-            manual.priorIds = new Set(session.sessionManager.getEntries().map((entry) => entry.id));
-        }
-        if (!recorder && event.type === "compaction_end" && event.reason === "manual") {
-            if (manual) {
-                void finishManualCompaction(
-                    manual,
-                    event.aborted ? "canceled" : event.errorMessage ? "error" : "success",
-                    event.result?.tokensBefore ?? null,
-                    event.result?.estimatedTokensAfter ?? null,
-                );
-            }
-            return;
-        }
-        if (!recorder && manual && event.type === "summarization_retry_scheduled") {
-            if (manual.retryAttempt !== null) {
-                void manual.recorder.retryFinish(manual.retryAttempt, "failed");
-            }
-            manual.retryAttempt = event.attempt;
-            void manual.recorder.retryStart(event.attempt, event.maxAttempts, event.delayMs);
-            return;
-        }
-        if (!recorder && event.type === "summarization_retry_scheduled") {
-            branchSummaryRetries ??= new SessionContextMetricsRecorder(
-                hostedSession.cwd,
-                session.sessionManager.getSessionId(),
-                hostedSession.activeCommandInvocationId,
-                hostedSession,
-            );
-            if (summarizationRetryAttempt !== null) {
-                void branchSummaryRetries.retryFinish(summarizationRetryAttempt, "failed");
-            }
-            summarizationRetryAttempt = event.attempt;
-            void branchSummaryRetries.retryStart(event.attempt, event.maxAttempts, event.delayMs);
-            return;
-        }
-        if (
-            !recorder &&
-            event.type === "entry_appended" &&
-            event.entry.type === "branch_summary" &&
-            branchSummaryRetries &&
-            summarizationRetryAttempt !== null
-        ) {
-            void branchSummaryRetries.retryFinish(summarizationRetryAttempt, "succeeded");
-            summarizationRetryAttempt = null;
-            branchSummaryRetries = null;
-        }
-        if (!recorder) return;
-        switch (event.type) {
-            case "entry_appended":
-                if (event.entry.type === "branch_summary" && summarizationRetryAttempt !== null) {
-                    void recorder.recordRetryFinish({
-                        retrySource: "summarization_retry",
-                        attempt: summarizationRetryAttempt,
-                        outcome: "succeeded",
-                    });
-                    summarizationRetryAttempt = null;
-                }
-                break;
-            case "message_end":
-                if (event.message.role === "assistant") recorder.recordPiAssistantMessageEnd(event.message);
-                break;
-            case "message_update":
-                void recorder.recordResponseLatency("first_response");
-                if (event.assistantMessageEvent.type === "text_delta") {
-                    void recorder.recordResponseLatency("first_text");
-                }
-                break;
-            case "summarization_retry_scheduled":
-                if (summarizationRetryAttempt !== null) {
-                    void recorder.recordRetryFinish({
-                        retrySource: "summarization_retry",
-                        attempt: summarizationRetryAttempt,
-                        outcome: "failed",
-                    });
-                }
-                summarizationRetryAttempt = event.attempt;
-                void recorder.recordRetryStart({
-                    retrySource: "summarization_retry",
-                    attempt: event.attempt,
-                    maxAttempts: event.maxAttempts,
-                    delayMs: event.delayMs,
-                });
-                break;
-            case "summarization_retry_finished":
-                // Pi emits no outcome here. The compaction end event carries the result.
-                break;
-            case "auto_retry_start":
-                void recorder.recordRetry({
-                    retrySource: "model",
-                    attempt: event.attempt,
-                    maxAttempts: event.maxAttempts,
-                    delayMs: event.delayMs,
-                    reason: "failed",
-                });
-                break;
-            case "auto_retry_end":
-                void recorder.recordRetry({
-                    retrySource: "model",
-                    attempt: event.attempt,
-                    outcome:
-                        event.success ||
-                        (event as LegacyCompactionOutcome).outcome === "success" ||
-                        (event as LegacyCompactionOutcome).outcome === "succeeded"
-                            ? "success"
-                            : event.finalError === "Retry cancelled"
-                              ? "canceled"
-                              : "failed",
-                    finalError: event.finalError ? "failed" : null,
-                });
-                break;
-            case "tool_execution_start": {
-                const callId = event.toolCallId;
-                toolStartedAt.set(callId, Date.now());
-                toolArgs.set(callId, event.args);
-                hostedSession.recordToolExecution(callId, recorder.executionId);
-                void recorder.recordToolStart(callId, event.toolName, event.args);
-                break;
-            }
-            case "tool_execution_end": {
-                const callId = event.toolCallId;
-                void recorder.recordToolFinish(callId, event.toolName, {
-                    outcome: event.isError ? "error" : "success",
-                    isError: Boolean(event.isError),
-                    result: event.result,
-                    args: toolArgs.get(callId),
-                    durationMs: toolStartedAt.has(callId) ? Date.now() - toolStartedAt.get(callId)! : null,
-                });
-                toolStartedAt.delete(callId);
-                toolArgs.delete(callId);
-                hostedSession.forgetToolExecution(callId);
-                break;
-            }
-            case "turn_start":
-            case "turn_end": {
-                const point = event.type === "turn_start" ? "turn_start" : "turn_end";
-                if (event.type === "turn_start") {
-                    turnPriorEntryIds = new Set(session.sessionManager.getEntries().map((entry) => entry.id));
-                } else {
-                    recorder.associatePiTurnEntries(session.sessionManager.getEntries(), turnPriorEntryIds);
-                }
-                void recorder.recordResponseLatency(event.type === "turn_start" ? "turn_start" : "turn_finish");
-                void snapshot(recorder, point);
-                break;
-            }
-            case "compaction_start":
-                void snapshot(recorder, "before_compaction");
-                void recorder.recordCompaction({ reason: event.reason, phase: "start" });
-                break;
-            case "compaction_end":
-                if (summarizationRetryAttempt !== null) {
-                    void recorder.recordRetryFinish({
-                        retrySource: "summarization_retry",
-                        attempt: summarizationRetryAttempt,
-                        outcome: event.aborted ? "canceled" : event.errorMessage ? "failed" : "succeeded",
-                    });
-                    summarizationRetryAttempt = null;
-                }
-                void recorder.recordContextSnapshot("after_compaction", {
-                    capacityTokens: session.model?.contextWindow ?? null,
-                    currentTokens: null,
-                    usageState: "unknown_after_compaction",
-                });
-                void recorder.recordCompaction({
-                    reason: event.reason,
-                    phase: "end",
-                    outcome: event.aborted ? "canceled" : event.errorMessage ? "error" : "success",
-                    tokensBefore: event.result?.tokensBefore,
-                    tokensAfter: event.result?.estimatedTokensAfter,
-                });
-                break;
-        }
-    });
-    return () => {
-        unsubscribe();
-        session.compact = originalCompact;
-    };
-}
-
 /**
  * Attach semantic event subscribers to an AgentSession. Called once per AgentSession lifetime
  * (whether root or transient). Returns lifecycle handles for the caller to reset turn-scoped
@@ -2427,7 +2144,7 @@ export function attachSessionEventSubscribers(
                 const runtimeTool = describeRuntimeTool(event.toolName, event.args);
                 runtimeTools.set(event.toolCallId, runtimeTool);
                 if (hostedSession?.cwd) {
-                    void recordToolCallStarted(
+                    void sessionExecutionRecording.legacyTools.start(
                         event.toolCallId,
                         event.toolName,
                         event.args,
@@ -2503,7 +2220,7 @@ export function attachSessionEventSubscribers(
                     ? Date.now() - (toolStartedAt.get(callId) as number)
                     : null;
                 if (hostedSession?.cwd) {
-                    void recordToolCallFinished(
+                    void sessionExecutionRecording.legacyTools.finish(
                         callId,
                         event.toolName,
                         Boolean(event.isError),
@@ -2854,8 +2571,6 @@ export async function runPrompt({
     return session.agent.state.messages;
 }
 
-const executionMetricsForSession: WeakMap<AgentSession, ExecutionMetricsRecorder> = new WeakMap();
-
 interface RootBackendState {
     agentDef: AgentDefinition;
     promptState: SessionPromptState;
@@ -2927,7 +2642,7 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const unsubscribeMetrics =
         executionSession && executionSession.kind !== "pi"
             ? () => {}
-            : attachSessionMetricsObserver(session as AgentSession, hostedSession, contextProjection);
+            : sessionExecutionRecording.pi.attach(session as AgentSession, hostedSession, contextProjection);
     const subscriberState =
         executionSession && executionSession.kind !== "pi"
             ? {
@@ -3027,65 +2742,6 @@ function publishTransitionSteeringCancellation(
             message: entry.message,
         });
     }
-}
-
-function assembleToolExposureDefinitions(
-    toolNames: string[],
-    definitions: PromptToolDefinition[],
-    projection: SessionContextProjection | undefined,
-): Array<AssembleToolExposureDefinitionsResult> {
-    const byName = new Map(definitions.map((tool) => [tool.name, tool]));
-    const projected = new Map(
-        projection?.categories
-            .find((category) => category.id === "tools")
-            ?.items?.map((item) => [item.name, item.tokens]) || [],
-    );
-    return toolNames.map((name) => {
-        const definition = byName.get(name);
-        return {
-            name,
-            ...(definition?.description ? { description: definition.description } : {}),
-            ...(definition?.parameters ? { parameters: definition.parameters } : {}),
-            ...(projected.has(name) ? { residentTokens: projected.get(name) } : {}),
-        };
-    });
-}
-
-/** Record actual projection and current-context state without retaining prompt text. */
-function piContextSnapshot(
-    session: AgentSession,
-    projection: SessionContextProjection | undefined,
-    samplingPoint: ContextSnapshotObservation["samplingPoint"],
-): ContextSnapshotObservation {
-    const categories = projection?.categories || [];
-    const toolTokens = categories.find((category) => category.id === "tools")?.tokens ?? 0;
-    const staticTokens = projection?.staticTokens ?? 0;
-    const messages = session.sessionManager?.buildSessionContext?.().messages || [];
-    const messageTokens = codingAgent.estimateMessageTokens(messages);
-    const contextUsage = session.getContextUsage?.();
-    const unknown = contextUsage?.tokens === null;
-    const estimate = staticTokens + messageTokens;
-    const reported = typeof contextUsage?.tokens === "number" && contextUsage.tokens >= estimate;
-    return {
-        samplingPoint,
-        capacity: session.model?.contextWindow ?? null,
-        currentUsage: unknown ? null : reported ? contextUsage.tokens : estimate,
-        staticCategoryCounts: {
-            systemTokens: Math.max(0, staticTokens - toolTokens),
-            toolsTokens: toolTokens,
-            messagesTokens: messageTokens,
-        },
-        usageState: unknown ? "unknown_after_compaction" : reported ? "reported" : "estimated",
-    };
-}
-
-function recordPiExecutionContext(
-    recorder: ExecutionMetricsRecorder,
-    session: AgentSession,
-    projection: SessionContextProjection | undefined,
-    samplingPoint: ContextSnapshotObservation["samplingPoint"],
-) {
-    return recorder.recordContextSnapshot(piContextSnapshot(session, projection, samplingPoint));
 }
 
 /**
@@ -3208,7 +2864,7 @@ export async function runRootTurn({
             });
         } else {
             const piSession = isExecutionSession(session) ? session.session : session;
-            const recorder = new ExecutionMetricsRecorder({
+            const recorder = sessionExecutionRecording.create({
                 projectRoot: configuration.cwd || targetHostedSession.cwd,
                 hostedSession: targetHostedSession,
                 sessionId: sessionManager.getSessionId?.(),
@@ -3229,16 +2885,13 @@ export async function runRootTurn({
                     targetHostedSession.localInputSurface || targetHostedSession.notificationSurface || "cli",
                 taskId: targetHostedSession.generatedTaskTurnId || undefined,
             });
-            await recorder.recordExecutionStart();
-            const exposureTools = assembleToolExposureDefinitions(
+            const recording = await sessionExecutionRecording.pi.begin(
+                piSession,
+                recorder,
                 configuration.toolNames,
                 meta.effectiveToolDefinitions,
                 configuration.contextProjection,
             );
-            await recorder.recordToolExposure(exposureTools);
-            await recordPiExecutionContext(recorder, piSession, configuration.contextProjection, "execution_start");
-            const priorEntryIds = new Set(sessionManager.getEntries().map((entry: SessionEntry) => entry.id));
-            executionMetricsForSession.set(piSession, recorder);
             let piOutcome: ExecutionOutcome = "succeeded";
             let piReason = "completed";
             try {
@@ -3274,10 +2927,7 @@ export async function runRootTurn({
                           : piOutcome;
                 throw err;
             } finally {
-                executionMetricsForSession.delete(piSession);
-                await recorder.reconcilePiEntries(sessionManager.getEntries(), priorEntryIds);
-                await recordPiExecutionContext(recorder, piSession, configuration.contextProjection, "execution_end");
-                await recorder.settleExecution(piOutcome, piReason);
+                await recording.finish(piOutcome, piReason);
                 targetHostedSession.forgetExecutionToolCalls(recorder.executionId);
             }
         }
@@ -3406,7 +3056,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
         unsubscribeMetrics =
             executionSession && executionSession.kind !== "pi"
                 ? () => {}
-                : attachSessionMetricsObserver(session as AgentSession, hostedSession, contextProjection);
+                : sessionExecutionRecording.pi.attach(session as AgentSession, hostedSession, contextProjection);
         subscriberState =
             executionSession && executionSession.kind !== "pi"
                 ? {
@@ -3479,7 +3129,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                 );
             } else {
                 const turnSubscribers = subscriberState;
-                const recorder = new ExecutionMetricsRecorder({
+                const recorder = sessionExecutionRecording.create({
                     projectRoot: opts.cwd || hostedSession.cwd,
                     sessionId: session.sessionManager?.getSessionId?.(),
                     managedSessionId: hostedSession.getManagedMetadata()?.runwieldSessionId,
@@ -3498,18 +3148,13 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                     mode,
                     sourceSurface: hostedSession.localInputSurface || hostedSession.notificationSurface || "cli",
                 });
-                await recorder.recordExecutionStart();
-                const exposureTools = assembleToolExposureDefinitions(
+                const recording = await sessionExecutionRecording.pi.begin(
+                    session as AgentSession,
+                    recorder,
                     tools,
                     effectiveToolDefinitions,
                     contextProjection,
                 );
-                await recorder.recordToolExposure(exposureTools);
-                await recordPiExecutionContext(recorder, session as AgentSession, contextProjection, "execution_start");
-                const priorEntryIds = new Set(
-                    session.sessionManager.getEntries().map((entry: SessionEntry) => entry.id),
-                );
-                executionMetricsForSession.set(session as AgentSession, recorder);
                 let piOutcome: ExecutionOutcome = "succeeded";
                 let piReason = "completed";
                 try {
@@ -3546,15 +3191,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                               : piOutcome;
                     throw err;
                 } finally {
-                    executionMetricsForSession.delete(session as AgentSession);
-                    await recorder.reconcilePiEntries(session.sessionManager.getEntries(), priorEntryIds);
-                    await recordPiExecutionContext(
-                        recorder,
-                        session as AgentSession,
-                        contextProjection,
-                        "execution_end",
-                    );
-                    await recorder.settleExecution(piOutcome, piReason);
+                    await recording.finish(piOutcome, piReason);
                     hostedSession?.forgetExecutionToolCalls(recorder.executionId);
                 }
             }

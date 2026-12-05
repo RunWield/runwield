@@ -30,7 +30,7 @@ import {
 } from "./mcp-bridge.ts";
 import { buildBridgedToolPromptAppendix } from "../../bridged-tools/prompt.ts";
 import { readExternalCliConversation, serializeExternalCliConversation } from "../../external-cli-conversation.ts";
-import { ExecutionMetricsRecorder } from "../../../workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 type SessionAppendMessage = Parameters<SessionManager["appendMessage"]>[0];
 
@@ -260,7 +260,7 @@ export class ClaudeCliExecutionSession {
             );
         };
 
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot: this.cwd,
             hostedSession: this.hostedSession ?? undefined,
             commandId: this.hostedSession?.activeCommandInvocationId || undefined,
@@ -296,7 +296,7 @@ export class ClaudeCliExecutionSession {
             );
         };
         observe(recorder.recordResponseLatency("turn_start"));
-        let executionOutcome: import("../../../workflow/execution-metrics.ts").ExecutionOutcome = "succeeded";
+        let executionOutcome: import("@runwield/session-runtime/execution-recording").ExecutionOutcome = "succeeded";
         let failureKind: string | undefined;
 
         let flushRuntimeDeltas = () => {};

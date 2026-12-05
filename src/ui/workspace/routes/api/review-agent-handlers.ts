@@ -18,7 +18,10 @@ import {
     type GuidedReviewPlanAttributes,
 } from "@runwield/workflow/review";
 import { RuntimeUsageTotals, type UsageAvailability } from "@runwield/session-runtime/events";
-import { ExecutionMetricsRecorder } from "../../../../shared/workflow/execution-metrics.ts";
+import {
+    sessionExecutionRecording,
+    type ExecutionMetricsRecorder,
+} from "@runwield/session-runtime/execution-recording";
 import {
     buildAiReviewPrompt,
     validateAiReviewResult,
@@ -512,7 +515,7 @@ function finishGuideJobUsage(entry: ReviewGuideJobEntry) {
 
 async function runGuideJob(state: ReviewAgentState, entry: ReviewGuideJobEntry, changedFiles: string[]) {
     // Capture the boundary for every engine, including internally measured wld jobs and fixtures.
-    const boundaryRecorder = new ExecutionMetricsRecorder({
+    const boundaryRecorder = sessionExecutionRecording.create({
         projectRoot: state.cwd,
         executionId: `guide_${entry.info.id}`,
         requestId: `guide_${entry.info.id}`,

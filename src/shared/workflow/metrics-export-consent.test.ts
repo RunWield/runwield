@@ -26,7 +26,7 @@ import {
 } from "./metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "./metrics-export-scheduler.ts";
 import { clearUsageHistory } from "./usage-reporting.ts";
-import { SessionContextMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
@@ -340,7 +340,7 @@ test("final authorization refuses a cached exporter identity after approval remo
 
 test("manual compaction started before export approval never exports its later usage", async () => {
     await withMetricsExportFixture(async (f) => {
-        const recorder = new SessionContextMetricsRecorder(f.project, "manual", "compact");
+        const recorder = sessionExecutionRecording.context.create(f.project, "manual", "compact");
         await recorder.start({ samplingPoint: "before_compaction", currentUsage: 100 });
         await f.grant();
         const message = fauxAssistantMessage(fauxText("summary"));

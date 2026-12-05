@@ -13,7 +13,7 @@ import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
@@ -131,7 +131,7 @@ for (const completeRepair of [true, false]) {
 
 test("interrupted non-Plan work stays ongoing and tool fan-out creates no model requests", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             sessionId: "discussion",
             executionId: "discussion-turn",

@@ -15,7 +15,7 @@ import { sessionImageAttachments } from "@runwield/session-runtime/host/image-at
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createSeeImageTool } from "../../tools/see-image.ts";
-import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import {
     getPackagePromptTemplatePaths,
     mappedRemotePackageSettings,
@@ -157,7 +157,7 @@ export async function createBoundedRemoteModelSession(options: {
                     onModelStart: options.personalOwner
                         ? async () => {
                               // Capture consent and identity per request.
-                              const recorder = new ExecutionMetricsRecorder({
+                              const recorder = sessionExecutionRecording.create({
                                   projectRoot: options.cwd,
                                   sessionId: sessionManager.getSessionId(),
                                   agentName,

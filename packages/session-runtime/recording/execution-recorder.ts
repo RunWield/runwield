@@ -1,120 +1,40 @@
-/**
- * @module shared/workflow/execution-metrics
- * Cohesive execution metrics recording for RunWield local workflow metrics.
- *
- * Owns execution identity, monotonic ordering, tool exposure denominators,
- * lifecycle pairing, bash normalization, batch/memory operation extraction,
- * usage reconciliation, context snapshots, and execution settlement.
- */
+import {
+    workflowMetrics,
+    type ContextSnapshotUsageState,
+    type WorkflowMetricV2Input,
+} from "@runwield/workflow/metrics";
+import type { HostedSession } from "../hosted-session.ts";
+import { readCommittedSessionPlanIdAtTime } from "../persistence.ts";
+import type { AssociationTimeScope } from "../plan-association.ts";
 
-import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
-import type { HostedSession } from "@runwield/session-runtime/host";
-import { readCommittedSessionPlanIdAtTime } from "@runwield/session-runtime/persistence";
-import { estimateContextTextTokens, type AssociationTimeScope } from "@runwield/session-runtime/transcript";
-import { classifyToolSubUsage } from "./tool-call-metrics.ts";
+import { getCustomSetting, getMergedCustomSetting } from "@runwield/pi-ai/settings";
+import type { AssistantMessage, ToolCall, Usage } from "@earendil-works/pi-ai";
+import type { SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
+import {
+    classifyMemoryOperation,
+    classifyToolSubUsage,
+    estimateToolSchemaTokens,
+    evaluateToolResultMetrics,
+    extractCodeBatchOperations,
+    normalizeBashCommand,
+    type ToolExposureObservation,
+    type ToolResultObservation,
+} from "./tool-measurements.ts";
 
-import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
-
+/** Whether the operation belongs to the root, an isolated Agent, or a delegate. */
 export type ExecutionKind = "root" | "isolated" | "delegated";
+/** Whether the operation runs in the foreground or background. */
 export type ExecutionMode = "foreground" | "background";
+/** The observed result of an individual tool call. */
 export type ToolCallOutcome = "success" | "error" | "canceled" | "rejected" | "incomplete";
+/** The terminal result supplied by the execution host. */
 export type ExecutionOutcome = "succeeded" | "failed" | "canceled" | "rejected" | "interrupted";
+/** The operation that produced a model usage observation. */
 export type UsageKind = "turn" | "request" | "compaction" | "summary" | "standalone";
+/** How much of the expected measurement data the source supplied. */
 export type MeasurementAvailability = "complete" | "partial" | "unavailable";
 
-/** Session-local context operations use auxiliary measurement identities, not Agent turns. */
-export class SessionContextMetricsRecorder {
-    private readonly recorderId = `rec_${crypto.randomUUID()}`;
-    private readonly startedAt = Date.now();
-    private seq = 0;
-    private readonly usageRecorder: ExecutionMetricsRecorder;
-
-    constructor(
-        private readonly projectRoot: string,
-        private readonly sessionId: string | null,
-        private readonly commandId: string | null,
-        hostedSession?: HostedSession,
-    ) {
-        this.usageRecorder = new ExecutionMetricsRecorder({
-            projectRoot,
-            hostedSession,
-            sessionId: sessionId ?? undefined,
-            managedSessionId: hostedSession?.getManagedMetadata()?.runwieldSessionId,
-            segmentId: hostedSession?.getManagedMetadata()?.currentSegmentId,
-            commandId: commandId ?? undefined,
-            dispatchKind: "auxiliary",
-            userInitiated: false,
-        });
-    }
-
-    private async record(event: WorkflowMetricV2Input["event"], fields: Partial<WorkflowMetricV2Input>): Promise<void> {
-        await workflowMetrics.recording.record(
-            {
-                v: 2,
-                category: event.startsWith("retry_") ? "execution" : "context",
-                event,
-                recorderId: this.recorderId,
-                ...this.usageRecorder.measurementBoundary(),
-                seq: this.seq++,
-                sessionId: this.sessionId,
-                commandId: this.commandId,
-                ...fields,
-            },
-            this.projectRoot,
-        );
-    }
-
-    async start(snapshot: ContextSnapshotObservation): Promise<void> {
-        await this.usageRecorder.recordExecutionStart();
-        await this.record("context_snapshot", {
-            samplingPoint: "before_compaction",
-            capacity: snapshot.capacity ?? null,
-            currentUsage: snapshot.currentUsage ?? null,
-            staticCategoryCounts: snapshot.staticCategoryCounts ?? null,
-            usageState: snapshot.usageState ?? "estimated",
-        });
-        await this.record("compaction_started", { reason: "manual", beforeTokens: snapshot.currentUsage ?? null });
-    }
-
-    async retryStart(attempt: number, maxAttempts: number, delayMs: number): Promise<void> {
-        await this.record("retry_started", { retrySource: "summarization_retry", attempt, maxAttempts, delayMs });
-    }
-
-    async retryFinish(attempt: number, outcome: "succeeded" | "failed" | "canceled"): Promise<void> {
-        await this.record("retry_finished", { retrySource: "summarization_retry", attempt, outcome });
-        await workflowMetrics.recording.drain(100);
-    }
-
-    async finish(
-        outcome: "success" | "error" | "canceled",
-        before: number | null,
-        after: number | null,
-        capacity: number | null,
-        entries: import("@earendil-works/pi-coding-agent").SessionEntry[],
-        priorIds: Set<string>,
-    ): Promise<void> {
-        await this.usageRecorder.reconcilePiEntries(entries, priorIds);
-        await this.record("context_snapshot", {
-            samplingPoint: "after_compaction",
-            capacity,
-            currentUsage: null,
-            usageState: "unknown_after_compaction",
-        });
-        await this.record("compaction_finished", {
-            outcome,
-            beforeTokens: before,
-            afterTokens: after,
-            durationMs: Math.max(0, Date.now() - this.startedAt),
-        });
-        await this.usageRecorder.settleExecution(
-            outcome === "success" ? "succeeded" : outcome === "canceled" ? "canceled" : "failed",
-            "manual_compaction_completed",
-        );
-        await workflowMetrics.recording.drain(100);
-    }
-}
-
+/** Known execution links and capture settings supplied by the host. */
 export interface ExecutionRecorderOptions {
     projectRoot: string;
     /** Owned workflow context supplies a known Plan name, never association history alone. */
@@ -135,7 +55,7 @@ export interface ExecutionRecorderOptions {
     provider?: string;
     model?: string;
     backend?: string;
-    dispatchKind?: import("@runwield/session-runtime/request-attempts").RequestDispatchKind | "named" | string;
+    dispatchKind?: string;
     executionKind?: ExecutionKind;
     mode?: ExecutionMode;
     sourceSurface?: string;
@@ -148,6 +68,7 @@ interface ModelUsageTiming {
     scope: AssociationTimeScope | null;
 }
 
+/** Measured model usage, including source timing and aggregation basis when available. */
 export interface ModelUsageObservation {
     /** Original source observation instant, when available; never inferred from settlement. */
     observedAt?: string | null;
@@ -176,6 +97,7 @@ export interface ModelUsageObservation {
     requestId?: string;
 }
 
+/** Observed context size and capacity at a named point in the execution. */
 export interface ContextSnapshotObservation {
     capacity?: number | null;
     currentUsage?: number | null;
@@ -184,19 +106,12 @@ export interface ContextSnapshotObservation {
         toolsTokens?: number;
         messagesTokens?: number;
     } | null;
-    usageState?:
-        | "estimated"
-        | "reported"
-        | "unknown_after_compaction"
-        | "normal"
-        | "approaching_limit"
-        | "clean"
-        | "overflow"
-        | string;
+    usageState?: ContextSnapshotUsageState;
     samplingPoint:
         "execution_start" | "execution_end" | "turn_start" | "turn_end" | "before_compaction" | "after_compaction";
 }
 
+/** Observed response milestones or duration measurements for one turn or request. */
 export interface ResponseLatencyObservation {
     requestStartedAt?: number | null;
     firstResponseAt?: number | null;
@@ -209,390 +124,18 @@ export interface ResponseLatencyObservation {
     availability?: MeasurementAvailability;
 }
 
-const KNOWN_GIT_SUBCOMMANDS = new Set([
-    "status",
-    "diff",
-    "log",
-    "show",
-    "add",
-    "commit",
-    "checkout",
-    "switch",
-    "branch",
-    "worktree",
-    "fetch",
-    "pull",
-    "push",
-    "stash",
-    "rebase",
-    "merge",
-    "reset",
-    "restore",
-    "remote",
-    "rev-parse",
-    "tag",
-    "clean",
-    "rm",
-]);
-
-const KNOWN_DENO_PUBLIC_TASKS = new Set(["test", "check", "lint", "fmt", "ci", "seams:check", "build"]);
-
-const KNOWN_PACKAGE_TASKS = new Set(["test", "check", "lint", "fmt", "ci", "build"]);
-
-const KNOWN_SAFE_BINARIES = new Set([
-    "ls",
-    "find",
-    "grep",
-    "rg",
-    "cat",
-    "head",
-    "tail",
-    "sed",
-    "awk",
-    "pwd",
-    "cd",
-    "mkdir",
-    "rm",
-    "cp",
-    "mv",
-    "touch",
-    "chmod",
-    "wc",
-    "diff",
-    "curl",
-    "jq",
-    "sleep",
-    "echo",
-    "cmake",
-]);
-
-/**
- * Normalizes a bash command line into ordered safe labels.
- * Strips all arguments, flags, environment assignments, paths, redirects, and literal values.
- * Dynamic expressions, command substitution, or malformed syntax result in ["unknown"].
- */
-export function normalizeBashCommand(command: string): string[] {
-    if (!command || typeof command !== "string") return ["unknown"];
-    const trimmed = command.trim();
-    if (!trimmed) return ["unknown"];
-
-    // Detect dynamic expressions, command substitutions, expansions, and backticks.
-    if (
-        /`|\$\(|\$\{|\$\(\(|\$\[|\$[A-Za-z_0-9@*?#$!-]|<[<(]|<<|[\r\n]|\(/.test(trimmed) ||
-        /\b(?:sh|bash|zsh|dash)\s+-c\b|(?:^|[;&|]\s*)\b(?:sh|bash|zsh|dash)\b/.test(trimmed) ||
-        !isBalancedQuoting(trimmed)
-    ) {
-        return ["unknown"];
-    }
-
-    // Split safely by shell pipeline/chain operators: |, &&, ||, ;, &
-    const segments = splitShellSegments(trimmed);
-    if (!segments) return ["unknown"];
-    const labels: string[] = [];
-
-    for (const segment of segments) {
-        const label = classifySingleCommandSegment(segment);
-        if (label) labels.push(label);
-    }
-
-    return labels.length > 0 ? labels : ["other"];
+/** Context fields supplied with a separate sampling point, including legacy field names. */
+interface ContextSnapshotFields {
+    capacityTokens?: number | null;
+    currentTokens?: number | null;
+    capacity?: number | null;
+    currentUsage?: number | null;
+    usageState?: ContextSnapshotUsageState;
+    staticCategoryCounts?: Record<string, number> | null;
 }
 
-function isBalancedQuoting(input: string): boolean {
-    let singleOpen = false;
-    let doubleOpen = false;
-    for (let i = 0; i < input.length; i++) {
-        const char = input[i];
-        if (char === "\\" && (singleOpen || doubleOpen)) {
-            i++;
-            continue;
-        }
-        if (char === "'" && !doubleOpen) singleOpen = !singleOpen;
-        else if (char === '"' && !singleOpen) doubleOpen = !doubleOpen;
-    }
-    return !singleOpen && !doubleOpen;
-}
-
-function splitShellSegments(input: string): string[] | null {
-    const segments: string[] = [];
-    let current = "";
-    let singleOpen = false;
-    let doubleOpen = false;
-
-    for (let i = 0; i < input.length; i++) {
-        const char = input[i];
-        if (char === "'" && !doubleOpen) singleOpen = !singleOpen;
-        else if (char === '"' && !singleOpen) doubleOpen = !doubleOpen;
-
-        if (!singleOpen && !doubleOpen) {
-            const prevChar = i > 0 ? input[i - 1] : "";
-            if (char === "&" && (prevChar === ">" || prevChar === "<")) {
-                current += char;
-                continue;
-            }
-
-            if (char === "|" || char === "&" || char === ";") {
-                if (char === "|" && input[i + 1] === "|") {
-                    i++;
-                } else if (char === "&" && input[i + 1] === "&") {
-                    i++;
-                }
-                if (!current.trim()) return null;
-                segments.push(current.trim());
-                current = "";
-                continue;
-            }
-        }
-        current += char;
-    }
-    if (!current.trim()) return null;
-    segments.push(current.trim());
-    return segments;
-}
-
-function tokenizeCommandWords(segment: string): string[] {
-    // Strip redirection like > /dev/null, 2>&1, >> file, < file
-    const cleaned = segment.replace(/>>\s*\S+|>\s*\S+|2>&1|<&[0-9]+|<\s*\S+/g, " ").trim();
-    const words: string[] = [];
-    let current = "";
-    let singleOpen = false;
-    let doubleOpen = false;
-
-    for (let i = 0; i < cleaned.length; i++) {
-        const char = cleaned[i];
-        if (char === "'" && !doubleOpen) {
-            singleOpen = !singleOpen;
-            continue;
-        }
-        if (char === '"' && !singleOpen) {
-            doubleOpen = !doubleOpen;
-            continue;
-        }
-        if (!singleOpen && !doubleOpen && /\s/.test(char)) {
-            if (current) {
-                words.push(current);
-                current = "";
-            }
-            continue;
-        }
-        current += char;
-    }
-    if (current) words.push(current);
-    return words;
-}
-
-function classifySingleCommandSegment(segment: string): string {
-    const rawTokens = tokenizeCommandWords(segment);
-    // Strip leading env assignments: FOO=bar, A=1
-    const tokens = rawTokens.filter((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-    if (tokens.length === 0) return "other";
-
-    let binary = tokens[0].trim();
-    if (binary.includes("/") || binary.includes("\\")) {
-        binary = binary.split(/[\\/]/).pop() || binary;
-    }
-
-    if (binary === "git") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub && KNOWN_GIT_SUBCOMMANDS.has(sub)) return `git ${sub}`;
-        return "git other";
-    }
-
-    if (binary === "deno") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub === "task") {
-            const task = tokens[2]?.trim().toLowerCase();
-            if (task && KNOWN_DENO_PUBLIC_TASKS.has(task)) return `deno task ${task}`;
-            return "deno task other";
-        }
-        if (sub && ["test", "check", "lint", "fmt", "run", "compile"].includes(sub)) {
-            return `deno ${sub}`;
-        }
-        return "deno other";
-    }
-
-    if (binary === "npm") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub === "test") return "npm test";
-        if (sub === "run") {
-            const task = tokens[2]?.trim().toLowerCase();
-            if (task && KNOWN_PACKAGE_TASKS.has(task)) return `npm run ${task}`;
-            return "npm run other";
-        }
-        if (sub && ["ci", "install", "build"].includes(sub)) return `npm ${sub}`;
-        return "npm other";
-    }
-
-    if (binary === "pnpm" || binary === "yarn" || binary === "bun") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub === "test") return `${binary} test`;
-        if (sub === "run") {
-            const task = tokens[2]?.trim().toLowerCase();
-            if (task && KNOWN_PACKAGE_TASKS.has(task)) return `${binary} run ${task}`;
-            return `${binary} run other`;
-        }
-        if (sub && ["ci", "install", "build"].includes(sub)) return `${binary} ${sub}`;
-        return `${binary} other`;
-    }
-
-    if (binary === "cargo") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub && ["test", "check", "build", "clippy"].includes(sub)) return `cargo ${sub}`;
-        return "cargo other";
-    }
-
-    if (binary === "go") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub && ["test", "build", "vet"].includes(sub)) return `go ${sub}`;
-        return "go other";
-    }
-
-    if (binary === "pytest") return "pytest";
-
-    if (binary === "python" || binary === "python3") {
-        const rest = tokens.slice(1).join(" ");
-        if (rest.includes("-m pytest")) return "pytest";
-        return "python other";
-    }
-
-    if (KNOWN_SAFE_BINARIES.has(binary)) return binary;
-
-    return "other";
-}
-
-/**
- * Extracts action and scope from Memory tool calls.
- * Omits query, content, tags, and document IDs.
- */
-export function classifyMemoryOperation(
-    toolNameOrArgs: string | Record<string, unknown>,
-    maybeArgs?: unknown,
-): { action: "recall" | "store" | "delete"; scope: "project" | "global" | "unified" } | null {
-    const isString = typeof toolNameOrArgs === "string";
-    const toolName = isString ? toolNameOrArgs : "memory";
-    const args = isString ? maybeArgs : toolNameOrArgs;
-
-    const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-
-    // Check if mnemoteca CLI command line was passed
-    if (typeof record.CommandLine === "string" || typeof record.command === "string") {
-        const cmd = ((record.CommandLine || record.command) as string).toLowerCase();
-        if (cmd.includes("mnemoteca")) {
-            let action: "recall" | "store" | "delete" = "recall";
-            if (cmd.includes(" add ") || cmd.includes(" store ")) action = "store";
-            else if (cmd.includes(" delete ") || cmd.includes(" rm ")) action = "delete";
-            else action = "recall";
-
-            const scope: "project" | "global" | "unified" =
-                cmd.includes(" -g") || cmd.includes(" --global") ? "global" : "project";
-            return { action, scope };
-        }
-    }
-
-    if (!toolName.startsWith("memory") && !record.action) return null;
-
-    let action: "recall" | "store" | "delete" = "recall";
-    if (toolName === "memory" || !toolName) {
-        if (record.action === "store") action = "store";
-        else if (record.action === "delete") action = "delete";
-        else action = "recall";
-    } else if (toolName.includes("store") || toolName.includes("write")) {
-        action = record.action === "delete" ? "delete" : "store";
-    } else if (toolName.includes("delete")) {
-        action = "delete";
-    }
-
-    let scope: "project" | "global" | "unified" = "project";
-    if (action === "recall") {
-        scope = "unified";
-    } else {
-        if (toolName.endsWith("_global") || record.scope === "global") scope = "global";
-        else scope = "project";
-    }
-
-    return { action, scope };
-}
-
-/**
- * Extracts requested code_batch child operations and statuses.
- * Excludes symbol names, file paths, and source code.
- */
-export function extractCodeBatchOperations(
-    args: unknown,
-    result?: unknown,
-): Array<{
-    batchKind: "show" | "outline";
-    status: "success" | "error" | "truncated" | "unavailable";
-    truncated: boolean | null;
-}> {
-    const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-    const operations = Array.isArray(record.operations) ? record.operations : [];
-    if (operations.length === 0) return [];
-
-    let resultItems: Array<Record<string, unknown>> = [];
-    if (result && typeof result === "object") {
-        const resObj = result as Record<string, unknown>;
-        const details =
-            resObj.details && typeof resObj.details === "object" ? (resObj.details as Record<string, unknown>) : null;
-        if (Array.isArray(resObj.results)) {
-            resultItems = resObj.results.filter((item): item is Record<string, unknown> =>
-                Boolean(item && typeof item === "object"),
-            );
-        } else if (details && Array.isArray(details.results)) {
-            resultItems = details.results.filter((item): item is Record<string, unknown> =>
-                Boolean(item && typeof item === "object"),
-            );
-        }
-    }
-
-    return operations.map((op, index) => {
-        const opObj = op && typeof op === "object" ? (op as Record<string, unknown>) : {};
-        const opKind =
-            typeof opObj.op === "string"
-                ? opObj.op
-                : typeof opObj.kind === "string"
-                  ? opObj.kind
-                  : typeof opObj.type === "string"
-                    ? opObj.type
-                    : "";
-        const batchKind: "show" | "outline" = opKind === "outline" ? "outline" : "show";
-
-        const resItem = resultItems[index];
-        let status: "success" | "error" | "truncated" | "unavailable" = "unavailable";
-        let truncated: boolean | null = null;
-
-        if (resItem) {
-            if (typeof resItem.truncated === "boolean") truncated = resItem.truncated;
-            if (resItem.status === "success") status = "success";
-            if (resItem.status === "error" || resItem.isError === true || resItem.error) status = "error";
-            else if (resItem.status === "truncated" || resItem.truncated === true) {
-                status = "truncated";
-                truncated = true;
-            }
-        }
-
-        return { batchKind, status, truncated };
-    });
-}
-
-/**
- * Estimates schema-only tokens and resident-context tokens for a Tool Definition.
- */
-export function estimateToolSchemaTokens(definition: {
-    name: string;
-    description?: string;
-    parameters?: unknown;
-    residentTokens?: number;
-}): { schemaTokens: number; residentTokens: number } {
-    const schemaString = definition.parameters ? JSON.stringify(definition.parameters) : "";
-    const schemaTokens = estimateContextTextTokens(schemaString);
-    const residentTokens =
-        definition.residentTokens ??
-        estimateContextTextTokens(
-            `Tool: ${definition.name}\nDescription: ${definition.description || ""}\nParameters schema: ${schemaString}`,
-        );
-    return { schemaTokens, residentTokens };
-}
+type CompactionReason = "manual" | "threshold" | "overflow";
+type RetrySource = "auto_retry" | "summarization_retry";
 
 interface OpenToolCall {
     callId: string;
@@ -601,35 +144,35 @@ interface OpenToolCall {
     startedAt: number;
     seq: number;
     exposureId?: string;
-    args?: unknown;
+    args?: ToolCall["arguments"];
 }
 
-/**
- * Cohesive Execution Metrics Recorder.
- */
+/** Captures ordered usage and tool observations for one native execution. */
 export class ExecutionMetricsRecorder {
+    /** Identity shared by this recorder’s observations. */
     readonly recorderId: string;
+    /** Identity used to link observations to this execution. */
     readonly executionId: string;
-    readonly projectRoot: string;
-    readonly sessionId?: string;
-    readonly managedSessionId?: string;
-    readonly segmentId?: string;
-    readonly requestId?: string;
-    readonly attemptId?: string;
-    readonly turnId?: string;
-    readonly commandId?: string;
-    readonly parentExecutionId?: string;
-    readonly parentToolCallId?: string;
-    readonly taskId?: string;
-    readonly agent: string;
-    readonly provider?: string;
-    readonly model?: string;
-    readonly backend: string;
-    readonly dispatchKind: string;
-    readonly executionKind: ExecutionKind;
-    readonly mode: ExecutionMode;
-    readonly sourceSurface: string;
-    readonly userInitiated: boolean;
+    private readonly projectRoot: string;
+    private readonly sessionId?: string;
+    private readonly managedSessionId?: string;
+    private readonly segmentId?: string;
+    private readonly requestId?: string;
+    private readonly attemptId?: string;
+    private readonly turnId?: string;
+    private readonly commandId?: string;
+    private readonly parentExecutionId?: string;
+    private readonly parentToolCallId?: string;
+    private readonly taskId?: string;
+    private readonly agent: string;
+    private readonly provider?: string;
+    private readonly model?: string;
+    private readonly backend: string;
+    private readonly dispatchKind: string;
+    private readonly executionKind: ExecutionKind;
+    private readonly mode: ExecutionMode;
+    private readonly sourceSurface: string;
+    private readonly userInitiated: boolean;
     private historyEpoch: string;
     private collectionEpoch: string;
     private readonly collectionEnabledAtCall: boolean;
@@ -655,9 +198,10 @@ export class ExecutionMetricsRecorder {
     private reconciledUsageEntryIds = new Set<string>();
     private pendingUsageEntryIds = new Set<string>();
     private piEntryTurnIds = new Map<string, string>();
-    private piMessageTiming = new WeakMap<import("@earendil-works/pi-ai").AssistantMessage, ModelUsageTiming>();
+    private piMessageTiming = new WeakMap<AssistantMessage, ModelUsageTiming>();
     private settled = false;
 
+    /** Capture the current measurement boundary and establish the execution identity. */
     constructor(options: ExecutionRecorderOptions) {
         this.recorderId = `rec_${crypto.randomUUID()}`;
         this.executionId = options.executionId || `exec_${crypto.randomUUID()}`;
@@ -742,6 +286,7 @@ export class ExecutionMetricsRecorder {
         };
     }
 
+    /** Record execution start and adopt the persisted measurement boundary. */
     async recordExecutionStart(): Promise<void> {
         this.startedAt = Date.now();
         const result = await workflowMetrics.recording.record(
@@ -761,8 +306,9 @@ export class ExecutionMetricsRecorder {
         }
     }
 
+    /** Record the available tool inventory and return its exposure ID. */
     async recordToolExposure(
-        tools: Array<{ name: string; description?: string; parameters?: unknown; residentTokens?: number }>,
+        tools: readonly ToolExposureObservation[],
         inventoryCoverage: MeasurementAvailability = "complete",
     ): Promise<string> {
         const exposureId = `exp_${crypto.randomUUID()}`;
@@ -825,9 +371,7 @@ export class ExecutionMetricsRecorder {
     }
 
     /** The bridge's committed messages are its authoritative call observations. */
-    async recordBridgeMessage(
-        message: import("@earendil-works/pi-coding-agent").SessionMessageEntry["message"],
-    ): Promise<void> {
+    async recordBridgeMessage(message: SessionMessageEntry["message"]): Promise<void> {
         if (message.role === "assistant") {
             for (const part of message.content) {
                 if (part.type === "toolCall") await this.recordToolStart(part.id, part.name, part.arguments);
@@ -868,6 +412,7 @@ export class ExecutionMetricsRecorder {
         }
     }
 
+    /** Record an unpaired native observation once for a known call or step. */
     async recordNativeToolInfo(observation: {
         toolName?: string;
         callId?: string;
@@ -899,7 +444,8 @@ export class ExecutionMetricsRecorder {
         );
     }
 
-    async recordToolStart(callId: string, toolName: string, args?: unknown): Promise<void> {
+    /** Begin a tool call and reserve sequence positions for its safe operation labels. */
+    async recordToolStart(callId: string, toolName: string, args?: ToolCall["arguments"]): Promise<void> {
         if (!callId || this.settled || this.openToolCalls.has(callId) || this.completedToolCallIds.has(callId)) return;
         const subUsage = classifyToolSubUsage(toolName, args);
         const seq = this.nextSeq();
@@ -918,11 +464,8 @@ export class ExecutionMetricsRecorder {
 
         // Capture child observations before any asynchronous write can interleave with this call.
         const command =
-            toolName === "bash" &&
-            args &&
-            typeof args === "object" &&
-            typeof (args as { command?: unknown }).command === "string"
-                ? (args as { command: string }).command
+            toolName === "bash" && args && typeof args === "object" && typeof args.command === "string"
+                ? args.command
                 : "";
         const labels = toolName === "bash" ? normalizeBashCommand(command) : [];
         const memoryOp = toolName.startsWith("memory") ? classifyMemoryOperation(toolName, args) : null;
@@ -976,6 +519,7 @@ export class ExecutionMetricsRecorder {
         }
     }
 
+    /** Close a recorded tool call with its outcome, result sizes, and observed batch child statuses. */
     async recordToolFinish(
         callId: string,
         toolName: string,
@@ -984,9 +528,9 @@ export class ExecutionMetricsRecorder {
             reason?: string;
             isError?: boolean;
             durationMs?: number | null;
-            result?: unknown;
+            result?: ToolResultObservation;
             truncated?: boolean | null;
-            args?: unknown;
+            args?: ToolCall["arguments"];
         } = {},
     ): Promise<void> {
         if (!callId || this.settled || this.completedToolCallIds.has(callId)) return;
@@ -1073,7 +617,7 @@ export class ExecutionMetricsRecorder {
     }
 
     /** Pi persists this same message object after message_end. Keep its own observed edges. */
-    recordPiAssistantMessageEnd(message: import("@earendil-works/pi-ai").AssistantMessage): void {
+    recordPiAssistantMessageEnd(message: AssistantMessage): void {
         const startedAt = this.getObservedTurnStartedAt();
         this.piMessageTiming.set(message, {
             startedAt,
@@ -1085,10 +629,7 @@ export class ExecutionMetricsRecorder {
     }
 
     /** Associate persisted Pi entries with the turn that produced them before settlement. */
-    associatePiTurnEntries(
-        entries: import("@earendil-works/pi-coding-agent").SessionEntry[],
-        priorIds: Set<string>,
-    ): void {
+    associatePiTurnEntries(entries: SessionEntry[], priorIds: Set<string>): void {
         if (!this.currentTurnId) return;
         for (const entry of entries) {
             if (!priorIds.has(entry.id)) this.piEntryTurnIds.set(entry.id, this.currentTurnId);
@@ -1096,13 +637,10 @@ export class ExecutionMetricsRecorder {
     }
 
     /** Reconcile only entries appended during this operation, including failed turns. */
-    async reconcilePiEntries(
-        entries: import("@earendil-works/pi-coding-agent").SessionEntry[],
-        priorIds: Set<string>,
-    ): Promise<void> {
+    async reconcilePiEntries(entries: SessionEntry[], priorIds: Set<string>): Promise<void> {
         for (const entry of entries) {
             if (priorIds.has(entry.id)) continue;
-            let usage: import("@earendil-works/pi-ai").Usage | undefined;
+            let usage: Usage | undefined;
             let usageKind: UsageKind = "turn";
             let provider = this.provider;
             let model = this.model;
@@ -1174,6 +712,7 @@ export class ExecutionMetricsRecorder {
         return this.segmentId && planName ? { segmentId: this.segmentId, ts, planName } : null;
     }
 
+    /** Record measured usage once for its source and link it to the committed Plan when available. */
     async recordModelUsage(
         usage: ModelUsageObservation,
         scope: AssociationTimeScope | null = this.modelUsageScope(
@@ -1259,30 +798,15 @@ export class ExecutionMetricsRecorder {
         }
     }
 
+    /** Record measured or estimated context without retaining its content. */
     async recordContextSnapshot(
-        samplingPointOrSnapshot:
-            | ContextSnapshotObservation
-            | "execution_start"
-            | "execution_end"
-            | "turn_start"
-            | "turn_end"
-            | "before_compaction"
-            | "after_compaction",
-        maybeSnapshot?: {
-            capacityTokens?: number | null;
-            currentTokens?: number | null;
-            capacity?: number | null;
-            currentUsage?: number | null;
-            usageState?: "normal" | "approaching_limit" | "clean" | "overflow" | string;
-            staticCategoryCounts?: Record<string, number> | null;
-        },
+        samplingPointOrSnapshot: ContextSnapshotObservation | ContextSnapshotObservation["samplingPoint"],
+        maybeSnapshot?: ContextSnapshotFields,
     ): Promise<void> {
-        let samplingPoint:
-            "execution_start" | "execution_end" | "turn_start" | "turn_end" | "before_compaction" | "after_compaction" =
-            "turn_end";
+        let samplingPoint: ContextSnapshotObservation["samplingPoint"] = "turn_end";
         let capacity: number | null = null;
         let currentUsage: number | null = null;
-        let usageState = "normal";
+        let usageState: ContextSnapshotUsageState = "normal";
         let staticCategoryCounts: Record<string, number> | null = null;
 
         if (typeof samplingPointOrSnapshot === "string") {
@@ -1319,8 +843,8 @@ export class ExecutionMetricsRecorder {
         );
     }
 
-    async recordCompactionStart(options: {
-        reason: "manual" | "threshold" | "overflow";
+    private async recordCompactionStart(options: {
+        reason: CompactionReason;
         beforeTokens?: number | null;
     }): Promise<void> {
         await workflowMetrics.recording.record(
@@ -1336,7 +860,7 @@ export class ExecutionMetricsRecorder {
         );
     }
 
-    async recordCompactionFinish(options: {
+    private async recordCompactionFinish(options: {
         outcome: "succeeded" | "failed" | "canceled";
         beforeTokens?: number | null;
         afterTokens?: number | null;
@@ -1357,8 +881,9 @@ export class ExecutionMetricsRecorder {
         );
     }
 
+    /** Record the start or outcome of a context compaction. */
     async recordCompaction(options: {
-        reason?: "manual" | "threshold" | "overflow" | string;
+        reason?: CompactionReason;
         phase?: "start" | "end" | "finish";
         outcome?: "succeeded" | "failed" | "canceled" | "error" | "success";
         tokensBefore?: number | null;
@@ -1388,8 +913,9 @@ export class ExecutionMetricsRecorder {
         });
     }
 
+    /** Record the attempt number, limit, and delay before a retry. */
     async recordRetryStart(options: {
-        retrySource: "auto_retry" | "summarization_retry";
+        retrySource: RetrySource;
         attempt: number;
         maxAttempts: number;
         delayMs: number;
@@ -1409,8 +935,9 @@ export class ExecutionMetricsRecorder {
         );
     }
 
+    /** Record the observed outcome of a retry attempt. */
     async recordRetryFinish(options: {
-        retrySource: "auto_retry" | "summarization_retry";
+        retrySource: RetrySource;
         attempt: number;
         outcome: "succeeded" | "failed" | "canceled";
         reason?: string | null;
@@ -1430,8 +957,9 @@ export class ExecutionMetricsRecorder {
         );
     }
 
+    /** Record a retry start or outcome and map model retries to the journal source. */
     async recordRetry(options: {
-        retrySource?: "model" | "auto_retry" | "summarization_retry" | string;
+        retrySource?: "model" | RetrySource;
         attempt: number;
         maxAttempts?: number;
         delayMs?: number;
@@ -1463,6 +991,7 @@ export class ExecutionMetricsRecorder {
         }
     }
 
+    /** Track live turn milestones or record an explicit latency measurement. */
     async recordResponseLatency(
         latencyOrPhase: ResponseLatencyObservation | "turn_start" | "first_response" | "first_text" | "turn_finish",
     ): Promise<void> {
@@ -1540,6 +1069,7 @@ export class ExecutionMetricsRecorder {
         );
     }
 
+    /** Close outstanding tool calls, record final coverage, and drain pending journal writes. */
     async settleExecution(outcome: ExecutionOutcome = "succeeded", reason = "completed"): Promise<void> {
         if (this.settled) return;
         this.settled = true;
@@ -1600,69 +1130,7 @@ export class ExecutionMetricsRecorder {
         await this.drain();
     }
 
-    async drain(): Promise<void> {
+    private async drain(): Promise<void> {
         await workflowMetrics.recording.drain();
     }
-}
-
-function evaluateToolResultMetrics(
-    result: unknown,
-    explicitTruncated?: boolean | null,
-): {
-    resultBytes: number | null;
-    resultTokens: number | null;
-    imageCount: number;
-    truncated: boolean | null;
-} {
-    if (result === undefined || result === null) {
-        return {
-            resultBytes: null,
-            resultTokens: null,
-            imageCount: 0,
-            truncated: explicitTruncated ?? null,
-        };
-    }
-
-    let text = "";
-    let imageCount = 0;
-    let foundTruncated = explicitTruncated ?? null;
-
-    if (typeof result === "string") {
-        text = result;
-    } else if (typeof result === "object") {
-        const obj = result as Record<string, unknown>;
-        if (typeof obj.truncated === "boolean") foundTruncated = obj.truncated;
-        if (
-            obj.details &&
-            typeof obj.details === "object" &&
-            typeof (obj.details as Record<string, unknown>).truncated === "boolean"
-        ) {
-            foundTruncated = (obj.details as Record<string, unknown>).truncated as boolean;
-        }
-
-        if (Array.isArray(obj.content)) {
-            for (const item of obj.content) {
-                if (item && typeof item === "object") {
-                    const block = item as Record<string, unknown>;
-                    if (block.type === "text" && typeof block.text === "string") {
-                        text += (text ? "\n" : "") + block.text;
-                    } else if (block.type === "image") {
-                        imageCount++;
-                    }
-                }
-            }
-        } else if (typeof obj.text === "string") {
-            text = obj.text;
-        }
-    }
-
-    const resultBytes = text ? new TextEncoder().encode(text).byteLength : 0;
-    const resultTokens = text ? estimateContextTextTokens(text) : 0;
-
-    return {
-        resultBytes,
-        resultTokens,
-        imageCount,
-        truncated: foundTruncated,
-    };
 }

@@ -6,7 +6,7 @@ import { ok as assert } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
@@ -130,7 +130,7 @@ test("delayed Pi reconciliation retains the original local day and committed Pla
                 executionAgent: "engineer",
                 triageMeta: {},
             });
-            const recorder = new ExecutionMetricsRecorder({
+            const recorder = sessionExecutionRecording.create({
                 projectRoot,
                 hostedSession: hosted,
                 managedSessionId: managed.runwieldSessionId,
@@ -227,7 +227,7 @@ test("delayed Pi reconciliation retains the original local day and committed Pla
                 report.projects[0].links.filter((link) => link.planId === "plan-alpha").map((link) => link.segmentId),
                 [alphaRow?.segmentId],
             );
-            const wrongSegment = new ExecutionMetricsRecorder({
+            const wrongSegment = sessionExecutionRecording.create({
                 projectRoot,
                 hostedSession: hosted,
                 managedSessionId: managed.runwieldSessionId,

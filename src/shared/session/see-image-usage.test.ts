@@ -1,7 +1,7 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
 import type { RuntimeCommandFixture as VisionFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import type { MeasurementAvailability, ModelUsageObservation } from "../workflow/execution-metrics.ts";
+import type { MeasurementAvailability, ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
