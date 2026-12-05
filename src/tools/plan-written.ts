@@ -29,7 +29,7 @@ import { Type } from "typebox";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
 import { CLI_BIN, normalizePlanClassification, normalizeWorkKind } from "../constants.ts";
 import { planDocumentMarkdown, resolvePlanExecutionPolicy } from "../plan-format.ts";
-import { ensurePlanIdentity, loadPlan } from "../plan-store/index.ts";
+import { ensurePlanIdentity, loadPlan, StalePlanWriteError } from "../plan-store/index.ts";
 import { assertNotReservedEpicArtifactPlanName } from "../plan-format.ts";
 import { recordPlanEvent } from "../shared/workflow/plan-lifecycle.ts";
 import { loadPlanActionEvidence } from "../shared/workflow/plan-actions.ts";
@@ -181,8 +181,16 @@ const TOOL_PARAMS = Type.Object({
     validationMarkdown: Type.Optional(
         Type.String({ description: "Verification instructions as Markdown without front matter." }),
     ),
+    readForRevision: Type.Optional(
+        Type.Literal(true, {
+            description: "With only planName, read the saved prose and write token without opening review.",
+        }),
+    ),
     expectedRevision: Type.Optional(
-        Type.String({ description: "Current Plan revision, required when replacing existing prose." }),
+        Type.String({
+            description:
+                "Required with contextMarkdown when replacing existing prose. Copy the exact token from readForRevision, not from Plan metadata.",
+        }),
     ),
     parentPlan: Type.Optional(Type.String()),
     dependencies: Type.Optional(Type.Array(Type.String())),
@@ -424,34 +432,54 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 );
             }
 
+            const readForRevision = `Call plan_written with {"planName":${JSON.stringify(planName)},"readForRevision":true} to read the saved prose and its exact expectedRevision without opening review.`;
+            if (params.readForRevision) {
+                const saved = await loadPlan(cwd, planName);
+                if (!saved)
+                    return textResult(
+                        `plan_written: Plan ${planName} not found. Create it with plan_written contextMarkdown or import it first.`,
+                    );
+                return textResult(
+                    `Plan name: ${planName}\nexpectedRevision: ${JSON.stringify(saved.revision)}\n\n${saved.body}`,
+                    { planName, revision: saved.revision },
+                );
+            }
+            if (params.contextMarkdown === undefined && params.expectedRevision !== undefined) {
+                return textResult(`expectedRevision requires contextMarkdown to revise the Plan. ${readForRevision}`);
+            }
             if (params.contextMarkdown !== undefined) {
-                await authorLocalPlan(cwd, {
-                    planName: params.planName,
-                    contextMarkdown: params.contextMarkdown,
-                    validationMarkdown: params.validationMarkdown,
-                    expectedRevision: params.expectedRevision,
-                    parentPlan: params.parentPlan,
-                    dependencies: params.dependencies,
-                    definition: {
-                        classification: params.planType
-                            ? "PROJECT"
-                            : params.expectedRevision
-                              ? undefined
-                              : triageMeta?.classification === "PROJECT"
+                try {
+                    await authorLocalPlan(cwd, {
+                        planName: params.planName,
+                        contextMarkdown: params.contextMarkdown,
+                        validationMarkdown: params.validationMarkdown,
+                        expectedRevision: params.expectedRevision,
+                        parentPlan: params.parentPlan,
+                        dependencies: params.dependencies,
+                        definition: {
+                            classification: params.planType
                                 ? "PROJECT"
-                                : "PLANNED_CHANGE",
-                        type: params.planType,
-                        targetBranch: params.targetBranch,
-                        order: params.order,
-                        summary: params.expectedRevision ? undefined : triageMeta?.summary,
-                        workKind: params.expectedRevision ? undefined : triageMeta?.workKind,
-                        complexity: params.expectedRevision ? undefined : triageMeta?.complexity,
-                        affectedPaths: params.expectedRevision ? undefined : triageMeta?.affectedPaths,
-                        ...params.definition,
-                        executionAgent: params.executionAgent,
-                        collaborationRecommendation: params.collaborationRecommendation,
-                    },
-                });
+                                : params.expectedRevision
+                                  ? undefined
+                                  : triageMeta?.classification === "PROJECT"
+                                    ? "PROJECT"
+                                    : "PLANNED_CHANGE",
+                            type: params.planType,
+                            targetBranch: params.targetBranch,
+                            order: params.order,
+                            summary: params.expectedRevision ? undefined : triageMeta?.summary,
+                            workKind: params.expectedRevision ? undefined : triageMeta?.workKind,
+                            complexity: params.expectedRevision ? undefined : triageMeta?.complexity,
+                            affectedPaths: params.expectedRevision ? undefined : triageMeta?.affectedPaths,
+                            ...params.definition,
+                            executionAgent: params.executionAgent,
+                            collaborationRecommendation: params.collaborationRecommendation,
+                        },
+                    });
+                } catch (error) {
+                    if (!(error instanceof StalePlanWriteError)) throw error;
+                    return textResult(`${error.message} ${readForRevision} Include any saved edits before retrying.`);
+                }
             }
             return await withLocalPlanWorkflow(cwd, planName, async () => {
                 const publishAcceptedPlanOutcome = (details: ToolResultDetails, images: ReviewImage[] = []) => {
@@ -807,7 +835,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                   round: 1,
                                   planName,
                                   feedback: accepted.feedback,
-                              }),
+                              }) + `\n\n${readForRevision}`,
                         { ...outcome, approvalAction: accepted.approvalAction },
                         accepted.approved,
                     );
@@ -926,10 +954,10 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         reviewResult.conversationTurn ? buildPlanConversationRequest : buildFeedbackRequestText
                     )({ round: 1, planName, feedback: reviewResult.feedback });
                     const revisionGuidance = reviewResult.revision
-                        ? `\n\nBefore revising, read the saved Plan at \`${planPath}\` to include any edits from the review. When you submit replacement prose with \`contextMarkdown\`, pass \`expectedRevision: ${JSON.stringify(reviewResult.revision)}\` exactly as shown.`
+                        ? `\n\nReview saved \`${planPath}\` with \`expectedRevision: ${JSON.stringify(reviewResult.revision)}\`.`
                         : "";
                     return textResult(
-                        appendPlanAssociationFailure(feedbackRequest + revisionGuidance),
+                        appendPlanAssociationFailure(`${feedbackRequest}${revisionGuidance}\n\n${readForRevision}`),
                         details,
                         false,
                         reviewResult.images,

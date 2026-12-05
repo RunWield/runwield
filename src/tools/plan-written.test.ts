@@ -414,3 +414,55 @@ test("plan_written prose revision preserves PROJECT metadata without planType or
         }
     });
 });
+
+test("plan_written reads the saved prose and write token without opening review", async () => {
+    await withRuntimeCommandFixture("plan-revision-token-", async ({ projectRoot }) => {
+        const planName = "proposal";
+        const initial = "# Original Plan\n";
+        const ownerEdit = "# Original Plan\n\nKeep this owner edit.\n";
+        await authorLocalPlan(projectRoot, { planName, contextMarkdown: initial });
+        const session = new HostedSession({ id: "plan-revision-token", cwd: projectRoot });
+        let reviews = 0;
+        session.setInteractionAdapter({
+            requestInteraction: (request) => {
+                if (request.type === "plan_review") reviews++;
+                return { outcome: "canceled" };
+            },
+        });
+        const tool = createPlanWrittenTool({ hostedSession: session });
+        const call = (params: Omit<Parameters<typeof tool.execute>[1], "planName">) =>
+            tool.execute(crypto.randomUUID(), { planName, ...params }, undefined, undefined, EXTENSION_CONTEXT);
+        async function readRevision(body: string) {
+            const snapshot = resultText(await call({ readForRevision: true }));
+            assertStringIncludes(snapshot, body);
+            const token = snapshot.match(/^expectedRevision: "([^"]+)"$/m)?.[1];
+            if (!token) throw new Error("Plan read did not return a write token.");
+            return token;
+        }
+        try {
+            const guessed = await call({ contextMarkdown: "# Wrong draft\n", expectedRevision: "5" });
+            assertStringIncludes(resultText(guessed), "Plan changed on disk");
+            assertStringIncludes(resultText(guessed), "readForRevision");
+            assertStringIncludes(resultText(await call({ expectedRevision: "5" })), "contextMarkdown");
+            const firstToken = await readRevision(initial);
+            assertEquals(reviews, 0);
+
+            await authorLocalPlan(projectRoot, {
+                planName,
+                contextMarkdown: ownerEdit,
+                expectedRevision: firstToken,
+            });
+            const stale = await call({ contextMarkdown: "# Outdated draft\n", expectedRevision: firstToken });
+            assertStringIncludes(resultText(stale), "Plan changed on disk");
+            const freshToken = await readRevision(ownerEdit);
+            assertEquals(reviews, 0);
+
+            const revised = ownerEdit + "\nAdd the revised scope.\n";
+            await call({ contextMarkdown: revised, expectedRevision: freshToken });
+            assertEquals(reviews, 1);
+            assertEquals((await loadPlan(projectRoot, planName))?.body, revised);
+        } finally {
+            session.dispose();
+        }
+    });
+});
