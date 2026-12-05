@@ -1,3 +1,4 @@
+import { parse as parseJson } from "@runwield/parsing/jsonc";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -272,6 +273,7 @@ test("a conflicting template opens an ordinary new Session and preserves plannin
 
 test("a conflicting execution Agent is protected and invalid settings do not submit a message", async () => {
     await withRuntimeCommandFixture("template-invalid-settings-", async ({ projectRoot, setModelResponse }) => {
+        await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         setModelResponse("done");
         const runtime = makeRuntime();
         try {
@@ -294,7 +296,22 @@ test("a conflicting execution Agent is protected and invalid settings do not sub
                 if (event.type === "user_message") messages++;
             });
             await writeTemplate(projectRoot, ["model: missing/model"]);
-            await assertRejects(() => runtime.promptUserTurn(id, { initialRequest: "/fixture" }), Error);
+            await assertRejects(
+                () => runtime.promptUserTurn(id, { initialRequest: "/fixture" }),
+                Error,
+                "Unknown invocation model override: missing/model",
+            );
+            const selectionEvents = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => {
+                    const row = parseJson(line);
+                    assert(row && typeof row === "object" && !Array.isArray(row));
+                    return row;
+                })
+                .filter((row) => row.category === "model_selection")
+                .map((row) => row.event);
+            assertEquals(selectionEvents.slice(-2), ["candidate_evaluated", "selection_failed"]);
             assertEquals(messages, 0);
             assertEquals(runtime.getSessionSnapshot(id)?.activeAgent, "engineer");
         } finally {

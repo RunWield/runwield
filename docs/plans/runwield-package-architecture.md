@@ -62,7 +62,20 @@ re-exports. Session Runtime had 62 production references and Workflow had 18. Bo
 references. The largest groups were `src/shared/workflow/` (31 Runtime and 11 Workflow references),
 `src/shared/session/` (18 Runtime references), and `src/plan-store/` (six Runtime and four Workflow references).
 
-At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and Session Runtime had 50. The mounted-store and recording extraction removed one Session Runtime reference. Session Runtime now owns [isolated Reviewer and Repair continuation](runwield-package-architecture/session-validation-feedback.md#isolated-reviewer-and-repair-continuation), which removes the dependency on the root validation adapter and brings Session Runtime to 48 direct production references. Moving the metrics journal into Workflow reduced its direct production references to 13. Moving [native Session image attachments](runwield-package-architecture/session-persistence.md#native-session-image-attachments) into Session Runtime reduced its direct production references to 44. Plans, Pi-AI and ACP have zero direct production or test references into root `src/`. Moving [native settings reads and refresh](runwield-package-architecture/native-settings-refresh.md) into Pi-AI removed one more Session Runtime reference. The remaining Workflow and Session Runtime references and the move into `apps/` are still open.
+At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and
+Session Runtime had 50. The mounted-store and recording extraction removed one Session Runtime reference.
+Moving [isolated Reviewer and Repair continuation](runwield-package-architecture/session-validation-feedback.md#isolated-reviewer-and-repair-continuation)
+into Session Runtime reduced its count to 48. Moving the metrics journal into Workflow reduced its count to 13.
+Moving [native Session image attachments](runwield-package-architecture/session-persistence.md#native-session-image-attachments)
+and [active Agent turn control](runwield-package-architecture/session-turn-control.md) into Session Runtime reduced its count
+to 44 and then to 40. Moving [native settings reads and refresh](runwield-package-architecture/native-settings-refresh.md)
+into Pi-AI reduced it to 39.
+
+Moving the [native workflow invocation contracts](runwield-package-architecture/session-workflow-invocations.md)
+into Session Runtime removed three more references. At the December 5 main checkpoint `d464f64b4`, Session Runtime
+had 36 direct production references into root `src/` and Workflow had 13. Plans, Pi-AI and ACP had zero direct
+production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move
+into `apps/` are still open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
@@ -894,9 +907,21 @@ can resolve a model and submit it to the native runtime without opening a Sessio
 | `assertNamedThinking(model, thinkingLevel, explicit)` | Apply named invocation reasoning checks and the Claude CLI restriction to the effective choice. |
 
 The strict choices report invalid references, missing credentials, and unsupported backends before a turn. SSH uses
-the authenticated laptop catalog. Session Runtime scopes a manual choice to the current Agent and emits the Engineer
-fallback status once per Session, Agent, and model. The application records the selection facts in its existing metric
-journal. [Hosted model selection](../../packages/session-runtime/invocation-model-host.ts)
+the authenticated laptop catalog.
+
+Native root construction, isolated runs, standalone Reviewer, bounded SSH, and image preflight call
+`hostedInvocationModel.select(options, hostedSession?, ignoreManualModelOverride?)` from
+`@runwield/session-runtime/host/invocation-model`. The host accepts the Pi-AI options and supplies the manual choice
+itself. A hosted call uses the current Agent's manual choice unless the caller suppresses it. It emits the Engineer
+fallback status once per Session, Agent, and model. Omitting the Session uses the same Pi-AI policy and registry
+without Session state, a transcript, or status events. Both paths await each observation in order on Workflow's
+Project recording queue before returning the successful selection or throwing the original selection error.
+[Hosted model selection](../../packages/session-runtime/invocation-model-host.ts) ·
+[Workflow recording](runwield-package-architecture/langfuse-exporter.md#workflow-metrics) ·
+[Bounded SSH recording test](../../src/shared/remote/see-image-usage.test.ts)
+
+Moving hosted invocation model selection and Prompt Template settings into Session Runtime removed three of its
+direct production references to root `src/` after the [December 5 checkpoint](#migration-status).
 
 The Session chooses the Agent, prompt, allowed tools, and collaboration policy. The coding-agent binding submits prompts and steering messages, applies provider settings, and converts direct completions into text, usage, and an outcome. An abort signal follows the request to the provider. Session identity, transcripts, and workflow transitions stay with their current owners. [Coding-agent binding](../../packages/pi-ai/coding-agent.ts) · [Turn inputs and results](../../packages/pi-ai/turn.ts)
 
