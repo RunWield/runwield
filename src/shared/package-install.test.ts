@@ -1,18 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { env as processEnv } from "node:process";
-import { writeRuntimeExecutableFixture } from "../testing/runtime-executable-fixture.ts";
+import {
+    removeExecutableFixtureDirectory,
+    writeRuntimeExecutableFixture,
+} from "../testing/runtime-executable-fixture.ts";
 import { assertEquals } from "../testing/assertions.ts";
 import { test } from "node:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { platform } from "node:process";
-import { join } from "node:path";
-import {
-    bundledHelperDirectoryForInstall,
-    packageMetadataPathForExecutablePath,
-    prependToPathEnv,
-    readRunWieldPackageInstallSync,
-} from "./package-install.ts";
+import { delimiter, join } from "node:path";
+import { exposeBundledHelpersSync, readRunWieldPackageInstallSync } from "@runwield/resources/runtime-install";
+import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 
 test("package metadata is read beside the real executable", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-package-install-"));
@@ -38,10 +37,6 @@ test("package metadata is read beside the real executable", async () => {
             }),
         );
 
-        assertEquals(
-            packageMetadataPathForExecutablePath(link),
-            join(await realpath(libexec), "runwield-install.json"),
-        );
         assertEquals(readRunWieldPackageInstallSync(link)?.updateCommand, "brew upgrade gandazgul/tap/wld");
         await writeFile(
             join(libexec, "runwield-install.json"),
@@ -74,49 +69,63 @@ test("invalid or absent package metadata does not classify a standalone executab
     }
 });
 
-test("WinGet helper lookup requires a complete sibling helper directory", async () => {
-    const root = await mkdtemp(join(tmpdir(), "runwield package install spaces-"));
-    try {
-        const helpers = join(root, "runtime", "helpers");
-        await mkdir(helpers, { recursive: true });
-        const suffix = platform === "win32" ? ".exe" : "";
-        const install = {
-            schemaVersion: 1 as const,
-            packageManager: "winget" as const,
-            packageIdentifier: "Gandazgul.RunWield",
-            updateCommand: "winget upgrade --id Gandazgul.RunWield --exact",
-            repairCommand: "winget repair --id Gandazgul.RunWield --exact",
-            installDirectory: root,
-            version: "v1.2.3",
-        };
-        for (const name of ["mnemoteca", "cymbal", "ketch"]) {
-            await writeFile(join(helpers, `${name}${suffix}`), name);
-        }
-        assertEquals(bundledHelperDirectoryForInstall(install), null);
-        await writeFile(join(helpers, `agent-browser${suffix}`), "agent-browser");
-        assertEquals(bundledHelperDirectoryForInstall(install), helpers);
-    } finally {
-        await rm(root, { recursive: true });
-    }
-});
+test("a complete packaged helper directory takes precedence on PATH even with spaces", () =>
+    withProcessGlobalTestLock(async () => {
+        const root = await mkdtemp(join(tmpdir(), "runwield package install spaces-"));
+        const pathKey =
+            platform === "win32"
+                ? Object.keys(processEnv).find((key) => key.toLowerCase() === "path") || "Path"
+                : "PATH";
+        const previousPath = processEnv[pathKey];
+        try {
+            const executable = join(root, "wld");
+            const helpers = join(root, "runtime", "helpers");
+            await mkdir(helpers, { recursive: true });
+            await writeFile(executable, "fixture");
+            await writeFile(
+                join(root, "runwield-install.json"),
+                JSON.stringify({
+                    schemaVersion: 1,
+                    packageManager: "winget",
+                    packageIdentifier: "Gandazgul.RunWield",
+                    updateCommand: "winget upgrade --id Gandazgul.RunWield --exact",
+                    repairCommand: "winget repair --id Gandazgul.RunWield --exact",
+                    installDirectory: ".",
+                    version: "v1.2.3",
+                }),
+            );
+            const names = ["mnemoteca", "cymbal", "ketch", "agent-browser"];
+            const suffix = platform === "win32" ? ".exe" : "";
+            const helperPath = (name: string) => join(helpers, `${name}${suffix}`);
+            for (const name of names) {
+                await writeFile(helperPath(name), name);
+            }
+            for (const name of names) {
+                await rm(helperPath(name));
+                assertEquals(exposeBundledHelpersSync(executable), null, `Missing ${name}`);
+                assertEquals(processEnv[pathKey], previousPath, `PATH changed with missing ${name}`);
+                await writeFile(helperPath(name), name);
+            }
+            const mnemoteca = helperPath("mnemoteca");
+            await rm(mnemoteca);
+            await mkdir(mnemoteca);
+            assertEquals(exposeBundledHelpersSync(executable), null, "Mnemoteca is a directory");
+            assertEquals(processEnv[pathKey], previousPath, "PATH changed with a directory in place of Mnemoteca");
+            await rm(mnemoteca, { recursive: true });
 
-test("prepended helper directory resolves executables from paths with spaces", async () => {
-    const root = await mkdtemp(join(tmpdir(), "runwield helper path spaces-"));
-    try {
-        const source = join(root, "helper.mjs");
-        await writeFile(source, 'console.log("bundled helper executed");');
-        await writeRuntimeExecutableFixture(join(root, "runwield-fixture-helper"), source);
-        const key = platform === "win32" ? "Path" : "PATH";
-        const base = Object.fromEntries(
-            Object.entries(processEnv).filter(
-                (entry): entry is [string, string] => entry[1] !== undefined && entry[0].toLowerCase() !== "path",
-            ),
-        );
-        const env = prependToPathEnv({ ...base, [key]: processEnv.PATH || processEnv.Path || "" }, root);
-        const result = spawnSync("runwield-fixture-helper", [], { env, encoding: "utf8" });
-        assertEquals(result.status, 0, result.stderr || String(result.error));
-        assertEquals(result.stdout.trim(), "bundled helper executed");
-    } finally {
-        await rm(root, { recursive: true });
-    }
-});
+            const source = join(root, "helper.mjs");
+            await writeFile(source, 'console.log("bundled helper executed");');
+            await writeRuntimeExecutableFixture(mnemoteca, source);
+
+            const resolvedHelpers = join(await realpath(root), "runtime", "helpers");
+            assertEquals(exposeBundledHelpersSync(executable), resolvedHelpers);
+            assertEquals(processEnv[pathKey], [resolvedHelpers, previousPath].filter(Boolean).join(delimiter));
+            const result = spawnSync("mnemoteca", [], { env: processEnv, encoding: "utf8" });
+            assertEquals(result.status, 0, result.stderr || String(result.error));
+            assertEquals(result.stdout.trim(), "bundled helper executed");
+        } finally {
+            if (previousPath === undefined) delete processEnv[pathKey];
+            else processEnv[pathKey] = previousPath;
+            await removeExecutableFixtureDirectory(root);
+        }
+    }));

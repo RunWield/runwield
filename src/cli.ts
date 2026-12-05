@@ -75,7 +75,7 @@ try {
 }
 const { cleanupAgentBrowserSessionSync, initializeAgentBrowserSession } =
     await import("./shared/agent-browser-session.ts");
-const { exposeBundledHelpersSync } = await import("./shared/package-install.ts");
+const { exposeBundledHelpersSync } = await import("@runwield/resources/runtime-install");
 
 function isProtocolOnlyStartup(argv: string[]): boolean {
     return (

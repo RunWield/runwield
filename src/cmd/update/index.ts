@@ -10,7 +10,7 @@ import { constants, tmpdir } from "node:os";
 import { env as processEnv, execPath as runtimeExecutable, exit, platform } from "node:process";
 import { spawn } from "node:child_process";
 import { VERSION } from "../../shared/version.js";
-import { readRunWieldPackageInstallSync, type RunWieldPackageInstall } from "../../shared/package-install.ts";
+import { readRunWieldPackageInstallSync, type RunWieldPackageInstall } from "@runwield/resources/runtime-install";
 import {
     compareRunWieldVersions,
     fetchLatestRunWieldRcRelease,

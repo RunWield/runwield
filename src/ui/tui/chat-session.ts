@@ -21,7 +21,7 @@ import { SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { notifyRunWieldEventQuietly } from "./system-notifications.ts";
 import { createManagedSessionSyncController, SYSTEM_MANAGED_SESSION_TIMER } from "./managed-session-sync.ts";
-import { ensureCymbalBinary, ensureKetchBinary, ensureMnemotecaBinary } from "../../shared/runtime-preflight.ts";
+import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { restoreVerifiedTutorialRecap } from "./tutorial-guidance.ts";
 import {
     COMMAND_NAMES,
@@ -372,9 +372,9 @@ export async function startInteractiveSession(
         view.requestRender();
         if (!options.skipModelWelcome) {
             await agentRegistry.list(runtimeSnapshot().cwd);
-            if (!remotePersonalResourcesActive()) await ensureMnemotecaBinary();
-            await ensureCymbalBinary();
-            await ensureKetchBinary();
+            if (!remotePersonalResourcesActive()) await requireRuntimeBinary("mnemoteca");
+            await requireRuntimeBinary("cymbal");
+            await requireRuntimeBinary("ketch");
         }
         let externalCatalog: Awaited<ReturnType<SessionRuntime["listCatalogedSessionCommands"]>> | undefined;
         let [promptTemplates, skills] = options.skipModelWelcome
