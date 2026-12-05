@@ -3,7 +3,7 @@ import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
-import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
+import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
 import { buildEngineerRequest } from "./workflow-prompts.ts";
 import { claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointForWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";

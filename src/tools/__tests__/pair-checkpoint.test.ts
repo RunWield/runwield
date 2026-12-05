@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
-import { createPairCheckpointTool } from "../pair-checkpoint.ts";
+import { createPairCheckpointTool, type PairCheckpointDetails } from "@runwield/session-runtime/host/pair-checkpoint";
 import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "../../shared/session/session.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
@@ -16,7 +16,6 @@ import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testin
 
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
-import type { PairCheckpointDetails } from "../pair-checkpoint.ts";
 import type { RequestDispatchKind, RequestPromptMode } from "@runwield/session-runtime/request-attempts";
 
 type PairCheckpointTool = ReturnType<typeof createPairCheckpointTool>;
@@ -266,6 +265,14 @@ test("Pair Stop preserves the checkpoint and a later user turn can resume", asyn
     assertEquals(stopped.terminate, true);
     assertEquals(session.getActiveExecutionWorkflow()?.pairPauseReason, "stop");
     beginRequest(session, sessionManager);
+    const pausedCheckpoint = readCurrentPairCheckpoint(session);
+    const pausedEntryCount = sessionManager.getEntries().length;
+    const pausedReport = await execute(tool, "report-while-paused", reportParams);
+    assertEquals(pausedReport.details, { outcome: "inactive", reason: "pair_execution_paused" });
+    assertEquals(pausedReport.terminate, true);
+    assertEquals(readCurrentPairCheckpoint(session), pausedCheckpoint);
+    assertEquals(sessionManager.getEntries().length, pausedEntryCount);
+
     const resumed = await execute(tool, "resolve-resume", {
         action: "resolve",
         checkpointId: reported.details.checkpointId,
@@ -293,6 +300,15 @@ test("pair_checkpoint switches to autonomous and records content-free metrics", 
         assertEquals(switched.details.decision, "switch_to_autonomous");
         assertEquals(session.getActiveExecutionWorkflow()?.collaborationStyle, "autonomous");
         assertEquals(session.getActiveExecutionWorkflow()?.pairSwitchedToAutonomous, true);
+        beginRequest(session, sessionManager);
+        const switchedCheckpoint = readCurrentPairCheckpoint(session);
+        const switchedEntryCount = sessionManager.getEntries().length;
+        const inactiveReport = await execute(tool, "report-while-autonomous", reportParams);
+        assertEquals(inactiveReport.details, { outcome: "inactive", reason: "pair_execution_inactive" });
+        assertEquals(inactiveReport.terminate, false);
+        assertEquals(readCurrentPairCheckpoint(session), switchedCheckpoint);
+        assertEquals(sessionManager.getEntries().length, switchedEntryCount);
+
         const metrics = await readMetrics();
         assertEquals(
             metrics.map((entry) => entry.details),

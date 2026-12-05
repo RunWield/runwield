@@ -231,7 +231,7 @@ Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
 [execution start](../src/shared/workflow/execution-start.ts),
 [execution runner](../src/shared/workflow/engineer-runner.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
-[task_completed](../src/tools/task-completed.ts), [Pair tool](../src/tools/pair-checkpoint.ts),
+[task_completed](../src/tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
 [Plan Deviation tool](../src/tools/plan-deviation.ts),
 [execution ownership and collaboration](../packages/workflow/execution-roles.ts).
 

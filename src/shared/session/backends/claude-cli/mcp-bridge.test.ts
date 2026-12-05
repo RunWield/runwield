@@ -1,6 +1,6 @@
 import { prepareRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
-import { createPairCheckpointTool } from "../../../../tools/pair-checkpoint.ts";
+import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
 import { workflowEvents } from "@runwield/workflow/events";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";

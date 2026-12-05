@@ -963,7 +963,7 @@ Native hosts use the existing same-account operation socket. Workspace uses the 
 
 Session Runtime owns [workflow recovery](runwield-package-architecture/session-workflow-recovery.md) across managed activation, local synchronization, and SSH reconnect. Plans resolves the checkout reference and Workflow opens its attempt.
 
-Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Hosts bind these operations to their existing turn, tool, and recovery flows.
+Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Session Runtime also binds the Tools registry's Pair checkpoint definition to the active Session for hosted Agent turns.
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
 Session Runtime also owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).

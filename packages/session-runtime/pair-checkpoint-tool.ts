@@ -1,24 +1,18 @@
-/**
- * @module pair-checkpoint
- * Conversational checkpoints for Plan Pair Execution.
- */
+/** Native tool binding for conversational Pair Execution checkpoints. */
 
 import { toolRegistry, type PairCheckpointResolutionDecision } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { executionRoles } from "@runwield/workflow/decisions";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { HostedSession } from "@runwield/session-runtime/host";
-import {
-    readCurrentPairCheckpoint,
-    recordPairCheckpointReport,
-    resolvePairCheckpoint,
-} from "@runwield/session-runtime/pair-checkpoints";
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import type { HostedSession } from "./hosted-session.ts";
+import { readCurrentPairCheckpoint, recordPairCheckpointReport, resolvePairCheckpoint } from "./pair-checkpoints.ts";
 
 const pairCheckpoint = toolRegistry.get("pair_checkpoint");
 const { definition } = pairCheckpoint;
 
+/** Structured outcome returned with the conversational checkpoint tool response. */
 export type PairCheckpointDetails =
     | { outcome: "inactive"; reason: "pair_execution_inactive" | "pair_execution_paused" }
     | { outcome: "rejected"; reason: string; checkpointId?: string }
@@ -34,6 +28,7 @@ export type PairCheckpointDetails =
 type PairCheckpointResult = AgentToolResult<PairCheckpointDetails> & { terminate: boolean };
 
 interface PairCheckpointToolOptions {
+    /** Supplies the root transcript, active request, and execution Workflow. */
     hostedSession: HostedSession;
 }
 
@@ -60,9 +55,17 @@ function nextWorkflowForDecision(
     return next;
 }
 
-export function createPairCheckpointTool({ hostedSession }: PairCheckpointToolOptions) {
+/**
+ * Bind the Tools registry definition to one hosted Session. Successful reports and stop decisions
+ * end the Agent turn. The journal requires a later original interactive request to resolve a report.
+ */
+export function createPairCheckpointTool({
+    hostedSession,
+}: PairCheckpointToolOptions): ReturnType<
+    typeof defineTool<typeof definition.parameters, PairCheckpointDetails, never>
+> {
     if (!hostedSession) throw new Error("createPairCheckpointTool: hostedSession is required");
-    return defineTool<typeof definition.parameters, PairCheckpointDetails>({
+    return defineTool<typeof definition.parameters, PairCheckpointDetails, never>({
         ...definition,
 
         async execute(toolCallId, params): Promise<PairCheckpointResult> {
