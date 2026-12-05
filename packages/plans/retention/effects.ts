@@ -1,9 +1,16 @@
-import type { PruneCopy, RetentionKind } from "@runwield/plans/maintenance";
-import { assertContainedPath } from "@runwield/resources/fs";
+import type { RetentionKind } from "./policy.ts";
+
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { ensurePrivateDir, writeJsonAtomically } from "../shared/private-json-file.ts";
-import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
+import { assertContainedPath, ensurePrivateDir, writeJsonAtomically } from "@runwield/resources/fs";
+import { workRecordOwnerLayout } from "../work-record-files.ts";
+
+export interface PruneCopy {
+    repositoryId: string;
+    path: string;
+    digest: string;
+    sourcePath?: string;
+}
 
 interface PruneEffect {
     projectId: string;

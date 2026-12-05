@@ -55,12 +55,7 @@ import {
     savePlanBodyById,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";
-import {
-    archivePlansByStatus,
-    archivePlan,
-    deleteArchivedPlanUnit,
-    restoreArchivedPlan,
-} from "./shared/testing/plan-query-fixture.ts";
+import { archivePlansByStatus, archivePlan, restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 
 type PlanOrderingFixture = [string, PlanFrontMatter["classification"], PlanFrontMatter["status"]];
@@ -1265,54 +1260,6 @@ testWithFs("archivePlansByStatus validates requested lifecycle status", async ()
                 Error,
                 "Unknown Plan status",
             );
-        } finally {
-            await fsRm(cwd, { recursive: true });
-        }
-    });
-});
-
-testWithFs("deleteArchivedPlanUnit removes a top-level archived Epic unit", async () => {
-    const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
-    return await withRetainedPlanFixture(cwd, async () => {
-        try {
-            await savePlan(cwd, "epic", "# Epic", { classification: "PROJECT", status: "verified" });
-            await savePlan(cwd, "epic/01-child", "# Child", {
-                classification: "PLANNED_CHANGE",
-                parentPlan: "epic",
-                status: "verified",
-            });
-            await savePlan(cwd, "solo", "# Solo", { status: "verified" });
-            await archivePlan(cwd, "epic/01-child", { now: "2026-08-01T00:00:00Z" });
-            await archivePlan(cwd, "epic", { now: "2026-08-01T00:00:00Z" });
-            await archivePlan(cwd, "solo", { now: "2026-08-01T00:00:00Z" });
-
-            const removed = await deleteArchivedPlanUnit(cwd, "epic");
-
-            assertEquals(removed, ["docs/plans/archived/epic.md", "docs/plans/archived/epic/01-child.md"]);
-            await assertRejects(() => fsStat(join(cwd, "docs", "plans", "archived", "epic.md")), Error, "ENOENT");
-            await assertRejects(() => fsStat(join(cwd, "docs", "plans", "archived", "epic")), Error, "ENOENT");
-            assertEquals((await checkoutPlanDocuments.open(cwd).archived("solo"))?.body, "# Solo");
-        } finally {
-            await fsRm(cwd, { recursive: true });
-        }
-    });
-});
-
-testWithFs("deleteArchivedPlanUnit refuses unsafe or partial deletions", async () => {
-    const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
-    return await withRetainedPlanFixture(cwd, async () => {
-        try {
-            await savePlan(cwd, "o", "# O", { status: "verified" });
-            await archivePlan(cwd, "o", { now: "2026-08-01T00:00:00Z" });
-            await fsMkdir(join(cwd, "docs", "plans", "archived", "o"));
-            await fsWriteFile(join(cwd, "docs", "plans", "archived", "o", "notes.txt"), "keep\n");
-
-            await assertRejects(() => deleteArchivedPlanUnit(cwd, "missing"), Error, "Archived Plan not found");
-            await assertRejects(() => deleteArchivedPlanUnit(cwd, "o/nested"), Error, "top-level");
-            await assertRejects(() => deleteArchivedPlanUnit(cwd, "o"), Error, "non-markdown entry");
-
-            assertEquals((await checkoutPlanDocuments.open(cwd).archived("o"))?.body, "# O");
-            assertEquals(await fsReadFile(join(cwd, "docs", "plans", "archived", "o", "notes.txt"), "utf8"), "keep\n");
         } finally {
             await fsRm(cwd, { recursive: true });
         }

@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlan } from "./testing/plan-state-fixture.ts";
 import { test } from "node:test";
-import { deepEqual, equal, rejects } from "node:assert/strict";
+import { deepEqual, equal } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 
@@ -81,7 +81,7 @@ test("archive and restore use canonical metadata and preserve document identity 
     const fixture = await packageFixture();
     try {
         const { archivePlan } = await import("./testing/plan-query-fixture.ts");
-        const { restoreArchivedPlan, deleteArchivedPlanUnit } = await import("./testing/plan-query-fixture.ts");
+        const { restoreArchivedPlan } = await import("./testing/plan-query-fixture.ts");
         await seedPlan(fixture.root, "retained", "# Keep the bytes\n");
         const first = await checkoutPlanDocuments.open(fixture.root).load("retained");
         await archivePlan(fixture.root, "retained", { force: true, reason: "Finished" });
@@ -97,7 +97,16 @@ test("archive and restore use canonical metadata and preserve document identity 
             (await checkoutPlanDocuments.open(fixture.root).archived("retained"))?.attrs.summary,
             "Archived definition updated",
         );
-        await rejects(deleteArchivedPlanUnit(fixture.root, "retained"), /requires a confirmed retention preview/);
+        const { projectRetention } = await import("@runwield/plans/retention");
+        const preview = await projectRetention.previewPlans(fixture.root);
+        const archived = preview.ineligible.find((unit) => unit.planId === first!.attrs.planId);
+        deepEqual(
+            await projectRetention.confirm(fixture.root, "plans", [{ token: archived!.token!, label: "retained" }]),
+            {
+                deleted: [],
+                skipped: ["retained"],
+            },
+        );
         await restoreArchivedPlan(fixture.root, "retained");
         deepEqual(await checkoutPlanDocuments.open(fixture.root).archives(), []);
         const restored = await checkoutPlanDocuments.open(fixture.root).resolve("retained");

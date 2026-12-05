@@ -125,7 +125,63 @@ function windowsAPI(): WindowsSymbols {
     return windowsFiles;
 }
 
-function readWindowsText(root: string, path: string, pruneDigest?: string): string {
+function windowsHandlePath(api: WindowsSymbols, handle: bigint) {
+    const buffer = Buffer.alloc(32768 * 2);
+    const length = api.GetFinalPathNameByHandleW(handle, buffer, buffer.length / 2, 0);
+    if (length === 0 || length >= buffer.length / 2) throw denied();
+    const finalPath = buffer.toString("utf16le", 0, length * 2);
+    const normalized = finalPath.startsWith("\\\\?\\UNC\\")
+        ? "\\\\" + finalPath.slice(8)
+        : finalPath.startsWith("\\\\?\\")
+          ? finalPath.slice(4)
+          : finalPath;
+    return normalized;
+}
+
+function windowsMoveContainedFile(source: string, destination: string) {
+    const api = windowsAPI();
+    const openPath = (path: string, access: number, flags: number) => {
+        // Leaving FILE_SHARE_DELETE unset prevents relocation of the opened object.
+        const handle = api.CreateFileW(
+            Buffer.from(toNamespacedPath(path) + "\0", "utf16le"),
+            access,
+            3,
+            0,
+            3,
+            flags,
+            0n,
+        );
+        if (handle === 0n || handle === 0xffffffffffffffffn) throw denied();
+        return handle;
+    };
+    const from = openPath(source, 0x10000, 0x00200000); // DELETE | OPEN_REPARSE_POINT
+    try {
+        if (api.GetFileType(from) !== 1 || windowsHandlePath(api, from) !== source) throw denied();
+        const to = openPath(dirname(destination), 0x80, 0x02200000); // READ_ATTRIBUTES | directory flags
+        try {
+            if (windowsHandlePath(api, to) !== dirname(destination)) throw denied();
+            const name = Buffer.from(basename(destination) + "\0", "utf16le");
+            // FILE_RENAME_INFO with ReplaceIfExists false and a verified parent handle.
+            const info = Buffer.alloc(20 + name.length);
+            info.writeBigUInt64LE(to, 8);
+            info.writeUInt32LE(name.length - 2, 16);
+            name.copy(info, 20);
+            if (!api.SetFileInformationByHandle(from, 3, info, info.length)) throw denied();
+        } finally {
+            api.CloseHandle(to);
+        }
+    } finally {
+        api.CloseHandle(from);
+    }
+}
+
+function readWindowsBytes(
+    root: string,
+    path: string,
+    pruneDigest?: string,
+    exact = false,
+    expectedIdentity?: string,
+): Buffer {
     const api = windowsAPI();
     const handle = api.CreateFileW(
         Buffer.from(toNamespacedPath(path) + "\0", "utf16le"),
@@ -139,18 +195,11 @@ function readWindowsText(root: string, path: string, pruneDigest?: string): stri
     if (handle === 0n || handle === 0xffffffffffffffffn) throw denied();
     try {
         if (api.GetFileType(handle) !== 1) throw denied(); // FILE_TYPE_DISK.
-        const buffer = Buffer.alloc(32768 * 2);
-        const length = api.GetFinalPathNameByHandleW(handle, buffer, buffer.length / 2, 0);
-        if (length === 0 || length >= buffer.length / 2) throw denied();
-        const finalPath = buffer.toString("utf16le", 0, length * 2);
-        const normalized = finalPath.startsWith("\\\\?\\UNC\\")
-            ? "\\\\" + finalPath.slice(8)
-            : finalPath.startsWith("\\\\?\\")
-              ? finalPath.slice(4)
-              : finalPath;
+        const normalized = windowsHandlePath(api, handle);
         if (!isPathInside(normalized, root)) throw denied();
-        if (pruneDigest && normalized !== path) throw denied();
+        if ((pruneDigest || exact) && normalized !== path) throw denied();
         const chunks: Buffer[] = [];
+        const buffer = Buffer.alloc(64 * 1024);
         const count = Buffer.alloc(4);
         for (;;) {
             if (!api.ReadFile(handle, buffer, buffer.length, count, 0)) throw denied();
@@ -159,10 +208,14 @@ function readWindowsText(root: string, path: string, pruneDigest?: string): stri
             chunks.push(Buffer.from(buffer.subarray(0, size)));
         }
         const bytes = Buffer.concat(chunks);
-        if (pruneDigest && createHash("sha256").update(bytes).digest("hex") === pruneDigest) {
+        if (
+            pruneDigest &&
+            createHash("sha256").update(bytes).digest("hex") === pruneDigest &&
+            (!expectedIdentity || fileIdentity(lstatSync(path, { bigint: true })) === expectedIdentity)
+        ) {
             if (!api.SetFileInformationByHandle(handle, 4, Buffer.from([1]), 1)) throw denied();
         }
-        return bytes.toString("utf8");
+        return bytes;
     } finally {
         api.CloseHandle(handle);
     }
@@ -192,6 +245,11 @@ interface CopyCleanupJournal {
     original: string;
     settled: boolean;
 }
+export interface RetainedContainedCopy {
+    path: string;
+    identity: string;
+}
+
 function fileIdentity(stat: BigIntStats): string {
     return [stat.dev, stat.ino, stat.birthtimeNs].join("/");
 }
@@ -215,21 +273,7 @@ function copyJournal(location: string, path: string, digest: string): CopyCleanu
         throw denied();
     return entry;
 }
-/** Keep the validated parent open so removal never resolves its ancestors again. */
-export async function removeContainedCopy(
-    root: string,
-    path: string,
-    digest: string,
-    journalPath: string,
-    signal?: AbortSignal,
-): Promise<void> {
-    signal?.throwIfAborted();
-    if (!isPathInside(path, root) || path.includes("\0") || !/^[a-f0-9]{64}$/.test(digest)) throw denied();
-    if (platform === "win32") {
-        readWindowsText(root, path, digest);
-        return;
-    }
-    if (platform !== "linux" && platform !== "darwin") throw denied();
+function containedFileOperations() {
     if (!unlinkLibrary) {
         const ffi: UnlinkFFI = createRequire(import.meta.url)("bun:ffi");
         unlinkLibrary = ffi.dlopen(platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
@@ -241,9 +285,67 @@ export async function removeContainedCopy(
             unlinkat: { args: ["i32", "buffer", "i32"], returns: "i32" },
         });
     }
-    const api = unlinkLibrary.symbols;
+    return unlinkLibrary.symbols;
+}
+
+/** Move a verified original to private staging without overwriting an existing file. */
+export async function moveContainedFile(fromRoot: string, source: string, toRoot: string, destination: string) {
+    if (!isPathInside(source, fromRoot) || !isPathInside(destination, toRoot)) throw denied();
+    if (source.includes("\0") || destination.includes("\0")) throw denied();
+    if (platform === "win32") {
+        windowsMoveContainedFile(source, destination);
+        return;
+    }
+    if (platform !== "linux" && platform !== "darwin") throw denied();
+    const api = containedFileOperations();
+    const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+    const from = await open(dirname(source), flags);
+    try {
+        const to = await open(dirname(destination), flags);
+        try {
+            if (descriptorPath(from.fd) !== dirname(source) || descriptorPath(to.fd) !== dirname(destination))
+                throw denied();
+            const rename = platform === "darwin" ? api.renameatx_np : api.renameat2;
+            const exclusive = platform === "darwin" ? 4 : 1;
+            if (
+                rename(
+                    from.fd,
+                    Buffer.from(basename(source) + "\0"),
+                    to.fd,
+                    Buffer.from(basename(destination) + "\0"),
+                    exclusive,
+                ) !== 0
+            )
+                throw denied();
+            fsyncSync(from.fd);
+            fsyncSync(to.fd);
+        } finally {
+            await to.close();
+        }
+    } finally {
+        await from.close();
+    }
+}
+
+/** Keep the validated parent open so removal never resolves its ancestors again. */
+export async function removeContainedCopy(
+    root: string,
+    path: string,
+    digest: string,
+    journalPath: string,
+    signal?: AbortSignal,
+    expectedIdentity?: string,
+): Promise<RetainedContainedCopy | undefined> {
+    signal?.throwIfAborted();
+    if (!isPathInside(path, root) || path.includes("\0") || !/^[a-f0-9]{64}$/.test(digest)) throw denied();
+    if (platform === "win32") {
+        readWindowsBytes(root, path, digest, true, expectedIdentity);
+        return;
+    }
+    if (platform !== "linux" && platform !== "darwin") throw denied();
+    const api = containedFileOperations();
     let journal = copyJournal(journalPath, path, digest);
-    if (journal?.settled) return;
+    if (journal && expectedIdentity && journal.original !== expectedIdentity) throw denied();
     const parent = await open(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch(
         (error: NodeJS.ErrnoException) => {
             if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code || "")) return;
@@ -251,7 +353,7 @@ export async function removeContainedCopy(
         },
     );
     function preserveMovedDirectory() {
-        if (journal) {
+        if (journal && !journal.settled) {
             console.warn(
                 `Copy directory moved. Preserved any detached save as RunWield recovered copy ${journal.stageId}.md in that directory.`,
             );
@@ -260,34 +362,42 @@ export async function removeContainedCopy(
     }
     if (!parent) {
         signal?.throwIfAborted();
-        return preserveMovedDirectory();
+        preserveMovedDirectory();
+        return;
     }
     try {
         signal?.throwIfAborted();
         const parentId = fileIdentity(fstatSync(parent.fd, { bigint: true }));
-        if (descriptorPath(parent.fd) !== dirname(path) || (journal && journal.parent !== parentId))
-            return preserveMovedDirectory();
+        if (descriptorPath(parent.fd) !== dirname(path) || (journal && journal.parent !== parentId)) {
+            preserveMovedDirectory();
+            return;
+        }
         const name = Buffer.from(basename(path) + "\0");
         const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-        const identityIfApproved = (leaf: Buffer, expectedPath: string) => {
+        const inspectCopy = (leaf: Buffer, path: string, expected?: string) => {
             const fd = api.openat(parent.fd, leaf, flags);
             if (fd < 0) return;
             try {
                 const info = fstatSync(fd, { bigint: true });
-                if (
-                    info.isFile() &&
-                    descriptorPath(fd) === expectedPath &&
-                    createHash("sha256").update(readFileSync(fd)).digest("hex") === digest
-                )
-                    return fileIdentity(info);
+                if (!info.isFile() || descriptorPath(fd) !== path) return;
+                const identity = fileIdentity(info);
+                if (expected && identity !== expected) return;
+                return { identity, unchanged: createHash("sha256").update(readFileSync(fd)).digest("hex") === digest };
             } finally {
                 closeSync(fd);
             }
         };
         if (!journal) {
-            const original = identityIfApproved(name, path);
-            if (!original) return;
-            journal = { path, digest, original, parent: parentId, stageId: randomUUID(), settled: false };
+            const original = inspectCopy(name, path, expectedIdentity);
+            if (!original?.unchanged) return;
+            journal = {
+                path,
+                digest,
+                original: original.identity,
+                parent: parentId,
+                stageId: randomUUID(),
+                settled: false,
+            };
             writeJsonAtomically(journalPath, journal);
         }
         const rename = platform === "darwin" ? api.renameatx_np : api.renameat2;
@@ -295,8 +405,17 @@ export async function removeContainedCopy(
         const stageName = "RunWield recovered copy " + journal.stageId + ".md";
         const staged = Buffer.from(stageName + "\0");
         const stagePath = join(dirname(path), stageName);
-        let detached = !!lstatSync(stagePath, { throwIfNoEntry: false });
-        if (!detached && identityIfApproved(name, path) === journal.original) {
+
+        const retainedCopy = (identity: string): RetainedContainedCopy => {
+            console.warn(`Preserved the detached editor save at ${stagePath}.`);
+            return { path: stagePath, identity };
+        };
+
+        if (journal.settled) {
+            const saved = inspectCopy(staged, stagePath, journal.original);
+            return saved && retainedCopy(saved.identity);
+        }
+        if (!lstatSync(stagePath, { throwIfNoEntry: false }) && inspectCopy(name, path, journal.original)?.unchanged) {
             if (
                 descriptorPath(parent.fd) !== dirname(path) ||
                 rename(parent.fd, name, parent.fd, staged, exclusive) !== 0
@@ -306,34 +425,46 @@ export async function removeContainedCopy(
                 return;
             }
             fsyncSync(parent.fd);
-            detached = true;
         }
-        if (detached) {
-            if (descriptorPath(parent.fd) !== dirname(path)) throw denied();
-            if (identityIfApproved(staged, stagePath) === journal.original) {
-                if (api.unlinkat(parent.fd, staged, 0) !== 0) throw denied();
-            } else if (rename(parent.fd, staged, parent.fd, name, exclusive) !== 0) {
-                if (!lstatSync(path, { throwIfNoEntry: false }))
-                    throw new Error("Could not restore an edited copy. Retry cleanup.");
-                console.warn(`Preserved both editor saves at ${path} and ${stagePath}`);
-            }
+
+        let preserved: RetainedContainedCopy | undefined;
+        if (descriptorPath(parent.fd) !== dirname(path)) throw denied();
+        const detached = inspectCopy(staged, stagePath, journal.original);
+        if (detached?.unchanged) {
+            // POSIX lets an existing writer keep using its descriptor after this check and unlink.
+            if (api.unlinkat(parent.fd, staged, 0) !== 0) throw denied();
+        } else if (detached && rename(parent.fd, staged, parent.fd, name, exclusive) !== 0) {
+            if (!lstatSync(path, { throwIfNoEntry: false }))
+                throw new Error("Could not restore an edited copy. Retry cleanup.");
+            preserved = retainedCopy(detached.identity);
         }
         fsyncSync(parent.fd);
         writeJsonAtomically(journalPath, { ...journal, settled: true });
+        return preserved;
     } finally {
         await parent.close();
     }
 }
 
+/** Read raw bytes from the exact regular file inside the owner. */
+export function readContainedFileBytes(root: string, path: string): Promise<Buffer | null> {
+    return readContainedBytes(root, path, true);
+}
+
 /** Unknown descriptor paths fail closed; no pathname-read fallback is permitted. */
 export async function readContainedTextFile(root: string, path: string): Promise<string | null> {
-    if (platform === "win32") return readWindowsText(root, path);
+    return (await readContainedBytes(root, path, false))?.toString("utf8") ?? null;
+}
+
+async function readContainedBytes(root: string, path: string, exact: boolean): Promise<Buffer | null> {
+    if (platform === "win32") return readWindowsBytes(root, path, undefined, exact);
     // Nonblocking prevents a raced replacement with a FIFO from hanging the reader.
     const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
         if (!(await file.stat()).isFile()) return null;
-        if (!isPathInside(descriptorPath(file.fd), root)) throw denied();
-        return await file.readFile("utf8");
+        const opened = descriptorPath(file.fd);
+        if (!isPathInside(opened, root) || (exact && opened !== path)) throw denied();
+        return await file.readFile();
     } finally {
         await file.close();
     }

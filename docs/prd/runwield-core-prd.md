@@ -766,13 +766,30 @@ An unfinished imported legacy attempt continues through its revalidated original
 **Requirement: Confirm archived Plan pruning.** The personal Plan store groups an archived Epic with its children.
 Only units with Work Record coverage through `provenance.sourcePlans` qualify. The Project keeps the newest
 `plans.archiveKeepLast` eligible units (default 10) and those within `plans.archiveRetentionDays` (default 14).
-Zero days applies only the count floor. The archive reminder and `wld plans prune --dry-run` show eligibility.
-Confirmation rechecks stable identities, family membership, current policy and unfinished workflow inputs.
-Pruning an approved family removes its packages and milestone versions. Active children keep the family intact.
+Zero days applies only the count floor. Retention settings come from the Project, including when using a linked
+worktree. The archive reminder and `wld plans prune --dry-run` read the same eligibility without changing stored state.
+Confirmation rechecks stable identities, family membership, approved contents, current policy and unfinished workflow inputs.
+An approval with insufficient evidence to identify the observed files leaves them intact. Both prune commands verify
+every token before saving a new approval. An interrupted batch keeps its saved approval. Core skips any malformed
+token from an older batch bound to the same checkout and rechecks the remaining tokens. An empty saved batch from
+the same checkout leaves newly eligible items visible and is cleared or replaced at the next confirmation.
+Pruning an approved family removes its packages and milestone versions. An active child or its unfinished attempt
+keeps its archived family intact, including when the child is saved only in its execution checkout under a flat
+filename. If Core cannot verify an unfinished legacy attempt's parent, it keeps the legacy archives until that
+relationship can be verified.
 
 **Acceptance:** Given a due, covered archived Epic beside an uncovered Plan, confirmed pruning removes the
 Epic and child histories. The uncovered Plan and its history remain readable. If a family member becomes
-needed for recovery after preview, the whole family stays.
+needed for recovery after preview, the whole family stays. If a legacy archive member changes or is replaced after
+preview, the whole family stays. Restarting an interrupted prune resumes the saved approval without adding newly due
+families. An interruption while creating an archive staging directory resumes the approved prune and removes its
+unused empty directory. An archive directory without a parent Plan stays, and unrelated families can still be pruned.
+A legacy family stays when any member has a filename Core cannot safely replay. Recovery preserves affected bytes
+when a directory moves during staging or the final cleanup check finds a staged file changed by an editor. If the
+original path cannot be restored, recovery saves the file separately, including when the original filename is
+already at the filesystem limit. When two saves compete for the same path, Core preserves both and reports where
+it kept the detached save. Core leaves unrelated staging files intact, even if they use a recovery filename, and
+continues the approved batch.
 
 **Requirement: Keep and restore Plan History.** Approval, confirmed delivery, manual closure and archive each keep
 a frozen version of the Plan's Markdown under its stable ID. Each approved Sequence member has its own version.
@@ -2715,7 +2732,8 @@ or Session. Failures, text-only output, malformed bytes, cancellation, and timeo
 records (default 100) by creation time, using record ID to break ties. It also keeps records within
 `workRecords.retentionDays` (default 90). Zero days applies the count floor alone. Every unpruned archived
 Plan protects the records that cover it. Unfinished publication or recording protects its required inputs.
-Ordinary listing can remind the user. Both prune commands require confirmation and support a read-only dry run.
+Ordinary listing can remind the user from the same eligibility used by `wld wr prune --dry-run`. Both prune commands
+require confirmation and follow the [prune approval rules](#plan-lifecycle).
 When a confirmed item has an unchanged repository copy at a recorded path in the bound checkout, Core removes
 the file and leaves the deletion uncommitted. A missing, moved, edited or unavailable copy leaves the canonical
 outcome intact. Managed pruning acts on laptop records and cleans copies on the execution host.

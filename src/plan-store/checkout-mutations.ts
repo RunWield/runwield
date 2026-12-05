@@ -14,8 +14,3 @@ export async function restoreArchivedPlan(
 ): ReturnType<typeof import("../plan-store.ts").restoreArchivedPlan> {
     return await (await import("../plan-store.ts")).restoreArchivedPlan(cwd, reference, options);
 }
-export async function deleteArchivedPlanUnit(
-    ...args: Parameters<typeof import("../plan-store.ts").deleteArchivedPlanUnit>
-): ReturnType<typeof import("../plan-store.ts").deleteArchivedPlanUnit> {
-    return await (await import("../plan-store.ts")).deleteArchivedPlanUnit(...args);
-}

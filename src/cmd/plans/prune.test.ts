@@ -1,7 +1,11 @@
+import { projectRetention } from "@runwield/plans/retention";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { workRecordOwnerLayout } from "@runwield/plans/work-record-files";
 import { projects } from "@runwield/projects";
+import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -60,13 +64,31 @@ async function writeRecord(projectRoot: string, recordId: string, sourcePlan: st
     );
 }
 
-pruneTest("plans prune --yes deletes old archived Plans that have Work Records", async ({ projectRoot }) => {
+pruneTest("plans prune finds newly covered archives after an older empty approval", async ({ projectRoot }) => {
     await setCustomSetting("plans", { archiveRetentionDays: 14, archiveKeepLast: 0 }, "project", projectRoot);
     await seedPlan(projectRoot, "old", "# Old", { status: "verified", planId: "old-id" });
     await seedPlan(projectRoot, "no-record", "# No Record", { status: "verified", planId: "no-record-id" });
     await archivePlan(projectRoot, "old", { now: "2026-08-01T00:00:00Z" });
     await archivePlan(projectRoot, "no-record", { now: "2026-08-01T00:00:00Z" });
+    const project = projects.checkout.inspect(projectRoot);
+    if (project.kind !== "existing") throw new Error("Missing legacy fixture.");
+    const identity = project.identity;
+    const { selected } = await checkedProjectRuntimeLayout(projectRoot);
+    await mkdir(selected.transitionJournalsDir, { recursive: true });
+    const journal = join(selected.transitionJournalsDir, "prune-retained-plans.json");
+    const binding = JSON.stringify([
+        identity.projectId,
+        identity.repositoryId,
+        identity.checkoutId,
+        identity.personalOwner,
+    ]);
+    const empty = JSON.stringify({ binding, approved: [] });
+    await writeFile(journal, empty);
     await writeRecord(projectRoot, "11111111-1111-4111-8111-111111111111", "old-id");
+
+    assertStringIncludes(await captureLogs(() => runPlansPruneCommand(["--dry-run"])), "Due: 1");
+    assertEquals(await readFile(journal, "utf8"), empty);
+    assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("old"))?.body, "# Old");
 
     const output = await captureLogs(() => runPlansPruneCommand(["--yes"]));
 
@@ -75,6 +97,7 @@ pruneTest("plans prune --yes deletes old archived Plans that have Work Records",
     assertStringIncludes(output, "Due: 1");
     assertStringIncludes(output, "Ineligible: 1");
     assertStringIncludes(output, "Pruned 1 archived Plan unit");
+    assertEquals(await stat(journal).catch(() => null), null);
 });
 
 pruneTest("plans prune --dry-run reports due Plans without deleting", async ({ projectRoot }) => {
@@ -109,8 +132,7 @@ pruneTest("plans prune honors repository retention and keepLast settings", async
 test("canonical archived families retain records and remove only confirmed, covered milestone histories", async () => {
     await withPlanCommandFixture("prune-canonical-family-", async ({ projectRoot }) => {
         const { create } = await import("../../shared/testing/plan-package-fixture.ts");
-        const { previewRecordRetention, previewPlanRetention, confirmRetention } =
-            await import("../../plan-store/index.ts");
+
         const admission = await projects.checkout.admit(projectRoot);
         if (admission.kind !== "existing") throw new Error("Project fixture needs a stable identity.");
         await setCustomSetting("plans", { archiveKeepLast: 0, archiveRetentionDays: 0 }, "project", projectRoot);
@@ -126,12 +148,12 @@ test("canonical archived families retain records and remove only confirmed, cove
         for (const name of ["family/child", "family", "uncovered"])
             await archivePlan(projectRoot, name, { force: true });
         await writeRecord(projectRoot, "33333333-1111-4111-8111-111111111111", "family");
-        const preview = await previewPlanRetention(projectRoot);
+        const preview = await projectRetention.previewPlans(projectRoot);
         assertEquals(
             preview.due.map((p) => p.name),
             ["family"],
         );
-        assertEquals((await previewRecordRetention(projectRoot)).due, []);
+        assertEquals((await projectRetention.previewRecords(projectRoot)).due, []);
         assertStringIncludes(await captureLogs(() => runPlansPruneCommand(["--dry-run"])), "Due: 1");
         const before = await listFixturePlanHistory(projectRoot, "uncovered");
         assertEquals(before.milestones.length, 1);
@@ -164,11 +186,11 @@ test("canonical archived families retain records and remove only confirmed, cove
                 },
             }),
         );
-        assertEquals(await confirmRetention(projectRoot, "plans", preview.due[0].token!), false);
+        assertEquals(await confirmOnePrune(projectRoot, "plans", preview.due[0].token!), false);
         assertEquals((await listFixturePlanHistory(projectRoot, "member")).milestones.length, 1);
         await unlink(pinPath);
         await setCustomSetting("plans", { archiveKeepLast: 1, archiveRetentionDays: 0 }, "project", projectRoot);
-        assertEquals(await confirmRetention(projectRoot, "plans", preview.due[0].token!), false);
+        assertEquals(await confirmOnePrune(projectRoot, "plans", preview.due[0].token!), false);
         await setCustomSetting("plans", { archiveKeepLast: 0, archiveRetentionDays: 0 }, "project", projectRoot);
         const { read } = await import("../../shared/testing/plan-package-fixture.ts");
         const { createHash } = await import("node:crypto");
@@ -197,7 +219,7 @@ test("canonical archived families retain records and remove only confirmed, cove
         const original = await readFile(join(family[1].path, "context.md"), "utf8");
         await writeFile(journalPath, JSON.stringify({ phase: "staging", members: journal }));
         await setCustomSetting("plans", { archiveKeepLast: 1, archiveRetentionDays: 0 }, "project", projectRoot);
-        assertEquals(await confirmRetention(projectRoot, "plans", preview.due[0].token!), false);
+        assertEquals(await confirmOnePrune(projectRoot, "plans", preview.due[0].token!), false);
         assertEquals((await listFixturePlanHistory(projectRoot, "member")).milestones.length, 1);
         await setCustomSetting("plans", { archiveKeepLast: 0, archiveRetentionDays: 0 }, "project", projectRoot);
         await writeFile(join(family[1].path, "context.md"), original + "Edited before replay.");
@@ -206,9 +228,9 @@ test("canonical archived families retain records and remove only confirmed, cove
         await mkdir(stage);
         await (await import("node:fs/promises")).rename(family[1].path, join(stage, "0"));
         const { rejects } = await import("node:assert/strict");
-        await rejects(previewPlanRetention(projectRoot), /pending prune recovery/);
+        await rejects(projectRetention.previewPlans(projectRoot), /pending prune recovery/);
         await rejects(read(identity, "member"), /pending_recovery/);
-        assertEquals(await confirmRetention(projectRoot, "plans", preview.due[0].token!), false);
+        assertEquals(await confirmOnePrune(projectRoot, "plans", preview.due[0].token!), false);
         for (const id of ["family", "member"])
             assertEquals((await listFixturePlanHistory(projectRoot, id)).milestones.length, 1);
         assertEquals(await readFile(join(family[1].path, "context.md"), "utf8"), original + "Edited before replay.");
@@ -226,12 +248,22 @@ test("canonical archived families retain records and remove only confirmed, cove
         await create(identity, { name: "family", planId: "replacement" });
         await archivePlan(projectRoot, "family", { force: true });
         await writeRecord(projectRoot, "33333333-1111-4111-8111-333333333333", "replacement");
-        await confirmRetention(projectRoot, "plans", preview.due[0].token!);
+        await confirmOnePrune(projectRoot, "plans", preview.due[0].token!);
         assertEquals(
             (await checkoutPlanDocuments.open(projectRoot).archived("replacement"))?.attrs.planId,
             "replacement",
         );
         assertEquals(await listFixturePlanHistory(projectRoot, "uncovered"), before);
-        assertEquals((await previewRecordRetention(projectRoot)).due.length, 1);
+        assertEquals((await projectRetention.previewRecords(projectRoot)).due.length, 1);
     });
 });
+
+async function confirmOnePrune(
+    root: string,
+    kind: import("@runwield/plans/retention").RetentionKind,
+    token: string,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
+): Promise<boolean> {
+    const result = await projectRetention.confirm(root, kind, [{ token, label: token }], mnemotecaPort);
+    return result.deleted.length > 0;
+}

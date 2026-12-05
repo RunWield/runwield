@@ -1,3 +1,4 @@
+import { projectRetention } from "@runwield/plans/retention";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import {
@@ -15,14 +16,13 @@ import { getCwd, getHomeDir } from "../constants.ts";
  * @module shared/settings.test
  */
 
-import { assertEquals, assertRejects, assertThrows } from "../testing/assertions.ts";
+import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     getCodeReviewMode,
     getDefaultPlanServerUrl,
     getGuidedReviewMode,
-    getPlanArchiveRetentionPolicy,
     setDefaultPlanServerUrl,
 } from "./settings.ts";
 import {
@@ -260,7 +260,7 @@ settingsTest("migratePiSettingsOnce leaves existing RunWield settings untouched"
     }
 });
 
-settingsTest("getPlanArchiveRetentionPolicy reads project settings only", async () => {
+settingsTest("Plan and Work Record retention read project settings only", async () => {
     const originalHome = getHomeDir();
     const originalCwd = getCwd();
     const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-home-"));
@@ -271,10 +271,14 @@ settingsTest("getPlanArchiveRetentionPolicy reads project settings only", async 
         __resetSettingsForTests();
 
         await setCustomSetting("plans", { archiveRetentionDays: 0, archiveKeepLast: 0 }, "global", tempProject);
-        assertEquals(getPlanArchiveRetentionPolicy(tempProject), { retentionDays: 14, keepLast: 10 });
+        await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "global", tempProject);
+        assertEquals((await projectRetention.previewPlans(tempProject)).policy, { retentionDays: 14, keepLast: 10 });
+        assertEquals((await projectRetention.previewRecords(tempProject)).policy, { retentionDays: 90, keepLast: 100 });
 
         await setCustomSetting("plans", { archiveRetentionDays: 7, archiveKeepLast: 5 }, "project", tempProject);
-        assertEquals(getPlanArchiveRetentionPolicy(tempProject), { retentionDays: 7, keepLast: 5 });
+        await setCustomSetting("workRecords", { retentionDays: 20, retentionKeepLast: 8 }, "project", tempProject);
+        assertEquals((await projectRetention.previewPlans(tempProject)).policy, { retentionDays: 7, keepLast: 5 });
+        assertEquals((await projectRetention.previewRecords(tempProject)).policy, { retentionDays: 20, keepLast: 8 });
     } finally {
         process.chdir(originalCwd);
         if (originalHome === undefined) delete process.env["HOME"];
@@ -285,7 +289,7 @@ settingsTest("getPlanArchiveRetentionPolicy reads project settings only", async 
     }
 });
 
-settingsTest("getPlanArchiveRetentionPolicy names invalid keys", async () => {
+settingsTest("Plan retention names invalid keys", async () => {
     const originalHome = getHomeDir();
     const originalCwd = getCwd();
     const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-bad-home-"));
@@ -296,10 +300,10 @@ settingsTest("getPlanArchiveRetentionPolicy names invalid keys", async () => {
         __resetSettingsForTests();
 
         await setCustomSetting("plans", { archiveRetentionDays: -1, archiveKeepLast: 10 }, "project", tempProject);
-        assertThrows(() => getPlanArchiveRetentionPolicy(tempProject), Error, "plans.archiveRetentionDays");
+        await assertRejects(() => projectRetention.previewPlans(tempProject), Error, "plans.archiveRetentionDays");
 
         await setCustomSetting("plans", { archiveRetentionDays: 14, archiveKeepLast: "many" }, "project", tempProject);
-        assertThrows(() => getPlanArchiveRetentionPolicy(tempProject), Error, "plans.archiveKeepLast");
+        await assertRejects(() => projectRetention.previewPlans(tempProject), Error, "plans.archiveKeepLast");
     } finally {
         process.chdir(originalCwd);
         if (originalHome === undefined) delete process.env["HOME"];

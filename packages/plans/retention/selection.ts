@@ -1,9 +1,5 @@
-import type { ArchivedPlanUnit } from "./archive-retention.ts";
-export type ArchiveRetentionPolicy = {
-    retentionDays: number;
-    keepLast: number;
-};
-
+import type { ArchivedPlanUnit } from "./legacy-archive.ts";
+import type { ArchiveRetentionPolicy } from "./policy.ts";
 export type ArchivePruneSelection = {
     due: ArchivedPlanUnit[];
     sparedByKeepLast: ArchivedPlanUnit[];

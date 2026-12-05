@@ -1,30 +1,39 @@
-import { workRecordIndex } from "@runwield/plans/work-record-index";
-import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
-import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import type { PruneCopy, PruneResult, RetentionKind } from "@runwield/plans/maintenance";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import type { PackagePublicationManifest } from "@runwield/plans/store";
+import { workRecordIndex } from "../work-record-index.ts";
+import { readRetainedManagedExecution } from "../managed-retained-execution-files.ts";
+import { readLocalHomeStore } from "../local-plan-owner.ts";
+import { currentPackageProject } from "../project-workflow-scope.ts";
+import type { PackagePublicationManifest } from "../store.ts";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { pruneEffect } from "./prune-effects.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "../work-record-mnemoteca.ts";
+import { pruneEffect, type PruneCopy } from "./effects.ts";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
+import { isPublicationAttemptCleanupComplete } from "@runwield/workflow-publication-format";
 import { assertManagedRuntimePath } from "@runwield/project-runtime/owned-paths";
-import { ensurePrivateDir } from "../shared/private-json-file.ts";
-import { openNativeFileLock } from "../shared/native-file-lock.ts";
-import { removeContainedCopy } from "../shared/contained-text-file.ts";
+import { ensurePrivateDir, openNativeFileLock, removeContainedCopy } from "@runwield/resources/fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
-import { selectArchivedPlansForPrune, type ArchiveRetentionPolicy } from "./retention-selection.ts";
-import { getPlanArchiveRetentionPolicy, getWorkRecordRetentionPolicy } from "../shared/settings.ts";
-import { deleteWorkRecord, listWorkRecords } from "@runwield/plans/work-record-store";
-import { unfinishedRecordingPins } from "@runwield/plans/prepared-work-record";
-import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
-import { forgetWorkRecordLocations, readWorkRecordLocations } from "@runwield/plans/work-record-store";
-import { deleteArchivedPlanUnit } from "../plan-store.ts";
-import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
+import { collectLegacyArchivedPlanUnits, type ArchivedPlanUnit } from "./legacy-archive.ts";
+import { openLegacyArchivePrune } from "./legacy-prune.ts";
+import { selectArchivedPlansForPrune, type ArchivePruneSelection } from "./selection.ts";
+import {
+    getPlanArchiveRetentionPolicy,
+    getWorkRecordRetentionPolicy,
+    type ArchiveRetentionPolicy,
+    type RetentionKind,
+} from "./policy.ts";
+import {
+    deleteWorkRecord,
+    forgetWorkRecordLocations,
+    listWorkRecords,
+    readWorkRecordLocations,
+    withLocalWorkRecordMutation,
+} from "../work-record-store.ts";
+import { unfinishedRecordingPins } from "../prepared-work-record.ts";
+import { withWorkRecordMutation } from "../work-record-files.ts";
+import { withPlanCatalogLock } from "../checkout-locks.ts";
 import {
     listPlanPackages,
     packageWorkflowRevision,
@@ -34,43 +43,52 @@ import {
     withPlanPackageLocks,
     prunePackageFamily,
     type LoadedPlanPackage,
-} from "@runwield/plans/package-storage";
+} from "../package-storage.ts";
 
-export interface RecordCandidate {
+export interface WorkRecordRetentionCandidate {
     recordId: string;
     title: string;
     token: string;
 }
-export interface RetentionPolicies {
+interface PruneResult {
+    deleted: boolean;
+    indexWarning?: string;
+    copies: PruneCopy[];
+}
+
+interface RetentionPolicies {
     plans: ArchiveRetentionPolicy;
     records: ArchiveRetentionPolicy;
 }
 const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
-export function retentionPolicies(cwd: string): RetentionPolicies {
+function retentionPolicies(cwd: string): RetentionPolicies {
     return { plans: getPlanArchiveRetentionPolicy(cwd), records: getWorkRecordRetentionPolicy(cwd) };
 }
-export async function readExecutionRetention(cwd: string) {
+async function readExecutionRetention(cwd: string) {
     const policy = retentionPolicies(cwd);
-    const registry = await (
-        await import("@runwield/project-runtime/retained-worktrees")
-    ).inspectCheckoutWorktreeRegistry(cwd);
+    const registry = await inspectCheckoutWorktreeRegistry(cwd);
     if (registry.readError || registry.integrityIssues.length)
         throw new Error("Cannot verify retention while the execution registry needs repair.");
-    const { isPublicationAttemptCleanupComplete } = await import("@runwield/workflow/publication");
     const pending = registry.entries.flatMap((entry) =>
         entry.publication && !isPublicationAttemptCleanupComplete(entry.publication)
             ? [
                   {
                       planId: entry.publication.planId,
+                      planName: entry.publication.planName,
                       attemptId: entry.publication.attemptId,
                       source: entry.publication.packageInput,
                   },
               ]
             : [],
     );
-    return { policy, pending };
+    const execution = registry.entries.filter(
+        (entry) =>
+            (entry.status !== "abandoned" && entry.status !== "completed") ||
+            (entry.publication && !isPublicationAttemptCleanupComplete(entry.publication)),
+    );
+    return { policy, pending, execution };
 }
-export type RetentionContext = Awaited<ReturnType<typeof readExecutionRetention>>;
+type RetentionContext = Awaited<ReturnType<typeof readExecutionRetention>>;
 function archived(plan: LoadedPlanPackage) {
     return Boolean(plan.metadata.archive && !plan.metadata.archive.restoredAt);
 }
@@ -155,15 +173,28 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
                 ),
             });
         }
-    } else if (!empty) {
-        for (const unit of await collectArchivedPlanUnits(cwd))
-            units.push({ ...unit, token: digest(JSON.stringify(unit)) });
+    }
+    const legacy =
+        !owner && !empty
+            ? await collectLegacyArchivedPlanUnits(
+                  cwd,
+                  {
+                      plans: new Set([
+                          ...pins.plans,
+                          ...context.execution.flatMap((entry) => (entry.planId ? [entry.planId] : [])),
+                      ]),
+                      names: new Set([...context.execution, ...context.pending].map((entry) => entry.planName)),
+                  },
+                  context.execution,
+              )
+            : [];
+    for (const { name, planId, archivedAt, paths, token, protected: pinned } of legacy) {
+        units.push({ name, planId, archivedAt, paths, token, protected: pinned });
     }
     const archivedIds = new Set(catalog.filter(archived).map((p) => p.metadata.planId));
     const covered = new Set<string>();
     for (const record of records) for (const id of record.attrs.provenance?.sourcePlans || []) covered.add(id);
     const plans = {
-        units,
         policy: policy.plans,
         ...selectArchivedPlansForPrune({ units, workRecordPlanIds: covered, policy: policy.plans, now: new Date() }),
     };
@@ -182,7 +213,7 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
                 (policy.records.retentionDays === 0 ||
                     Date.parse(r.attrs.createdAt) <= Date.now() - policy.records.retentionDays * 86400000),
         );
-    const due: RecordCandidate[] = await Promise.all(
+    const due: WorkRecordRetentionCandidate[] = await Promise.all(
         candidates.map(async (r) => {
             const stat = await lstat(r.path);
             const token = digest(
@@ -199,21 +230,33 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
             return { recordId: r.attrs.recordId, title: r.title, token };
         }),
     );
-    return { plans, records: { due, policy: policy.records }, catalog, resources: records };
+    return { plans, records: { due, policy: policy.records }, catalog, legacy, resources: records };
 }
-export type RetentionPreview = Pick<Awaited<ReturnType<typeof state>>, "plans" | "records">;
+export interface PlanRetentionPreview extends ArchivePruneSelection {
+    policy: ArchiveRetentionPolicy;
+}
+
+export interface WorkRecordRetentionPreview {
+    due: WorkRecordRetentionCandidate[];
+    policy: ArchiveRetentionPolicy;
+}
+
+interface RetentionPreview {
+    plans: PlanRetentionPreview;
+    records: WorkRecordRetentionPreview;
+}
 async function preview(cwd: string): Promise<RetentionPreview> {
     const { plans, records } = await readLocalHomeStore(
         cwd,
         async () => state(cwd, await readExecutionRetention(cwd)),
-        () => state(cwd, { policy: retentionPolicies(cwd), pending: [] }, true),
+        () => state(cwd, { policy: retentionPolicies(cwd), pending: [], execution: [] }, true),
     );
     return { plans, records };
 }
-export async function previewPlanRetention(cwd: string) {
+export async function previewPlanRetention(cwd: string): Promise<PlanRetentionPreview> {
     return (await preview(cwd)).plans;
 }
-export async function previewRecordRetention(cwd: string) {
+export async function previewRecordRetention(cwd: string): Promise<WorkRecordRetentionPreview> {
     return (await preview(cwd)).records;
 }
 
@@ -253,6 +296,9 @@ async function confirmOwnerRetention(
         async () => {
             const owner = currentPackageProject();
             const run = async () => {
+                const legacy = !owner && kind === "plans" ? await openLegacyArchivePrune(cwd, token) : undefined;
+                const recovered = await legacy?.recover();
+                if (recovered !== undefined) return { deleted: recovered, copies: [] };
                 const effect = owner ? pruneEffect(kind, token) : undefined;
                 const retained = await effect?.read();
                 const current = await state(cwd, await readExecutionRetention(cwd));
@@ -296,8 +342,8 @@ async function confirmOwnerRetention(
                 const unit = current.plans.due.find((p) => p.token === token);
                 if (!unit) return skipped;
                 if (!owner) {
-                    await deleteArchivedPlanUnit(cwd, unit.name);
-                    return { deleted: true, copies: [] };
+                    const approved = current.legacy.find((archive) => archive.token === token);
+                    return { deleted: Boolean(approved && (await legacy?.prune(approved))), copies: [] };
                 }
                 const family = familyOf(
                     current.catalog.find((p) => p.metadata.planId === unit.planId)!,
@@ -309,7 +355,7 @@ async function confirmOwnerRetention(
                 await effect!.write(unit.planId!, copies, true);
                 return { deleted: true, copies };
             };
-            if (!owner) return await withPlanCatalogLock(cwd, run);
+            if (!owner) return await withPlanCatalogLock(cwd, () => withLocalWorkRecordMutation(cwd, run));
             return await withPlanPackageCatalogDiscovery(owner, async () =>
                 withPlanPackageLocks(
                     owner,
@@ -351,7 +397,7 @@ async function settlePruneCopies(cwd: string, kind: RetentionKind, token: string
                 const effect = pruneEffect(kind, token);
                 const receipt = await effect.read();
                 if (!receipt?.completed) throw new Error("Prune cleanup requires a confirmed canonical deletion.");
-                if (receipt.copies.length) effect.write(receipt.identity, [], true);
+                if (receipt.copies.length) await effect.write(receipt.identity, [], true);
                 return { deleted: true, copies: [] };
             }),
         () => ({ deleted: false, copies: [] }),

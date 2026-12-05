@@ -69,11 +69,35 @@ const checkoutWorkRecordExports = [
     "WorkRecordRecordingStage",
     "WorkRecordRecordingTarget",
 ];
+const retentionSurface = "packages/plans/retention.ts";
+const retentionDirectory = "packages/plans/retention/";
+const retentionOperations = retentionDirectory + "operations.ts";
+const retentionLegacyArchive = retentionDirectory + "legacy-archive.ts";
+const retiredRetentionFacades = new Set([
+    "src/plan-store/archive-retention.ts",
+    "src/plan-store/prune-effects.ts",
+    "src/plan-store/prune-requests.ts",
+    "src/plan-store/retention-selection.ts",
+    "src/plan-store/retention.ts",
+]);
+const retiredRetentionMembers = new Set([
+    "collectArchivedPlanUnits",
+    "selectArchivedPlansForPrune",
+    "deleteArchivedPlanUnit",
+    "previewPlanRetention",
+    "previewRecordRetention",
+    "readExecutionRetention",
+    "confirmRetention",
+    "confirmPruneRequest",
+    "pendingPruneRequest",
+    "getPlanArchiveRetentionPolicy",
+    "getWorkRecordRetentionPolicy",
+]);
 const checkoutWorktreeRegistry = "packages/plans/checkout-worktree-registry.ts";
 const workRecordStore = "packages/plans/work-record-store.ts";
 const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
 const preparedWorkRecordImports: Readonly<Record<string, readonly string[]>> = {
-    "src/plan-store/retention.ts": ["unfinishedRecordingPins"],
+    [retentionOperations]: ["unfinishedRecordingPins"],
     "src/shared/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
 };
 const workRecordSupersession = "packages/plans/work-record-supersession.ts";
@@ -192,8 +216,8 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordFiles",
         "workRecordOwnerLayout",
     ],
-    "src/plan-store/prune-effects.ts": ["workRecordOwnerLayout"],
-    "src/plan-store/retention.ts": ["withWorkRecordMutation"],
+    [retentionDirectory + "effects.ts"]: ["workRecordOwnerLayout"],
+    [retentionOperations]: ["withWorkRecordMutation"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     [recordGeneration]: ["currentWorkRecordOwner", "requireOwnedWorkRecordFiles", "workRecordFiles"],
     [workRecordImport]: ["currentWorkRecordOwner", "withWorkRecordMutation", "withWorkRecordOwner"],
@@ -404,7 +428,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "projectRelativePath",
         ],
         "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
-        "src/plan-store/archive-retention.ts": ["listLocalArchivedPlans"],
+        [retentionLegacyArchive]: ["getArchivedPlansDir", "projectRelativePath"],
+        [retentionDirectory + "legacy-prune.ts"]: ["getArchivedPlansDir"],
         "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
         [recordingBacklink]: ["readLocalArchivedPlan"],
     },
@@ -477,7 +502,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [managedRetainedFiles]: {
         [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
         "src/plan-store/archiving.ts": ["readRetainedManagedExecution"],
-        "src/plan-store/retention.ts": ["readRetainedManagedExecution"],
+        [retentionOperations]: ["readRetainedManagedExecution"],
         [workflowObservations]: ["readRetainedManagedExecutionBatch"],
     },
     [projectStoreCollections]: {
@@ -667,9 +692,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/plans/archive.ts": ["readLocalHomeStore"],
     "src/cmd/plans/index.ts": ["readLocalHomeStore"],
     "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
-    "src/plan-store/archive-retention.ts": ["readLocalHomeStore"],
     [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
-    "src/plan-store/retention.ts": ["readLocalHomeStore"],
+    [retentionOperations]: ["readLocalHomeStore"],
     [planSessionArtifacts]: ["readLocalHomeStore"],
     [projectStoreCollections]: ["readLocalHomeStore"],
     [workRecordIndexStorage]: ["readLocalHomeStore"],
@@ -806,6 +830,7 @@ function ownerMember(path: string): boolean {
         path === checkoutDocumentCatalog ||
         path === checkoutDocumentFiles ||
         path === planMaintenance ||
+        path.startsWith(retentionDirectory) ||
         path.startsWith("src/plan-store/") ||
         privateMembers.has(path)
     );
@@ -1218,6 +1243,29 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        if (
+            retiredRetentionFacades.has(target) ||
+            ([
+                publicSurface,
+                "src/plan-store.ts",
+                "src/plan-store/checkout-mutations.ts",
+                "src/shared/settings.ts",
+                "src/shared/plan-archive-retention.ts",
+            ].includes(target) &&
+                importsNamedMember(node, retiredRetentionMembers)) ||
+            (target.startsWith(retentionDirectory) &&
+                file !== retentionSurface &&
+                !file.startsWith(retentionDirectory)) ||
+            (target === retentionSurface && specifier !== "@runwield/plans/retention")
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message:
+                    "Import retention through @runwield/plans/retention. Retention policy, selection, and effects are private to Plans.",
+            });
+            return;
+        }
         if (
             target === retiredPublicationFacade ||
             (target === publicSurface && importsNamedMember(node, movedPublicationMembers))
@@ -1734,6 +1782,10 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
         if (
             !(ownerMember(file) && !isTestCaller(file)) &&
+            !(
+                target.startsWith(retentionDirectory) &&
+                (file === retentionSurface || file.startsWith(retentionDirectory))
+            ) &&
             target !== publicSurface &&
             target !== projectStoreSurface &&
             !(target === workRecordIndex && specifier === "@runwield/plans/work-record-index") &&

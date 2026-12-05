@@ -168,6 +168,7 @@
       "name": "@runwield/plans",
       "dependencies": {
         "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
         "@runwield/plan-document-format": "workspace:*",
         "@runwield/plan-storage-format": "workspace:*",
         "@runwield/project-runtime": "workspace:*",
