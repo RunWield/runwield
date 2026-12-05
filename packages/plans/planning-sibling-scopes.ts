@@ -1,39 +1,22 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { projects } from "@runwield/projects";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-/**
- * @module shared/workflow/epic-sibling-drafts
- * Scope moves between Epic children.
- *
- * While planning one child, Planner may reshape any sibling that has not
- * started: move scope into it, out of it, or add a new draft. Those edits are
- * made in the child's worktree and travel to the Epic branch with the child.
- * This module carries them into the child's preparation commit and returns an
- * edited sibling that was already approved to `draft`, so its own Planner
- * session can reshape it again. A started or finished sibling stays as it is.
- */
-
-import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
-import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
+import { checkoutPlanAccess } from "./checkout-access.ts";
+import { withPlanCatalogLock, withPlanLock } from "./checkout-locks.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { saveRetainedCheckoutPlan, updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import {
+    EPIC_ARTIFACT_FILE_NAMES,
+    PLANS_DIR_NAME,
+    canonicalizeStoredPlanName,
     injectFrontMatter,
     parsePlanFrontMatter,
     planDocumentMarkdown,
-    EPIC_ARTIFACT_FILE_NAMES,
-} from "@runwield/plans/format";
-
-import { savePlan } from "../plan-store.ts";
-import { join } from "node:path";
-import type { PlanFrontMatter } from "@runwield/plans";
-import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import {
-    assertControllerDocumentAvailable,
-    listControllerDocumentWorktrees,
-} from "@runwield/plans/workflow-controller";
+} from "./format.ts";
+import { buildPlanEventUpdates } from "./lifecycle.ts";
+import { inspectLocalHomeStore } from "./local-plan-owner.ts";
+import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./workflow-controller.ts";
 
 /** Sibling statuses Planner may still reshape. */
 const RESHAPEABLE_STATUSES = new Set(["draft", "approved", "ready_for_work"]);
@@ -85,7 +68,7 @@ async function mergeSiblingScope(cwd: string, name: string, current: string, bas
     const directory = await mkdtemp(join(tmpdir(), "runwield-sibling-scope-"));
     try {
         const paths = ["current", "base", "incoming"].map((name) => join(directory, name));
-        await Promise.all(paths.map((path, index) => fsWriteFile(path, [current, base, incoming][index])));
+        await Promise.all(paths.map((path, index) => writeFile(path, [current, base, incoming][index])));
         const merged = await runGitResult(cwd, ["merge-file", "-p", ...paths]);
         if (merged.code > 127) throw new Error(`Cannot reconcile ${name}: ${merged.stderr.trim()}`);
         if (!merged.success) {
@@ -96,7 +79,7 @@ async function mergeSiblingScope(cwd: string, name: string, current: string, bas
         }
         return merged.stdout;
     } finally {
-        await fsRm(directory, { recursive: true });
+        await rm(directory, { recursive: true });
     }
 }
 
@@ -104,30 +87,32 @@ async function resetReshapedApproval(cwd: string, name: string) {
     const plan = await checkoutPlanDocuments.open(cwd).load(name);
     if (!plan || !APPROVED_STATUSES.has(String(plan.attrs.status))) return;
     const updates = buildPlanEventUpdates("manual_status_change", plan.attrs.status, {
-        triageMeta: plan.attrs as Partial<PlanFrontMatter>,
+        triageMeta: plan.attrs,
         manualTargetStatus: "draft",
     });
     await updatePlanFrontMatter(cwd, name, updates, plan.attrs, { expectedRevision: plan.revision });
 }
 
+/** The selected Epic child's name and the checkout that contains its planning edits. */
+export interface SiblingScopeRequest {
+    checkoutRoot: string;
+    planName: string;
+}
+
 /**
- * Prepare sibling Plans that Planner edited in this child's worktree.
- *
- * Returns the sibling Plan paths to include in the preparation commit. Throws,
- * before anything is committed, when scope conflicts or a sibling has started.
- * Registered, unstarted siblings are reconciled under their own Plan lock.
+ * Reconcile edited retained sibling Plans before the execution preparation checkpoint.
+ * Returns their checkout-relative paths for the checkpoint. Canonical Plans return an empty list.
+ * Call before locking an existing execution checkout's selected Plan.
  */
-export async function prepareEditedSiblingPlans(
-    worktreePath: string,
-    planName: string,
-    planRelativePath: string,
-): Promise<string[]> {
-    if (checkoutPlanAccess.hasCanonicalAccess()) return [];
-    const plan = await checkoutPlanDocuments.open(worktreePath).load(planName);
+export async function reconcileSiblingScopes({ checkoutRoot, planName }: SiblingScopeRequest): Promise<string[]> {
+    if (checkoutPlanAccess.hasCanonicalAccess() || inspectLocalHomeStore(checkoutRoot).kind !== "retained-checkout")
+        return [];
+    const plan = await checkoutPlanDocuments.open(checkoutRoot).load(planName);
     const epicPlanName = typeof plan?.attrs.parentPlan === "string" ? plan.attrs.parentPlan.trim() : "";
-    if (!epicPlanName) return [];
-    const prefix = `docs/plans/${epicPlanName}/`;
-    const siblingPaths = (await changedPaths(worktreePath)).filter(
+    if (!plan || !epicPlanName) return [];
+    const planRelativePath = `${PLANS_DIR_NAME}/${canonicalizeStoredPlanName(planName).name}.md`;
+    const prefix = `${PLANS_DIR_NAME}/${epicPlanName}/`;
+    const siblingPaths = (await changedPaths(checkoutRoot)).filter(
         (path) =>
             path.startsWith(prefix) &&
             path.endsWith(".md") &&
@@ -137,14 +122,14 @@ export async function prepareEditedSiblingPlans(
     );
     if (siblingPaths.length === 0) return [];
 
-    const registered = await listControllerDocumentWorktrees(projects.checkout.primaryRoot(worktreePath));
+    const registered = await listControllerDocumentWorktrees(checkoutRoot);
     for (const path of siblingPaths) {
-        const siblingName = path.slice("docs/plans/".length, -".md".length);
-        const committed = await runGitResult(worktreePath, ["show", `HEAD:${path}`]);
+        const siblingName = path.slice(PLANS_DIR_NAME.length + 1, -".md".length);
+        const committed = await runGitResult(checkoutRoot, ["show", `HEAD:${path}`]);
         const before = committed.success ? parsePlanFrontMatter(committed.stdout).attrs : null;
         // A new draft Planner split out of this child starts as a draft of its own.
         if (!before) continue;
-        const sibling = await checkoutPlanDocuments.open(worktreePath).load(siblingName);
+        const sibling = await checkoutPlanDocuments.open(checkoutRoot).load(siblingName);
         if (!sibling) continue;
         const base = scopeMarkdown(committed.stdout);
         const incoming = scopeMarkdown(sibling.markdown);
@@ -152,7 +137,7 @@ export async function prepareEditedSiblingPlans(
         if (incoming === base) continue;
         const authority = registered.find((entry) => entry.planName === siblingName);
         if (authority) assertControllerDocumentAvailable(authority);
-        const authorityRoot = authority?.path || worktreePath;
+        const authorityRoot = authority?.path || checkoutRoot;
         const synchronized = await withPlanCatalogLock(authorityRoot, () =>
             withPlanLock(authorityRoot, siblingName, async () => {
                 const authoritative = await checkoutPlanDocuments.open(authorityRoot).load(siblingName);
@@ -161,7 +146,7 @@ export async function prepareEditedSiblingPlans(
                         `Cannot confirm the authoritative Plan identity for ${siblingName}. Both copies are preserved.`,
                     );
                 }
-                const sameWorktree = (await fsRealpath(authorityRoot)) === (await fsRealpath(worktreePath));
+                const sameWorktree = (await realpath(authorityRoot)) === (await realpath(checkoutRoot));
                 const currentScope = scopeMarkdown(authoritative.markdown);
                 // A previous attempt may already have synchronized this scope and the
                 // sibling may since have started. Refresh the copy without reshaping it.
@@ -174,8 +159,8 @@ export async function prepareEditedSiblingPlans(
                             `Undo the edit to ${path} and put that work in a new child instead.`,
                     );
                 }
-                const merged = await mergeSiblingScope(worktreePath, siblingName, currentScope, base, incoming);
-                await savePlan(
+                const merged = await mergeSiblingScope(checkoutRoot, siblingName, currentScope, base, incoming);
+                await saveRetainedCheckoutPlan(
                     authorityRoot,
                     siblingName,
                     merged,
@@ -198,7 +183,13 @@ export async function prepareEditedSiblingPlans(
         );
         // Never hold one worktree's Plan lock while acquiring another's.
         if (synchronized !== undefined) {
-            await savePlan(worktreePath, siblingName, synchronized, {}, { expectedRevision: sibling.revision });
+            await saveRetainedCheckoutPlan(
+                checkoutRoot,
+                siblingName,
+                synchronized,
+                {},
+                { expectedRevision: sibling.revision },
+            );
         }
     }
     return siblingPaths;
