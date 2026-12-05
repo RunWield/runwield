@@ -3,7 +3,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { planFixtureJournalPath, seedPlanState } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { planDoctor } from "@runwield/plans/maintenance";
-import { openPlanLifecycleForCheckout, renamePlan } from "./index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { renamePlan } from "./index.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -235,7 +236,7 @@ for (const reapprove of [false, true]) {
                         documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
                     };
                     if (reapprove) {
-                        const lifecycle = openPlanLifecycleForCheckout(cwd)!;
+                        const lifecycle = checkoutPlanLifecycle.open(cwd)!;
                         const store = checkoutPlanStore.open(cwd)!;
                         const childId = plans.identity.parse(documents[1].planId)!;
                         const original = await lifecycle.applyEvent(displayedVersion.planId, {
@@ -317,7 +318,7 @@ test("Sequence browser transport preserves the full decision for the workflow ow
         assertExists(response.sequenceDecision);
         assertEquals(response.sequenceDecision.documents?.length, 3);
         assertEquals((await checkoutPlanDocuments.open(cwd).load("sequence"))?.attrs.status, "draft");
-        const accepted = await openPlanLifecycleForCheckout(cwd)!.applyEvent(displayedVersion.planId, {
+        const accepted = await checkoutPlanLifecycle.open(cwd)!.applyEvent(displayedVersion.planId, {
             ...response.sequenceDecision,
             event: "review_approved",
             displayedVersion,

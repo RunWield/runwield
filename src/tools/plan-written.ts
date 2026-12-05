@@ -30,7 +30,7 @@ import {
     assertNotReservedEpicArtifactPlanName,
     canonicalizeStoredPlanName,
 } from "@runwield/plans/format";
-import { applyObservedPlanEventCommit, observeCheckoutPlan } from "../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { snapshotSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 
 /**
@@ -1018,12 +1018,12 @@ export function createPlanWrittenTool({
                             controllerEvidence: prepared.controllerEvidence,
                         };
                     }
-                    const observed = await observeCheckoutPlan(reviewCwd, {
+                    const observed = await checkoutPlanLifecycle.observe(reviewCwd, {
                         planName,
                         attrs: { status: "approved", planId: reviewedPlanId },
                         revision: reviewResult.revision,
                     });
-                    return await applyObservedPlanEventCommit(reviewCwd, observed, event);
+                    return await checkoutPlanLifecycle.commitObservedEvent(reviewCwd, observed, event);
                 };
 
                 if (approvedMeta.classification === "PROJECT") {

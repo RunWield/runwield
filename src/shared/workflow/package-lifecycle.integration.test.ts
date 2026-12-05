@@ -18,7 +18,7 @@ import {
 } from "@runwield/plans/package-storage";
 
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
-import { openProjectPlanLifecycle } from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,

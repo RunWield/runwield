@@ -19,7 +19,7 @@ import {
     executeReadyPlanWithRepair,
     validateCompletedExecution,
 } from "./plan-execution.ts";
-import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     restoreRetainedCheckout,
     retireLostCheckout,
@@ -408,7 +408,7 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             context.worktreeContext = await context.refreshRecoveryWorktree();
         }
     }
-    const observed = await observeCheckoutPlan(context.projectRoot, context.plan);
+    const observed = await checkoutPlanLifecycle.observe(context.projectRoot, context.plan);
     const confirmed = await confirmAffectedPathChangesBeforeExecution({
         projectRoot: context.projectRoot,
         planName: context.plan.planName,
@@ -437,7 +437,11 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
             context.plan.attrs.executionMode === "worktree" && context.worktreeContext?.path
                 ? context.worktreeContext.path
                 : context.projectRoot;
-        context.plan.attrs = await applyObservedPlanEventAndRead(authorityRoot, observed, "recovery_continue");
+        context.plan.attrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+            authorityRoot,
+            observed,
+            "recovery_continue",
+        );
     }
     await executeReadyPlanWithRepair({
         projectRoot: context.projectRoot,

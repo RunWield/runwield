@@ -66,7 +66,7 @@ import {
     emitReusingExecutionWorktree,
     emitUpdatingPlanStatusToInProgress,
 } from "./execution-preparation-progress.ts";
-import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { workflowMetrics, type WorkflowMetricV1Input, type WorkflowMetricResult } from "@runwield/workflow/metrics";
 import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
@@ -410,7 +410,7 @@ async function startActiveExecutionWorkflowInScope({
         throw new Error(`Plan not found: ${planName}`);
     }
     if (currentStatus === "approved") {
-        triageMeta = await applyWorkflowPlanEvent({
+        triageMeta = await checkoutPlanLifecycle.applyWorkflowEvent({
             cwd: sourceLocation.documentRoot,
             planName,
             event: "readiness_passed",
@@ -593,7 +593,7 @@ async function startActiveExecutionWorkflowInScope({
                 };
                 if (needsExecutionStartedEvent) {
                     emitUpdatingPlanStatusToInProgress(hostedSession);
-                    await applyWorkflowPlanEvent({
+                    await checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: projectRoot,
                         planName,
                         event: "execution_started",
@@ -1125,7 +1125,7 @@ async function startActiveExecutionWorkflowInScope({
                             worktreeStatus: "active",
                         }),
                     );
-                await applyWorkflowPlanEvent({
+                await checkoutPlanLifecycle.applyWorkflowEvent({
                     cwd: worktree.path,
                     planName,
                     event: "execution_started",

@@ -43,7 +43,7 @@ import { getCodeReviewMode } from "../settings.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 
 import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
@@ -454,7 +454,7 @@ async function reviewedEpicPublication(
 }
 
 async function recordEpicPublication(documentRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
-    return await applyWorkflowPlanEvent({
+    return await checkoutPlanLifecycle.applyWorkflowEvent({
         cwd: documentRoot,
         planName: epicPlanName,
         event: "epic_publication_confirmed",
@@ -546,7 +546,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
     let status = epic.attrs.status;
 
     if (status === "ready_for_work" && state.head && state.allSettled) {
-        const attrs = await applyWorkflowPlanEvent({
+        const attrs = await checkoutPlanLifecycle.applyWorkflowEvent({
             cwd: prepared.documentRoot,
             planName: epicPlanName,
             event: "epic_children_delivered",
@@ -568,7 +568,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
             return { state, status: attrs.status, gateReady: false, gateRetryReady: false };
         }
         if (proof === "pending") return { state, status, gateReady: false, gateRetryReady: false };
-        const attrs = await applyWorkflowPlanEvent({
+        const attrs = await checkoutPlanLifecycle.applyWorkflowEvent({
             cwd: prepared.documentRoot,
             planName: epicPlanName,
             event: "epic_integration_stale",
@@ -1090,7 +1090,7 @@ export async function runEpicIntegrationGate(
             const reportRelativePath = artifacts.integrationReportPath;
             if (findings.length) {
                 await artifacts.saveIntegrationReport(renderReport(epicPlanName, state, base, findings));
-                await applyWorkflowPlanEvent({
+                await checkoutPlanLifecycle.applyWorkflowEvent({
                     cwd: location.documentRoot,
                     planName: epicPlanName,
                     event: "epic_integration_failed",
@@ -1194,7 +1194,7 @@ export async function runEpicIntegrationGate(
                         };
                     passRevision = accepted.revision;
                 }
-                await applyWorkflowPlanEvent({
+                await checkoutPlanLifecycle.applyWorkflowEvent({
                     cwd: location.documentRoot,
                     planName: epicPlanName,
                     event: "epic_integration_passed",
@@ -1228,7 +1228,7 @@ export async function runEpicIntegrationGate(
             if (codeReview?.kind === "changes_requested") {
                 findings.push(codeReview.finding);
                 await artifacts.saveIntegrationReport(renderReport(epicPlanName, state, base, findings));
-                await applyWorkflowPlanEvent({
+                await checkoutPlanLifecycle.applyWorkflowEvent({
                     cwd: location.documentRoot,
                     planName: epicPlanName,
                     event: "epic_integration_failed",

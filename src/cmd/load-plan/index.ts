@@ -33,7 +33,8 @@ import {
 import { parseArgs } from "../../shared/cli-args.ts";
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { observeCheckoutPlan, onboardExternalPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { onboardExternalPlan } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
@@ -847,7 +848,7 @@ export async function runLoadPlanCommand(
                         projectRoot = primaryRoot;
                     }
                     const archiveRoot = projectRoot;
-                    const observed = await observeCheckoutPlan(archiveRoot, plan);
+                    const observed = await checkoutPlanLifecycle.observe(archiveRoot, plan);
                     startBackgroundArchive({
                         projectRoot: archiveRoot,
                         planName: plan.planName,

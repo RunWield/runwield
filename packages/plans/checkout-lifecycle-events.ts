@@ -8,11 +8,12 @@ import { currentPackageProject, currentPackageSelection } from "./project-workfl
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { samePackagePublicationReference } from "./publication-copies.ts";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { projects } from "@runwield/projects";
+import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { packageWorkflowLocks } from "./lifecycle-metadata.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "./index.ts";
 import { packageWorkflowRevision } from "./package-storage.ts";
-import { StalePlanWriteError } from "./store.ts";
+import { PlanAccessMismatchError, StalePlanWriteError } from "./store-errors.ts";
+import type { RetainedExecutionDocument } from "./retained-execution.ts";
 import {
     buildStalePlanStatusMessage,
     type PlanEvent,
@@ -25,7 +26,11 @@ import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
 import { selectedPackage, commitPackageWorkflowMetadata, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 
 import { getPlanDocumentRoot } from "./checkout-plan-read.ts";
-import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";
+import {
+    prepareControllerMetadata,
+    updatePlanFrontMatter,
+    updateRetainedPlanFrontMatter,
+} from "./checkout-plan-writes.ts";
 import {
     isPlannedChangeClassification,
     isProjectPlan,
@@ -33,6 +38,7 @@ import {
     isPlanDependencySatisfiedStatus,
     normalizeDeliveryEvidence,
     normalizeExecutionMode,
+    parsePlanFrontMatter,
 } from "./format.ts";
 import { SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "./collaboration-lock.ts";
 import { runPlanLifecycleEventTransition, type TransitionFailure } from "./checkout-transitions.ts";
@@ -50,6 +56,10 @@ export interface RecordPlanEventRequest {
     requireExactRevision?: boolean;
     expectedPlanId?: string;
     packageSelection?: PlanAccess;
+}
+interface RetainedProjectEventSource {
+    owner: ProjectStoreIdentity;
+    document: RetainedExecutionDocument;
 }
 interface ParentCompletion extends Omit<RecordPlanEventRequest, "currentStatus"> {
     updatedAttrs: PlanFrontMatter;
@@ -173,8 +183,9 @@ export async function recordPlanEvent(request: RecordPlanEventRequest): Promise<
 
 export async function recordProjectPlanEvent(
     request: RecordPlanEventRequest & { expectedPlanId: PlanId },
+    retainedSource?: RetainedProjectEventSource,
 ): Promise<ProjectPlanLifecycleResult> {
-    const { lifecycle } = await recordPlanEventCommit(request, request.expectedPlanId);
+    const { lifecycle } = await recordPlanEventCommit(request, request.expectedPlanId, retainedSource);
     if (!lifecycle) throw new Error("Lifecycle event did not return its committed Plan revision.");
     return lifecycle;
 }
@@ -192,6 +203,7 @@ async function recordPlanEventCommit(
         packageSelection,
     }: RecordPlanEventRequest,
     resultPlanId?: PlanId,
+    retainedSource?: RetainedProjectEventSource,
 ): Promise<PlanEventCommit> {
     const commit = async (attrs: PlanFrontMatter): Promise<PlanEventCommit> => {
         if (resultPlanId === undefined) return { attrs };
@@ -217,6 +229,7 @@ async function recordPlanEventCommit(
                         expectedPlanId,
                     },
                     resultPlanId,
+                    retainedSource,
                 ),
             expectedPlanId,
         );
@@ -239,9 +252,11 @@ async function recordPlanEventCommit(
                         expectedPlanId,
                     },
                     resultPlanId,
+                    retainedSource,
                 ),
             planName,
         );
+    if (retainedSource && !retained) throw new PlanAccessMismatchError("The retained Plan lifecycle source changed.");
     if (expectedPlanId !== undefined && !retained && currentPackageSelection()?.planId !== expectedPlanId)
         throw new Error("Lifecycle event source changed Plan ID.");
     if (projects.home.current()) {
@@ -307,7 +322,9 @@ async function recordPlanEventCommit(
                 throw new Error("A historical package receipt cannot complete another execution.");
         }
     }
-    await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
+    // An imported live attempt already has a verified checkout, identity and registry entry.
+    // Its controller must prepare against the caller's observed generation inside the transaction.
+    if (!retainedSource) await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
     // The caller's project root locates the controller, not necessarily the Plan.
     // Resolve once before the transaction, then keep that document locked even
     // if the event retires its execution attempt.
@@ -326,6 +343,46 @@ async function recordPlanEventCommit(
     if (expectedPlanId !== undefined && location.plan?.attrs.planId !== expectedPlanId)
         throw new Error("Lifecycle event source changed Plan ID.");
     cwd = location.documentRoot;
+
+    async function prepareRetainedProjectDocument(beforePlan: LoadedPlan): Promise<LoadedPlan> {
+        if (!retainedSource || !resultPlanId) return beforePlan;
+        const { owner, document } = retainedSource;
+        const { retained } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(resultPlanId);
+        if (!retained?.checkout || beforePlan.path !== document.path || retained.path !== document.path)
+            throw new PlanAccessMismatchError("The retained Plan lifecycle source changed.");
+
+        // The transaction has already checked the document against the original bytes.
+        // Use its accepted body revision here while keeping the original source and controller.
+        const controllerRevision = document.controllerRevision ?? 0;
+        const expected = document.projectRevisionFor(beforePlan.revision, controllerRevision);
+        if (retained.projectRevision !== expected || (beforePlan.controllerRevision ?? 0) !== controllerRevision)
+            throw new StalePlanWriteError(document.projectRevision, retained.projectRevision);
+        const raw = parsePlanFrontMatter(beforePlan.markdown).attrs;
+        const prepared = await prepareControllerMetadata(beforePlan.path, raw, controllerRevision);
+        return { ...beforePlan, ...prepared };
+    }
+
+    async function commitRetainedEvent(
+        beforePlan: LoadedPlan,
+        updates: Partial<PlanFrontMatter>,
+        recoveryAttrs: Partial<PlanFrontMatter>,
+    ): Promise<PlanEventCommit> {
+        const { attrs, revision, controllerRevision } = await updateRetainedPlanFrontMatter(
+            cwd,
+            planName,
+            updates,
+            recoveryAttrs,
+            {
+                expectedRevision: beforePlan.revision,
+                expectedPlanId,
+                expectedControllerRevision: retainedSource ? beforePlan.controllerRevision : undefined,
+            },
+        );
+        if (!resultPlanId) return { attrs };
+        const committedRevision = retainedSource?.document.projectRevisionFor(revision, controllerRevision) ?? revision;
+        return { attrs, lifecycle: { planId: resultPlanId, revision: committedRevision } };
+    }
+
     const applyChildEvent = async (beforePlan: LoadedPlan | null): Promise<AppliedEvent> => {
         if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
         if (expectedPlanId && beforePlan.attrs.planId !== expectedPlanId)
@@ -338,6 +395,7 @@ async function recordPlanEventCommit(
             if (!registered.parentDocument || registered.documentRoot !== groupReopen.documentRoot)
                 throw new Error("The Sequence child no longer belongs to its registered review checkout.");
         }
+        if (retainedSource) beforePlan = await prepareRetainedProjectDocument(beforePlan);
         const canonicalStatus = beforePlan.attrs.status;
         if (currentStatus && currentStatus !== canonicalStatus) {
             throw new Error(buildStalePlanStatusMessage(planName, currentStatus, canonicalStatus));
@@ -367,19 +425,8 @@ async function recordPlanEventCommit(
             return { ...(await commit(attrs)), details: canonicalDetails };
         }
         if (event === "review_approved") updates.retainedReviewApprovalId = crypto.randomUUID();
-        const { attrs, revision } = await updateRetainedPlanFrontMatter(
-            cwd,
-            planName,
-            updates,
-            canonicalDetails.triageMeta,
-            {
-                expectedRevision: beforePlan.revision,
-                expectedPlanId,
-            },
-        );
         return {
-            attrs,
-            ...(resultPlanId && { lifecycle: { planId: resultPlanId, revision } }),
+            ...(await commitRetainedEvent(beforePlan, updates, canonicalDetails.triageMeta)),
             details: canonicalDetails,
         };
     };
@@ -417,7 +464,9 @@ async function recordPlanEventCommit(
                     ? preflightPlan.attrs.parentPlan
                     : "";
             if (parentPlanName) await checkoutWorkflowPreparation.prepareWorkflow(cwd, parentPlanName);
-            const siblings = parentPlanName ? await prepareCompletionSiblings(cwd, parentPlanName) : [];
+            const siblings = parentPlanName
+                ? await prepareCompletionSiblings(cwd, parentPlanName, retainedSource ? planName : undefined)
+                : [];
             const siblingPaths = new Map(siblings.map((child) => [child.name, child.path]));
             const resources: TransitionResource[] = [
                 { kind: "catalog", root: location.registryRoot },
@@ -439,6 +488,7 @@ async function recordPlanEventCommit(
                 expectedRevision,
                 record: async ({ beforePlan }) => {
                     if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
+                    if (retainedSource) beforePlan = await prepareRetainedProjectDocument(beforePlan);
                     const canonicalStatus = beforePlan.attrs.status;
                     if (currentStatus && currentStatus !== canonicalStatus) {
                         throw new Error(buildStalePlanStatusMessage(planName, currentStatus, canonicalStatus));
@@ -524,17 +574,7 @@ async function recordPlanEventCommit(
                     try {
                         const options = { expectedRevision: beforePlan.revision, expectedPlanId };
                         if (retained && resultPlanId) {
-                            const saved = await updateRetainedPlanFrontMatter(
-                                cwd,
-                                planName,
-                                childUpdates,
-                                canonicalDetails.triageMeta,
-                                options,
-                            );
-                            child = {
-                                attrs: saved.attrs,
-                                lifecycle: { planId: resultPlanId, revision: saved.revision },
-                            };
+                            child = await commitRetainedEvent(beforePlan, childUpdates, canonicalDetails.triageMeta);
                         } else {
                             child = await commit(
                                 await updatePlanFrontMatter(

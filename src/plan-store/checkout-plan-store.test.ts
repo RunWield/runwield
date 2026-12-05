@@ -18,6 +18,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_SCHEMA_V1_SQL } from "@runwield/resources/owner-database";
 import { DatabaseSync } from "@runwield/resources/sqlite";
 import { parseProjectId, ProjectRegistrationMissing, projects } from "@runwield/projects";
+import { openProjectOwnerCoordination } from "@runwield/projects/owner-coordination";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { execFileSync } from "node:child_process";
@@ -26,7 +27,7 @@ import { constants as fsConstants } from "node:fs";
 import fs, { lstat, mkdir, open, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { openPlanLifecycleForCheckout } from "./index.ts";
+import { checkoutPlanLifecycle, openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
@@ -41,7 +42,6 @@ import {
     seedPlan,
 } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { openProjectPlanLifecycle } from "./index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { archiveSavedPlan, restoreSavedPlan } from "@runwield/plans/testing/checkout-archive";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
@@ -226,8 +226,33 @@ test("registered Plan reads preserve owner databases and runtime while writes st
         const store = openProjectPlanStore(projectId);
         const authored = await store.create({ planName: "proposal", contextMarkdown: "# Registered Plan\n" });
         equal((await store.read(authored.planId)).body, "# Registered Plan\n");
+        equal(openProjectPlanLifecycle(projectId).projectId, projectId);
         equal((await lstat(layoutMarkerPath)).isFile(), true);
     } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("Project lifecycle writes and rechecks the explicitly selected registry", async () => {
+    const fixture = await packageFixture();
+    const { projectId } = fixture.identity;
+    const { database, projects: registry } = openProjectOwnerCoordination({
+        dbPath: join(fixture.root, "selected-registry.sqlite3"),
+    });
+    try {
+        equal(registry.register({ root: fixture.root }).projectId, projectId);
+        throws(() => projects.registrations.inspectActiveRoot(projectId), ProjectRegistrationMissing);
+        const store = openProjectPlanStore(projectId, { admitted: fixture.identity });
+        const plan = await store.create({ planName: "proposal", contextMarkdown: "# Selected registry Plan\n" });
+        const lifecycle = openProjectPlanLifecycle(projectId, { registry });
+        const archived = await lifecycle.archive(plan.planId, { expectedRevision: plan.revision, force: true });
+        equal((await store.readArchived(plan.planId)).revision, archived.revision);
+
+        registry.setStatus(projectId, "inactive");
+        await rejects(lifecycle.restore(plan.planId, archived.revision), /Project is inactive/);
+        equal((await store.readArchived(plan.planId)).revision, archived.revision);
+    } finally {
+        database.close();
         await fixture.cleanup();
     }
 });
@@ -441,6 +466,7 @@ test("a checkout-bound Plan store repairs missing registration only on authoring
 
         const store = checkoutPlanStore.open(fixture.root)!;
         equal(store.projectId, projectId);
+        equal(checkoutPlanLifecycle.open(fixture.root)?.projectId, projectId);
         equal((await store.list()).resources.length, 0);
         await rejects(lstat(registration), { code: "ENOENT" });
 
@@ -519,7 +545,7 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
             event: "review_approved",
             expectedRevision: edited.revision,
         });
-        const lifecycle = openPlanLifecycleForCheckout(fixture.root)!;
+        const lifecycle = checkoutPlanLifecycle.open(fixture.root)!;
         const approved = await lifecycle.applyEvent(created.planId, {
             event: "readiness_passed",
             expectedRevision: (await store.read(created.planId)).revision,

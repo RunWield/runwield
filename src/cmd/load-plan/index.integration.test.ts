@@ -74,7 +74,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createTestWorktreeAttempt } from "../../shared/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { putPlanOnHold } from "./plan-hold.ts";
-import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -1993,7 +1993,7 @@ test("direct review never starts work from a different revision after approval",
             requestInteraction: async (request) => {
                 if (request.type !== "plan_review") return { outcome: "canceled" };
                 const displayedVersion = request._meta?.displayedVersion;
-                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const lifecycle = checkoutPlanLifecycle.open(projectRoot);
                 const store = checkoutPlanStore.open(projectRoot);
                 if (!displayedVersion || !lifecycle || !store) throw new Error("Fixture Plan review is unavailable.");
                 const decision = await lifecycle.applyEvent(displayedVersion.planId, {
@@ -2052,7 +2052,7 @@ test("direct review Run keeps the readiness generation across affected-path conf
         assertEquals(commit.success, true);
         await writePlan(projectRoot, planName, { status: "draft", affectedPaths: ["affected.ts"] });
         const { runtime, sessionId } = await createRuntime(projectRoot);
-        const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+        const lifecycle = checkoutPlanLifecycle.open(projectRoot);
         const store = checkoutPlanStore.open(projectRoot);
         if (!lifecycle || !store) throw new Error("Fixture Plan Store is unavailable.");
         const run = {
@@ -2207,7 +2207,7 @@ test("load-plan rejects a replayed Sequence Run after the first child is edited 
                     documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
                 };
                 const childId = plans.identity.parse(documents[1].planId);
-                const lifecycle = openPlanLifecycleForCheckout(projectRoot);
+                const lifecycle = checkoutPlanLifecycle.open(projectRoot);
                 if (!lifecycle || !childId) throw new Error("Fixture Sequence child is unavailable.");
                 const original = await lifecycle.applyEvent(displayedVersion.planId, {
                     ...sequenceDecision,
