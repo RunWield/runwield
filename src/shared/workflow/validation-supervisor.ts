@@ -25,7 +25,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
 
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
+import { planDoctor } from "@runwield/plans/maintenance";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
 import { getLockHostname } from "@runwield/resources/locks";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
@@ -611,7 +611,7 @@ async function continueValidationAttempt(
         // Repair provable RunWield bookkeeping before it can block validation. Doctor
         // never resets working changes or removes an unmerged worktree.
         assertValidationLive(args.runtime);
-        await runPlansDoctor(projectRoot, true);
+        await planDoctor.repair(projectRoot);
         assertValidationLive(args.runtime);
         const claimed = await claimValidation(args);
         if (claimed.kind === "active") {

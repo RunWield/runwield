@@ -17,7 +17,7 @@ const fixture = defineCommittedGitFixture({
 const retainedCheckoutUrl = import.meta.resolve("@runwield/plans/retained-checkout");
 const storeUrl = import.meta.resolve("@runwield/plans/checkout-plan-documents");
 const registryUrl = import.meta.resolve("@runwield/project-runtime/test-fixtures");
-const doctorUrl = new URL("../cmd/plans/doctor.ts", import.meta.url).href;
+const doctorUrl = import.meta.resolve("@runwield/plans/maintenance");
 
 async function tree(root: string): Promise<Record<string, string>> {
     const result: Record<string, string> = {};
@@ -68,7 +68,7 @@ for (const state of ["fresh", "legacy", "ready", "returning-legacy"]) {
                 const code = `
                 import { strictEqual, ok, deepStrictEqual } from 'node:assert/strict';
                 const store = await import(${JSON.stringify(storeUrl)});
-                const { runPlansDoctor } = await import(${JSON.stringify(doctorUrl)});
+                const { planDoctor } = await import(${JSON.stringify(doctorUrl)});
                 const root = ${JSON.stringify(root)};
                 const { projects } = await import(${JSON.stringify(import.meta.resolve("@runwield/projects"))});
                 const { withRetainedCheckoutSource } = await import(${JSON.stringify(retainedCheckoutUrl)});
@@ -82,7 +82,12 @@ for (const state of ["fresh", "legacy", "ready", "returning-legacy"]) {
                     strictEqual(resources[0].readAvailability.kind, ${JSON.stringify(state === "legacy" ? "pending" : "ready")});
                     strictEqual((await store.checkoutPlanDocuments.open(root).bodyById('example-id')).body.trim(), '# Example');
                     strictEqual((await store.checkoutPlanDocuments.open(root).archives()).length, 0);
-                    await runPlansDoctor(root, false);
+                    const report = await planDoctor.check(root);
+                    strictEqual(report.repaired, 0);
+                    deepStrictEqual(
+                        report.issues.map(({ kind }) => kind),
+                        ${JSON.stringify(["fresh", "legacy"].includes(state) ? ["runtime_adoption_pending"] : [])},
+                    );
                 }
                 });
                 console.log('read-denial-ok');

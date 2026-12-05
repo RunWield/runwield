@@ -29,7 +29,8 @@ import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 
 import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
-import { runPlansDoctor, runPlansDoctorCommand } from "./doctor.ts";
+import { planDoctor } from "@runwield/plans/maintenance";
+import { runPlansDoctorCommand } from "./doctor.ts";
 import { runPlansCommand } from "./index.ts";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
@@ -183,7 +184,7 @@ for (const changedEvidence of ["symlink", "marker", "tracked_runtime"]) {
                         ? join(root, ".wld/internal/scope-evidence")
                         : join(layout.primary.internalRoot, "scope-evidence");
                 await withProjectRuntimeReadScope(async () => {
-                    const initial = await runPlansDoctor(root, false);
+                    const initial = await planDoctor.check(root);
                     assertEquals(initial, { issues: [], repaired: 0 });
                     // Prime the caller after doctor returns: its cached authority must
                     // not be inherited by the next independent doctor scan.
@@ -198,7 +199,7 @@ for (const changedEvidence of ["symlink", "marker", "tracked_runtime"]) {
                     }
                     const beforeMarker = await fsReadFile(layout.primary.layoutMarkerPath, "utf8");
                     const beforeIndex = await git(root, ["write-tree"]);
-                    const report = await runPlansDoctor(root, false);
+                    const report = await planDoctor.check(root);
                     assertEquals(report.repaired, 0);
                     assertEquals(report.issues.length, 1);
                     assertEquals(report.issues[0].kind, "runtime_migration_blocked");
@@ -217,7 +218,7 @@ for (const changedEvidence of ["symlink", "marker", "tracked_runtime"]) {
                         }
                         await fsRm(path);
                     }
-                    assertEquals(await runPlansDoctor(root, false), initial);
+                    assertEquals(await planDoctor.check(root), initial);
                 });
             } finally {
                 await fsRm(root, { recursive: true });
@@ -243,7 +244,7 @@ test("plans doctor reports missing worktree paths without abandoning attempts au
                 createdAt: "2026-01-01T00:00:00.000Z",
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "missing_worktree_path"),
                 true,
@@ -273,7 +274,7 @@ test("plans doctor repair prunes missing settled worktree registry artifacts", a
                 createdAt: "2026-01-01T00:00:00.000Z",
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "missing_worktree_path"),
                 false,
@@ -319,7 +320,7 @@ test("plans doctor is report-only without repair", async () => {
             const beforePlan = await fsReadFile(join(cwd, "docs", "plans", "missing-id.md"), "utf8");
             const beforeRegistry = await fsReadFile(registryPath, "utf8");
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "registry_missing_plan_id"),
                 true,
@@ -381,7 +382,7 @@ test("plans doctor check preserves controller recovery, Plan identity, and catal
             const beforePlan = await fsReadFile(missingIdPath, "utf8");
             const beforeMtime = (await fsStat(missingIdPath)).mtime?.getTime();
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
 
             assertEquals(
                 report.issues.some((issue) => issue.kind === "obsolete_controller_recovery"),
@@ -419,7 +420,7 @@ test("plans doctor ignores Epic manual QA artifacts", async () => {
                 "---\n: bad yaml\n---\n# Archived Manual QA\n",
             );
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues.map((issue) => issue.kind),
                 ["runtime_adoption_pending"],
@@ -430,7 +431,7 @@ test("plans doctor ignores Epic manual QA artifacts", async () => {
     });
 });
 
-test("plans doctor applies identity and evidence checks to archived Plans", async () => {
+test("plans doctor compares archived Plan identities with active identities", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-plans-doctor-archived-"));
     return await withRetainedPlanReadFixture(cwd, async () => {
         try {
@@ -444,27 +445,15 @@ test("plans doctor applies identity and evidence checks to archived Plans", asyn
                 join(cwd, "docs", "plans", "archived", "old.md"),
                 injectFrontMatter("# Old", {
                     planId: "same-plan-id",
-                    status: "verified",
+                    status: "draft",
                     classification: "PLANNED_CHANGE",
-                    deliveryEvidence: {
-                        version: 1,
-                        mode: "worktree_merge",
-                        executionCommit: "a".repeat(40),
-                        targetBranch: "main",
-                        targetHeadBeforeMerge: "b".repeat(40),
-                    },
                 }),
             );
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
-                report.issues.some((issue) => issue.kind === "duplicate_plan_id"),
+                report.issues.some((issue) => issue.kind === "duplicate_plan_id" && issue.planName === "active"),
                 true,
-            );
-            assertEquals(
-                report.issues.some((issue) => issue.kind === "verified_without_evidence"),
-                false,
-                "A non-Git Plan needs no publication receipt; duplicate identity is still reported",
             );
         } finally {
             await fsRm(cwd, { recursive: true }).catch(() => {});
@@ -491,7 +480,7 @@ test("plans doctor reports archived legacy recovery without importing it", async
             );
             const controllerPath = join(layout.primary.controllerPlansDir, "plan-legacy-archived.json");
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
 
             assertEquals(
                 report.issues.some((issue) => issue.kind === "controller_import_pending"),
@@ -551,7 +540,7 @@ test("plans doctor reports a pending import from the live execution document", a
             });
             const controllerPath = join(layout.primary.controllerPlansDir, "plan-execution-import.json");
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
 
             assertEquals(
                 report.issues.some(
@@ -613,7 +602,7 @@ test("plans doctor uses a reopened retired execution document", async () => {
                 { documentWorktreeId: "retired-attempt" },
             );
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
 
             assertEquals(
                 report.issues.some(
@@ -718,14 +707,14 @@ test("plans doctor reports broad ignore rules without removing them", async () =
         try {
             const ignorePath = join(cwd, ".gitignore");
             await fsWriteFile(ignorePath, ".wld/\n");
-            const checked = await runPlansDoctor(cwd, false);
+            const checked = await planDoctor.check(cwd);
             assertEquals(
                 checked.issues.some((issue) => issue.kind === "broad_wld_ignore"),
                 true,
             );
             assertEquals(await fsReadFile(ignorePath, "utf8"), ".wld/\n");
 
-            const repaired = await runPlansDoctor(cwd, true);
+            const repaired = await planDoctor.repair(cwd);
             assertEquals(
                 repaired.issues.some((issue) => issue.kind === "broad_wld_ignore"),
                 true,
@@ -797,7 +786,7 @@ test("plans doctor preserves old live and unattributable Plan locks", async () =
             await fsUtimes(livePath, old, old);
             await fsUtimes(uncertainPath, old, old);
 
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "stale_plan_lock"),
                 false,
@@ -934,7 +923,7 @@ test("plans doctor --repair fixes provable registry drift without touching Git a
                 ["legacy-plan"],
             );
 
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             assertEquals(report.repaired >= 2, true, `expected both drifts repaired, got ${report.repaired}`);
             assertEquals((await findById(cwd, "wt-a"))?.planName, "renamed-plan");
             // Bound by the Plan's worktreeId back-pointer, which name-based migration
@@ -981,7 +970,7 @@ test("plans doctor does not report an archived Plan's attempt as a dangling plan
                 createdAt: "2026-01-01T00:00:00.000Z",
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "registry_plan_id_not_found"),
                 false,
@@ -1044,7 +1033,7 @@ test("plans doctor diagnoses a registry conflict instead of going blind on it", 
             // Read-only mode names the conflict. Repair mode can bind the attempt named
             // by the Plan and leave every other worktree untouched.
             for (const repair of [false, true]) {
-                const report = await runPlansDoctor(cwd, repair);
+                const report = await (repair ? planDoctor.repair(cwd) : planDoctor.check(cwd));
                 const kinds = report.issues.map((issue) => issue.kind);
                 assertEquals(
                     kinds.includes("registry_integrity_error"),
@@ -1101,13 +1090,13 @@ test("plans doctor closes a journal whose durable effects the repository proves"
             });
             assertEquals(failure.status, "needs_recovery");
 
-            const reported = await runPlansDoctor(cwd, false);
+            const reported = await planDoctor.check(cwd);
             const unresolved = reported.issues.find((issue) => issue.kind === "unresolved_transition");
             assertEquals(Boolean(unresolved), true);
             assertEquals(unresolved?.repairable, true);
             assertEquals(unresolved?.message.includes("demo"), true, "the message names the Plan, not just an id");
 
-            const repaired = await runPlansDoctor(cwd, true);
+            const repaired = await planDoctor.repair(cwd);
             assertEquals(repaired.repaired >= 1, true);
             assertEquals(
                 repaired.issues.some((issue) => issue.kind === "unresolved_transition"),
@@ -1150,7 +1139,7 @@ test("plans doctor keeps a journal whose worktree may still hold work", async ()
             });
             assertEquals(failure.status, "needs_recovery");
 
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             const unresolved = report.issues.find((issue) => issue.kind === "unresolved_transition");
             assertEquals(Boolean(unresolved), true, "an unclaimed worktree is never closed automatically");
             assertEquals(unresolved?.repairable, false);
@@ -1181,12 +1170,12 @@ test("plans doctor preserves a held native lock while repairing another abandone
                 owner.lockSync(true);
                 owner.replaceTextSync(text);
                 await fsWriteFile(stalePath, JSON.stringify({ pid: 2_147_483_647, hostname: getLockHostname() }));
-                const report = await runPlansDoctor(cwd, false);
+                const report = await planDoctor.check(cwd);
                 const staleIssues = report.issues.filter((issue) => issue.kind === "stale_plan_lock");
                 assertEquals(staleIssues.length, 1);
                 assertEquals(staleIssues[0].message.includes("zzz-stale.lock"), true);
                 assertEquals(await fsStat(stalePath).then(() => true), true);
-                const repaired = await runPlansDoctor(cwd, true);
+                const repaired = await planDoctor.repair(cwd);
                 assertEquals(repaired.repaired >= 1, true);
                 await assertRejects(() => fsStat(stalePath), Error, "ENOENT");
                 assertEquals(owner.readSnapshotSync().text, text);
@@ -1236,7 +1225,7 @@ test("doctor uses committed validation stamps without controller records and ign
                     targetHeadBeforeMerge: publishedCommit,
                 },
             });
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues
                     .filter((issue) => issue.kind === "publication_inspection_error")
@@ -1270,14 +1259,25 @@ test("doctor distinguishes committed archived history from a still-active public
                 targetBranch: "removed-feature",
                 validatedCommit: commit,
             });
-            const uncommittedReport = await runPlansDoctor(cwd, false);
+            const uncommittedReport = await planDoctor.check(cwd);
             assertEquals(
-                uncommittedReport.issues.some((issue) => issue.kind === "publication_inspection_error"),
+                uncommittedReport.issues.some(
+                    (issue) => issue.kind === "publication_inspection_error" && issue.planName === "archived/done",
+                ),
                 true,
+                "An uncommitted archive claiming Git delivery still needs publication evidence",
             );
             await git(cwd, ["add", "docs/plans/archived/done.md"]);
+            const stagedReport = await planDoctor.check(cwd);
+            assertEquals(
+                stagedReport.issues.some(
+                    (issue) => issue.kind === "publication_inspection_error" && issue.planName === "archived/done",
+                ),
+                true,
+                "Staging the archive still leaves publication evidence unconfirmed",
+            );
             await git(cwd, ["commit", "-m", "Archive completed feature"]);
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues.some((issue) => issue.kind === "publication_inspection_error"),
                 false,
@@ -1296,7 +1296,7 @@ test("doctor distinguishes committed archived history from a still-active public
                 createdAt: "2026-09-19T00:00:00.000Z",
                 updatedAt: "2026-09-19T00:00:00.000Z",
             });
-            const activeReport = await runPlansDoctor(cwd, false);
+            const activeReport = await planDoctor.check(cwd);
             assertEquals(
                 activeReport.issues.some((issue) => issue.kind === "publication_inspection_error"),
                 true,
@@ -1336,7 +1336,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
                 affectedPaths: [],
                 deliveryEvidence: evidenceFor(publishedCommit),
             });
-            const publishedReport = await runPlansDoctor(cwd, false);
+            const publishedReport = await planDoctor.check(cwd);
             assertEquals(
                 publishedReport.issues.some((issue) => issue.kind === "publication_inspection_error"),
                 true,
@@ -1351,7 +1351,7 @@ test("doctor leaves publication unconfirmed while the publication owner proves r
                 affectedPaths: [],
                 deliveryEvidence: evidenceFor(unpublishedCommit),
             });
-            const unpublishedReport = await runPlansDoctor(cwd, false);
+            const unpublishedReport = await planDoctor.check(cwd);
             const uncertain = unpublishedReport.issues.filter((issue) => issue.kind === "publication_inspection_error");
             assertEquals(uncertain.map((issue) => issue.planName).sort(), ["published", "unpublished"]);
             assertEquals(
@@ -1468,7 +1468,7 @@ test("doctor inspects cached target children without fetching and reports public
                 targetBranch: "main",
                 targetHeadBeforeMerge: localTarget,
             });
-            const discovered = await runPlansDoctor(cwd, false);
+            const discovered = await planDoctor.check(cwd);
             assertEquals(
                 await gitSnapshot(),
                 beforeInspection,
@@ -1497,7 +1497,7 @@ test("doctor inspects cached target children without fetching and reports public
                 },
             });
             await git(cwd, ["remote", "set-url", "origin", join(remoteRoot, "missing")]);
-            const failed = await runPlansDoctor(cwd, false);
+            const failed = await planDoctor.check(cwd);
             assertEquals(
                 failed.issues.some((issue) => issue.kind === "target_branch_inspection_error"),
                 false,
@@ -1552,7 +1552,7 @@ test("doctor does not prove remote publication while the publication owner can",
                 },
             });
 
-            const report = await runPlansDoctor(cwd, false);
+            const report = await planDoctor.check(cwd);
             assertEquals(
                 report.issues.some(
                     (issue) => issue.kind === "publication_inspection_error" && issue.planName === "remote-published",
@@ -1619,7 +1619,7 @@ test("Doctor check reports missing local target and publication evidence without
                 const before = await snapshot();
                 process.env.GIT_TRACE = tracePath;
                 for (let read = 0; read < 2; read += 1) {
-                    const checked = await runPlansDoctor(cwd, false);
+                    const checked = await planDoctor.check(cwd);
                     assertEquals(
                         checked.issues.some((issue) => issue.kind === "target_branch_inspection_error"),
                         true,
@@ -1691,7 +1691,7 @@ for (const conflict of ["candidate", "target", "live-attempt"]) {
                     { planName: "claim", planId: "claim-id" },
                     { publicationReceipt: receipt },
                 );
-                const checked = await runPlansDoctor(cwd, false);
+                const checked = await planDoctor.check(cwd);
                 assertEquals(
                     checked.issues.some(
                         (issue) => issue.kind === "publication_inspection_error" && issue.planName === "claim",
@@ -1742,7 +1742,7 @@ for (const epicChild of [false, true]) {
                     },
                 );
                 const assertSettled = async (repair: boolean) => {
-                    const report = await runPlansDoctor(cwd, repair);
+                    const report = await (repair ? planDoctor.repair(cwd) : planDoctor.check(cwd));
                     assertEquals(
                         report.issues.filter(
                             (issue) =>
@@ -1811,7 +1811,7 @@ for (const source of ["snapshot", "active-copy", "live-attempt"]) {
                         updatedAt: "now",
                     });
                 }
-                const report = await runPlansDoctor(cwd, false);
+                const report = await planDoctor.check(cwd);
                 assertEquals(
                     report.issues.some(
                         (issue) => issue.kind === "duplicate_plan_id" && issue.planName === "retired-epic/child",
@@ -1875,7 +1875,7 @@ for (const scenario of ["unstarted", "approved", "child", "attempt", "invalid-ta
                     });
                 }
                 for (const repair of [false, true]) {
-                    const report = await runPlansDoctor(cwd, repair);
+                    const report = await (repair ? planDoctor.repair(cwd) : planDoctor.check(cwd));
                     assertEquals(
                         report.issues.some(
                             (issue) => issue.kind === "target_branch_inspection_error" && issue.planName === "project",
@@ -1935,7 +1935,7 @@ for (const identity of ["missing-target-id", "explicit-target-id", "target-only"
                 }
                 const before = await fsReadFile(childPath, "utf8").catch(() => null);
                 for (const repair of [false, true]) {
-                    const report = await runPlansDoctor(cwd, repair);
+                    const report = await (repair ? planDoctor.repair(cwd) : planDoctor.check(cwd));
                     assertEquals(
                         report.issues.some(
                             (issue) => issue.kind === "missing_plan_id" && issue.planName === "project/child",
@@ -1989,13 +1989,13 @@ test("plans doctor clears a recently abandoned Plan lock", async () => {
                 lockPath,
                 JSON.stringify({ pid: 2_147_483_647, hostname: getLockHostname(), updatedAtMs: 0 }),
             );
-            const reported = await runPlansDoctor(cwd, false);
+            const reported = await planDoctor.check(cwd);
             const stale = reported.issues.find((issue) => issue.kind === "stale_plan_lock");
             assertEquals(Boolean(stale), true);
             assertEquals(stale?.repairable, true);
             assertEquals(await fsStat(lockPath).then(() => true), true, "report-only leaves it in place");
 
-            const repaired = await runPlansDoctor(cwd, true);
+            const repaired = await planDoctor.repair(cwd);
             assertEquals(repaired.repaired >= 1, true);
             assertEquals(
                 await fsStat(lockPath)

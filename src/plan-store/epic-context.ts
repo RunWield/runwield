@@ -24,7 +24,7 @@ import {
 
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { prepareTargetBranchPlansByParent } from "../shared/workflow/planning-worktree.ts";
+import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
 import type { ReviewIntegrationNote } from "@runwield/tools";
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 
@@ -79,7 +79,7 @@ async function epicChildren(primaryRoot: string, epicPlanName: string, epic: Pla
     const branch = String(epic.targetBranch || "").trim();
     const family =
         branch && (await isGitRepository(primaryRoot))
-            ? await prepareTargetBranchPlansByParent(primaryRoot, branch, epicPlanName).catch(() => null)
+            ? await checkoutPlanningTarget.prepareChildren(primaryRoot, branch, epicPlanName).catch(() => null)
             : null;
     return (family || (await checkoutPlanDocuments.open(primaryRoot).children(epicPlanName)))
         .filter((child) => isPlannedChangeClassification(child.attrs.classification))

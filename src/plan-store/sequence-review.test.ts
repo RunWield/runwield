@@ -4,7 +4,8 @@ import { planFixtureJournalPath } from "../shared/testing/plan-state-fixture.ts"
 import { seedPlanState, seedPlan, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 
-import { openPlanLifecycleForCheckout, renamePlan, runPlansDoctor } from "./index.ts";
+import { planDoctor } from "@runwield/plans/maintenance";
+import { openPlanLifecycleForCheckout, renamePlan } from "./index.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from "node:fs";
 import { test } from "node:test";
@@ -477,7 +478,7 @@ test("doctor reports a malformed Sequence proof alongside a committed journal", 
                     state: "committed",
                 }),
             );
-            const findings = (await runPlansDoctor(cwd, false)).issues.filter(
+            const findings = (await planDoctor.check(cwd)).issues.filter(
                 (issue) => issue.kind === "unresolved_transition",
             );
             assertEquals(findings.find((issue) => issue.planName === "sequence")?.repairable, false);
@@ -691,7 +692,7 @@ for (const boundary of ["first-write", "accepted"] as const) {
                     await fsWriteFile(documents[1].planPath, before[1]);
                     partial[1] = before[1];
                 }
-                const diagnostic = (await runPlansDoctor(cwd, false)).issues.find(
+                const diagnostic = (await planDoctor.check(cwd)).issues.find(
                     (issue) => issue.kind === "unresolved_transition" && issue.planName === "sequence",
                 );
                 assertEquals(diagnostic?.repairable, true, diagnostic?.message);

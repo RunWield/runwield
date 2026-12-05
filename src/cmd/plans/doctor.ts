@@ -1,7 +1,5 @@
-import type { DoctorIssue } from "@runwield/plans/maintenance";
+import { planDoctor, type DoctorIssue } from "@runwield/plans/maintenance";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
-import { runPlansDoctor } from "../../plan-store/index.ts";
-export { runPlansDoctor } from "../../plan-store/index.ts";
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { confirmMissingManagedProjectDirectory, confirmProjectDirectory } from "../../ui/tui/directory-warning.ts";
 /**
@@ -20,8 +18,6 @@ interface IssueGuidance {
     diagnosis: string;
     nextSteps: string[];
 }
-
-type PlansDoctorCommandOptions = Record<never, never>;
 
 const READ_ONLY_DOCTOR_FLAG = "--check";
 
@@ -80,7 +76,6 @@ function getIssueGuidance(issue: DoctorIssue): IssueGuidance {
                     "Do not hand-edit Plan metadata unless you are intentionally repairing identity state; prefer restoring from the correct Plan source.",
                 ],
             };
-        case "verified_without_evidence":
         case "uncertain_publication":
         case "publication_inspection_error":
             return {
@@ -284,19 +279,7 @@ function _formatDoctorReport(issues: DoctorIssue[]) {
     return lines.join("\n").trimEnd();
 }
 
-function _formatDoctorRepairReport(repaired: number, remainingIssues: DoctorIssue[]): string {
-    const lines = [
-        `[RunWield] Applied ${repaired} safe repair${repaired === 1 ? "" : "s"}.`,
-        `[RunWield] ${remainingIssues.length} problem${remainingIssues.length === 1 ? " remains" : "s remain"}.`,
-    ];
-    if (remainingIssues.length > 0) {
-        lines.push(`Summary: ${summarizeIssueSeverities(remainingIssues)}`);
-    }
-    lines.push(`For the full diagnosis, run: ${CLI_BIN} plans doctor`);
-    return lines.join("\n");
-}
-
-export async function runPlansDoctorCommand(argv: string[], _options: PlansDoctorCommandOptions = {}) {
+export async function runPlansDoctorCommand(argv: string[]) {
     const parsed = parseArgs(argv, { boolean: ["help", "repair", "check"], alias: { h: "help" } });
     if (parsed.help) {
         printHelp();
@@ -317,7 +300,7 @@ export async function runPlansDoctorCommand(argv: string[], _options: PlansDocto
         if (!(await confirmMissingManagedProjectDirectory(root))) return;
     }
     if (!checkOnly && inspection.kind !== "blocked" && !(await admitProjectWithIdentityChoice(projectRoot))) return;
-    const result = await runPlansDoctor(projectRoot, !checkOnly);
+    const result = await (checkOnly ? planDoctor.check(projectRoot) : planDoctor.repair(projectRoot));
     if (checkOnly) {
         console.log(
             result.issues.length === 0

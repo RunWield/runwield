@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
-import { runPlansDoctor } from "./doctor.ts";
+import { planDoctor } from "@runwield/plans/maintenance";
 
 test("Doctor repairs a legacy Plan identity when its lock directory is absent", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "doctor-missing-lock-directory-"));
@@ -19,7 +19,7 @@ test("Doctor repairs a legacy Plan identity when its lock directory is absent", 
             await writeFile(planPath, "---\nclassification: FEATURE\nstatus: ready_for_work\n---\n# Legacy Plan\n");
             await rejects(stat(layout.selected.planLocksDir), { code: "ENOENT" });
             equal((await checkoutPlanDocuments.open(cwd).list())[0]?.attrs.planId, undefined);
-            const report = await runPlansDoctor(cwd, true);
+            const report = await planDoctor.repair(cwd);
             ok(report.repaired > 0);
             equal(
                 report.issues.some((issue) => issue.kind === "missing_plan_id"),

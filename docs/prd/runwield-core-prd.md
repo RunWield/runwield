@@ -1183,6 +1183,12 @@ confirms the outcome of an uncertain external action before it repeats that acti
 action or active workflow owner. Passive Plan inspection neither starts repair nor queues it for later; pending read
 availability does not abandon the workflow or require a separate Doctor ceremony.
 
+**Requirement: Share Plan Doctor across active workflows and support inspection.** The CLI and planned-change
+validation use the same Plan maintenance operations. Doctor check reports current findings without admitting identity,
+adopting runtime storage, fetching, or writing. Deliberate repair applies changes supported by evidence and reports
+remaining issues. The CLI owns interactive identity choice and report presentation. Validation can repair proven
+bookkeeping before claiming an attempt without invoking the CLI.
+
 **Requirement: Package persistence recovers without inventing workflow progress.** Explicit package mutations settle
 interrupted creation and rename under Project-scoped native locks. Passive reads report unresolved publication instead
 of selecting an old or new location as authoritative. Durable metadata replacement preserves committed revisions across
@@ -1321,6 +1327,8 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
   staging alone never resolves as an input.
 - Given passive progress reads and an unreachable upstream, no fetch or clone starts. Applicable saved completion
   remains visible after attempt cleanup; absent or invalidated proof stays unconfirmed.
+- Given a proven recoverable bookkeeping issue, planned-change validation applies the same safe repair as CLI Doctor
+  before claiming the attempt. Running Doctor check first reports the issue while preserving on-disk state.
 - Given an Epic child with an applicable controller receipt, Doctor accepts that saved delivery when it reads a cached
   target snapshot and after the delivered target branch is deleted. Ordinary Plans follow the same receipt rules.
 - Given a committed archived child and an old active copy in a cached Epic target, Doctor does not report a duplicate

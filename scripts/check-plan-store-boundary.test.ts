@@ -634,7 +634,6 @@ test("only Plan owners and exact qualifications can select the retained checkout
     }
     for (const file of [
         "src/cmd/load-plan/plan-epic-flow.ts",
-        "src/shared/workflow/planning-target.ts",
         "src/shared/workflow/planning-worktree-inspection.test.ts",
     ]) {
         equal(
@@ -835,7 +834,7 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     );
     equal(inspectPlanStoreImports(consumer, privatePath).length, 1);
     equal(inspectPlanStoreImports(consumer, files).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/doctor.ts", files).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/maintenance.ts", files).length, 0);
     const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
     deepEqual(Object.keys(checkoutPlanDocuments), [
         "open",
@@ -847,6 +846,44 @@ test("checkout document readers use the admitted catalog and keep explicit file 
         "readLink",
         "readReviewPresentation",
     ]);
+});
+
+test("CLI and validation import Plan Doctor directly from the Plans entry point", () => {
+    const entry = "@runwield/plans/maintenance";
+    for (const file of ["src/cmd/plans/doctor.ts", "src/shared/workflow/validation-supervisor.ts"]) {
+        equal(inspectPlanStoreImports(file, `import { planDoctor } from "${entry}";`).length, 0);
+        equal(inspectPlanStoreImports(file, `export { planDoctor } from "${entry}";`).length, 1);
+        equal(
+            inspectPlanStoreImports(file, 'import { planDoctor } from "../../../packages/plans/maintenance.ts";')
+                .length,
+            1,
+        );
+        equal(inspectPlanStoreImports(file, 'import { runPlansDoctor } from "../../plan-store/doctor.ts";').length, 1);
+    }
+    equal(
+        inspectPlanStoreImports(
+            "src/shared/workflow/validation-supervisor.ts",
+            'import { runPlansDoctorCommand } from "../../cmd/plans/doctor.ts";',
+        ).length,
+        1,
+    );
+});
+
+test("planning uses the grouped checkout target entry point", () => {
+    const file = "src/shared/workflow/planning-worktree.ts";
+    const entry = "@runwield/plans/planning-target";
+    equal(
+        inspectPlanStoreImports(file, `import { checkoutPlanningTarget, type PlanningPlanAttributes } from "${entry}";`)
+            .length,
+        0,
+    );
+    for (const source of [
+        `import { prepareExistingTargetSnapshot } from "${entry}";`,
+        `export { checkoutPlanningTarget } from "${entry}";`,
+        'import { checkoutPlanningTarget } from "./planning-target.ts";',
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
 });
 
 test("Workspace consumers import moved checkout document types from the Plans owner", () => {
