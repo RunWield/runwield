@@ -18,6 +18,7 @@
         "./metrics": "./metrics.ts",
         "./plan-actions": "./plan-actions.ts",
         "./project-host": "./project-host.ts",
+        "./prompts": "./prompts.ts",
         "./publication": "./publication.ts",
         "./publication-runtime": "./publication-runtime.ts",
         "./review": "./review.ts",

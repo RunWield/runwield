@@ -8,16 +8,13 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
  * Plan lives in the very context compaction just discarded. This extension puts
  * the pointer back on the next provider request.
  *
- * It has to be an extension, and not a RunWield turn boundary, because
- * `threshold` and `overflow` compaction fire *mid-turn*. The request that
- * follows them is the same turn continuing, not a request RunWield built, so
- * injecting at `buildEngineerRequest` would catch only manual `/compact`. The
- * `context` event is the one seam that fires on the continuation request.
+ * Threshold and overflow compaction can fire mid-turn. The `context` event
+ * lets the extension attach the re-anchor to the provider's continuation request.
  */
 
 import type { ContextEvent, ExtensionAPI, SessionCompactEvent } from "@earendil-works/pi-coding-agent";
-import { buildReAnchorMessage, type ReAnchorContext } from "../../shared/workflow/workflow-prompts.ts";
-import { projectEngineerPlanBody } from "../../shared/workflow/engineer-plan-projection.ts";
+import { workflowPrompts, type ReAnchorContext } from "@runwield/workflow/prompts";
+import { AGENTS } from "@runwield/agents/role-ids";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { normalizeWorkflowPlanName, readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
@@ -44,7 +41,11 @@ function readCompactionReminder(systemPrompt: string): string {
 
 // The Agents that execute or repair against an approved Plan. The selectable
 // Engineer is absent on purpose: a QUICK_FIX has no Plan to re-anchor to.
-const EXECUTION_AGENTS = new Set(["plan-engineer", "frontend-engineer", "reviewer-feedback-engineer"]);
+const EXECUTION_AGENTS = new Set<string>([
+    AGENTS.PLAN_ENGINEER,
+    AGENTS.FRONTEND_ENGINEER,
+    AGENTS.REVIEWER_FEEDBACK_ENGINEER,
+]);
 
 /**
  * Resolve the artifact pointer from live session state.
@@ -72,7 +73,7 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                 );
                 if (frozen) return frozen.planBody;
                 const plan = await checkoutPlanDocuments.open(executionCwd).load(planName);
-                return plan ? projectEngineerPlanBody(plan.markdown) : "";
+                return plan ? workflowPrompts.engineerPlanBody(plan.markdown) : "";
             };
             const access = activeWorkflow?.packageSelection;
             if (!access) {
@@ -110,7 +111,7 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                             planId,
                             activeWorkflow.triageMeta.revision,
                         );
-                        if (markdown) planBody = projectEngineerPlanBody(markdown);
+                        if (markdown) planBody = workflowPrompts.engineerPlanBody(markdown);
                     }
                 }
             } else {
@@ -125,7 +126,7 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                     );
                 } else if (!activeWorkflow.packageInput) {
                     const markdown = await checkoutPlanAccess.readAdmittedDocument(executionCwd, access, planName);
-                    planBody = projectEngineerPlanBody(markdown);
+                    planBody = workflowPrompts.engineerPlanBody(markdown);
                 }
             }
         }
@@ -178,7 +179,7 @@ export default function reAnchorExtension(pi: ExtensionAPI, options: ReAnchorOpt
         pendingReAnchor = false;
 
         try {
-            const text = buildReAnchorMessage(await resolveReAnchorContext(options));
+            const text = workflowPrompts.reAnchorMessage(await resolveReAnchorContext(options));
             if (!text) return projected;
 
             // Append only. The event can replace the whole array, and rebuilding

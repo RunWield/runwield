@@ -49,7 +49,7 @@ import {
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
-import { buildPostTriageRequest } from "./workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
@@ -323,7 +323,7 @@ export async function dispatchPostTriage({
     applyAutoSessionName(sessionManager, normalizedTriage, hostedSession);
 
     checkCanceled();
-    const decoratedRequest = buildPostTriageRequest(userRequest, normalizedTriage);
+    const decoratedRequest = workflowPrompts.postTriageRequest({ userRequest, triage: normalizedTriage });
     await recordMetric({
         category: "routing",
         event: "dispatch_selected",

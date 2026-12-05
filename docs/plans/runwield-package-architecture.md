@@ -532,6 +532,8 @@ It matches the observed Plan generation to the accepted approval and the Project
 the accepted actions through its checkout transaction journal.
 [Plan checkout transactions](runwield-package-architecture/checkout-plan-transactions.md)
 
+Workflow composes the [triage displays and Agent handoff prompts](runwield-package-architecture/workflow-prompts.md) from caller-supplied facts. Plans supplies canonical document parsing and approved deviations. Agents supplies role IDs and system prompts.
+
 Plans owns checked archive and restore, Epic family moves and bulk selection for the native CLI and Load Plan.
 [Checkout Plan archive contract](runwield-package-architecture/checkout-plan-archive.md)
 

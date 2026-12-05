@@ -140,6 +140,28 @@ test("requires the public HTTP server entry after the former source file is remo
     );
 });
 
+test("requires the Workflow prompts entry after removing the application modules", async (context) => {
+    const entry = "@runwield/workflow/prompts";
+    const { lint } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./prompts": "./prompts.ts" },
+        }),
+        "packages/workflow/prompts.ts": "export {};",
+    });
+    const file = "scripts/review.ts";
+    const source = [
+        'import type { ReAnchorContext } from "../src/shared/workflow/workflow-prompts.ts";',
+        'void import("../src/shared/workflow/engineer-plan-projection");',
+        'export { projectEngineerPlanBody } from "../src/shared/workflow/engineer-plan-projection.js";',
+        `import { workflowPrompts } from "${entry}";`,
+    ].join("\n");
+    assert.deepEqual(
+        lint(source, file),
+        [1, 2, 3].map((line) => ({ file, line, message: `Import Workflow prompts from ${entry}.` })),
+    );
+});
+
 for (const [domain, formatDirectory, format] of [
     ["plans", "storage-format", "@runwield/plan-storage-format"],
     ["workflow", "publication-format", "@runwield/workflow-publication-format"],
@@ -1408,6 +1430,29 @@ test("only Workflow and the Plans checkout recorder can import their journal ope
                     "Workflow journal recording cannot depend on Plans, Workflow, or Session Runtime.",
         ),
     );
+});
+
+test("Workflow prompts cannot reach application code through a private helper", async (context) => {
+    const prompts = "packages/workflow/prompts.ts";
+    const helper = "packages/workflow/prompt-helper.ts";
+    const application = "src/settings.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./prompts": "./prompts.ts" },
+        }),
+        [prompts]: 'export { render } from "./prompt-helper.ts";',
+        [helper]: 'import "../../src/settings.ts"; export const render = 1;',
+        [application]: "export {};",
+        "src/native.ts": 'import "@runwield/workflow/prompts";',
+    });
+    assert.deepEqual(lintRepository(), [
+        {
+            file: helper,
+            line: 1,
+            message: `@runwield/workflow depends on root src/: ${prompts} -> ${helper} -> ${application}.`,
+        },
+    ]);
 });
 
 test("Workflow metrics stay independent through private storage modules and out of the Workspace browser", async (context) => {

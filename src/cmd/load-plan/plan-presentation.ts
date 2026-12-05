@@ -6,7 +6,7 @@
  * in this module reads or writes the Plan store, so it needs no fixture to test.
  */
 
-import { buildTriageReport } from "../../shared/workflow/workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { agentRegistry } from "@runwield/agents";
 import type { PlanFrontMatter } from "@runwield/plans";
 
@@ -26,7 +26,7 @@ export function buildResumeRequest(planName: string, attrs: Partial<PlanFrontMat
         "",
         `The user re-opened docs/plans/${planName}.md, last saved with status: ${attrs.status}.`,
         "",
-        buildTriageReport(attrs),
+        workflowPrompts.triageReport(attrs),
     ].join("\n");
 }
 

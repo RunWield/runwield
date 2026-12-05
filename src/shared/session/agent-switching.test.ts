@@ -16,7 +16,7 @@ import {
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "./agent-switching.ts";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
-import { buildPostTriageRequest } from "../workflow/workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -159,7 +159,7 @@ for (const [previousAgent, selectedAgent, routingIntent] of [
                     sessionManager,
                     agentName: previousAgent,
                     // Saved Sessions can still contain the old triage role assignment.
-                    userRequest: `You are now ${previousDisplayName}.\n\n${buildPostTriageRequest("Investigate this change.", { routingIntent })}`,
+                    userRequest: `You are now ${previousDisplayName}.\n\n${workflowPrompts.postTriageRequest({ userRequest: "Investigate this change.", triage: { routingIntent } })}`,
                 });
                 await switchActiveAgent(hostedSession, { agentName: selectedAgent, releaseActiveWorkflow: true });
                 let root = hostedSession.getRootAgentSession() as AgentSession;
