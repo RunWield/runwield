@@ -2,7 +2,7 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import {

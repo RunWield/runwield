@@ -13,7 +13,7 @@ import {
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { createGenerationGuard } from "./generation-guard.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { handleSlashCommand, type SlashContext } from "./slash-dispatch.ts";
 
 interface SlashFixture {

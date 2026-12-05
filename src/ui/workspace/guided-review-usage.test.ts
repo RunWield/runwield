@@ -4,7 +4,7 @@ import type { GuidedReviewUsage } from "../../cmd/guided-review/protocol.ts";
 import process from "node:process";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { clearUsageHistory, UsageReporter } from "../../shared/workflow/usage-reporting.ts";
 import { assertEquals } from "../../testing/assertions.ts";

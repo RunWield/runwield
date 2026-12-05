@@ -2,7 +2,7 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { setCustomSetting } from "../../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "../../../shared/attached/coordinator.ts";
 import {
     planWrittenInput,

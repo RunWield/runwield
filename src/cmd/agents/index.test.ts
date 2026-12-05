@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Container, Editor, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { getEditorTheme } from "../../ui/theme/theme.ts";
 import { createUiApi } from "../../ui/tui/api.ts";
 import { SpinnerBlock } from "../../ui/tui/blocks.ts";

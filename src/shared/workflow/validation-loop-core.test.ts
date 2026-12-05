@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
 

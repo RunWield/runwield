@@ -22,7 +22,7 @@ import { withProcessGlobalTestLock } from "../../../../testing/process-global-lo
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { setCustomSetting } from "../../../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { readLatestTaskCompletedOutcome } from "../../../workflow/workflow-results.ts";
 import { prepareClaudeCliCommand, removeClaudeCliPromptFile } from "./command.ts";
 import { ClaudeCliExecutionSession } from "./execution-session.ts";

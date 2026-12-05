@@ -38,13 +38,13 @@ import {
     isEmptyProjectDirectory,
 } from "../../shared/project-state.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
-import { setCustomSetting } from "../../shared/settings.ts";
-import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
 import {
+    setCustomSetting,
     getCustomSetting,
     initSettings,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
+import { modelPreferences, type ModelThinkingLevel } from "@runwield/pi-ai/model-presets";
 import {
     isInitDone as isInitDoneFn,
     isInitOffered as isInitOfferedFn,

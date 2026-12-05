@@ -5,7 +5,7 @@ import { spawnNativeProcess } from "@runwield/resources/process";
 import { assertEquals } from "../../../testing/assertions.ts";
 import { join } from "node:path";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { __resetSettingsForTests } from "../../../shared/settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { processLines } from "../../../shared/remote/remote-runtime-lines.ts";
 import {
     type RuntimeFixture,

@@ -5,8 +5,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { setCustomSetting } from "../settings.ts";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { startRemoteControlService } from "./control.ts";
 
 const identity = { buildId: "b".repeat(64), protocol: 1 };

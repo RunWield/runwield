@@ -15,7 +15,7 @@ import type {
 } from "@runwield/session-runtime/events";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { ExecutionSession } from "./execution-backend.ts";
-import { HostedSession, SessionHost, type DisposableLike } from "@runwield/session-runtime/host";
+import { HostedSession, SessionHost, type AgentHandler, type DisposableLike } from "@runwield/session-runtime/host";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 interface QueueFixtureEvent {
     type: "queue_update";
@@ -27,7 +27,6 @@ interface MutableTestSessionManager {
     dispose?: () => void | Promise<void>;
 }
 import type { FauxResponseFactory, Context } from "@earendil-works/pi-ai";
-import type { AgentMessageHandler, AgentHandler } from "./agent-handler.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
@@ -66,7 +65,7 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { switchActiveAgent } from "./agent-switching.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -325,7 +324,7 @@ function attachExternalAgentSession(
     _runtime: SessionRuntime,
     sessionHost: SessionHost,
     agentSession: DisposableLike,
-    handler: AgentMessageHandler = () => Promise.resolve({ kind: "complete" }),
+    handler: AgentHandler = () => Promise.resolve({ kind: "complete" }),
 ) {
     const hostedSession = sessionHost.createSession({
         id: crypto.randomUUID(),

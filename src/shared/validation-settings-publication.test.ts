@@ -14,7 +14,7 @@ import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helper
 import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { setExactProjectCustomSetting } from "./settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 

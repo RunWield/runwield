@@ -1,6 +1,8 @@
 export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { PackageAttemptContinuation } from "@runwield/plans/store";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -46,6 +48,43 @@ export type ValidationHostRequest =
     | PendingHostRepair
     | PendingHostDecision
     | PendingHostRecorder;
+/** The Workflow's selected action after an Epic child finishes. */
+export interface EpicContinuationResolution {
+    kind: "none" | "blocked" | "plan" | "readiness_execute" | "execute";
+    completedPlanName: string;
+    parentPlanName?: string;
+    childPlanName?: string;
+    childStatus?: string;
+    childSummary?: string;
+    childAttrs?: PlanFrontMatter;
+    reason?: string;
+}
+
+/** The completed child and the Project where its Epic can continue. */
+export interface EpicContinuation {
+    completedPlanName: string;
+    projectRoot: string;
+    resolution?: EpicContinuationResolution;
+}
+
+/** The result of a Workflow validation run, including any work the host can continue. */
+export type WorkflowValidationResult = {
+    kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";
+    packageContinuation?: PackageAttemptContinuation;
+    hostRequest?: ValidationHostRequest;
+    workRecord?: PlanFrontMatter["workRecord"];
+    planName: string;
+    projectRoot: string;
+    classification?: string;
+    reason?: string;
+    epicContinuation?: EpicContinuation;
+    semanticRepairHandoff?: SemanticRepairHandoff;
+    recovery?: ValidationRecoveryResult;
+    retainTaskCompletionClaim?: true;
+    /** Set only after a completed check, accepted tool call, or explicit user decision. */
+    continueValidation?: true;
+};
+
 /** Pairs a host response with the request identity that validation must check before continuing. */
 export type ValidationHostResume =
     | {

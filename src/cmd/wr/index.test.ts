@@ -7,7 +7,7 @@ import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { runHostValidation } from "../../shared/workflow/testing/run-host-validation.ts";
-import { setExactProjectCustomSetting } from "../../shared/settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { renamePlan } from "../../plan-store/index.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
@@ -728,7 +728,7 @@ test("listing, preview and decline preserve an imported record and its committed
         const { join } = await import("node:path");
         const fs = await import("node:fs/promises");
         const { git } = await import("../../shared/git-test-fixture.ts");
-        const { setCustomSetting } = await import("../../shared/settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await git(projectRoot, ["init", "-q"]);
         await projects.checkout.admit(projectRoot);
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", projectRoot);

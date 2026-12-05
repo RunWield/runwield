@@ -24,7 +24,6 @@ import { preparePlanValidationInput } from "../../plan-store/index.ts";
 
 import { preparePlanController } from "../../plan-store/index.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import type { OutcomeSession } from "@runwield/workflow/host-contract";
 import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
@@ -34,7 +33,7 @@ import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/reta
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import { requestHostRepair } from "./validation-host-repair.ts";
 import { runValidationLoop } from "./validation-engine.ts";
-import { type ValidationLoopArgs, type WorkflowValidationResult } from "./validation-types.ts";
+import type { ValidationLoopArgs } from "./validation-types.ts";
 import {
     isValidationCheckpoint,
     type ValidationCheckpoint,
@@ -53,7 +52,9 @@ import {
     ValidationHostRejected,
     ValidationHostShutdown,
     ValidationHostWait,
+    type OutcomeSession,
     type ValidationHostResume,
+    type WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import { hostDecisionResponseDigest } from "@runwield/workflow/interactions";
 import process from "node:process";

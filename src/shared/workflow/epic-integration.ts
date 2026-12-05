@@ -1,7 +1,6 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -66,14 +65,15 @@ import { readEpicIntegrationReview } from "../../plan-store/index.ts";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
 import { formatCodeReviewAnnotations, normalizeHumanReview } from "./validation-human-review.ts";
-import {
-    type ReviewerRoundMode,
-    type ValidationReviewData,
-    type ValidationReviewOutcome,
+import type {
+    EpicContinuationResolution,
+    ReviewerRoundMode,
+    ValidationLocalCIResult,
+    ValidationReviewData,
+    ValidationReviewOutcome,
 } from "@runwield/workflow/host-contract";
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { type ValidationSessionPort } from "./validation-types.ts";
-import type { EpicContinuationResolution } from "./epic-continuation.ts";
 
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 

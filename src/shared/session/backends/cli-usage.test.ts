@@ -13,7 +13,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { setCustomSetting } from "../../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import type { RuntimeUsage, SessionRuntimeEvent } from "@runwield/session-runtime/events";

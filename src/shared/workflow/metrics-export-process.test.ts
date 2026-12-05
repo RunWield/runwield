@@ -16,7 +16,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
 import { type MetricsExportFixture, withMetricsExportFixture } from "../../testing/metrics-export-fixture.ts";
 import { withCollidingMetricProjects } from "../../testing/workflow-metrics-fixture.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants, revokeMetricsExportDestination } from "./metrics-export-grants.ts";
 import { clearUsageHistory, UsageReporter } from "./usage-reporting.ts";
 import {

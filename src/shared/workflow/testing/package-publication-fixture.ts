@@ -15,7 +15,7 @@ import { git } from "../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";
-import { setExactProjectCustomSetting } from "../../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 export async function publicationFixture(
     plans = false,

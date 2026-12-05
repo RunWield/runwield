@@ -3,6 +3,11 @@
  * The option shapes Session runtime workflow operations accept.
  */
 
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { PlanAccess } from "@runwield/plans/checkout-access";
+import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
+import type { EpicContinuation, SemanticRepairHandoff } from "@runwield/workflow/host-contract";
+
 export interface RuntimeTriageFields {
     status?: string | null;
     classification?: string | null;
@@ -31,64 +36,33 @@ export type RuntimeTriageInput =
     | import("@runwield/workflow/state").TriageMeta
     | import("@runwield/plans").PlanFrontMatter;
 /** Plan execution inputs, including the expected Session generation and optional initial request. */
-export type RuntimeExecutePlanOptions = Partial<
-    Omit<import("../../../src/shared/workflow/plan-executor.ts").ExecutePlanOptions, "hostedSession" | "triageMeta">
-> & {
+export interface RuntimeExecutePlanOptions {
+    packageSelection?: PlanAccess;
+    planName?: string;
     triageMeta?: RuntimeTriageInput;
+    sessionManager?: SessionManager;
+    routerMessage?: string;
+    reviewFeedback?: string;
+    reviewImages?: Array<{ base64: string; mimeType: string }>;
+    approvalImageSegmentId?: string;
+    approvalEvidence?: PlanActionEvidence;
+    prepareSegmentHandoff?: boolean;
+    resumePreviousRequest?: boolean;
     expectedGeneration?: number;
     initialRequest?: string;
     planContent?: string;
-};
+}
 /** Accepted execution intent returned to the runtime before its planning writer is released. */
 export interface DeferredPlanExecution {
     kind: "approved_execution";
     executionToStart: RuntimeExecutePlanOptions;
 }
 
-export type RuntimePlanningOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/planning-agent.ts").RunPlanningAgentOptions,
-        "hostedSession" | "sessionManager" | "triageMeta"
-    >
-> & { triageMeta?: RuntimeTriageInput };
-export type RuntimeSlicerOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/workflow-slicer.ts").RunSlicerAgentOptions,
-        "hostedSession" | "sessionManager"
-    >
->;
-export type RuntimeValidationOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/validation.ts").ContinueWorkflowValidationArgs,
-        | "triageMeta"
-        | "hostedSession"
-        | "sessionManager"
-        | "git"
-        | "semanticReviewPort"
-        | "localCI"
-        | "workRecordMnemotecaPort"
-        | "supportsSemanticRepairHandoff"
-    >
-> & {
-    triageMeta?: RuntimeTriageInput;
-    expectedGeneration?: number;
-    skipPendingSegmentResume?: boolean;
-    /** The enclosing prompt owns Epic continuation after validation settles. */
-    suppressEpicContinuation?: boolean;
-};
-export type RuntimeWorkflowOptions =
-    | RuntimeExecutePlanOptions
-    | RuntimePlanningOptions
-    | RuntimeSlicerOptions
-    | RuntimeValidationOptions
-    | import("./epic-gate.ts").RuntimeEpicIntegrationGateOptions;
-
-type WorkflowValidationResult = import("../../../src/shared/workflow/validation.ts").WorkflowValidationResult;
 export interface SemanticRepairHandoffResult {
     kind: "semantic_repair_handoff";
     planName?: string;
     projectRoot?: string;
-    semanticRepairHandoff: NonNullable<WorkflowValidationResult["semanticRepairHandoff"]>;
+    semanticRepairHandoff: SemanticRepairHandoff;
 }
 export type SemanticRepairContinuation = Omit<
     import("@runwield/workflow/segment-handoff").SemanticRepairSegmentContinuation,
@@ -111,8 +85,8 @@ export interface RuntimeValidationResult {
     executionComplete?: boolean;
     executionContext?: import("@runwield/workflow/state").ActiveExecutionWorkflow;
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
-    epicContinuation?: NonNullable<WorkflowValidationResult["epicContinuation"]>;
-    semanticRepairHandoff?: WorkflowValidationResult["semanticRepairHandoff"];
+    epicContinuation?: EpicContinuation;
+    semanticRepairHandoff?: SemanticRepairHandoff;
 }
 
 export function isValidationTriageMeta(

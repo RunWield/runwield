@@ -26,11 +26,7 @@ import {
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
-import {
-    runMechanicalValidation,
-    SYSTEM_SEMANTIC_REVIEW_PORT,
-    type WorkflowValidationResult,
-} from "../workflow/validation.ts";
+import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "../workflow/validation.ts";
 import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
 import { switchActiveAgent } from "./agent-switching.ts";
 import { agentRegistry } from "@runwield/agents";
@@ -38,6 +34,9 @@ import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
     requestHostedSessionInteraction,
+    type AgentHandler,
+    type AgentTurnResult,
+    type HostedSession,
 } from "@runwield/session-runtime/host";
 import { hostedValidationAgents } from "@runwield/session-runtime/validation-feedback";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -64,81 +63,14 @@ const SAVED_EXECUTION_ORIGIN_REQUIRED =
     "The saved report cannot be matched to its original execution. Open the current Plan and prepare new execution evidence.";
 
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
-type HostedSession = import("@runwield/session-runtime/host").HostedSession;
-type SessionManager = import("@earendil-works/pi-coding-agent").SessionManager;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta;
 type PlanExecutionResult = import("../workflow/workflow.ts").PlanExecutionResult;
 type WorkflowMetric = WorkflowMetricV1Input;
 
-export type SessionContentBlock = {
-    type?: string;
-    text?: string;
-    // JavaScript Session Manager adapters can carry provider-specific content fields.
-    [key: string]: unknown;
-};
-
-export type SessionMessageLike = {
-    role: string;
-    content: SessionContentBlock[];
-    stopReason?: string;
-    errorMessage?: string;
-};
-
-export type BashExecutionMessageLike = {
-    role: "bashExecution";
-    command: string;
-    output: string;
-    exitCode: number | undefined;
-    cancelled: boolean;
-    truncated: boolean;
-    fullOutputPath?: string;
-    timestamp: number;
-    excludeFromContext?: boolean;
-};
-
-type SessionHeaderLike = {
-    timestamp?: string;
-};
-
-type SessionManagerExtensions = {
-    addMessage?: (message: SessionMessageLike | BashExecutionMessageLike) => void;
-    appendMessage?: (message: SessionMessageLike | BashExecutionMessageLike) => string;
-    appendCustomMessageEntry?: (role: string, text: string, visible: boolean, persisted?: string) => void;
-    getHeader?: () => SessionHeaderLike | null;
-};
-
-export type SessionManagerLike = SessionManager & SessionManagerExtensions;
-
-export type AgentTurnCompleteResult = {
-    kind: "complete";
-};
-
-export type AgentTurnResult = AgentTurnCompleteResult;
-
-export type AgentMessageHandler = (
-    userRequest: string,
-    images: ImageAttachment[],
-    sessionManager: SessionManager,
-) => Promise<AgentTurnResult>;
-
-interface AgentHandlerCompleteResult extends AgentTurnCompleteResult {
-    validationResult?: WorkflowValidationResult;
-    executionToStart?: import("@runwield/session-runtime/services").RuntimeExecutePlanOptions;
-}
-
-type AgentHandlerTurnResult = AgentHandlerCompleteResult;
-
-export interface AgentHandlerOptions {
+interface AgentHandlerOptions {
     hostedSession: HostedSession;
     customTools?: ToolDefinition[];
 }
-
-export type AgentHandler = (
-    userRequest: string,
-    images: ImageAttachment[],
-    sessionManager: SessionManager,
-    signal?: AbortSignal,
-) => Promise<AgentHandlerTurnResult>;
 
 /**
  * @param {string} agentName
@@ -541,7 +473,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 return { kind: "complete" };
             }
             if (hostedSession.getManagedMetadata?.()) {
-                return await runDuringWorkflowTransition(async (): Promise<AgentHandlerTurnResult> => {
+                return await runDuringWorkflowTransition(async (): Promise<AgentTurnResult> => {
                     const evidence = approvalEvidence
                         ? { kind: "success" as const, evidence: approvalEvidence }
                         : await loadPlanActionEvidence(projectRoot, triageMeta.planId || "");

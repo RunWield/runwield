@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { recordToolCallFinished, recordToolCallStarted } from "./tool-call-metrics.ts";

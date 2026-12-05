@@ -38,7 +38,7 @@ test("public Plan import preserves sources and retries without duplicate package
 for (const answer of ["", "yes", "no", null] as const) {
     test(`folder import records only an actual delivery-copy answer ${JSON.stringify(answer)}`, async () => {
         await withPlanCommandFixture("plan-import-consent-", async ({ projectRoot }) => {
-            const { setExactProjectCustomSetting } = await import("../../shared/settings.ts");
+            const { setExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
             const process = (await import("node:process")).default;
             const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
             const originalPrompt = globalThis.prompt;

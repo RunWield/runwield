@@ -28,7 +28,7 @@ import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { runValidationAttempt } from "./validation-supervisor.ts";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { coverage } from "./testing/validation-host-fixture.ts";

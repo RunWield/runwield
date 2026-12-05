@@ -9,6 +9,7 @@ import {
 import { getCwd } from "../../constants.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
+import { readFileSync } from "node:fs";
 import {
     readFile as fsReadFile,
     rm as fsRm,
@@ -25,7 +26,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 interface ObservedJournalRow {
@@ -722,36 +723,50 @@ test("append is bounded behind an exclusive recording guard and shared readers c
 test("drain waits for a queued append that holds the Project journal lease", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
         assertEquals((await workflowMetrics.recording.record(metric, projectRoot)).persisted, true);
-        const directory = dirname(workflowMetrics.projects.journalPath(projectRoot));
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const guard = openNativeFileLock(join(homeDir, ".wld", "workflow-metrics", "recording.guard"));
         guard.lockSync(true);
         const pending = workflowMetrics.recording.record({ ...metric, seq: 1 }, projectRoot);
         let drained = false;
         let drain: Promise<void> | undefined;
+        const deadlineTimer = new AbortController();
         try {
-            const lease = join(directory, ".journal.lock.lock");
-            const deadline = performance.now() + 700;
-            while (
-                !(await fsStat(lease).then(
-                    () => true,
-                    () => false,
-                ))
-            ) {
-                assert(performance.now() < deadline, "The queued append must acquire the journal lease");
-                await delay(5);
+            try {
+                const lease = join(dirname(path), ".journal.lock.lock");
+                const deadline = performance.now() + 700;
+                while (
+                    !(await fsStat(lease).then(
+                        () => true,
+                        () => false,
+                    ))
+                ) {
+                    assert(performance.now() < deadline, "The queued append must acquire the journal lease");
+                    await delay(5);
+                }
+                drain = workflowMetrics.recording.drain(5000).then(() => {
+                    drained = true;
+                });
+                await delay(0);
+                assertEquals(drained, false);
+            } finally {
+                guard.close();
             }
-            drain = workflowMetrics.recording.drain().then(() => {
-                drained = true;
-            });
-            await delay(0);
-            assertEquals(drained, false);
+            await Promise.race([
+                drain,
+                delay(2000, undefined, { signal: deadlineTimer.signal }).then(() => {
+                    throw new Error("Drain did not finish promptly after releasing the recording guard");
+                }),
+            ]);
+            const rows = readFileSync(path, "utf8")
+                .trim()
+                .split("\n")
+                .map((line): ObservedJournalRow => JSON.parse(line));
+            assertEquals(rows.filter((row) => row.event === metric.event).length, 2);
+            assertEquals((await pending).persisted, true);
         } finally {
-            guard.close();
-            await drain;
-            await pending;
+            deadlineTimer.abort();
+            await Promise.allSettled([drain, pending]);
         }
-        assertEquals(drained, true);
-        assertEquals((await pending).persisted, true);
     });
 });
 

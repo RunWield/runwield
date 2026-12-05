@@ -27,8 +27,7 @@ import {
     resolveConfiguredUserPackageSource,
     resolveInstalledPackagePromptResources,
 } from "@runwield/pi-ai/package-resources";
-import { __resetSettingsForTests } from "../../shared/settings.ts";
-import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
+import { __resetSettingsForTests, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { discoverAndRegisterThemes, getAvailableThemes, initRunWieldTheme } from "../../ui/theme/theme.ts";
 import { runInstallCommand } from "./index.ts";

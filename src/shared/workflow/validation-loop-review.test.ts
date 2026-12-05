@@ -11,7 +11,7 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 
 import { getHomeDir } from "../../constants.ts";
 import { join } from "node:path";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
 import { captureWorktreeTree, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {

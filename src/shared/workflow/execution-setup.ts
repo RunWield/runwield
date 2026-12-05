@@ -10,8 +10,12 @@ import {
     PROCESS_STREAM_OUTPUT_LIMIT_BYTES,
     spawnForegroundShell,
 } from "@runwield/resources/process";
-import { setCustomSetting, setExactProjectCustomSetting } from "../settings.ts";
-import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import {
+    setCustomSetting,
+    setExactProjectCustomSetting,
+    getCustomSetting,
+    getExactProjectCustomSetting,
+} from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,

@@ -30,7 +30,7 @@ import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts"
 
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { packageController } from "../../../plan-store/workflows.ts";
-import { setCustomSetting, setExactProjectCustomSetting } from "../../settings.ts";
+import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     type HostTurnValidationResult,

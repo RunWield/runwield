@@ -22,7 +22,7 @@ import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
-import { __resetSettingsForTests } from "../settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
 import { ClaudeCliBackendError } from "./backends/claude-cli/failure.ts";
 import { CLAUDE_CLI_MCP_PROVENANCE } from "./backends/claude-cli/mcp-bridge.ts";

@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createSessionRuntime } from "@runwield/session-runtime";
 import { createInteractiveCompositionHarness } from "../../ui/tui/testing/interactive-composition-fixture.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";

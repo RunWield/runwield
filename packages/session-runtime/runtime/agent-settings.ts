@@ -9,9 +9,13 @@ import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
-import { clearMascotEnabledCache } from "../../../src/shared/settings.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getSettingsDir, getSettingsManager, setGlobalCompactionSetting } from "@runwield/pi-ai/settings";
+import {
+    getSettingsDir,
+    getSettingsManager,
+    refreshNativeSettings,
+    setGlobalCompactionSetting,
+} from "@runwield/pi-ai/settings";
 import { type McpRequestServer, resolveMcpConfig } from "../mcp/host.ts";
 import { type McpIntegration, startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "../pair-checkpoints.ts";
@@ -488,7 +492,7 @@ export class RuntimeAgentSettings {
                 agentName,
             );
             const refreshed = this.markPromptReadyAgent(sessionId, { agentName });
-            if (refreshed.ok) clearMascotEnabledCache();
+            if (refreshed.ok) refreshNativeSettings();
             if (refreshed.ok) await this.events.emitCommandCatalogChanged(sessionId, promptReadySession);
             return refreshed.ok ? { ok: true, deferred: true } : refreshed;
         }
@@ -507,7 +511,7 @@ export class RuntimeAgentSettings {
                     reloadMcpTools: true,
                     ...(capability ? { managedOperationCapability: capability } : {}),
                 });
-                clearMascotEnabledCache();
+                refreshNativeSettings();
                 await this.events.emitCommandCatalogChanged(sessionId, session);
                 return { ok: true };
             },

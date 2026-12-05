@@ -22,7 +22,7 @@ import { withCollidingMetricProjects, withWorkflowMetricsFixture } from "../../t
 import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { UsageReporter, usageProjectIdentityForRoot } from "./usage-reporting.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 
 interface FixtureRow {

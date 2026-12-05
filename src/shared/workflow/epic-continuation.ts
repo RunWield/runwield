@@ -30,7 +30,7 @@ import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/
 import { buildPlanSummary } from "../plan-presentation.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { WorkflowValidationResult } from "./validation.ts";
+import type { EpicContinuationResolution, WorkflowValidationResult } from "@runwield/workflow/host-contract";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -47,18 +47,6 @@ export interface EpicContinuationChild {
     name: string;
     path: string;
     attrs: PlanFrontMatter;
-}
-
-/** What the Epic should do next, and why. */
-export interface EpicContinuationResolution {
-    kind: "none" | "blocked" | "plan" | "readiness_execute" | "execute";
-    completedPlanName: string;
-    parentPlanName?: string;
-    childPlanName?: string;
-    childStatus?: string;
-    childSummary?: string;
-    childAttrs?: PlanFrontMatter;
-    reason?: string;
 }
 
 /** Whether these Front Matter attributes describe an Epic still doing work. */

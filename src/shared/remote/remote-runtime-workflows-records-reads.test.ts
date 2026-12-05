@@ -33,7 +33,7 @@ import { readWorkflowResult } from "./remote-runtime-workflows-fixture.ts";
 import { join } from "node:path";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
 import { approvePlanForExecution } from "../testing/ready-plan-fixture.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 const savedExecutionFeedback = "Keep the approved offline behavior.";
 

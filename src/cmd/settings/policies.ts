@@ -1,6 +1,6 @@
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { getCodeReviewMode, getGuidedReviewMode, setCustomSetting } from "../../shared/settings.ts";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { getCodeReviewMode, getGuidedReviewMode } from "../../shared/settings.ts";
+import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 
 interface PolicyOption {
     value: string;

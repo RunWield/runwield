@@ -9,7 +9,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 

@@ -64,6 +64,24 @@ Isolated Agent results include review verdict and diff coverage flags, repair co
 
 The interactive composition enriches requests with the live Code Review conversation, guided-review presentation and surface-ready callback. It supplies the existing Work Record indexing subprocess to the Session adapter. The worker composition advances through saved host turns and uses the same typed CI result. Git, Plan lifecycle writes and Epic continuation still use application composition. [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts) · [Worker composition](../../../src/shared/workflow/validation-host-composition.ts)
 
+## Validation result
+
+`WorkflowValidationResult` is the native validation result from `@runwield/workflow/host-contract`. Every result
+includes the Plan name and Project root. The kind identifies a verified, paused, or failed run, a pending semantic
+repair handoff, or a saved host request. The result can also carry classification and reason, the host request,
+a package continuation, a Work Record reference, semantic repair handoff data, or recovery details.
+`retainTaskCompletionClaim` keeps the accepted report claimed while its attempt settles. `continueValidation`
+marks a completed check, accepted tool call, or explicit user decision that lets the workflow advance.
+
+`EpicContinuation` names the completed child and Project root. Its optional `EpicContinuationResolution`
+specifies whether to plan the next child, prepare and execute it, execute it directly, or stop because continuation
+is blocked or there is no remaining action. It includes the completed Plan name and can carry the parent and next
+child names, the child's status, summary and Plan front matter, and the reason for the decision. The native host
+uses a supplied resolution or resolves the next action from the Project when it continues the Epic.
+[Workflow host contract](../../../packages/workflow/host-contract.ts) ·
+[Session turn handler](session-turn-control.md#active-agent-handler) ·
+[Native Epic continuation](../../../src/shared/workflow/epic-continuation.ts)
+
 ## Saved host turns
 
 | Member | Inputs and results |

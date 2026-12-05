@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { __resetSettingsForTests } from "../settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { runAttachedOperation, type AttachedCarrierResult } from "./coordinator.ts";
 import type { AttachedJsonObject, AttachedConversationalRole, AttachedOperationName } from "./operations.ts";

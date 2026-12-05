@@ -47,7 +47,7 @@ import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixtur
 
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
-import { __resetSettingsForTests, setCustomSetting } from "../shared/settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";

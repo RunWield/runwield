@@ -6,15 +6,14 @@
 import type { GitPort } from "@runwield/project-runtime/git-port";
 import type { ResolvedValidationContext } from "./execution-context.ts";
 import type {
-    SemanticRepairHandoff,
     ValidationInteractionRequestMetadata,
     ValidationLocalCIPort,
     ValidationSessionPort as WorkflowSessionPort,
+    WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import type { TriageMeta, ValidationWorkflowState } from "@runwield/workflow/state";
 import type { RuntimeInteractionRequestMetadata } from "@runwield/session-runtime/interactions";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
@@ -22,29 +21,6 @@ type RecordPlanEventArgs = Parameters<typeof import("../../plan-store/project-li
 type RecordPlanEventResult = Awaited<
     ReturnType<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>
 >;
-type EpicContinuationResolution = import("./epic-continuation.ts").EpicContinuationResolution;
-
-/** The engine's result shape, mirroring the public entry's `WorkflowValidationResult`. */
-export type WorkflowValidationResult = {
-    kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";
-    packageContinuation?: import("@runwield/plans/store").PackageAttemptContinuation;
-    hostRequest?: import("@runwield/workflow/host-contract").ValidationHostRequest;
-    workRecord?: PlanFrontMatter["workRecord"];
-    planName: string;
-    projectRoot: string;
-    classification?: string;
-    reason?: string;
-    epicContinuation?: {
-        completedPlanName: string;
-        projectRoot: string;
-        resolution?: EpicContinuationResolution;
-    };
-    semanticRepairHandoff?: SemanticRepairHandoff;
-    recovery?: ValidationRecoveryResult;
-    retainTaskCompletionClaim?: true;
-    /** Set only after a completed check, accepted tool call, or explicit user decision. */
-    continueValidation?: true;
-};
 
 export type ValidationPhaseResult = WorkflowValidationResult & {
     awaitingTaskCompletion?: true;
