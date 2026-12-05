@@ -19,7 +19,7 @@ import { hostFixture, hostRequest } from "../workflow/testing/validation-host-fi
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { archivePlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";

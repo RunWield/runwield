@@ -7,7 +7,7 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { updateArchivedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
+import { restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 import { defineCommittedGitFixture } from "./shared/git-test-fixture.ts";
 
 const planId = "archived-legacy-id";

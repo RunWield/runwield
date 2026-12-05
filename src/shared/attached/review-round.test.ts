@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
 import { openAttachedReviewRound } from "./coordinator.ts";
 import { readRecordBytes, runOperation, spawnAttachedCli, submitReview, withProject } from "./attached-test-fixture.ts";

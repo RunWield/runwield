@@ -43,7 +43,7 @@ import {
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { openProjectPlanLifecycle } from "./index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { archiveSavedPlan, restoreSavedPlan } from "../shared/testing/plan-query-fixture.ts";
+import { archiveSavedPlan, restoreSavedPlan } from "@runwield/plans/testing/checkout-archive";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 
 async function waitForLockBoundary<Result>(event: Promise<void>, operation: Promise<Result>, description: string) {

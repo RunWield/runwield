@@ -34,21 +34,22 @@ The first command surface is explicit and reversible:
 A later follow-up adds exact-status bulk archival:
 
 - `wld plans archive --all --status <status> [--reason <text>] [--force]`
-  archives active Plans whose lifecycle status exactly matches `<status>`.
+  selects active standalone Plans and Epics whose lifecycle status exactly matches `<status>`.
 
 Archive and restore metadata is recorded in front matter (`archivedAt`,
 `archiveReason`, `archivedFromStatus`, `archivedFromPath`, `restoredAt`,
 `restoredFromPath`) without adding an `archived` status.
 
-`verified` and `closed_without_verification` Plans can be archived without
-`--force`. Other statuses require `--force`. Plans with recoverable worktree
-states (`active`, `execution_failed`, `validation_failed`, or `merge_conflict`)
-are blocked until a separate abandon/cleanup flow handles that recovery state.
+`validated`, `verified`, `user_verified`, and `closed_without_verification` Plans can be archived by name
+without `--force`. Other statuses require `--force`. A named archive moves only the selected Plan.
+The Load Plan Epic menu offers a separate confirmation to archive a terminal Epic and its children.
+It includes children at any lifecycle status and moves the children before their Epic.
+Recoverable worktree states block archive until the existing recovery or confirmed abandonment flow
+settles them.
 
-Bulk archival is best effort. Each exact-status match is attempted
-independently; safe Plans move even when another match is blocked. If any match
-fails, the CLI prints both successes and failures, then exits non-zero after the
-summary.
+Bulk archive attempts each matching parent or standalone Plan independently. When a parent moves,
+bulk archive also attempts its selected children regardless of their individual statuses.
+It reports failures alongside successful moves and exits non-zero when any attempted move fails.
 
 ## Non-decisions
 
@@ -59,15 +60,11 @@ summary.
   archive list; richer search belongs in a unified UI/search surface later.
 - No one-off LanceDB or full-text archive index is added. Archived markdown
   remains plain text and can be indexed later by a broader search system.
-- No cascading Epic/child archival is added. Archiving an Epic does not
-  automatically archive child FEATURE Plans, and archiving a child does not
-  modify its Epic. Bulk status archival still evaluates each matching Plan
-  independently.
 
 ## Consequences
 
 Normal active workflows stay focused because `wld plans` and active Plan
 resource APIs hide `docs/plans/archived/`. Historical context remains available
 in plaintext and can be listed, read, restored, or targeted by explicit paths.
-Future Plan UI controls should call the centralized `src/plan-store.ts` archive
-helpers instead of moving files directly.
+Native Plan controls use the checked [Plans archive contract](../plans/runwield-package-architecture/checkout-plan-archive.md).
+See [Core Plan Lifecycle](../prd/runwield-core-prd.md#plan-lifecycle) for current archive behavior.

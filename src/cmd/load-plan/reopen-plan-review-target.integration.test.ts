@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 
-import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";

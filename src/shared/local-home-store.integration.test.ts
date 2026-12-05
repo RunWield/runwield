@@ -1,3 +1,4 @@
+import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlan } from "./testing/plan-state-fixture.ts";
@@ -80,8 +81,6 @@ test("ordinary authoring creates a first canonical draft and preserves identity 
 test("archive and restore use canonical metadata and preserve document identity without checkout copies", async () => {
     const fixture = await packageFixture();
     try {
-        const { archivePlan } = await import("./testing/plan-query-fixture.ts");
-        const { restoreArchivedPlan } = await import("./testing/plan-query-fixture.ts");
         await seedPlan(fixture.root, "retained", "# Keep the bytes\n");
         const first = await checkoutPlanDocuments.open(fixture.root).load("retained");
         await archivePlan(fixture.root, "retained", { force: true, reason: "Finished" });

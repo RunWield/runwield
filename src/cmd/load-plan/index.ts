@@ -1,3 +1,4 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
@@ -32,7 +33,7 @@ import {
 import { parseArgs } from "../../shared/cli-args.ts";
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../constants.ts";
-import { archiveObservedPlan, observeCheckoutPlan, onboardExternalPlan } from "../../plan-store/index.ts";
+import { observeCheckoutPlan, onboardExternalPlan } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
@@ -851,7 +852,7 @@ export async function runLoadPlanCommand(
                         planName: plan.planName,
                         uiAPI,
                         archive: async () => {
-                            const archived = await archiveObservedPlan(archiveRoot, observed, {
+                            const archived = await checkoutPlanArchive.archiveObserved(archiveRoot, observed, {
                                 abandonedWorktree: plan.attrs.worktreeStatus === "abandoned",
                             });
                             return `Archived ${plan.planName} to ${archived.relativePath}`;

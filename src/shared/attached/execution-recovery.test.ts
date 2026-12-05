@@ -11,7 +11,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
-import { archivePlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { findById, listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";

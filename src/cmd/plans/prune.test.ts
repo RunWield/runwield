@@ -11,7 +11,8 @@ import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixt
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan, listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
+import { listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
 
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";

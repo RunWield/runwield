@@ -14,7 +14,8 @@ import {
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan, listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
+import { listFixturePlanHistory } from "../../shared/testing/plan-query-fixture.ts";
 
 import { runPlansCommand } from "./index.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";

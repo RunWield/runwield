@@ -21,12 +21,9 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { recordPlanEvent, seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
+import { runExecutionPreparationTransition, runRecoveryTransition } from "@runwield/plans/checkout-transitions";
 import {
     runArchiveTransition,
-    runExecutionPreparationTransition,
-    runRecoveryTransition,
-} from "@runwield/plans/checkout-transitions";
-import {
     getTransitionJournalPath,
     type TransitionJournalEffect,
     runImplementationCheckpointTransition,

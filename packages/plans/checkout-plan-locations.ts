@@ -186,3 +186,10 @@ export const checkoutPlanLocations = {
     hasActiveExecutionCheckout,
     needsSessionPlanningWorktree,
 } as const;
+
+/** Plan identity and revision captured before confirming a checkout mutation. */
+export interface CheckoutPlanObservation {
+    planName: string;
+    planId?: string;
+    revision: string;
+}

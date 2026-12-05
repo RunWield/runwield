@@ -205,8 +205,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/shared/testing/plan-query-fixture.ts": {
         reason: "Observe historical checkout query behavior in retained and managed Plan qualification.",
         modules: [
-            "src/plan-store/checkout-mutations.ts",
-            "src/plan-store/archiving.ts",
             "src/plan-store/review.ts",
             "src/plan-store/sequence-review.ts",
             "src/plan-store/project-lifecycle.ts",

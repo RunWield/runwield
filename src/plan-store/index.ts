@@ -39,14 +39,6 @@ export {
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 
 export {
-    archiveObservedPlan,
-    restoreObservedPlan,
-    archivedPlanProjectRoot,
-    archiveEpicPlanFamily,
-    type ArchivePlanOptions,
-} from "./archiving.ts";
-
-export {
     finalizePlanDecomposition,
     materializePlanChildren,
     type MaterializePlanChildrenOptions,

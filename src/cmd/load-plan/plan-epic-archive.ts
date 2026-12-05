@@ -1,5 +1,5 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { archiveEpicPlanFamily, observeCheckoutPlan } from "../../plan-store/index.ts";
 /**
  * @module cmd/load-plan/plan-epic-archive
  * Archive a terminal Epic with its child Plans.
@@ -15,6 +15,8 @@ import {
 import { startBackgroundArchive } from "./archive-background.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
+import type { CheckoutPlanObservation } from "@runwield/plans/checkout-plan-locations";
+import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
 import type { UiAPI } from "../../ui/tui/api.ts";
 
 export interface ArchiveEpicPlanRef {
@@ -29,13 +31,7 @@ export interface ArchiveEpicOptions {
     uiAPI: UiAPI;
 }
 
-interface ListedPlanForArchive {
-    name: string;
-    path: string;
-    attrs: PlanFrontMatter;
-}
-
-function blockingWorktreePlans(plans: ListedPlanForArchive[]): ListedPlanForArchive[] {
+function blockingWorktreePlans(plans: PlanListEntry[]): PlanListEntry[] {
     return plans.filter((entry) => isRecoverableWorktreeStatus(entry.attrs.worktreeStatus));
 }
 
@@ -62,7 +58,7 @@ export async function archiveEpicWithChildren({ projectRoot, plan, uiAPI }: Arch
         uiAPI.appendSystemMessage("The selected Epic changed. Reload it before archiving.", true, "RunWield");
         return false;
     }
-    const epicEntry: ListedPlanForArchive = { name: plan.planName, path: loadedEpic.path, attrs: loadedEpic.attrs };
+    const epicEntry: PlanListEntry = { name: plan.planName, path: loadedEpic.path, attrs: loadedEpic.attrs };
     const children = (await checkoutPlanDocuments.open(projectRoot).children(plan.planName)).sort(
         compareChildPlansByOrder,
     );
@@ -79,10 +75,20 @@ export async function archiveEpicWithChildren({ projectRoot, plan, uiAPI }: Arch
     }
 
     const unfinishedChildren = children.filter((child) => !isTerminalArchivableStatus(child.attrs.status)).length;
-    const observedEpic = await observeCheckoutPlan(projectRoot, { ...loadedEpic, planName: plan.planName });
-    const observedChildren = await Promise.all(
-        children.map(({ name, attrs }) => observeCheckoutPlan(projectRoot, { planName: name, attrs })),
-    );
+    let observedEpic: CheckoutPlanObservation;
+    let observedChildren: CheckoutPlanObservation[];
+    try {
+        observedEpic = await checkoutPlanArchive.observeActive(projectRoot, epicEntry.name, epicEntry);
+        if (observedEpic.revision !== loadedEpic.revision)
+            throw new Error("The selected Epic changed. Reload it before archiving.");
+        observedChildren = await Promise.all(
+            children.map((child) => checkoutPlanArchive.observeActive(projectRoot, child.name, child)),
+        );
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        uiAPI.appendSystemMessage(reason, true, "RunWield");
+        return false;
+    }
     const confirmationMessage = [
         ...(children.length > 0 ? [formatEpicProgressSummary(children)] : []),
         `Archive Epic will archive ${children.length} child Plan(s) with the Epic. ${unfinishedChildren} child Plan(s) are not at a terminal archivable status.`,
@@ -103,7 +109,7 @@ export async function archiveEpicWithChildren({ projectRoot, plan, uiAPI }: Arch
         planName: plan.planName,
         uiAPI,
         archive: async () => {
-            const { archived, cleanupMessage } = await archiveEpicPlanFamily(
+            const { archived, cleanupMessage } = await checkoutPlanArchive.archiveEpicFamily(
                 projectRoot,
                 observedEpic,
                 observedChildren,

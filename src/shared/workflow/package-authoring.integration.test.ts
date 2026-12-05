@@ -7,7 +7,7 @@ import { equal, deepEqual, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { saveChildFeaturePlans } from "../../plan-store/index.ts";
-import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
 import { packageFixture } from "../testing/plan-package-fixture.ts";
 import { authorPackageChildren } from "../../plan-store/index.ts";

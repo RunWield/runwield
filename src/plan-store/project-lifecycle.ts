@@ -1,11 +1,10 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanLocations, type CheckoutPlanObservation } from "@runwield/plans/checkout-plan-locations";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type {
     ApplyBasicProjectPlanEvent,
-    ArchiveProjectPlan,
     ApplyProjectPlanReviewEvent,
     BasicPlanEvent,
     ProjectPlanLifecycle,
@@ -14,15 +13,10 @@ import type {
     PlanReviewVersion,
 } from "@runwield/plans/lifecycle";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
-import { projects, type ProjectId } from "@runwield/projects";
+import type { ProjectId } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { catalogPlanLifecycle } from "@runwield/plans/catalog-lifecycle";
-import { packageWorkflowRevision } from "@runwield/plans/package-storage";
+import { observeCatalogPlan } from "@runwield/plans/catalog-lifecycle";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { isRecoverableWorktreeStatus } from "@runwield/plans/format";
-import { PlanNotFoundError } from "@runwield/plans/store";
-import { runArchiveTransition } from "@runwield/plans/checkout-transitions";
-import { archiveProjectCatalogPlan, committedArchive } from "./archiving.ts";
 import {
     bindCheckoutPlanLifecycle,
     bindProjectPlanStore,
@@ -77,10 +71,7 @@ export async function applyWorkflowPlanEvent({
     return await recordPlanEvent({ cwd, planName, event, currentStatus, details, expectedRevision, expectedPlanId });
 }
 
-export interface ObservedCheckoutPlan {
-    planName: string;
-    planId?: string;
-    revision: string;
+export interface ObservedCheckoutPlan extends CheckoutPlanObservation {
     status: PlanFrontMatter["status"];
 }
 interface LoadedCheckoutPlan {
@@ -244,49 +235,6 @@ export async function applySequencePlanReviewForWorkflow(
     }, "retained");
 }
 
-async function observeLocalCatalogPlan(planId: PlanId, expectedRevision: string, archived = false) {
-    const owner = currentPackageProject();
-    if (!owner) throw new Error("Plan lifecycle requires its canonical Project owner.");
-    const { selected: plan, retained } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(planId);
-    const activeArchive = Boolean(plan.metadata.archive && !plan.metadata.archive.restoredAt);
-    if (activeArchive !== archived) throw new PlanNotFoundError(planId);
-    // Workflow observations still carry the legacy document byte revision.
-    if (expectedRevision !== retained?.revision)
-        planStorePreconditions.checkRevision(
-            expectedRevision,
-            retained?.projectRevision ?? packageWorkflowRevision(plan),
-        );
-    return { owner, name: plan.metadata.name, retained };
-}
-
-async function moveLocalCatalogPlan(
-    cwd: string,
-    planId: PlanId,
-    action: "archive" | "restore",
-    options: ArchiveProjectPlan,
-): Promise<ProjectPlanLifecycleResult> {
-    const { expectedRevision } = options;
-    const { owner, name, retained } = await observeLocalCatalogPlan(planId, expectedRevision, action === "restore");
-    if (retained) {
-        if (isRecoverableWorktreeStatus(retained.attrs.worktreeStatus))
-            throw new Error(`Cannot archive ${name}: worktreeStatus ${retained.attrs.worktreeStatus} is recoverable.`);
-        throw new Error(`Cannot archive ${name} before its original execution is settled.`);
-    }
-    const move = () =>
-        action === "archive"
-            ? archiveProjectCatalogPlan(owner, planId, options)
-            : catalogPlanLifecycle.restore(owner, planId, { expectedRevision });
-    if (projects.home.isOwner(owner)) return await move();
-    const result = await runArchiveTransition({
-        projectRoot: cwd,
-        planName: name,
-        action,
-        expectedRevision: action === "archive" ? expectedRevision : undefined,
-        move,
-    });
-    return committedArchive<ProjectPlanLifecycleResult>(result);
-}
-
 /** Open without admitting a new Project or changing its Plan owner. */
 export function openProjectPlanLifecycle(
     projectId: ProjectId,
@@ -309,7 +257,7 @@ function projectPlanLifecycle(
         return await run(async (cwd) => {
             planStorePreconditions.requireRevision(request.expectedRevision);
 
-            const { owner, name, retained } = await observeLocalCatalogPlan(planId, request.expectedRevision);
+            const { owner, name, retained } = await observeCatalogPlan(planId, request.expectedRevision);
             const committed = await recordProjectPlanEvent({
                 cwd,
                 planName: name,
@@ -331,14 +279,14 @@ function projectPlanLifecycle(
                 const planId = planStorePreconditions.requireId(id);
                 planStorePreconditions.requireRevision(options.expectedRevision);
 
-                return await moveLocalCatalogPlan(cwd, planId, "archive", options);
+                return await checkoutPlanArchive.archiveCatalog(cwd, planId, options);
             }),
         restore: (id, expectedRevision) =>
             run(async (cwd) => {
                 const planId = planStorePreconditions.requireId(id);
                 planStorePreconditions.requireRevision(expectedRevision);
 
-                return await moveLocalCatalogPlan(cwd, planId, "restore", { expectedRevision });
+                return await checkoutPlanArchive.restoreCatalog(cwd, planId, expectedRevision);
             }),
     };
 }

@@ -1,3 +1,4 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
@@ -17,9 +18,9 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
 
 import { hashPlanBody } from "@runwield/plans/format";
-import { archiveObservedPlan, observeCheckoutPlan, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
+import { observeCheckoutPlan, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
 
-import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -154,7 +155,11 @@ test("archive rejects an explicit primary revision without changing the executio
         assert(primary && execution);
         assert(primary.revision !== execution.revision);
         const observed = await observeCheckoutPlan(root, { ...primary, planName: "demo" });
-        await assertRejects(() => archiveObservedPlan(root, observed), Error, "changed after this operation read it");
+        await assertRejects(
+            () => checkoutPlanArchive.archiveObserved(root, observed),
+            Error,
+            "changed after this operation read it",
+        );
         assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.revision, execution.revision);
         assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.revision, primary.revision);
         assertEquals(await checkoutPlanDocuments.open(root).archives(), []);
