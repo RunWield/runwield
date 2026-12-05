@@ -14,11 +14,10 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import {
     AgentSession,
     SessionManager,
-    type AgentSessionEventListener,
     type ExtensionToolContext,
     type ProviderModelConfig,
     type ToolDefinition,
@@ -32,13 +31,10 @@ import {
     assembleFinalSystemPromptWithContextProjection,
     buildAgentSession,
     ensureRootAgentSession,
-    getEngineerCompactionThreshold,
-    installEngineerAutoCompactionThreshold,
     runIsolatedAgentSession,
     runNonInteractiveAgentPrompt,
     runPrompt,
     runRootTurn,
-    shouldBypassAutoCompactionForAssistantMessage,
 } from "./session.ts";
 import { readGlobalAgentMd } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -56,7 +52,6 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
 type PromptTest = () => void | Promise<void>;
-type CompactionMessage = Pick<AssistantMessage, "role" | "stopReason">;
 
 type FixtureModel = Pick<ProviderModelConfig, "input">;
 
@@ -482,38 +477,6 @@ sessionPromptTest("readGlobalAgentMd can disable ~/.agents/AGENTS.md fallback", 
     }
 });
 
-sessionPromptTest("task_completed assistant messages bypass post-turn auto-compaction", () => {
-    assertEquals(
-        shouldBypassAutoCompactionForAssistantMessage({
-            role: "assistant",
-            content: [{ type: "tool_use", name: "task_completed", input: { message: "Done" } }],
-        }),
-        true,
-    );
-    assertEquals(
-        shouldBypassAutoCompactionForAssistantMessage({
-            role: "assistant",
-            content: [{ type: "toolCall", name: "task_completed", arguments: { message: "Done" } }],
-        }),
-        true,
-    );
-    assertEquals(
-        shouldBypassAutoCompactionForAssistantMessage({
-            role: "assistant",
-            content: [{ type: "tool_use", name: "bash", input: { command: "deno task test" } }],
-        }),
-        false,
-    );
-});
-
-sessionPromptTest("Engineer compaction uses 60 percent of context or 120K tokens", () => {
-    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.ENGINEER, 128_000), 76_800);
-    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.PLAN_ENGINEER, 128_000), 76_800);
-    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.FRONTEND_ENGINEER, 200_000), 120_000);
-    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER, 1_000_000), 120_000);
-    assertEquals(getEngineerCompactionThreshold(primaryAgentIds.PLANNER, 128_000), null);
-});
-
 test("runPrompt compacts Engineer before Pi's configured threshold", async () => {
     await withRuntimeCommandFixture(
         "runprompt-engineer-threshold-",
@@ -602,70 +565,6 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
         },
         { contextWindow: 100 },
     );
-});
-
-sessionPromptTest("Engineer post-response compaction re-arms after new context growth", async () => {
-    const calls: string[] = [];
-    let tokens = 59;
-    let listener: AgentSessionEventListener | undefined;
-    const session = {
-        model: { contextWindow: 100 },
-        settingsManager: {
-            getCompactionSettings: () => ({ enabled: true, reserveTokens: 10, keepRecentTokens: 10 }),
-        },
-        getContextUsage: () => ({ tokens, contextWindow: 100, percent: tokens }),
-        subscribe: (callback: AgentSessionEventListener) => {
-            listener = callback;
-            return () => {};
-        },
-        _checkCompaction: (_message: CompactionMessage) => Promise.resolve(false),
-        _runAutoCompaction: (reason: string, willRetry: boolean) => {
-            calls.push(`compact:${reason}:${willRetry}`);
-            listener?.({
-                type: "compaction_end",
-                reason: "threshold",
-                result: { summary: "summary", firstKeptEntryId: "recent", tokensBefore: tokens },
-                aborted: false,
-                willRetry: false,
-            });
-            return Promise.resolve(false);
-        },
-    };
-
-    installEngineerAutoCompactionThreshold(session, primaryAgentIds.ENGINEER);
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-    assertEquals(calls, []);
-    tokens = 60;
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-    tokens = 64;
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-    tokens = 65;
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-
-    assertEquals(calls, ["compact:threshold:false", "compact:threshold:false"]);
-});
-
-sessionPromptTest("Engineer threshold respects disabled automatic compaction", async () => {
-    const calls: string[] = [];
-    const session = {
-        model: { contextWindow: 100 },
-        settingsManager: {
-            getCompactionSettings: () => ({ enabled: false, reserveTokens: 10, keepRecentTokens: 10 }),
-        },
-        getContextUsage: () => ({ tokens: 75, contextWindow: 100, percent: 75 }),
-        subscribe: () => () => {},
-        _checkCompaction: (_message: CompactionMessage) => Promise.resolve(false),
-        _runAutoCompaction: () => {
-            calls.push("compact");
-            return Promise.resolve(true);
-        },
-    };
-
-    installEngineerAutoCompactionThreshold(session, primaryAgentIds.ENGINEER);
-    await session._checkCompaction({ role: "assistant", stopReason: "stop" });
-
-    assertEquals(calls, []);
 });
 
 test("runPrompt sends fallback image markers without raw image content to text-only model", async () => {

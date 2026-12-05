@@ -1,5 +1,5 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { SessionTranscriptReader } from "./transcript-records.ts";
+import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
 export const REQUEST_ATTEMPT_CUSTOM_TYPE = "runwield.request_attempt";
 
@@ -156,8 +156,11 @@ export function hasRecordedRequestDispatch(sessionManager: Pick<SessionManager, 
 }
 
 /** Carry an existing attempt into a replacement transcript without allocating new identities. */
-export function recordRequestAttemptSnapshot(sessionManager: RequestAttemptWriter, attempt: RequestAttemptEntry): void {
-    sessionManager.appendCustomEntry(REQUEST_ATTEMPT_CUSTOM_TYPE, { ...attempt });
+export function recordRequestAttemptSnapshot(
+    sessionManager: SessionTranscriptWriter,
+    attempt: RequestAttemptEntry,
+): void {
+    sessionManager.appendCustomEntry?.(REQUEST_ATTEMPT_CUSTOM_TYPE, { ...attempt });
 }
 
 function appendAttempt(

@@ -1140,6 +1140,30 @@ test("native Pi request guards stay out of the browser and independent of applic
     assert(diagnostics.some(({ message }) => message.includes(`${guards} -> ${earlySteering} -> src/native.ts`)));
 });
 
+test("native Pi prompt compaction stays independent of application code and out of the browser", async (context) => {
+    const entry = "@runwield/session-runtime/host/native-prompt-compaction";
+    const compaction = "packages/session-runtime/native-prompt-compaction.ts";
+    const policy = "packages/session-runtime/compaction-policy.ts";
+    const browser = "src/ui/workspace/browser/prompt-compaction.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-prompt-compaction": "./native-prompt-compaction.ts" },
+        }),
+        [compaction]: 'import "./compaction-policy.ts"; export type Prompt = string;',
+        [policy]: 'import "../../src/native.ts";',
+        "src/native.ts": "export {};",
+        [browser]: `import type { Prompt } from "${entry}";
+import "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${compaction} -> ${policy} -> src/native.ts`)));
+});
+
 test("native Session command discovery does not depend on root host or enter the Workspace browser graph", async (context) => {
     const entry = "@runwield/session-runtime/native-commands";
     const settings = "@runwield/pi-ai/settings";

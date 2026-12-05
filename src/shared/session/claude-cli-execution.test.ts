@@ -16,6 +16,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { agentRegistry } from "@runwield/agents";
 import { readExternalCliConversation } from "./external-cli-conversation.ts";
 import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
@@ -103,6 +104,7 @@ async function withClaudeExecutionFixture(
         const previousHome = process.env["HOME"];
         const previousPath = process.env["PATH"];
         const previousLog = process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"];
+        const previousLaunchLog = process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"];
         const previousText = process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"];
         const previousCalls = process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"];
         const previousSleep = process.env["RUNWIELD_CLAUDE_FIXTURE_SLEEP_MS"];
@@ -118,6 +120,8 @@ async function withClaudeExecutionFixture(
             process.env["HOME"] = home;
             process.env["PATH"] = `${binDir}${delimiter}${previousPath || ""}`;
             process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"] = logPath;
+            process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"] = `${logPath}.launches`;
+            await fsWriteFile(`${logPath}.launches`, "");
             await callback(home, cwd, logPath);
         } finally {
             __resetSettingsForTests();
@@ -127,6 +131,8 @@ async function withClaudeExecutionFixture(
             else process.env["PATH"] = previousPath;
             if (previousLog === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"];
             else process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"] = previousLog;
+            if (previousLaunchLog === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"];
+            else process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"] = previousLaunchLog;
             if (previousText === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"];
             else process.env["RUNWIELD_CLAUDE_FIXTURE_TEXT"] = previousText;
             if (previousCalls === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"];
@@ -446,11 +452,146 @@ test("Claude CLI isolated turns persist only to the supplied isolated manager", 
             hostedSession,
             agentName: primaryAgentIds.GUIDE,
             userRequest: "isolated",
+            disableAutoCompaction: true,
             sessionManager: isolatedManager,
         });
         assertEquals(messages.at(-1)?.role, "assistant");
         assertEquals(rootManager.getBranch().length, 0);
         assertEquals(isolatedManager.getBranch().filter((entry) => entry.type === "message").length, 2);
+    });
+});
+
+interface ClaudeFixtureInput {
+    stdin: string;
+    promptText: string;
+}
+
+async function readClaudeFixtureLaunchCount(logPath: string): Promise<number> {
+    const launches = await fsReadFile(`${logPath}.launches`, "utf8");
+    return launches.split("\n").filter(Boolean).length;
+}
+
+async function readClaudeFixtureInputs(logPath: string): Promise<ClaudeFixtureInput[]> {
+    return (await fsReadFile(logPath, "utf8"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .filter((entry) => typeof entry.stdin === "string");
+}
+
+test("Claude CLI isolated capacity includes the actual instructions and bridged-tool appendix", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
+        const hostedSession = createHostedSession(cwd, SessionManager.inMemory(cwd));
+        const projectStateContext = "Capacity test context.";
+        const description = "Describe the fixture accurately. ".repeat(150);
+        const tool = defineTool({
+            name: "large_description",
+            label: "Large description",
+            description,
+            parameters: Type.Object({}),
+            execute: () => Promise.resolve({ content: [], details: {} }),
+        });
+        const run = (context: string) =>
+            runIsolatedAgentSession({
+                hostedSession,
+                agentName: primaryAgentIds.GUIDE,
+                userRequest: "Check the isolated context.",
+                sessionManager: SessionManager.inMemory(cwd),
+                projectStateContext: context,
+                customTools: [tool],
+                toolNames: [tool.name],
+                disableAutoCompaction: true,
+            });
+        try {
+            await run(projectStateContext);
+            const [baseline] = await readClaudeFixtureInputs(logPath);
+            assertEquals(baseline.promptText.includes(description.trimEnd()), true);
+            assertEquals(baseline.promptText.includes("## RunWield Bridged Tools (MCP)"), true);
+            const baselineTokens = Math.ceil(baseline.promptText.length / 4) + Math.ceil(baseline.stdin.length / 4);
+            const atLimit = projectStateContext + "x".repeat((200_000 - baselineTokens) * 4);
+
+            await assertRejects(() => run(atLimit + "xxxx"), Error, "Estimated input: 200001 tokens");
+            await run(atLimit);
+            const inputs = await readClaudeFixtureInputs(logPath);
+            assertEquals(inputs.length, 2);
+            assertEquals(Math.ceil(inputs[1].promptText.length / 4) + Math.ceil(inputs[1].stdin.length / 4), 200_000);
+            assertEquals(await readClaudeFixtureLaunchCount(logPath), 2);
+        } finally {
+            await hostedSession.dispose();
+        }
+    });
+});
+
+test("Claude CLI isolated capacity includes persisted history before a Pi compaction", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
+        const hostedSession = createHostedSession(cwd, SessionManager.inMemory(cwd));
+        const makeManager = (priorMessage: string) => {
+            const manager = SessionManager.create(cwd, join(cwd, ".test-sessions", crypto.randomUUID()));
+            manager.appendMessage({ role: "user", content: priorMessage, timestamp: 1 });
+            manager.appendMessage(fauxAssistantMessage(fauxText("Prior reply.")));
+            const latest = manager.appendMessage({ role: "user", content: "Recent message.", timestamp: 2 });
+            manager.appendCompaction("Pi's short summary.", latest, 300_000, {}, false, undefined);
+            return SessionManager.open(manager.getSessionFile()!);
+        };
+        const run = (manager: SessionManager) =>
+            runIsolatedAgentSession({
+                hostedSession,
+                agentName: primaryAgentIds.GUIDE,
+                userRequest: "Check the isolated context.",
+                sessionManager: manager,
+                disableAutoCompaction: true,
+            });
+        try {
+            const priorMessage = "Message saved before compaction.";
+            await run(makeManager(priorMessage));
+            const [baseline] = await readClaudeFixtureInputs(logPath);
+            assertStringIncludes(baseline.stdin, priorMessage);
+            const baselineTokens = Math.ceil(baseline.promptText.length / 4) + Math.ceil(baseline.stdin.length / 4);
+            const atLimit = priorMessage + "x".repeat((200_000 - baselineTokens) * 4);
+            const oversized = makeManager(atLimit + "xxxx");
+            const before = oversized.getEntries().length;
+            await assertRejects(() => run(oversized), Error, "Estimated input: 200001 tokens");
+            assertEquals(
+                oversized
+                    .getEntries()
+                    .slice(before)
+                    .map((entry) => entry.type),
+                ["custom", "custom"],
+            );
+            await run(makeManager(atLimit));
+            const inputs = await readClaudeFixtureInputs(logPath);
+            assertEquals(inputs.length, 2);
+            assertEquals(Math.ceil(inputs[1].promptText.length / 4) + Math.ceil(inputs[1].stdin.length / 4), 200_000);
+            assertEquals(await readClaudeFixtureLaunchCount(logPath), 2);
+        } finally {
+            await hostedSession.dispose();
+        }
+    });
+});
+
+test("Claude CLI isolated capacity check preserves unsupported-image guidance", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
+        const hostedSession = createHostedSession(cwd, SessionManager.inMemory(cwd));
+        try {
+            await assertRejects(
+                () =>
+                    runIsolatedAgentSession({
+                        hostedSession,
+                        agentName: primaryAgentIds.GUIDE,
+                        userRequest: "Check the isolated context.",
+                        sessionManager: SessionManager.inMemory(cwd),
+                        projectStateContext: "x".repeat(800_000),
+                        images: [{ base64: "AA==", mimeType: "image/png" }],
+                        disableAutoCompaction: true,
+                    }),
+                Error,
+                "Claude CLI execution backend does not support image attachments in this slice",
+            );
+            assertEquals(await readClaudeFixtureLaunchCount(logPath), 0);
+        } finally {
+            await hostedSession.dispose();
+        }
     });
 });
 

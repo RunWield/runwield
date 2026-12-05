@@ -135,6 +135,30 @@ counters and fingerprints out of the event stream. [Guard implementation](../../
 [Committed replay](../../../packages/session-runtime/session-transcript-projection.ts) ·
 [Native Pi fixtures](../../../packages/session-runtime/native-request-guards.test.ts)
 
+## Native prompt compaction
+
+In-process hosts use `nativePiPromptCompaction` from `@runwield/session-runtime/host/native-prompt-compaction`.
+The host chooses the backend and prepares text, images, and steering. Session Runtime checks capacity and preserves
+transcript records across Pi automatic compaction. Pi generates and persists the summary and runs its extension,
+retry, and queue handling. [Native host entry](../../../packages/session-runtime/native-prompt-compaction.ts) ·
+[Pi compaction reference](https://docs.pi.dev/latest/compaction) ·
+[Native Session recording](session-execution-recording.md#pi-and-auxiliary-calls)
+
+| Stage | Operation | Input and result |
+| --- | --- | --- |
+| Pi Session construction | `install(options: InstallNativePromptCompactionOptions): void` | Supply the Pi `AgentSession`, Agent name, and optional `HostedSession`. Installs the checks once for the Pi Session. Skips the compaction check for an assistant response containing `task_completed`. For Engineers, first allows Pi's configured and overflow checks, then applies the 60% or 120,000-token threshold. After any successful compaction, the Engineer check re-arms below the early threshold or after new context grows by 5% of the window, capped at 8,000 tokens. After successful automatic compaction, an attached host re-records the Pair report and resolution, the active workflow snapshot, and any started request attempt. |
+| Pi prompt admission | `preparePrompt(options: PrepareNativePromptContextOptions): Promise<void>` | Supply the Pi `AgentSession`, Agent name, and prepared text and images. Includes the incoming prompt in the estimate and awaits eligible threshold compaction before the host dispatches. Uses Pi's usage when available and estimates from the saved projection and active instructions when usage is unavailable. The host still rechecks cancellation and late steering before dispatch. |
+| Temporary Pi turn admission | `requirePromptFit(options: RequireNativePromptFitOptions): void` | Supply the Pi `AgentSession`, prepared text and images, and selected model. Throws capacity guidance when the estimate exceeds the model window. |
+| Temporary native turn capacity | `requireContextCapacity(options: RequireContextCapacityOptions): void` | Supply the selected model and the backend's estimated input token count. Throws the same capacity guidance when the estimate exceeds the model window. Claude CLI calls this after its image admission check and before launching the subprocess. It estimates the instructions file, including the bridged-tool appendix, and the serialized initial conversation, including messages saved before a Pi compaction. The estimate covers the input RunWield supplies to Claude CLI. |
+
+The pinned Pi SDK exposes manual compaction publicly. Native Session Runtime confines access to its private
+automatic check and runner to this policy, preserving Pi's threshold and overflow reasons. Execution recording
+continues to observe those events and the saved entries. The manual `/compact` path uses the existing recorder.
+[Pair and request recovery](session-request-attempts-and-pair-checkpoints.md) ·
+[Pi host compaction tests](../../../src/shared/session/session-engineer-compaction.test.ts) ·
+[Pair transcript reload tests](../../../src/tools/__tests__/pair-checkpoint.test.ts) ·
+[Claude CLI capacity tests](../../../src/shared/session/claude-cli-execution.test.ts)
+
 ## Delivery and recall
 
 `RuntimeQueues` retains the Session queue, submission order, and backend subscriptions. Steering is tracked before

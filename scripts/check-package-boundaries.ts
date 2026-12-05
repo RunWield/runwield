@@ -601,6 +601,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             join(session.directory, "native-request-guards", "runaway-loop-guard.ts"),
         ],
     );
+    const nativePromptCompactionEntry = session && join(session.directory, "native-prompt-compaction.ts");
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -883,6 +884,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Pi request guards are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === nativePromptCompactionEntry)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Pi prompt compaction is available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1111,6 +1119,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         rootSource,
                         boundary,
                         files.filter((file) => file === nativeRequestGuardEntry),
+                        runtimeDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === nativePromptCompactionEntry),
                         runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(
