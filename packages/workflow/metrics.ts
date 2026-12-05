@@ -1,3 +1,4 @@
+import { recordSlashCommandObservation, trackSlashCommand } from "./command-observations.ts";
 import {
     appendWorkflowMetric,
     captureMetricsExportJournalStart,
@@ -45,6 +46,12 @@ import { drainWorkflowMetrics, readLegacyWorkflowMetric, recordWorkflowMetric } 
 
 /** Native owner of Project journals and local metrics export bookkeeping. */
 export const workflowMetrics = {
+    commands: {
+        /** Create an invocation handle. The host signals start, dispatch, and settlement. */
+        track: trackSlashCommand,
+        /** Record an individual command phase reported by a host that keeps its own timing. */
+        record: recordSlashCommandObservation,
+    },
     recording: {
         /** Sanitize and queue a Project observation under the effective recording consent. */
         record: recordWorkflowMetric,
@@ -165,3 +172,11 @@ export {
     type WorkflowMetricReplayResult,
     type WorkflowMetricResult,
 } from "./metrics-recording.ts";
+
+export type {
+    SlashCommandInvocation,
+    SlashCommandObservationInput,
+    SlashCommandOptions,
+    SlashCommandOutcome,
+    SlashCommandSettlement,
+} from "./command-observations.ts";

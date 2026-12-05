@@ -108,12 +108,17 @@ follow the remaining production imports.
 [Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
 [SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
 
-Workflow owns observation redaction, the local write queue, the Project metrics journal, its recording and history
-boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Publication takes its journal result
-type from Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application
-owns capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report. Installation, journal, Claude CLI, and Workspace integration
-tests run from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
+Workflow owns command observations, observation redaction, the local write queue, the Project metrics journal, its
+recording and history boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Native hosts and
+Session Runtime choose what to invoke and signal command phases. Publication takes its journal result type from
+Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application owns
+the other capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report.
+Command observation tests run in Workflow. Installation, journal, Claude CLI, and Workspace integration tests run
+from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 · [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
+
+Moving [command observations](runwield-package-architecture/langfuse-exporter.md#command-observations) into Workflow
+removed one Session Runtime direct production reference to root `src/` after the [December 5 checkpoint](#migration-status).
 
 For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with
 their tests and assets. Update build, packaging, and release paths. Verify the compiled CLI, `wld --mode acp`

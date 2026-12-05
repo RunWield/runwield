@@ -43,6 +43,10 @@ checks that generation under the writer lease before the turn can save or start.
 back to the transcript’s registered clone only after its associated Plan has verified publication and the checkout is released.
 Project options requested without a Session use the Project root.
 
+Native hosts signal their own command start, dispatch, and outcome. Session Runtime tracks template and Skill
+invocations and carries the original invocation through a template-driven Session replacement. Workflow builds and records the observations
+through [Workflow metrics](langfuse-exporter.md#command-observations).
+
 An authenticated settings receipt supplies the first write while the mounted settings file is still absent. Retained
 settings managers read that receipt until the mount presents the acknowledged bytes or independently changes.
 

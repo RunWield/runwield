@@ -3,6 +3,7 @@
  * Routes built-in slash commands, prompt templates, and skill macros.
  */
 
+import { workflowMetrics, type SlashCommandOutcome } from "@runwield/workflow/metrics";
 import type { EditorAPI, TuiAPI, UiAPI } from "./api.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -129,8 +130,6 @@ export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
     return true;
 }
 
-import { SlashCommandMetricsTracker } from "../../shared/workflow/command-metrics.ts";
-
 async function recordRejectedBuiltin(
     ctx: SlashContext,
     command = "unknown",
@@ -138,7 +137,7 @@ async function recordRejectedBuiltin(
 ): Promise<void> {
     const root = ctx.sessionRuntime.getSessionSnapshot(ctx.sessionId)?.cwd;
     if (!root) return;
-    const tracker = new SlashCommandMetricsTracker({
+    const tracker = workflowMetrics.commands.track({
         command,
         kind: "builtin",
         surface: "tui",
@@ -159,7 +158,7 @@ async function dispatchBuiltin(
 ): Promise<void> {
     const projectRoot = ctx.sessionRuntime.getSessionSnapshot?.(ctx.sessionId)?.cwd;
     const tracker = projectRoot
-        ? new SlashCommandMetricsTracker({
+        ? workflowMetrics.commands.track({
               command,
               alias,
               kind: "builtin",
@@ -181,7 +180,7 @@ async function dispatchBuiltin(
               },
           }
         : ctx.uiAPI;
-    let outcome: "succeeded" | "failed" | "canceled" | "rejected" = "succeeded";
+    let outcome: SlashCommandOutcome = "succeeded";
     let errorReason: string | null = null;
     try {
         const notifyRunWieldEvent =

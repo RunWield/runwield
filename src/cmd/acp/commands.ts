@@ -1,3 +1,4 @@
+import { workflowMetrics, type SlashCommandOutcome } from "@runwield/workflow/metrics";
 import type { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import {
     RuntimeInteractionOutcomes,
@@ -12,7 +13,6 @@ import {
     listUserModelOptions,
     parseUserModelSelection,
 } from "../../shared/session/user-selection.ts";
-import { SlashCommandMetricsTracker, type SlashCommandOutcome } from "../../shared/workflow/command-metrics.ts";
 
 interface AcpCommandUiOptions {
     runtime: InteractiveSessionRuntime;
@@ -104,7 +104,7 @@ async function executeAcpCommand(runtime: InteractiveSessionRuntime, options: Ac
     if (!definition) {
         const root = runtime.getSessionSnapshot?.(runtimeSessionId)?.cwd;
         if (root) {
-            const rejected = new SlashCommandMetricsTracker({
+            const rejected = workflowMetrics.commands.track({
                 command: "unknown",
                 kind: "builtin",
                 surface: "acp",
@@ -126,7 +126,7 @@ async function executeAcpCommand(runtime: InteractiveSessionRuntime, options: Ac
     if (["help", "--help", "-h"].includes(options.args[0] || "")) {
         const root = runtime.getSessionSnapshot?.(runtimeSessionId)?.cwd;
         const helpTracker = root
-            ? new SlashCommandMetricsTracker({
+            ? workflowMetrics.commands.track({
                   command: definition.name,
                   kind: "builtin",
                   surface: "acp",
@@ -161,7 +161,7 @@ async function executeAcpCommand(runtime: InteractiveSessionRuntime, options: Ac
     const commandTui = { requestRender: () => {}, setFocus: () => {} };
     const snapshot = runtime.getSessionSnapshot?.(runtimeSessionId);
     const tracker = snapshot?.cwd
-        ? new SlashCommandMetricsTracker({
+        ? workflowMetrics.commands.track({
               command: definition.name,
               alias: options.commandName !== definition.name ? options.commandName : undefined,
               kind: "builtin",
@@ -223,7 +223,7 @@ export function createAcpCommandHost(runtime: InteractiveSessionRuntime): AcpSer
     const reviewTracker = (sessionId: string) => {
         const projectRoot = runtime.getSessionSnapshot(sessionId)?.cwd;
         return projectRoot
-            ? new SlashCommandMetricsTracker({
+            ? workflowMetrics.commands.track({
                   command: "plan-review",
                   kind: "builtin",
                   surface: "acp",
