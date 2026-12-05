@@ -10,7 +10,7 @@
 
 import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
 import { agentRegistry } from "@runwield/agents";
-import { buildBridgedToolPromptAppendix } from "../session/bridged-tools/prompt.ts";
+import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
 import type { AttachedHostRole } from "./operations.ts";
 import { ATTACHED_HOSTS, type AttachedHostId } from "./hosts.ts";
 
@@ -151,7 +151,9 @@ export async function resolveAttachedRoleInstructions(
     return adaptHostText(
         [
             agent.rolePrompt.replaceAll("{{BUNDLED_AGENT_DEFS_DIR}}", bundledAgentDefsPath),
-            buildBridgedToolPromptAppendix([], ATTACHED_HOSTS[hostId].displayName, agent.tools).trim(),
+            sessionMcpTurn
+                .promptAppendix({ host: ATTACHED_HOSTS[hostId].displayName, declaredTools: agent.tools })
+                .trim(),
             ...(skillsSection ? [skillsSection] : []),
             ...(role === "ideator" ||
             role === "guide" ||

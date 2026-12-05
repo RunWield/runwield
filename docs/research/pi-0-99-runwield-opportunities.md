@@ -114,7 +114,7 @@ definitions, and return only the evidence needed for planning.
 - Do not assume script failure undoes prior actions or that a nested workflow-ending call ends the outer Agent turn.
 
 Sources: [tool result normalization](../../packages/pi-ai/turn.ts),
-[CLI bridge](../../src/shared/session/bridged-tools/mcp-bridge.ts), installed Pi `extensions/types.d.ts` and
+[CLI bridge](../plans/runwield-package-architecture/session-mcp-turn.md), installed Pi `extensions/types.d.ts` and
 `extensions/codemode/`.
 
 ### 5. Improve MCP result fidelity and reach remote services

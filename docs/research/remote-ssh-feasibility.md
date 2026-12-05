@@ -80,7 +80,7 @@ Official provider documentation confirms that remote browser login is not the sa
 - MCP servers and helper binaries currently execute against one `cwd`. Some need local credentials; others need remote
   project files. An arbitrary personal integration cannot be assumed portable. Sources:
   [`MCP integration`](../../packages/pi-ai/mcp.ts),
-  [`RunWield MCP bridge`](../../src/shared/session/bridged-tools/mcp-bridge.ts),
+  [`RunWield MCP bridge`](../plans/runwield-package-architecture/session-mcp-turn.md),
   [`helper execution`](../../src/extensions/helper-binary-exec.ts).
 - Working outside Git is already supported in parts of Core. A remote home directory is not inherently invalid, but
   Git-dependent workflows must retain their existing checks. Sources:

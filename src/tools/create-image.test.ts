@@ -37,7 +37,7 @@ import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { createImage } from "../shared/image-generation.ts";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { buildAgentSession, composeClaudeCliBridgedTools } from "../shared/session/session.ts";
-import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "../shared/session/backends/claude-cli/mcp-bridge.ts";
+import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
 import { resolveImageGenerationSettings, type ImageGenerationSettings } from "../shared/image-generation-settings.ts";
 import { resolveDelegatedToolNames } from "./delegate-agent.ts";
 
@@ -413,15 +413,15 @@ test("Claude receives create_image through the real MCP bridge with Session refe
             sessionManager,
             mcpRootTools: [],
         });
-        const bridge = await startRunWieldMcpBridge({
+        const bridge = await sessionMcpTurn.openClaude({
             tools,
             cwd: f.cwd,
             sessionManager,
             assistantBase: { api: "anthropic-messages", provider: "anthropic", model: "fixture" },
-            provenance: CLAUDE_CLI_MCP_PROVENANCE,
         });
-        const transport = new StreamableHTTPClientTransport(new URL(bridge.url), {
-            requestInit: { headers: { Authorization: `Bearer ${bridge.token}` } },
+        const connection = bridge.config.mcpServers.runwield;
+        const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
+            requestInit: { headers: connection.headers },
         });
         const client = new Client({ name: "create-image-test", version: "1" });
         try {

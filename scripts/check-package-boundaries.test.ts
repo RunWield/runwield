@@ -940,6 +940,51 @@ test("Session MCP admission stays outside the executable Workspace browser graph
     ]);
 });
 
+test("Session MCP turns reject retired paths and stay outside the browser and SSH worker graphs", async (context) => {
+    const session = "packages/session-runtime";
+    const bridge = `${session}/mcp/turn/host.ts`;
+    const entry = "@runwield/session-runtime/mcp/turn";
+    const browser = "src/ui/workspace/browser/tool-test.ts";
+    const browserHelper = "src/shared/tool-test.ts";
+    const worker = `${session}/remote/session-save-worker.ts`;
+    const workerHelper = `${session}/worker-tool-helper.ts`;
+    const retired = "src/shared/session/caller.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${session}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./mcp/turn": "./mcp/turn/host.ts" },
+        }),
+        [bridge]: "export const sessionMcpTurn = {}; export type Turn = string;",
+        [browser]: 'import "../../../shared/tool-test.ts";',
+        [browserHelper]: `void import("${entry}");`,
+        ["src/ui/workspace/browser/only-types.ts"]: `import type { Turn } from "${entry}";`,
+        [worker]: 'import "../worker-tool-helper.ts";',
+        [workerHelper]: 'import "./mcp/turn/host.ts";',
+        [retired]: [
+            'import "./bridged-tools/mcp-bridge.ts";',
+            'import "./bridged-tools/prompt";',
+            'import "./bridged-tools/tool-timeout.js";',
+            'import "./backends/claude-cli/mcp-bridge.ts?old";',
+        ].join("\n"),
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === retired).map(({ line, message }) => [line, message]),
+        [1, 2, 3, 4].map((line) => [line, `Import the Session MCP turn from ${entry}.`]),
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file !== retired),
+        [
+            {
+                file: workerHelper,
+                line: 1,
+                message: `@runwield/session-runtime depends on native Session MCP turn code: ${worker} -> ${workerHelper} -> ${bridge}.`,
+            },
+            { file: browserHelper, line: 1, message: "Session MCP turns are available only to native hosts." },
+        ],
+    );
+});
+
 test("Workflow Plan action evidence cannot import the app journal through a helper", async (context) => {
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
