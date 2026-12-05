@@ -6,7 +6,13 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanAccess } from "@runwield/plans/checkout-access";
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
-import type { EpicContinuation, SemanticRepairHandoff } from "@runwield/workflow/host-contract";
+import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
+import type { EpicContinuation, SemanticRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
+import type { PlanDecompositionApproval } from "@runwield/workflow/events";
+import type { ActiveExecutionWorkflow, TriageMeta } from "@runwield/workflow/state";
+import type { ImageAttachment } from "../image-attachment.ts";
+import type { AssociationPurpose } from "../plan-association.ts";
+import type { ReviewerInput } from "../hosted-reviewer.ts";
 
 export interface RuntimeTriageFields {
     status?: string | null;
@@ -35,6 +41,46 @@ export type RuntimeTriageInput =
     | RuntimePersistedTriageInput
     | import("@runwield/workflow/state").TriageMeta
     | import("@runwield/plans").PlanFrontMatter;
+/** Inputs for a Planner or Architect turn in an existing Session. */
+export interface RuntimePlanningOptions {
+    agentName?: string;
+    initialRequest?: string;
+    triageMeta?: RuntimeTriageInput;
+    images?: Pick<ImageAttachment, "base64" | "mimeType">[];
+    /** The Plan already known to a resume, re-review, or Epic child continuation. */
+    planName?: string;
+    associationPurpose?: AssociationPurpose;
+    cwd?: string;
+    signal?: AbortSignal;
+}
+
+/** Inputs for the Slicer turn that decomposes an Epic into child Plans. */
+export interface RuntimeSlicerOptions {
+    planName?: string;
+    triageMeta?: TriageMeta;
+    decompositionApproval?: PlanDecompositionApproval;
+    reviewFeedback?: string;
+    reviewImages?: Pick<ImageAttachment, "base64" | "mimeType">[];
+}
+
+/** Inputs for starting or resuming validation in an existing Session. */
+export interface RuntimeValidationOptions {
+    planName?: string;
+    planContent?: string;
+    triageMeta?: RuntimeTriageInput;
+    finalAgentName?: string;
+    executionContext?: ActiveExecutionWorkflow;
+    reviewerInput?: ReviewerInput;
+    continuationPhase?: ValidationCheckpointPhase;
+    validationCheckpoint?: ValidationCheckpoint;
+    trigger?: ValidationTrigger;
+    taskCompletionId?: string;
+    expectedGeneration?: number;
+    skipPendingSegmentResume?: boolean;
+    /** The enclosing prompt owns Epic continuation after validation settles. */
+    suppressEpicContinuation?: boolean;
+}
+
 /** Plan execution inputs, including the expected Session generation and optional initial request. */
 export interface RuntimeExecutePlanOptions {
     packageSelection?: PlanAccess;

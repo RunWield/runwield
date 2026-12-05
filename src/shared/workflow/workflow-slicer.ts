@@ -15,7 +15,7 @@ import { finalizePlanDecomposition, materializePlanChildren } from "../../plan-s
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
-import type { PlanDecompositionApproval } from "@runwield/workflow/events";
+import type { RuntimeSlicerOptions } from "@runwield/session-runtime/services";
 import { SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { buildSlicerRequest } from "./workflow-prompts.ts";
 import { ensureEpicBranch } from "./epic-branch.ts";
@@ -26,12 +26,8 @@ const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const slicerFinalize = toolRegistry.get("slicer_finalize_decomposition");
 
-export interface RunSlicerAgentOptions {
+interface RunSlicerAgentOptions extends RuntimeSlicerOptions {
     planName: string;
-    triageMeta?: TriageMeta;
-    decompositionApproval?: PlanDecompositionApproval;
-    reviewFeedback?: string;
-    reviewImages?: Array<{ base64: string; mimeType: string }>;
     hostedSession: HostedSession;
     sessionManager?: SessionManager;
 }

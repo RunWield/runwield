@@ -10,6 +10,12 @@ import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/pl
 
 import type { PlanFrontMatter, PlanId } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import type {
+    InteractiveSessionRuntime,
+    RuntimePlanningOptions,
+    RuntimeSlicerOptions,
+    RuntimeValidationOptions,
+} from "@runwield/session-runtime/services";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { PlanActionRequest, PlanActionResult } from "@runwield/workflow/plan-actions";
 import type { EpicIntegrationGateResult } from "../../shared/workflow/epic-integration.ts";
@@ -82,12 +88,9 @@ export interface PlanSessionSurface {
     switchAgent: (agentName: string, options?: SwitchAgentOptions) => Promise<unknown>;
     // deno-lint-ignore no-explicit-any
     executePlan: (options: Record<string, any>) => Promise<any>;
-    // deno-lint-ignore no-explicit-any
-    runPlanningAgent: (options: Record<string, any>) => Promise<any>;
-    // deno-lint-ignore no-explicit-any
-    runValidation: (options: Record<string, any>) => Promise<any>;
-    // deno-lint-ignore no-explicit-any
-    runSlicerAgent: (options: Record<string, any>) => Promise<any>;
+    runPlanningAgent: (options: RuntimePlanningOptions) => ReturnType<InteractiveSessionRuntime["runPlanningAgent"]>;
+    runValidation: (options: RuntimeValidationOptions) => ReturnType<InteractiveSessionRuntime["runValidation"]>;
+    runSlicerAgent: (options: RuntimeSlicerOptions) => ReturnType<InteractiveSessionRuntime["runSlicerAgent"]>;
     runPlanAction?: (request: PlanActionRequest) => Promise<PlanActionResult>;
     getActiveExecutionWorkflow: () => ActiveExecutionWorkflow | null;
     setActiveExecutionWorkflow: (workflow: ActiveExecutionWorkflow) => Promise<void>;

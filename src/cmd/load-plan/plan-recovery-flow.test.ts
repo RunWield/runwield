@@ -550,7 +550,7 @@ test("validated work already contained in its target branch is complete without 
         let validationCalls = 0;
         options.session.runValidation = () => {
             validationCalls += 1;
-            return Promise.resolve({ status: "blocked" });
+            return Promise.resolve({ kind: "paused" });
         };
 
         assertEquals(await handlePlanRecovery(options), "settled");
@@ -1263,7 +1263,7 @@ for (const edit of ["before confirmation", "during confirmation", "no edit"] as 
                 executionStarts += 1;
                 return Promise.resolve({ result: "complete" });
             };
-            context.session.runValidation = () => Promise.resolve({ status: "blocked" });
+            context.session.runValidation = () => Promise.resolve({ kind: "paused" });
             const before = await findWorktreeRegistryEntryById(projectRoot, id);
             const newer = selected.markdown + "\nKeep this newer Plan note.\n";
             if (edit === "before confirmation") await fsWriteFile(selected.path, newer);
@@ -1380,20 +1380,26 @@ for (const status of ["failed", "implemented"] as const) {
 
                 const ui = makeUi([action]);
                 const options = await makeOptions(selected.plan, ui, project.projectRoot);
-                let resumed = false;
-                const resume = async () => {
-                    resumed = true;
+                const resumedActions: Array<"continue" | "validate"> = [];
+                const assertRescuedCheckout = async () => {
                     assertEquals(
                         await fsReadFile(join(worktreePath, "saved-work.ts"), "utf8"),
                         "// saved implementation\n",
                     );
                     assertEquals(await runGit(worktreePath, ["rev-parse", "HEAD"]), rescuedCommit);
+                };
+                options.session.executePlan = async () => {
+                    resumedActions.push("continue");
+                    await assertRescuedCheckout();
                     return { result: "complete" };
                 };
-                options.session.executePlan = resume;
-                options.session.runValidation = resume;
+                options.session.runValidation = async () => {
+                    resumedActions.push("validate");
+                    await assertRescuedCheckout();
+                    return { kind: "paused" };
+                };
                 assertEquals(await handlePlanRecovery(options), "handled");
-                assertEquals(resumed, true);
+                assertEquals(resumedActions, [action]);
                 assertEquals(
                     (await findWorktreeRegistryEntryById(project.projectRoot, "rescued-attempt"))?.path,
                     worktreePath,
@@ -1544,7 +1550,7 @@ test("Plan Recovery menu outcomes re-prompt without fallthrough", async () => {
                 assertEquals(resetPreflight.ui.prompts.length, 2);
 
                 const validateBlocked = await runRecovery(["validate", null], { status: "implemented" }, (options) => {
-                    options.session.runValidation = () => Promise.resolve({ success: false });
+                    options.session.runValidation = () => Promise.resolve({ kind: "failed" });
                 });
                 assertEquals(validateBlocked.result, "handled");
                 assertEquals(validateBlocked.ui.prompts.length, 1);
@@ -1617,7 +1623,7 @@ test("implemented recovery places follow-up second and restores the execution Ag
         };
         frontendContext.session.runValidation = () => {
             validationCalls++;
-            return Promise.resolve({ status: "passed" });
+            return Promise.resolve({ kind: "verified" });
         };
 
         assertEquals(await openFollowUpRecoveryPlan(frontendContext), { kind: "handled" });

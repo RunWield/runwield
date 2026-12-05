@@ -50,42 +50,13 @@ import type {
     SemanticRepairContinuation,
     RuntimeSemanticRepairOptions,
     RuntimeExecutePlanOptions,
-    RuntimeTriageInput,
+    RuntimePlanningOptions,
+    RuntimeSlicerOptions,
+    RuntimeValidationOptions,
 } from "./workflow-options.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
-type RuntimePlanningOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/planning-agent.ts").RunPlanningAgentOptions,
-        "hostedSession" | "sessionManager" | "triageMeta"
-    >
-> & { triageMeta?: RuntimeTriageInput };
-type RuntimeSlicerOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/workflow-slicer.ts").RunSlicerAgentOptions,
-        "hostedSession" | "sessionManager"
-    >
->;
-type RuntimeValidationOptions = Partial<
-    Omit<
-        import("../../../src/shared/workflow/validation.ts").ContinueWorkflowValidationArgs,
-        | "triageMeta"
-        | "hostedSession"
-        | "sessionManager"
-        | "git"
-        | "semanticReviewPort"
-        | "localCI"
-        | "workRecordMnemotecaPort"
-        | "supportsSemanticRepairHandoff"
-    >
-> & {
-    triageMeta?: RuntimeTriageInput;
-    expectedGeneration?: number;
-    skipPendingSegmentResume?: boolean;
-    /** The enclosing prompt owns Epic continuation after validation settles. */
-    suppressEpicContinuation?: boolean;
-};
 type RuntimeWorkflowOptions =
     | RuntimeExecutePlanOptions
     | RuntimePlanningOptions

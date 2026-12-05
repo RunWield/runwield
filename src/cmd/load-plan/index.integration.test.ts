@@ -2552,7 +2552,7 @@ test("activateForPlan renames the Session exactly once across repeated continuat
         try {
             const surface = createPlanSessionSurface(runtime, sessionId, {
                 executePlan: () => Promise.resolve({ ok: true }),
-                runPlanningAgent: () => Promise.resolve({ ok: true }),
+                runPlanningAgent: () => Promise.resolve({ outcome: "no_call" }),
                 runValidation: () => Promise.resolve({ ok: true }),
                 runSlicerAgent: () => Promise.resolve({ ok: true }),
             });
