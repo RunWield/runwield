@@ -1062,6 +1062,9 @@ The Session chooses the Agent, prompt, allowed tools, and collaboration policy. 
 
 The host admits MCP servers and chooses which connections travel through the laptop. Pi-AI starts discovery, binds tools to a root session, handles MCP commands, and closes connections. The remote model binding carries the catalog and provider stream across the existing connection. [MCP interface](../../packages/pi-ai/mcp.ts) · [Remote model binding](../../packages/pi-ai/remote-models.ts)
 
+Pi-AI owns [installed Pi code extension discovery](runwield-package-architecture/pi-package-code-extensions.md).
+The native Session uses the accepted paths, and the install command uses the same compatibility check for consent and its summary.
+
 ## Session Runtime and the Factory worker
 
 The interactive Session Runtime owns the live session, its writer, queued messages, subscriptions, and pending interactions. TUI, ACP, and Workspace use the same implementation. Clients call `createSession` to open a new Session, optionally selecting its initial agent. For a local project, `resumeSession` accepts either the stable RunWield Session ID or the Pi transcript ID and returns the reopened Session with its replay events. Omitting the ID selects the most recent unarchived Session. If none is available, the call returns `null`, so the TUI can start a new Session. [Session contract](../../packages/session-runtime/contract.ts)

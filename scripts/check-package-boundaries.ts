@@ -620,7 +620,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
     const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
-    const relocatedToolFiles = [
+    const relocatedHostFiles = [
         {
             paths: ["read", "grep", "edit", "docs-file-tools", "bash"].map((tool) => `tools/${tool}`),
             entry: nativeFileShellEntry,
@@ -636,14 +636,19 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             entry: "@runwield/resources/windows-bash",
             ownerPath: "packages/resources/windows-bash.ts",
         },
+        {
+            paths: ["shared/extensions/wld-extension-manifest"],
+            entry: "@runwield/pi-ai/package-resources",
+            ownerPath: "packages/pi-ai/package-resources.ts",
+        },
     ];
-    const retiredToolPaths = new Map(
-        relocatedToolFiles.flatMap(({ paths, entry }) =>
+    const retiredHostPaths = new Map(
+        relocatedHostFiles.flatMap(({ paths, entry }) =>
             paths.flatMap((file) => ["", ".ts", ".js"].map((extension) => [join(rootSource, file + extension), entry])),
         ),
     );
-    const toolPackageEntries = new Map(
-        relocatedToolFiles.map(({ ownerPath, entry }) => [join(root, ownerPath), entry]),
+    const hostPackageEntries = new Map(
+        relocatedHostFiles.map(({ ownerPath, entry }) => [join(root, ownerPath), entry]),
     );
     const retiredClaudeCliPaths = new Set(
         [
@@ -883,10 +888,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Use the Session Runtime native Pi hooks host entry.",
                 });
             }
-            const toolPath = (direct && retiredToolPaths.get(direct)) || (actual && retiredToolPaths.get(actual));
-            const toolEntry = actual && toolPackageEntries.get(actual);
-            if (toolPath || (toolEntry && owner !== target && specifier.replace(/[?#].*$/, "") !== toolEntry)) {
-                diagnostics.push({ file, line, message: `Import from ${toolPath || toolEntry}.` });
+            const retiredHostPath =
+                (direct && retiredHostPaths.get(direct)) || (actual && retiredHostPaths.get(actual));
+            const hostPackageEntry = actual && hostPackageEntries.get(actual);
+            if (
+                retiredHostPath ||
+                (hostPackageEntry && owner !== target && specifier.replace(/[?#].*$/, "") !== hostPackageEntry)
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${retiredHostPath || hostPackageEntry}.` });
             }
             if (
                 (direct && retiredWorkflowPromptPaths.has(direct)) ||
