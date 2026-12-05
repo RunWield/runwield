@@ -13,6 +13,11 @@ import { RuntimeLocalShell } from "./runtime/local-shell.ts";
 import { RuntimeAgentSettings } from "./runtime/agent-settings.ts";
 import { RuntimeManagedSync } from "./runtime/managed-sync.ts";
 import { RuntimeWorkflows } from "./runtime/workflows.ts";
+import type {
+    RuntimePlanningOptions,
+    RuntimeSlicerOptions,
+    RuntimeValidationOptions,
+} from "./runtime/workflow-options.ts";
 import { RuntimeTurns } from "./runtime/turns.ts";
 
 import type {
@@ -262,12 +267,12 @@ export class SessionRuntime implements SessionRuntimeContract {
         return this.#workflows.executePlan(...args);
     }
     /** Run the planning agent with the supplied input. */
-    runPlanningAgent(...args: Parameters<RuntimeWorkflows["runPlanningAgent"]>) {
+    runPlanningAgent(...args: [sessionId: string, options: RuntimePlanningOptions]) {
         this.#ownPlanReviewRuntime(args[0]);
         return this.#workflows.runPlanningAgent(...args);
     }
     /** Run the slicer to divide an Epic into Plans. */
-    runSlicerAgent(...args: Parameters<RuntimeWorkflows["runSlicerAgent"]>) {
+    runSlicerAgent(...args: [sessionId: string, options: RuntimeSlicerOptions]) {
         this.#ownPlanReviewRuntime(args[0]);
         return this.#workflows.runSlicerAgent(...args);
     }
@@ -276,7 +281,7 @@ export class SessionRuntime implements SessionRuntimeContract {
         return this.#workflows.runEpicIntegrationGate(...args);
     }
     /** Run the configured validation workflow and collect its result. */
-    runValidation(...args: Parameters<RuntimeWorkflows["runValidation"]>) {
+    runValidation(...args: [sessionId: string, options: RuntimeValidationOptions]) {
         return this.#workflows.runValidation(...args);
     }
     /** Change whether the Session automatically compacts its context. */

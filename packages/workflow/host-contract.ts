@@ -67,6 +67,16 @@ export interface EpicContinuation {
     resolution?: EpicContinuationResolution;
 }
 
+/** The caller's reason for starting or resuming a validation attempt. */
+export type ValidationTrigger =
+    | "execution_completion"
+    | "task_completion"
+    | "load_plan"
+    | "session_resume"
+    | "repair"
+    | "orchestrator"
+    | "epic_child";
+
 /** The result of a Workflow validation run, including any work the host can continue. */
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";

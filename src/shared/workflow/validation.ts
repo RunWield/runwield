@@ -17,7 +17,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import * as engine from "./validation-engine.ts";
-import { runValidationAttempt, type ValidationTrigger } from "./validation-supervisor.ts";
+import { runValidationAttempt } from "./validation-supervisor.ts";
 
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
@@ -25,7 +25,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import type { ReviewerInput } from "@runwield/session-runtime/validation-feedback";
+import type { RuntimeValidationOptions } from "@runwield/session-runtime/services";
 import type { SemanticReviewPort } from "./validation-session-adapter.ts";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
 import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
@@ -35,7 +35,6 @@ import type {
     ValidationSessionPort,
 } from "./validation-types.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
 export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
@@ -45,7 +44,6 @@ export type { ValidationPhaseResult } from "./validation-types.ts";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;
-type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
 type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 
@@ -56,30 +54,24 @@ type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").W
  * stays injectable at the external Agent boundary. Fixtures must invoke real
  * workflow tools; returned transcripts cannot complete a workflow step.
  */
-export type ValidationLoopArgs = {
+export interface ValidationLoopArgs extends Pick<
+    RuntimeValidationOptions,
+    "finalAgentName" | "executionContext" | "reviewerInput" | "continuationPhase" | "validationCheckpoint"
+> {
     planName: string;
     planContent: string;
     triageMeta: TriageMeta;
-    sessionManager?: SessionManager;
     hostedSession: HostedSession;
-    finalAgentName?: string;
-    executionContext?: ActiveExecutionWorkflow;
+    sessionManager?: SessionManager;
     git: GitPort;
     semanticReviewPort?: SemanticReviewPort;
-    reviewerInput?: ReviewerInput;
     localCI: LocalCIPort;
     workRecordMnemotecaPort: WorkRecordMnemotecaPort;
     supportsSemanticRepairHandoff?: boolean;
-    /** Durable phase selected by the validation supervisor. */
-    continuationPhase?: ValidationCheckpointPhase;
-    /** Durable attempt record selected by the validation supervisor. */
-    validationCheckpoint?: ValidationCheckpoint;
-};
+}
 
-export type ContinueWorkflowValidationArgs = ValidationLoopArgs & {
-    trigger?: ValidationTrigger;
-    taskCompletionId?: string;
-};
+type ContinueWorkflowValidationArgs = ValidationLoopArgs &
+    Pick<RuntimeValidationOptions, "trigger" | "taskCompletionId">;
 
 type MechanicalValidationArgs = {
     sessionManager?: SessionManager;

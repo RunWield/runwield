@@ -30,19 +30,16 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
 import type { PlanExecutionResult, ExecutePlanOptions } from "./plan-executor.ts";
 import type { RunPlanningAgentOptions } from "./planning-agent.ts";
-import type { RuntimeTriageInput } from "@runwield/session-runtime/services";
+import type { RuntimePlanningOptions, RuntimeTriageInput } from "@runwield/session-runtime/services";
 
 export type { PlanExecutionResult, ExecutePlanOptions } from "./plan-executor.ts";
-export type { RunPlanningAgentOptions } from "./planning-agent.ts";
 export type PlanOutcomeResult = PlanWrittenEventPayload;
 export type PlanOutcome = PlanOutcomeResult["outcome"];
 export type PreparedPlanSegmentHandoffOptions = Parameters<typeof executePreparedPlanSegmentHandoffImpl>[0];
 
 /** The facade forwards Runtime's partial inputs to the existing JS-compatible implementation. */
-export interface WorkflowPlanningOptions extends Omit<Partial<RunPlanningAgentOptions>, "triageMeta"> {
-    hostedSession: HostedSession;
-    triageMeta?: RuntimeTriageInput;
-}
+type WorkflowPlanningOptions = RuntimePlanningOptions &
+    Pick<RunPlanningAgentOptions, "hostedSession" | "sessionManager">;
 
 export interface WorkflowExecutionOptions extends Omit<Partial<ExecutePlanOptions>, "triageMeta"> {
     hostedSession: HostedSession;

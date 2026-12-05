@@ -10,5 +10,8 @@ export { generateInMemoryGuide } from "./runtime/guided-review.ts";
 export type {
     DeferredPlanExecution,
     RuntimeExecutePlanOptions,
+    RuntimePlanningOptions,
+    RuntimeSlicerOptions,
     RuntimeTriageInput,
+    RuntimeValidationOptions,
 } from "./runtime/workflow-options.ts";

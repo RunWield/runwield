@@ -54,6 +54,7 @@ import {
     ValidationHostWait,
     type OutcomeSession,
     type ValidationHostResume,
+    type ValidationTrigger,
     type WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import { hostDecisionResponseDigest } from "@runwield/workflow/interactions";
@@ -62,15 +63,6 @@ import process from "node:process";
  * @module shared/workflow/validation-supervisor
  * The sole production owner for planned-change validation and resume.
  */
-
-export type ValidationTrigger =
-    | "execution_completion"
-    | "task_completion"
-    | "load_plan"
-    | "session_resume"
-    | "repair"
-    | "orchestrator"
-    | "epic_child";
 
 /** Canonical Plan state owned by the claimed validation attempt. */
 export type ValidationAttemptClaim = {

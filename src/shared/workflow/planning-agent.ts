@@ -5,7 +5,7 @@ import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { AssociationPurpose } from "@runwield/session-runtime/transcript";
+import type { RuntimePlanningOptions } from "@runwield/session-runtime/services";
 
 /**
  * @typedef {"approved_execute" | "approved_decompose" | "saved" | "conversation" | "feedback" | "canceled" | "repair_required" | "no_call"} PlanOutcome
@@ -22,21 +22,12 @@ import type { AssociationPurpose } from "@runwield/session-runtime/transcript";
 
 type PlanOutcomeResult = import("@runwield/workflow/events").PlanWrittenEventPayload;
 
-export interface RunPlanningAgentOptions {
+export interface RunPlanningAgentOptions extends Omit<RuntimePlanningOptions, "triageMeta"> {
     agentName: string;
     initialRequest: string;
     hostedSession: HostedSession;
     triageMeta?: Partial<PlanFrontMatter>;
     sessionManager?: SessionManager;
-    images?: Array<{ base64: string; mimeType: string }>;
-    /**
-     * The Plan this turn is already known to be about — resume, re-review, and Epic
-     * child continuation all know it before the agent starts.
-     */
-    planName?: string;
-    associationPurpose?: AssociationPurpose;
-    cwd?: string;
-    signal?: AbortSignal;
 }
 
 export async function runPlanningAgent({

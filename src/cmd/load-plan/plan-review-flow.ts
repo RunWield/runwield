@@ -266,7 +266,7 @@ export async function reviewLoadedPlanDirectly({
             }).catch((error: Error) => {
                 if (!applied.conversationTurn) throw error;
                 conversationError(error);
-                return { outcome: "no_call" };
+                return { outcome: "no_call" as const };
             });
             if (applied.conversationTurn && planningResult?.outcome === "no_call") return await rearm();
             const decision = decidePostPlanning(planningResult, {
@@ -585,7 +585,7 @@ export async function reviewLoadedPlanDirectly({
     }).catch((error: Error) => {
         if (!reviewResult.conversationTurn) throw error;
         conversationError(error);
-        return { outcome: "no_call" };
+        return { outcome: "no_call" as const };
     });
     if (reviewResult.conversationTurn && outcome?.outcome === "no_call") return await rearm();
 
