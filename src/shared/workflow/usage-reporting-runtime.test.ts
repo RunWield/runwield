@@ -5,7 +5,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { drainWorkflowMetrics } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 

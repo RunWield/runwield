@@ -5,7 +5,7 @@ import process from "node:process";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { writeRuntimeExecutableFixture } from "../../testing/runtime-executable-fixture.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

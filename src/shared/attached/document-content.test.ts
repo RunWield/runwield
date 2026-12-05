@@ -4,7 +4,7 @@ import { ok as assert, strictEqual as equal, deepStrictEqual as same } from "nod
 import { createHash } from "node:crypto";
 import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
 import { savePlanDocument } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";

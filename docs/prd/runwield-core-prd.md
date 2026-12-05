@@ -242,7 +242,8 @@ above the Agent label; short or narrow terminals show a compact still face.
 
 **Requirement: Owner-controlled visibility.** The `mascot` setting is on by default; `mascot: false` hides it in TUI
 and Workspace, with project settings taking precedence. The TUI `/settings` menu toggles the global setting at once;
-manual edits apply after `/reload`. Hiding the mascot keeps the written identity, conversation, and input.
+manual edits apply in the TUI after `/reload` and in Workspace when Session options are loaded. Hiding the mascot keeps
+the written identity, conversation, and input.
 
 **Acceptance scenarios:**
 
@@ -252,6 +253,8 @@ manual edits apply after `/reload`. Hiding the mascot keeps the written identity
   working text, not the previous repair Agent. A real publication repair turn shows its own Agent while it runs.
 - Given a terminal resize, the mascot stays centered and the conversation and composer stay usable.
 - Given `mascot: false`, the rail, compact dock, and Workspace composer show no mascot; toggling back restores it.
+- Given a manual settings edit, reloading an active or deferred TUI Session, or reopening Session options in
+  Workspace, applies the new visibility with the Project override still in effect.
 
 ### Request routing
 

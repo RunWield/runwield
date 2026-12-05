@@ -19,7 +19,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { openFileSessionStore } from "./file-session-store.ts";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";

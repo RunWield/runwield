@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { CompletedTurn } from "@runwield/pi-ai/turn";
 import { withWorkflowMetricsFixture } from "../testing/workflow-metrics-fixture.ts";
 import { ExecutionMetricsRecorder, type ModelUsageObservation } from "../shared/workflow/execution-metrics.ts";
-import { setCustomSetting } from "../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { UsageReporter } from "../shared/workflow/usage-reporting.ts";
 import { createSeeImageTool } from "./see-image.ts";
 

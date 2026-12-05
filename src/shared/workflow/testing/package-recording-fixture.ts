@@ -2,7 +2,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./package-publication-fixture.ts";
-import { setExactProjectCustomSetting } from "../../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { ValidationHostResume, HostTurnValidationResult } from "@runwield/workflow/host-contract";
 

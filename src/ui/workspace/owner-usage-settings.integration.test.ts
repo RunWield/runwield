@@ -14,8 +14,7 @@ import {
     listInstalledMetricsExporters,
     removeMetricsExporterApprovals,
 } from "../../shared/extensions/metrics-exporter.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";

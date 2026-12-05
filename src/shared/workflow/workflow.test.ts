@@ -36,7 +36,7 @@ import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-d
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { getCwd } from "../../constants.ts";
 import {
     findById as findWorktreeRegistryEntryById,

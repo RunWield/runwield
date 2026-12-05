@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../../../testing/process-global-lock.ts";
 import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { setCustomSetting } from "../../../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "./execution-session.ts";

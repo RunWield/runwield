@@ -19,14 +19,11 @@ import { assertEquals, assertRejects, assertThrows } from "../testing/assertions
 import { join } from "node:path";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
-    __resetSettingsForTests,
     getCodeReviewMode,
     getDefaultPlanServerUrl,
     getGuidedReviewMode,
     getPlanArchiveRetentionPolicy,
-    setCustomSetting,
     setDefaultPlanServerUrl,
-    setExactProjectCustomSetting,
 } from "./settings.ts";
 import {
     getCustomSetting,
@@ -36,6 +33,9 @@ import {
     PLAN_SERVER_URL_SETTING_KEY,
     setCompactionKeepRecentTokens,
     setCompactionReserveTokens,
+    setExactProjectCustomSetting,
+    setCustomSetting,
+    __resetSettingsForTests,
 } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { defineGitFixture, git } from "./git-test-fixture.ts";

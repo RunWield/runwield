@@ -3,55 +3,16 @@ import type { JsonValue } from "@runwield/parsing/jsonc";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
 import { getCwd } from "../constants.ts";
 import {
-    __resetSettingsForTests as resetSettingsStorage,
     getCustomSetting,
     getMergedCustomSetting,
     PLAN_SERVER_URL_SETTING_KEY,
-    setCustomSetting as writeCustomSetting,
-    setExactProjectCustomSetting as writeExactProjectCustomSetting,
+    setCustomSetting,
     type SettingsScope,
 } from "@runwield/pi-ai/settings";
 
 export interface ArchiveRetentionPolicy {
     retentionDays: number;
     keepLast: number;
-}
-
-const mascotEnabledCache: Map<string, boolean> = new Map();
-
-/** Clear cached visibility after settings reloads or writes. */
-export function clearMascotEnabledCache() {
-    mascotEnabledCache.clear();
-}
-
-/** Only a literal false disables the mascot. Reads are cached for animation renders. */
-export function isMascotEnabled(projectRoot: string): boolean {
-    const cached = mascotEnabledCache.get(projectRoot);
-    if (cached !== undefined) return cached;
-    const enabled = getMergedCustomSetting("mascot", projectRoot) !== false;
-    mascotEnabledCache.set(projectRoot, enabled);
-    return enabled;
-}
-
-export function __resetSettingsForTests() {
-    clearMascotEnabledCache();
-    resetSettingsStorage();
-}
-
-export async function setCustomSetting(
-    key: string,
-    value: JsonValue | undefined,
-    scope: SettingsScope = "project",
-    projectRoot: string = getCwd(),
-) {
-    clearMascotEnabledCache();
-    await writeCustomSetting(key, value, scope, projectRoot);
-    clearMascotEnabledCache();
-}
-
-export function setExactProjectCustomSetting(key: string, value: JsonValue | undefined, projectRoot: string) {
-    clearMascotEnabledCache();
-    writeExactProjectCustomSetting(key, value, projectRoot);
 }
 
 export function getDefaultPlanServerUrl(projectRoot: string = getCwd()): string | undefined {

@@ -9,8 +9,7 @@ import type {
     MetricsExporterCredentialField,
 } from "../../../shared/extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../../../shared/remote/personal-resources.ts";
-import { clearMascotEnabledCache } from "../../../shared/settings.ts";
-import { getCustomSetting, getMergedCustomSetting } from "@runwield/pi-ai/settings";
+import { getCustomSetting, getMergedCustomSetting, refreshNativeSettings } from "@runwield/pi-ai/settings";
 import {
     grantMetricsExportDestination,
     readMetricsExportGrants,
@@ -297,9 +296,9 @@ export async function mutateUsageSettings(
     if (action === "recording") {
         if (typeof body.enabled !== "boolean") throw new UsageSettingsError("Choose recording on or off.");
         try {
-            clearMascotEnabledCache();
+            refreshNativeSettings();
             await workflowMetrics.journal.setRecording(body.enabled);
-            clearMascotEnabledCache();
+            refreshNativeSettings();
         } catch {
             throw new UsageSettingsError("Recording could not be saved. Try changing recording again.", 409);
         }

@@ -119,7 +119,7 @@ for (const mode of ["disabled", "intermediate", "terminal", "local"] as const) {
             mode === "local",
         );
         try {
-            const { setExactProjectCustomSetting } = await import("../settings.ts");
+            const { setExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
             if (mode === "disabled")
                 setExactProjectCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, f.root);
             if (mode === "intermediate") {

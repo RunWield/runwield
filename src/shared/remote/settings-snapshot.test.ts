@@ -18,8 +18,14 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
-import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
+import {
+    __resetSettingsForTests,
+    setCustomSetting,
+    getCustomSetting,
+    getSettingsManager,
+    isMascotEnabled,
+    refreshNativeSettings,
+} from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { configureRemotePersonalResources, PersonalResourcePathError } from "./personal-resources.ts";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
@@ -106,7 +112,11 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             assertEquals((await fetch(`${address}/readiness`, { method: "POST", headers })).status, 200);
             const port = proxy.addr;
             if (port.transport !== "tcp") throw new Error("Expected TCP");
+            await fsWriteFile(laptopPath, JSON.stringify({ mascot: false }));
+            assertEquals(isMascotEnabled(project), false);
+            await fsRm(laptopPath);
             configureRemotePersonalResources({ globalRoot: mounted });
+            assertEquals(isMascotEnabled(project), true);
             configureRemoteSettingsConnection({ port: port.port, credential: connection.credential });
             const manager = getSettingsManager(project);
             const readTheme = manager.getTheme;
@@ -116,6 +126,11 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             await assertRejects(() => fsStat(laptopPath), Error, "ENOENT");
             assertEquals(getCustomSetting("theme", "global", project), undefined);
             await setCustomSetting("theme", "dark", "global", project);
+            assertEquals(isMascotEnabled(project), true);
+            const saveMascot = setCustomSetting("mascot", false, "global", project);
+            assertEquals(isMascotEnabled(project), true);
+            await saveMascot;
+            assertEquals(isMascotEnabled(project), false);
             await assertRejects(() => fsStat(mountedPath), Error, "ENOENT");
             assertEquals(readTheme(), "dark");
             assertEquals(manager.getTheme(), "dark");
@@ -243,7 +258,11 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             const writeTheme = manager.setTheme;
             const laptopBeforeDetach = await readFile(laptopPath, "utf8");
             const mountedIdentity = await fsStat(mounted, { bigint: true });
+            assertEquals(isMascotEnabled(project), false);
             await rename(mounted, join(home, "detached-mount"));
+            assertEquals(isMascotEnabled(project), false);
+            refreshNativeSettings();
+            assertThrows(() => isMascotEnabled(project), PersonalResourcePathError);
             assertThrows(() => manager.getTheme(), PersonalResourcePathError);
             assertThrows(() => writeTheme("must-not-write-after-detach"), PersonalResourcePathError);
             assertEquals(await readFile(laptopPath, "utf8"), laptopBeforeDetach);

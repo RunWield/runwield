@@ -14,7 +14,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";

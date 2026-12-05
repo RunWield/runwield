@@ -5,8 +5,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import schema from "../../../config.schema.json" with { type: "json" };
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { __resetSettingsForTests, setCustomSetting } from "../settings.ts";
-import { getCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
+import {
+    __resetSettingsForTests,
+    setCustomSetting,
+    getCustomSetting,
+    getSettingsManager,
+} from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { resolveCodexRoleSettings } from "./codex-role-settings.ts";
 import { ATTACHED_HOST_ROLES, type AttachedJsonObject, type AttachedJsonValue } from "./operations.ts";

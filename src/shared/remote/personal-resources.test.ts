@@ -19,9 +19,9 @@ import {
     assertPersonalResourcePathSync,
     configureRemotePersonalResources,
 } from "./personal-resources.ts";
-import { setCustomSetting } from "../settings.ts";
-import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import {
+    setCustomSetting,
+    getMergedCustomSetting,
     getCustomSetting,
     getExactProjectCustomSetting,
     getSettingsDir,

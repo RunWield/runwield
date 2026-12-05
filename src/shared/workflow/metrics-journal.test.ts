@@ -23,7 +23,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { recordWorkflowMetric } from "./metrics.ts";
 

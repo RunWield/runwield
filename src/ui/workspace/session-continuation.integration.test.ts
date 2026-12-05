@@ -32,7 +32,7 @@ import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { isMascotEnabled, setCustomSetting } from "@runwield/pi-ai/settings";
 import { lockPath, manifestPath } from "@runwield/session-files";
 import {
     appendTranscriptEntry,
@@ -2056,24 +2056,35 @@ test("Workspace Plan-filtered Session API explicitly includes archived associati
     }
 });
 
-test("Workspace Session options honor merged mascot visibility", async () => {
-    await withRuntimeCommandFixture("workspace-mascot-options-", async ({ homeDir, projectRoot }) => {
-        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
-        const store = fixture.openStore();
-        const service = new WorkspaceSessionContinuationService({ store });
-        try {
-            assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, true);
-            await setCustomSetting("mascot", false, "global", projectRoot);
-            assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, false);
-            await setCustomSetting("mascot", true, "project", projectRoot);
-            assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, true);
-            const settingsPath = `${projectRoot}/.wld/settings.json`;
-            const settings = JSON.parse(await fsReadFile(settingsPath, "utf8"));
-            await fsWriteFile(settingsPath, JSON.stringify({ ...settings, mascot: false }));
-            assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, false);
-        } finally {
-            service.close();
-            store.close();
-        }
-    });
+test("Workspace Session options honor and refresh merged mascot visibility", async () => {
+    await withRuntimeCommandFixture(
+        "workspace-mascot-options-",
+        async ({ alternateRoot, homeDir, projectRoot, settingsPath }) => {
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const store = fixture.openStore();
+            const service = new WorkspaceSessionContinuationService({ store });
+            try {
+                assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, true);
+                await setCustomSetting("mascot", false, "global", projectRoot);
+                assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, false);
+                await setCustomSetting("mascot", true, "project", projectRoot);
+                assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, true);
+                await setCustomSetting("mascot", true, "global", projectRoot);
+                assertEquals(isMascotEnabled(projectRoot), true);
+                assertEquals(isMascotEnabled(alternateRoot), true);
+                const projectSettingsPath = `${projectRoot}/.wld/settings.json`;
+                const settings = JSON.parse(await fsReadFile(projectSettingsPath, "utf8"));
+                await fsWriteFile(projectSettingsPath, JSON.stringify({ ...settings, mascot: false }));
+                const personalSettings = JSON.parse(await fsReadFile(settingsPath, "utf8"));
+                await fsWriteFile(settingsPath, JSON.stringify({ ...personalSettings, mascot: false }));
+                assertEquals(isMascotEnabled(projectRoot), true);
+                assertEquals(isMascotEnabled(alternateRoot), true);
+                assertEquals((await service.listSessionOptions(fixture.project.projectId)).mascot, false);
+                assertEquals(isMascotEnabled(alternateRoot), false);
+            } finally {
+                service.close();
+                store.close();
+            }
+        },
+    );
 });

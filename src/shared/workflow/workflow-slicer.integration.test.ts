@@ -13,7 +13,7 @@ import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
-import { __resetSettingsForTests } from "../settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import {
     beginSlicerContextPhase,

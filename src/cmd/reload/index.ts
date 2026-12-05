@@ -4,7 +4,6 @@
  */
 
 import { discoverAndRegisterThemes, setTheme } from "../../ui/theme/theme.ts";
-import { clearMascotEnabledCache } from "../../shared/settings.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import type { CommandContext } from "../registry.ts";
 
@@ -21,7 +20,6 @@ export async function runReloadCommand(_argv: string[], options: CommandContext 
     try {
         const result = await options.sessionRuntime.reloadSession(options.sessionId);
         if (result.ok) {
-            clearMascotEnabledCache();
             const settings = getSettingsManager(options.sessionRuntime.getSessionSnapshot(options.sessionId)?.cwd);
             await discoverAndRegisterThemes();
             const persistedTheme = settings.getTheme();

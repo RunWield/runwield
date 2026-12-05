@@ -7,7 +7,7 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 import { git } from "../git-test-fixture.ts";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";

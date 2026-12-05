@@ -46,7 +46,7 @@ import { openFileSessionStore } from "../../shared/session/file-session-store.ts
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { importPlans } from "../../plan-store/index.ts";

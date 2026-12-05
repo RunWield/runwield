@@ -14,7 +14,7 @@ import { openOwnerCoordinationStore } from "../../shared/owner-coordination/inde
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { drainWorkflowMetrics } from "../../shared/workflow/metrics.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { basename, join } from "node:path";
 

@@ -48,6 +48,28 @@ export interface CustomSettingReadOptions {
 
 const projectSettingsRootMemo: Map<string, string> = new Map();
 
+interface CachedMascotVisibility {
+    personalRoot: string;
+    enabled: boolean;
+}
+
+const mascotVisibilityByProject = new Map<string, CachedMascotVisibility>();
+
+/** Discard cached native settings values for every Project. The next read resolves them again. */
+export function refreshNativeSettings(): void {
+    mascotVisibilityByProject.clear();
+}
+
+/** Cached for animation renders. Only a literal false disables the mascot. */
+export function isMascotEnabled(projectRoot: string): boolean {
+    const personalRoot = personalGlobalRoot();
+    const cached = mascotVisibilityByProject.get(projectRoot);
+    if (cached?.personalRoot === personalRoot) return cached.enabled;
+    const enabled = getMergedCustomSetting("mascot", projectRoot) !== false;
+    mascotVisibilityByProject.set(projectRoot, { personalRoot, enabled });
+    return enabled;
+}
+
 const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "agents",
     "connect",
@@ -234,6 +256,7 @@ export function readLaptopGlobalSettingsSnapshot() {
 
 /** Apply one structured change under the personal settings lock and return the committed snapshot. */
 export function applyLaptopGlobalSettingsUpdate(update: SettingsUpdate): string {
+    refreshNativeSettings();
     if (remotePersonalResourcesActive()) throw new Error("Laptop settings writer cannot use a remote mount");
     const path = join(getHomeDir(), ".wld", "settings.json");
     migratePiSettingsOnce({ runwieldPath: path });
@@ -454,6 +477,7 @@ function getSettingsStorage(projectRoot: string): RunWieldSettingsStorage {
  * exercising settings-backed behavior.
  */
 export function __resetSettingsForTests() {
+    refreshNativeSettings();
     storageInstance = null;
     projectStorageInstances.clear();
     projectSettingsManagers.clear();
@@ -604,31 +628,29 @@ export async function setCustomSetting(
     scope: SettingsScope = "project",
     projectRoot: string = getCwd(),
 ) {
+    refreshNativeSettings();
     if (scope === "global" && remotePersonalResourcesActive()) {
         // The remote protocol requires a value. Keep its existing rejection of an omitted value.
         await updateRemoteGlobalSetting({ kind: "set", key, value: value! });
-        await getSettingsManager(projectRoot).reload();
-        return;
-    }
-    const storage = getSettingsStorage(projectRoot);
-
-    storage.withLock(scope, (content) => {
-        let parsed: CustomSettingsValues = {};
-        if (content) {
-            try {
-                parsed = parseJsonc(content) as JsonRecord;
-            } catch (_e) {
-                /* ignore */
+    } else {
+        getSettingsStorage(projectRoot).withLock(scope, (content) => {
+            let parsed: CustomSettingsValues = {};
+            if (content) {
+                try {
+                    parsed = parseJsonc(content) as JsonRecord;
+                } catch (_e) {
+                    /* ignore */
+                }
             }
-        }
-        parsed[key] = value;
-
-        return JSON.stringify(parsed, null, 2);
-    });
+            parsed[key] = value;
+            return JSON.stringify(parsed, null, 2);
+        });
+    }
 
     // Force Pi's manager to reload from disk so it doesn't accidentally
     // overwrite our custom key during its next flush() operation.
     await getSettingsManager(projectRoot).reload();
+    refreshNativeSettings();
 }
 
 function patchSettingsSection(settings: CustomSettingsValues, key: string, fields: JsonRecord): void {
@@ -657,6 +679,7 @@ export async function updateCustomSetting(
     scope: SettingsScope,
     projectRoot: string,
 ): Promise<void> {
+    refreshNativeSettings();
     if (scope === "global" && remotePersonalResourcesActive()) {
         await updateRemoteGlobalSetting(update);
     } else {
@@ -669,6 +692,7 @@ export async function updateCustomSetting(
     }
     // Only refresh a manager that the caller already uses.
     if (projectSettingsManagers.has(projectRoot)) await getSettingsManager(projectRoot).reload();
+    refreshNativeSettings();
 }
 
 /**
@@ -739,6 +763,7 @@ function withProjectSettingsFile<Result>(
     path: string,
     use: (path: string, content: string | undefined) => Result,
 ): Result {
+    refreshNativeSettings();
     ensureSettingsFileForLock(path);
 
     const release = acquireSettingsLockSyncWithRetry(path);

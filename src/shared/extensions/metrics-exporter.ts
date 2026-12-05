@@ -7,8 +7,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { getCwd } from "../../constants.ts";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { PackagePromptResourceOptions } from "@runwield/pi-ai/package-resources";
-import { setCustomSetting } from "../settings.ts";
-import { getCustomSetting, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
+import { setCustomSetting, getCustomSetting, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import {
     assertPersonalResourcePath,
     personalPackageRoots,

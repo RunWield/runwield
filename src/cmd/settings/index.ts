@@ -7,8 +7,9 @@ import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { modelPreferences, type ModelPreset } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "../../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { isMascotEnabled, setCustomSetting } from "../../shared/settings.ts";
 import {
+    isMascotEnabled,
+    setCustomSetting,
     getCustomSetting,
     getSettingsManager,
     setCompactionKeepRecentTokens,
