@@ -4,6 +4,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { install } from "@sinonjs/fake-timers";
 import { writeRuntimeExecutableFixture } from "../../../testing/runtime-executable-fixture.ts";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
@@ -80,6 +82,130 @@ for (const prunable of [false, true]) {
             await rm(linked, { recursive: true, force: true });
             await rm(root, { recursive: true, force: true });
         }
+    });
+}
+
+for (const outcome of [
+    "retired",
+    "still present",
+    "replaced during Git listing",
+    "another disconnected sibling",
+    "another sibling replaced by a link to the primary checkout",
+    "another sibling replaced by a dangling link",
+    "another sibling replaced by a self-referential link",
+] as const) {
+    test(`registry polling rechecks a partly removed checkout with ${outcome}`, async () => {
+        await withProcessGlobalTestLock(async () => {
+            const root = await fs.realpath(await fixture.checkout());
+            const linked = `${root}-linked`;
+            const damaged = `${root}-z-damaged`;
+            const bin = await mkdtemp(join(tmpdir(), "runwield-completing-retirement-git-"));
+            const replacement = join(bin, "replacement");
+            const replacementTargets = new Map([
+                ["another sibling replaced by a link to the primary checkout", root],
+                ["another sibling replaced by a dangling link", join(bin, "missing")],
+                ["another sibling replaced by a self-referential link", damaged],
+            ]);
+            const replacementTarget = replacementTargets.get(outcome);
+            const hasSecondSibling = outcome === "another disconnected sibling" || replacementTarget !== undefined;
+            const originalPath = process.env.PATH || "";
+            try {
+                await git(root, ["worktree", "add", "-b", "partly-removed", linked]);
+                if (hasSecondSibling) {
+                    await git(root, ["worktree", "add", "-b", "damaged", damaged]);
+                    await writeFile(join(damaged, "keep.txt"), "damaged sibling\n");
+                }
+                const { primary } = await enterProjectRuntime(root);
+                const marker = await fs.readFile(primary.layoutMarkerPath, "utf8");
+                await fs.unlink(join(linked, ".git"));
+                if (hasSecondSibling) await fs.unlink(join(damaged, ".git"));
+                if (outcome === "replaced during Git listing") {
+                    await fs.mkdir(replacement);
+                    await writeFile(join(replacement, "keep.txt"), "replacement\n");
+                    const driver = join(bin, "git-fixture.ts");
+                    await writeFile(
+                        driver,
+                        `
+                        import { existsSync, renameSync } from "node:fs";
+                        import { spawnSync } from "node:child_process";
+                        const args = process.argv.slice(2);
+                        const code = spawnSync("git", args, {
+                            env: { ...process.env, PATH: ${JSON.stringify(originalPath)} },
+                            stdio: "inherit",
+                        }).status ?? 1;
+                        const replacement = ${JSON.stringify(replacement)};
+                        if (code === 0 && args[0] === "worktree" && args[1] === "list" && existsSync(replacement))
+                            renameSync(replacement, ${JSON.stringify(linked)});
+                        process.exit(code);
+                    `,
+                    );
+                    await writeRuntimeExecutableFixture(join(bin, "git"), driver);
+                }
+
+                const clock = install({ toFake: ["setTimeout", "clearTimeout"] });
+                try {
+                    const inspection = readScenarioRegistryForPoll(root);
+                    const settled = inspection.then(
+                        () => true,
+                        () => true,
+                    );
+                    while (!clock.countTimers()) {
+                        strictEqual(
+                            await Promise.race([settled, nextEventLoopTurn()]),
+                            undefined,
+                            "Registry inspection settled before the checkout had time to retire",
+                        );
+                    }
+                    await clock.tickAsync(49);
+                    strictEqual(clock.countTimers(), 1);
+                    strictEqual((await fs.lstat(linked)).isDirectory(), true);
+
+                    if (outcome !== "still present") {
+                        await rm(linked, { recursive: true });
+                        await git(root, ["worktree", "prune", "--expire", "now"]);
+                        const registered = await git(root, ["worktree", "list", "--porcelain"]);
+                        strictEqual(registered.includes(linked), false);
+                        strictEqual(registered.includes(damaged), false);
+                    }
+                    if (replacementTarget) {
+                        await rm(damaged, { recursive: true });
+                        await fs.symlink(replacementTarget, damaged, "dir");
+                    }
+                    if (outcome === "replaced during Git listing")
+                        process.env.PATH = `${bin}${delimiter}${originalPath}`;
+                    await clock.tickAsync(1);
+
+                    if (outcome === "retired") {
+                        strictEqual((await inspection)?.entries.length, 0);
+                        await rejects(fs.lstat(linked), { code: "ENOENT" });
+                    } else if (outcome === "replaced during Git listing") {
+                        await rejects(inspection, /retired checkout path was replaced/);
+                        strictEqual(await fs.readFile(join(linked, "keep.txt"), "utf8"), "replacement\n");
+                    } else {
+                        const disconnected = outcome === "still present" ? linked : damaged;
+                        await rejects(inspection, { reason: "invalid_registered_checkout", paths: [disconnected] });
+                        const locator = await fs.lstat(disconnected);
+                        if (replacementTarget) {
+                            strictEqual(locator.isSymbolicLink(), true);
+                            strictEqual(await fs.readlink(disconnected), replacementTarget);
+                        } else {
+                            strictEqual(locator.isDirectory(), true);
+                            if (outcome === "another disconnected sibling")
+                                strictEqual(await fs.readFile(join(damaged, "keep.txt"), "utf8"), "damaged sibling\n");
+                        }
+                    }
+                    strictEqual(await fs.readFile(primary.layoutMarkerPath, "utf8"), marker);
+                } finally {
+                    clock.uninstall();
+                }
+            } finally {
+                process.env.PATH = originalPath;
+                await rm(bin, { recursive: true, force: true });
+                await rm(damaged, { recursive: true, force: true });
+                await rm(linked, { recursive: true, force: true });
+                await rm(root, { recursive: true, force: true });
+            }
+        });
     });
 }
 
