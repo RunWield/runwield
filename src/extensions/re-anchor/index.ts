@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module extensions/re-anchor
@@ -17,7 +18,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ContextEvent, ExtensionAPI, SessionCompactEvent } from "@earendil-works/pi-coding-agent";
 import { buildReAnchorMessage, type ReAnchorContext } from "../../shared/workflow/workflow-prompts.ts";
 import { projectEngineerPlanBody } from "../../shared/workflow/engineer-plan-projection.ts";
-import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { normalizeWorkflowPlanName, readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import { normalizeLedger, renderOpenItems, recordedExecutionAttemptId } from "@runwield/workflow/state";
@@ -65,7 +66,10 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
         const executionCwd = activeWorkflow?.executionCwd || activeWorkflow?.projectRoot || hostedSession?.cwd || "";
         if (executionCwd) {
             const readBody = async () => {
-                const frozen = await readFrozenPlanExecutionDocuments(planName, activeWorkflow?.packageInput);
+                const frozen = await checkoutWorkflowPreparation.readFrozenExecutionDocuments(
+                    planName,
+                    activeWorkflow?.packageInput,
+                );
                 if (frozen) return frozen.planBody;
                 const plan = await checkoutPlanDocuments.open(executionCwd).load(planName);
                 return plan ? projectEngineerPlanBody(plan.markdown) : "";

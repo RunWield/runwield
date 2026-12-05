@@ -22,12 +22,12 @@ import { authoredPackageDefinition } from "@runwield/plans/project-plan-authorin
 import { assertSharedPlanWriteAllowed } from "@runwield/plans/collaboration-lock";
 import {
     packageWorkflowRevision,
+    readPlanPackageControllerState,
     commitPlanPackageBatch,
     listPlanPackages,
     writePackageControllerEvidence,
     type PlanPackageBatchWrite,
 } from "@runwield/plans/package-storage";
-import { packageController } from "./workflows.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { pickControllerState } from "@runwield/plans/controller-state";
 
@@ -77,7 +77,7 @@ export async function authorPackageChildren(
         if (existing) {
             if (!activeIds.has(planId) || existing.metadata.definition.status !== "draft")
                 throw new Error(`Cannot regenerate non-draft child plan: ${name}`);
-            assertSharedPlanWriteAllowed(await packageController(existing), options);
+            assertSharedPlanWriteAllowed(await readPlanPackageControllerState(identity, existing.metadata), options);
             const expected = options.expectedRevisions?.[name] || options.expectedRevision;
             if (expected && expected !== packageWorkflowRevision(existing))
                 throw new StalePlanWriteError(expected, packageWorkflowRevision(existing));
@@ -156,7 +156,10 @@ export async function authorPackageChildren(
             const updates = buildPlanEventUpdates("decomposition_finalized", parentView.attrs.status, {
                 triageMeta: parentView.attrs,
             });
-            const state = { ...(await packageController(parent)), ...pickControllerState(updates) };
+            const state = {
+                ...(await readPlanPackageControllerState(identity, parent.metadata)),
+                ...pickControllerState(updates),
+            };
             const controller = await writePackageControllerEvidence(identity, parent.metadata.planId, state);
             writes.push({
                 before: { metadata: parent.metadata, documents: packageDocumentText(parent.documents) },

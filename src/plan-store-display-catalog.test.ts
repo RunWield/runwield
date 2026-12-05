@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanReadFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -8,7 +9,6 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 import { dirname, join } from "node:path";
-import { ensurePlanIdentity } from "./plan-store/index.ts";
 
 import { defineGitFixture, git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";

@@ -1,4 +1,6 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
@@ -6,14 +8,13 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
 import { projects } from "@runwield/projects";
-import { reservePlanExecution } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { withPlanExecutionAdmission } from "../../plan-store/index.ts";
 import { type PlanAccess } from "@runwield/plans/checkout-access";
 
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import {
     prepareExecutionSetup,
     readExecutionSetup,
@@ -26,7 +27,7 @@ import { isMissingExecutableError, captureForegroundProcess } from "@runwield/re
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
 import { getPlanFrontMatterRevisionForText, getPlanRevisionForText } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 import {
     defaultPlanBranchName,
@@ -294,7 +295,7 @@ export async function reconcileExecutionPreparationLocation(
             resumeInterruptedPreparation: true,
         };
     }
-    await preparePlanWorkflow(projectRoot, planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     return options.readOnly
         ? await checkoutPlanLocations.inspect(cwd, planName)
         : await checkoutPlanLocations.resolve(cwd, planName);
@@ -338,7 +339,9 @@ export async function startActiveExecutionWorkflow(
             () => startActiveExecutionWorkflow({ ...options, packageSelection: undefined }),
             options.planName,
         );
-    return await withPlanExecutionAdmission(cwd, options.planName, () => startActiveExecutionWorkflowInScope(options));
+    return await checkoutWorkflowPreparation.withExecutionAdmission(cwd, options.planName, () =>
+        startActiveExecutionWorkflowInScope(options),
+    );
 }
 async function startActiveExecutionWorkflowInScope({
     planName,
@@ -455,7 +458,7 @@ async function startActiveExecutionWorkflowInScope({
                 (triageMeta.inPlaceAttemptId || triageMeta.retainedReviewExecution?.attemptId)) ||
             undefined;
         if (reviewOperationId) recordExecutionAssociation(suggestedAttemptId);
-        const attemptId = await reservePlanExecution(planName, {
+        const attemptId = await checkoutWorkflowPreparation.reserveExecution(planName, {
             suggestedAttemptId,
             executionMode: "non_git_in_place",
             expectedRevision,
@@ -712,7 +715,7 @@ async function startActiveExecutionWorkflowInScope({
           : deliveryBranch || (await resolveCurrentBranch(projectRoot));
     const suggestedAttemptId = reusable?.id || triageMeta.worktreeId || reviewOperationId;
     if (reviewOperationId) recordExecutionAssociation(suggestedAttemptId);
-    const attemptId = await reservePlanExecution(planName, {
+    const attemptId = await checkoutWorkflowPreparation.reserveExecution(planName, {
         targetBranch: resolvedTargetBranch,
         suggestedAttemptId,
         expectedRevision,

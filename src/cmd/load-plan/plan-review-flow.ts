@@ -1,6 +1,7 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
@@ -112,7 +113,7 @@ export async function reviewLoadedPlanDirectly({
     runSlicerAgent,
     session,
 }: DirectReviewOptions): Promise<DirectPlanReviewResult> {
-    await preparePlanWorkflow(projectRoot, plan.planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, plan.planName);
     assertRecoveryWorktreeIsManaged(plan.planName, await resolveRecoveryWorktree(projectRoot, plan));
 
     const rearm = async (): Promise<DirectPlanReviewResult> => {

@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
@@ -7,8 +8,6 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
-
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
 

@@ -1,3 +1,5 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -15,7 +17,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import { canonicalPlanStatus, getDeclaredPlanStatus, PlanFrontMatterParseError } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
@@ -39,7 +41,6 @@ import {
     CANDIDATE_REVALIDATION_MESSAGE,
 } from "@runwield/workflow/publication-runtime";
 
-import { preparePlanController } from "../../plan-store/index.ts";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 
 type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
@@ -61,7 +62,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
     // paths or rejecting legacy IDs before execution-context recovery owns them.
     let documentRoot: string;
     try {
-        documentRoot = await preparePlanController(getProjectRoot(args), args.planName);
+        documentRoot = await checkoutWorkflowPreparation.prepareController(getProjectRoot(args), args.planName);
         let selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         const candidate = args.executionContext || args.session.getActiveWorkflow();
         if (
@@ -74,7 +75,10 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
             // it, even when the primary checkout still has an older Plan.
             const recovered = await resolvePhaseContext(args);
             if (recovered.kind === "blocked") return recovered.result;
-            documentRoot = await preparePlanController(recovered.context.executionCwd, args.planName);
+            documentRoot = await checkoutWorkflowPreparation.prepareController(
+                recovered.context.executionCwd,
+                args.planName,
+            );
             selected = await checkoutPlanDocuments.open(documentRoot).load(args.planName);
         }
         if (selected && !selected.attrs.planId) await ensurePlanIdentity(documentRoot, args.planName);

@@ -1,10 +1,11 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { plans } from "@runwield/plans";
-import { assertPackageWorkflowInput, capturePackageWorkflowInput } from "./workflows.ts";
+import { assertPlanFixtureInput, capturePlanFixtureInput } from "../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
 import { readPlanDocuments, operatePlanFile } from "./index.ts";
@@ -194,7 +195,6 @@ test("Plan file commands preserve exact whitespace and reject a stale edit throu
     }
 });
 
-import { reservePlanExecution, readFrozenPlanExecutionDocuments } from "./index.ts";
 import { type PlanAccess } from "@runwield/plans/checkout-access";
 
 test("serialized Plan access resumes through owner validation and rejects a different repository", async () => {
@@ -313,18 +313,18 @@ test("review capture uses a canonical definition digest and accepts previously p
         });
 
         await checkoutPlanAccess.withWorkflow(fixture.root, "child", async () => {
-            const input = await capturePackageWorkflowInput("child");
+            const input = await capturePlanFixtureInput("child");
             deepEqual(
                 input.inputs.map(({ planId }) => planId),
                 [planId, parentPlanId],
             );
             equal(input.definitionHash, "ed14534c2dd9d97434e9c255a9ff9d44ca407d666197ca8dcacc8daef6ad80f5");
             const previousHash = "d424b5368fadb73a6531649d6c586c67daff92225ede6f9764ebe5e8b2b92948";
-            await assertPackageWorkflowInput("child", { ...input, definitionHash: previousHash });
+            await assertPlanFixtureInput("child", { ...input, definitionHash: previousHash });
             const legacyHash = "f2a1e790c0aacd973c261a8b3f34a94ed7bbdacf0b83556a853580f2a6c3ed18";
-            await assertPackageWorkflowInput("child", { ...input, definitionHash: legacyHash });
+            await assertPlanFixtureInput("child", { ...input, definitionHash: legacyHash });
             await rejects(
-                () => assertPackageWorkflowInput("child", { ...input, definitionHash: `0${legacyHash.slice(1)}` }),
+                () => assertPlanFixtureInput("child", { ...input, definitionHash: `0${legacyHash.slice(1)}` }),
                 /Required Plan definition or membership changed/,
             );
         });
@@ -371,11 +371,24 @@ test("execution reservation binds the target once and resumes frozen documents a
         const context = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", async () => {
             const attempts = await Promise.all(
                 ["attempt-a", "attempt-b"].map((suggestedAttemptId) =>
-                    reservePlanExecution("proposal", { targetBranch: "main", suggestedAttemptId }),
+                    checkoutWorkflowPreparation.reserveExecution("proposal", {
+                        targetBranch: "main",
+                        suggestedAttemptId,
+                    }),
                 ),
             );
             equal(attempts[0], attempts[1]);
-            return (await checkoutPlanAccess.captureExecutionContext("proposal"))!;
+            const reserved = (await checkoutPlanAccess.captureExecutionContext("proposal"))!;
+            equal(
+                await checkoutWorkflowPreparation.reserveExecution("proposal", {
+                    targetBranch: "another-target",
+                    suggestedAttemptId: "another-attempt",
+                }),
+                reserved.packageAttemptId,
+            );
+            const afterRetry = (await checkoutPlanAccess.captureExecutionContext("proposal"))!;
+            deepEqual(afterRetry.packageInput, reserved.packageInput);
+            return afterRetry;
         });
         const live = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(live.attrs.targetBranch, "main");
@@ -409,10 +422,15 @@ test("execution reservation binds the target once and resumes frozen documents a
             restored,
             context.packageAttemptId,
             async () => {
-                const frozen = (await readFrozenPlanExecutionDocuments("proposal", context.packageInput))!;
+                const frozen = (await checkoutWorkflowPreparation.readFrozenExecutionDocuments(
+                    "proposal",
+                    context.packageInput,
+                ))!;
                 equal(frozen.approvedMarkdown, "# Reviewed\n");
+                ok(frozen.planBody.includes("# Reviewed"));
+                ok(!frozen.planBody.includes("# Edited later"));
                 await rejects(
-                    readFrozenPlanExecutionDocuments("proposal", {
+                    checkoutWorkflowPreparation.readFrozenExecutionDocuments("proposal", {
                         ...context.packageInput,
                         definitionHash: "altered",
                     }),

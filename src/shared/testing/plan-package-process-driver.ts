@@ -1,3 +1,7 @@
+import {
+    PackageExecutionContinuation,
+    checkoutWorkflowPreparation,
+} from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -504,14 +508,17 @@ try {
                 const { openHostProjectWorkflows } = await import("@runwield/workflow/project-host");
                 const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
                 const { recordPlanEvent } = await import("./plan-state-fixture.ts");
-                const { preparePlanWorkflow } = await import("../../plan-store/index.ts");
+
                 const savedPlanId = plans.identity.parse(current.metadata.planId);
                 if (!savedPlanId) throw new Error("Missing package Plan identity.");
                 result = await withPackageWorkflow(
                     request.identity.checkoutRoot,
                     { identity: request.identity, planId, expectedRevision: current.metadata.revision },
                     async () => {
-                        await preparePlanWorkflow(request.identity.checkoutRoot, current.metadata.name);
+                        await checkoutWorkflowPreparation.prepareWorkflow(
+                            request.identity.checkoutRoot,
+                            current.metadata.name,
+                        );
                         if (request.command === "resume-finalize") {
                             const workflow: ActiveExecutionWorkflow = JSON.parse(
                                 fs.readFileSync(request.executionContextPath!, "utf8"),
@@ -525,10 +532,10 @@ try {
                             ).acceptCompletion({});
                         }
                         if (request.command === "review-race" || request.command === "review") {
-                            const { capturePackageWorkflowInput } = await import("../../plan-store/workflows.ts");
+                            const { capturePlanFixtureInput } = await import("./plan-state-fixture.ts");
                             const { applySharedPlanReviewDecision } = await import("./plan-query-fixture.ts");
                             const plan = await loadPackageWorkflowPlan(current.metadata.name);
-                            const input = await capturePackageWorkflowInput(current.metadata.name);
+                            const input = await capturePlanFixtureInput(current.metadata.name);
                             return await applySharedPlanReviewDecision({
                                 cwd: request.identity.checkoutRoot,
                                 planName: current.metadata.name,
@@ -766,7 +773,6 @@ try {
     }
 } catch (error) {
     const outcome = { kind: error instanceof Error ? error.name : "error", message: String(error) };
-    const { PackageExecutionContinuation } = await import("../../plan-store/workflows.ts");
     console.log(
         JSON.stringify(
             error instanceof PackageExecutionContinuation ? { ...outcome, binding: error.binding } : outcome,

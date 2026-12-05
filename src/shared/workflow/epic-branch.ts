@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -19,7 +20,7 @@ import { rm as fsRm } from "node:fs/promises";
 
 import { join, relative } from "node:path";
 import { parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
 import type { PlanFrontMatter } from "@runwield/plans";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";

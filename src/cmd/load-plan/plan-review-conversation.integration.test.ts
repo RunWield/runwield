@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
@@ -7,7 +8,6 @@ import { fauxAssistantMessage, fauxText, fauxToolCall, type TranscriptContext } 
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";

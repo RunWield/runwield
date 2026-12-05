@@ -1,9 +1,6 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import {
-    applyPlanReviewConversation,
-    openPlanLifecycleForCheckout,
-    preparePlanWorkflow,
-} from "../../plan-store/index.ts";
+import { applyPlanReviewConversation, openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,
@@ -126,7 +123,7 @@ async function submitPlanForReviewInScope({
     signal,
     browser,
 }: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
-    await preparePlanWorkflow(cwd, planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
     const preparation = { triage: triageMeta, renderMarkdown: true };
     const individual = sequenceDocuments
         ? undefined

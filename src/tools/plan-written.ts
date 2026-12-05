@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
@@ -45,7 +46,7 @@ import { pathToFileURL as toFileUrl } from "node:url";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
 import { CLI_BIN } from "../constants.ts";
-import { ensurePlanIdentity } from "../plan-store/index.ts";
+
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";

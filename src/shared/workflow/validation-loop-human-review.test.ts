@@ -1,7 +1,8 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -480,7 +481,7 @@ for (const reportedFix of [false, true]) {
             let patch = "";
             let conversation: CodeReviewConversation | undefined;
             let ciRuns = 0;
-            await preparePlanWorkflow(projectRoot, "p");
+            await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, "p");
             const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
             const reviewedAt = initialPlan?.attrs.humanReviewedAt;
             const decision = initialPlan?.attrs.humanReviewDecision;
@@ -596,7 +597,7 @@ async function makeConversationReview(nonGitInPlace = false) {
 
 test("a Code Review edit followed by a revert is reply-only", async () => {
     const { projectRoot, hostedSession, sourcePath, triageMeta } = await makeConversationReview();
-    await preparePlanWorkflow(projectRoot, "p");
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, "p");
     const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
     const initialEvidence = await readDeliveryEvidence(
         projectRoot,
@@ -726,7 +727,7 @@ test("a Code Review edit with a plain-text blocker invalidates review but pauses
 for (const throws of [false, true]) {
     test(`a Code Review turn with ${throws ? "a failed agent" : "no agent answer"} rearms review with an error without CI`, async () => {
         const { projectRoot, hostedSession, triageMeta } = await makeConversationReview();
-        await preparePlanWorkflow(projectRoot, "p");
+        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, "p");
         const initialPlan = await checkoutPlanDocuments.open(projectRoot).load("p");
         const initialEvidence = await readDeliveryEvidence(
             projectRoot,

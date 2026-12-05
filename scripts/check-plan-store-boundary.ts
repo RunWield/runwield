@@ -85,6 +85,8 @@ const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts
 const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
 const checkoutPlanLocations = "packages/plans/checkout-plan-locations.ts";
+const checkoutWorkflowPreparation = "packages/plans/checkout-workflow-preparation.ts";
+const retiredWorkflowPreparation = ["src/plan-store/preparation.ts", "src/plan-store/workflows.ts"];
 const checkoutWorkflowReference = "packages/plans/checkout-workflow-reference.ts";
 const checkoutWorkflowAccess = "packages/plans/checkout-workflow-access.ts";
 const checkoutAccessHost = "packages/plans/checkout-access-host.ts";
@@ -100,7 +102,6 @@ const checkoutAccessOperations: Readonly<Record<string, readonly string[]>> = {
 };
 const checkoutWorkflowHostImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/access.ts": ["retainLocalPlanAccess"],
-    "src/plan-store/preparation.ts": ["selectLocalPlanAccess"],
     "src/plan-store/collaboration/operations.ts": ["selectLocalPlanAccess"],
     "src/shared/workflow/package-execution.integration.test.ts": ["retainLocalPlanAccess"],
     "src/shared/workflow/package-lifecycle.integration.test.ts": ["retainLocalPlanAccess"],
@@ -340,7 +341,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/doctor.ts": ["inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
-        "src/plan-store/preparation.ts": ["findTargetBranchPlan"],
+        [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
         "src/plan-store/resources.ts": ["loadTargetPlan"],
         "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
         "src/shared/workflow/planning-target.ts": ["resolveExistingTargetSnapshot"],
@@ -531,6 +532,7 @@ const privateMembers = new Set([
     checkoutPlanIdentity,
     checkoutWorkflowAccess,
     checkoutPlanLocations,
+    checkoutWorkflowPreparation,
     checkoutPlanUpdates,
     checkoutAccessHost,
     publishedSources,
@@ -629,11 +631,9 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     "src/plan-store/doctor.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/preparation.ts": ["inspectLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [recordingBacklink]: ["withLocalProjectAction"],
     "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
-    "src/plan-store/workflows.ts": ["inspectLocalHomeStore"],
     "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
     "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
@@ -1236,12 +1236,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             const allowed =
                 file === "src/plan-store.ts"
                     ? ["ensurePlanIdentity", "ensurePlanIdentityLocked"]
-                    : file === "src/plan-store/checkout-mutations.ts" || isTestCaller(file)
-                      ? ["ensurePlanIdentity"]
-                      : [];
+                    : ["ensurePlanIdentity"];
             if (
                 !file.startsWith("packages/plans/") &&
-                (specifier !== "@runwield/plans/checkout-plan-identity" || !isAllowedReviewImport(node, allowed))
+                (specifier !== "@runwield/plans/checkout-plan-identity" ||
+                    ts.isExportDeclaration(node.parent) ||
+                    !isAllowedReviewImport(node, allowed))
             )
                 violations.push({
                     file,
@@ -1341,6 +1341,19 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Import checkout Plan reads directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (retiredWorkflowPreparation.includes(target) || target === checkoutWorkflowPreparation) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/checkout-workflow-preparation" ||
+                    !isAllowedNamedImport(node, ["checkoutWorkflowPreparation", "PackageExecutionContinuation"]))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import deliberate workflow preparation directly from the Plans entry point.",
                 });
             return;
         }
@@ -1530,6 +1543,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 (specifier !== "@runwield/plans/publication-recovery" &&
                     file !== checkoutWorkflowAccess &&
+                    file !== checkoutWorkflowPreparation &&
                     file !== checkoutPublication &&
                     file !== recording &&
                     file !== recordingAuthority) ||

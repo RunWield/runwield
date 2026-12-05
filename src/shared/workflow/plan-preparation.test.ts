@@ -1,11 +1,10 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { strictEqual, ok } from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
-
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Plan preparation\n" });
 
@@ -18,7 +17,7 @@ test("Canonical Plan actions retain allocated identity through document saves", 
         strictEqual(pending?.readAvailability?.kind, undefined);
         ok(pending?.attrs.planId);
 
-        await preparePlanWorkflow(root, "demo");
+        await checkoutWorkflowPreparation.prepareWorkflow(root, "demo");
         const prepared = await checkoutPlanDocuments.open(root).load("demo");
         ok(prepared?.attrs.planId);
         strictEqual(prepared.attrs.planId, pending.attrs.planId);

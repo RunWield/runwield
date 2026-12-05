@@ -55,3 +55,27 @@ reattach a checkout. Canonical Session planning still follows managed Plan prepa
 execution admission. [Checkout Plan access](checkout-plan-access.md) ·
 [Checkout Plan documents](checkout-plan-documents.md) ·
 [Project Runtime reattachment](../../../packages/project-runtime/worktree-reattach.ts)
+
+
+## Deliberate workflow preparation
+
+Checkout hosts use `checkoutWorkflowPreparation` from `@runwield/plans/checkout-workflow-preparation`
+when a user starts or advances a Plan action. It uses the existing checkout admission, Plan documents,
+controller, transition recovery, and publication owners. Workflow supplies the resolved execution target and
+runs the Git, Session, and validation steps. [Implementation](../../../packages/plans/checkout-workflow-preparation.ts)
+
+| Operation | Contract |
+| --- | --- |
+| `prepareController(projectRoot, planName)` | Admits a canonical Plan if needed. For a retained Plan, prepares the registry, checks the registered document when its checkout exists, initializes the controller, and returns the document checkout. |
+| `prepareWorkflow(projectRoot, planName, access?)` | Selects or reopens the admitted Plan. For a canonical Plan, enters Project Runtime, reconciles pending Plan transitions under workflow locks, and releases an abandoned attempt only after confirming settlement. An unfinished managed import continues under its checked original execution owner. For a retained Plan, prepares the controller and backfills a missing ID for an eligible saved document. Refreshes applicable publication proof for validated Plans, including target-only documents, and returns the current location. |
+| `prepareDependencies(projectRoot, parentPlan)` | Prepares each child under its existing owner before the host evaluates a sibling dependency. |
+| `withExecutionAdmission(cwd, planName, run)` | Prepares the registry and holds the admitted workflow locks and execution journal scope while the host starts execution. Reconciles an abandoned attempt before running and returns a typed continuation error when the attempt belongs to another repository. Runs the callback directly for retained checkout execution. |
+| `reserveExecution(planName, request)` | Checks the expected revision and verifies the reviewed input under the owner's locks. Keeps an eligible existing attempt or reserves the new attempt with its owner, repository, and immutable inputs. Records the resolved target when the definition has none. Without a canonical admission, returns the proposed or generated attempt ID for the retained checkout workflow. |
+| `readFrozenExecutionDocuments(planName, input)` | Matches the supplied input to the recorded attempt and checks the Plan's membership. Returns its approved Markdown and the combined documents from the retained versions. Returns no package documents for retained checkout execution. |
+| `prepareValidationInput(cwd, planName)` | Checks that the recorded attempt belongs to the current repository. Recovers interrupted recording preparation and checks the retained input when publication has yet to record it. |
+
+The `PlanExecutionReservation` request and `FrozenPlanExecutionDocuments` result types are available from
+`@runwield/plans/execution`. `PackageExecutionContinuation` is exported with the preparation operations and
+carries the existing attempt binding. Transitions that still require evidence and conflicting ownership surface
+as errors. Passive Plan reads continue to use `checkoutPlanLocations.inspect` or the checkout document catalog.
+Preparing controller and publication facts leaves creation of a planning checkout to the session-start workflow.

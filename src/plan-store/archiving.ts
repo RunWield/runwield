@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readRetainedManagedExecution } from "@runwield/plans/managed-retained-execution-files";
 import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
@@ -197,8 +198,9 @@ export async function archivePlansByStatus(
     }
 
     await (await import("@runwield/plans/checkout-worktree-registry")).prepareWorktreeRegistry(cwd);
-    const { preparePlanWorkflow } = await import("./preparation.ts");
-    for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
+
+    for (const plan of await checkoutPlanDocuments.open(cwd).list())
+        await checkoutWorkflowPreparation.prepareWorkflow(cwd, plan.name);
     const plans = await checkoutPlanDocuments.open(cwd).list();
     const childrenByParent = new Map<string, typeof plans>();
     for (const plan of plans) {

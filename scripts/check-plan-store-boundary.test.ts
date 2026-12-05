@@ -56,6 +56,19 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
     );
 });
 
+test("checkout workflow preparation has one public Plans entry point", () => {
+    const file = "src/tools/example.ts";
+    const entry = "@runwield/plans/checkout-workflow-preparation";
+    equal(inspectPlanStoreImports(file, `import { checkoutWorkflowPreparation } from "${entry}";`).length, 0);
+    for (const source of [
+        `export { checkoutWorkflowPreparation } from "${entry}";`,
+        'import { checkoutWorkflowPreparation } from "../../packages/plans/checkout-workflow-preparation.ts";',
+        'import { preparePlanWorkflow } from "../plan-store/preparation.ts";',
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
+});
+
 test("only named checkout write adapters can import their assigned write operations", () => {
     const entry = "@runwield/plans/checkout-plan-writes";
     for (const [file, source] of [

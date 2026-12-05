@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { ensurePlanIdentity, ensurePlanIdentityLocked } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
@@ -799,8 +800,8 @@ async function resolveActivePlanNameOrId(cwd: string, planNameOrId: string): Pro
     if (isHiddenPlanName(canonicalizeStoredPlanName(planNameOrId).name)) {
         throw new Error(`Use an active Plan name, not ${ARCHIVED_DIR_NAME}/...: ${planNameOrId}`);
     }
-    const { preparePlanWorkflow } = await import("./plan-store/preparation.ts");
-    await preparePlanWorkflow(cwd, planNameOrId);
+
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, planNameOrId);
     // Archive and restore move documents; resolving a name must not start a planning attempt.
     const location = await checkoutPlanLocations.inspect(cwd, planNameOrId);
     const byName = location.plan;
@@ -828,7 +829,7 @@ async function resolveActivePlanNameOrId(cwd: string, planNameOrId: string): Pro
             throw new Error(`Duplicate planId values found for ${planId}; repair plan front matter before continuing.`);
         }
         if (matches.length === 1) {
-            await preparePlanWorkflow(cwd, matches[0].name);
+            await checkoutWorkflowPreparation.prepareWorkflow(cwd, matches[0].name);
             const loaded = await prepareStoredPlan(getPlanDocumentRoot(matches[0].path), matches[0].name);
             if (loaded) return { name: matches[0].name, ...loaded };
         }

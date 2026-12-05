@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -24,7 +25,6 @@ import { join } from "node:path";
 import { seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 import { type PlanDocumentMetadata } from "@runwield/plans";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";

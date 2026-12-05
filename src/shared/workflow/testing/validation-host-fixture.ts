@@ -29,7 +29,8 @@ import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import { packageController } from "../../../plan-store/workflows.ts";
+import { readPlanPackageControllerState } from "@runwield/plans/package-storage";
+import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import {
@@ -225,7 +226,12 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
         },
         async checkpointBytes() {
             return await checkoutPlanAccess.withWorkflow(root, "p", async () =>
-                JSON.stringify(await packageController(await selectedPackage("p"))),
+                JSON.stringify(
+                    await readPlanPackageControllerState(
+                        currentPackageProject()!,
+                        (await selectedPackage("p")).metadata,
+                    ),
+                ),
             );
         },
         evidence() {

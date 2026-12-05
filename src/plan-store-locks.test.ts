@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
 import { assertEquals } from "./testing/assertions.ts";
@@ -10,7 +11,6 @@ import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import { injectFrontMatter } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "./plan-store/index.ts";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";

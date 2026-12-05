@@ -1,7 +1,8 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import {
@@ -291,7 +292,7 @@ async function acceptedRepairOutcome(
 async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string): Promise<void> {
     const workflow = hostedSession.getActiveExecutionWorkflow();
     if (!workflow?.planName) return;
-    await preparePlanWorkflow(cwd, workflow.planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, workflow.planName);
     const plan = await checkoutPlanDocuments.open(cwd).load(workflow.planName);
     if (!plan) return;
     const prior = plan.attrs.validationCheckpoint;

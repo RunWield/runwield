@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
@@ -35,7 +36,6 @@ import { CLI_BIN, getCwd } from "../../constants.ts";
 import {
     archiveObservedPlan,
     observeCheckoutPlan,
-    ensurePlanIdentity,
     openPlanStoreForCheckout,
     onboardExternalPlan,
 } from "../../plan-store/index.ts";

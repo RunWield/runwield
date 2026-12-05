@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
@@ -33,7 +34,7 @@ import { CLI_BIN } from "../constants.ts";
 import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { getPlansDir } from "../plan-store.ts";
-import { ensurePlanIdentity } from "./index.ts";
+
 import {
     enterProjectRuntime,
     inspectProjectRuntimeLayout,

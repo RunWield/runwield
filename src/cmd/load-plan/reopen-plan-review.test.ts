@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { ok as assert } from "node:assert/strict";
@@ -9,7 +10,6 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { renamePlan } from "../../plan-store/index.ts";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";

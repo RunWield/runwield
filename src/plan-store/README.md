@@ -97,6 +97,10 @@ admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-arch
 Use `checkoutPlanLocations` from `@runwield/plans/checkout-plan-locations` to inspect Workflow Plan documents and
 resolve their checkout authority for actions. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
 
+Use `checkoutWorkflowPreparation` from `@runwield/plans/checkout-workflow-preparation` for deliberate controller
+and Plan preparation, sibling dependency preparation, execution admission and reservation, and retained validation
+inputs. [Deliberate workflow preparation](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
+
 Project Runtime migration uses `recoverLegacyPlanControllers` with bounded locations checked for symlinks.
 The operation takes controller inode locks, archives original bytes and recovers missing completion reports without
 entering the runtime again.

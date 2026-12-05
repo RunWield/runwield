@@ -1,3 +1,5 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -20,11 +22,8 @@ import { projects } from "@runwield/projects";
 import { planControllerRoot } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { preparePlanValidationInput } from "../../plan-store/index.ts";
-
-import { preparePlanController } from "../../plan-store/index.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { runPlansDoctor } from "../../cmd/plans/doctor.ts";
 import { isRecordedProcessAlive, readProcessIdentity } from "../process-identity.ts";
@@ -129,7 +128,7 @@ async function validationPlanSource(args: RunValidationAttemptArgs) {
 
 async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimResult> {
     const projectRoot = args.projectRoot;
-    await preparePlanController(projectRoot, args.planName);
+    await checkoutWorkflowPreparation.prepareController(projectRoot, args.planName);
     const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
     const canonical = checkoutPlanAccess.hasCanonicalAccess();
     const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
@@ -531,7 +530,7 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
             () => runValidationAttempt(args),
             args.expectedPlanId,
         );
-    await preparePlanValidationInput(args.projectRoot, args.planName);
+    await checkoutWorkflowPreparation.prepareValidationInput(args.projectRoot, args.planName);
     return await continueValidationAttempt(
         { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
         0,

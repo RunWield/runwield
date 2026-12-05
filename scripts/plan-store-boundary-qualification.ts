@@ -136,7 +136,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/transition-journal.ts",
             "packages/plans/package-storage.ts",
             "src/plan-store/transitions.ts",
-            "src/plan-store/workflows.ts",
         ],
     },
     "src/plan-store/project-work-records.test.ts": {
@@ -153,11 +152,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store/testing/review-contention.ts": {
         reason: "Exercise the native review transition from another process while the Plan owner holds the lock.",
-        modules: [
-            "packages/plans/transition-journal.ts",
-            "src/plan-store/transitions.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/transition-journal.ts", "src/plan-store/transitions.ts"],
     },
     "src/plan-store.test.ts": {
         reason: "Legacy owner unit qualification for parsing, journaled writes, identity, locks and archive persistence.",
@@ -170,7 +165,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/attached/document-host-fixture.ts": {
         reason: "Separate-process MCP fixture admits a known real package and checks durable host-read evidence.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: ["packages/plans/package-storage.ts"],
     },
     "src/shared/attached/execution-consent.test.ts": {
         reason: "Inject an applying execution journal after a real consent/start operation to qualify lost-write reconciliation.",
@@ -201,7 +196,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/lifecycle-metadata.ts",
             "src/plan-store/import-packages.ts",
             "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
         ],
     },
     "packages/plans/testing/retained-review.ts": {
@@ -229,8 +223,8 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/workflow-controller.ts",
             "src/plan-store/events.ts",
             "packages/plans/package-storage.ts",
+            "packages/plans/project-plan-files.ts",
             "src/plan-store/transitions.ts",
-            "src/plan-store/workflows.ts",
             "packages/plans/project-workflow-scope.ts",
         ],
     },
@@ -256,19 +250,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/package-execution.integration.test.ts": {
         reason: "Owner execution qualification inspects frozen documents and arranges stale definitions for dispatch refusal.",
-        modules: [
-            "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
     "src/shared/workflow/package-generated-artifact.test.ts": {
         reason: "Owner generated-artifact qualification inspects immutable input and generated QA recovery without source fallback.",
-        modules: [
-            "packages/plans/artifact-files.ts",
-            "packages/plans/lifecycle-metadata.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/artifact-files.ts", "packages/plans/lifecycle-metadata.ts"],
     },
     "src/shared/workflow/package-lifecycle-recovery.test.ts": {
         reason: "Poison/recover lifecycle journals and qualify the private retained-source continuation boundary.",
@@ -280,24 +266,18 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "src/plan-store/import-packages.ts",
             "packages/plans/package-storage.ts",
             "packages/plans/retained-checkout.ts",
-            "src/plan-store/workflows.ts",
             "packages/plans/project-workflow-scope.ts",
         ],
     },
     "src/shared/workflow/package-lifecycle.integration.test.ts": {
         reason: "Owner lifecycle qualification for immutable review/readiness input, rename and execution artifact invariants.",
-        modules: [
-            "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
     "src/shared/workflow/package-project.integration.test.ts": {
         reason: "Owner admission qualification for nested Project/Plan scopes and identity isolation.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
             "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
             "packages/plans/project-workflow-scope.ts",
         ],
     },
@@ -307,11 +287,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/package-publication-refusal.test.ts": {
         reason: "Arrange conflicting package ownership/candidate metadata and assert publication refusal without losing proof.",
-        modules: [
-            "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
     "src/shared/workflow/package-publication-validation-recovery.test.ts": {
         reason: "Inspect durable package publication proof across failed validation and recovery.",
@@ -319,23 +295,15 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/package-publication.integration.test.ts": {
         reason: "Owner publication qualification inspects exact package receipts through real Git effects and resume.",
-        modules: [
-            "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
     "src/shared/workflow/package-session-validation.test.ts": {
         reason: "Owner/Session composition qualification carries a recorded immutable package input through validation.",
-        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/workflows.ts"],
+        modules: ["packages/plans/lifecycle-metadata.ts"],
     },
     "src/shared/workflow/package-work-record-delivery.integration.test.ts": {
         reason: "Inspect sealed package evidence across real delivery and Recorder handoff.",
-        modules: [
-            "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
     "src/shared/workflow/package-work-record-recovery.test.ts": {
         reason: "Inspect durable publication manifests across interrupted Work Record copy/recording recovery.",
@@ -367,17 +335,12 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         modules: [
             "packages/plans/lifecycle-metadata.ts",
             "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
             "packages/plans/project-workflow-scope.ts",
         ],
     },
     "src/shared/workflow/testing/package-recording-process.ts": {
         reason: "Restart-process fixture resumes a recorded admission and observes real Recorder settlement.",
-        modules: [
-            "packages/plans/package-storage.ts",
-            "packages/plans/project-workflow-scope.ts",
-            "src/plan-store/workflows.ts",
-        ],
+        modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
     "src/shared/workflow/testing/package-recording-resume-scenario.ts": {
         reason: "Inspect durable publication manifests across interrupted Work Record recording and settlement recovery.",
@@ -385,23 +348,19 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/testing/package-source-process.ts": {
         reason: "Restart-process fixture reads sealed delivery sources and resumes failed Recorder work.",
-        modules: [
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-            "packages/plans/project-workflow-scope.ts",
-        ],
+        modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
     "src/shared/workflow/testing/publication-process-driver.ts": {
         reason: "Cross-process publication crash driver binds real package admission and native Plan lock evidence.",
-        modules: [
-            "packages/plans/package-storage.ts",
-            "src/plan-store/workflows.ts",
-            "packages/plans/project-workflow-scope.ts",
-        ],
+        modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
     "src/shared/workflow/testing/validation-host-fixture.ts": {
         reason: "Real validation fixture observes private controller/package evidence around external host turns.",
-        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/workflows.ts"],
+        modules: [
+            "packages/plans/lifecycle-metadata.ts",
+            "packages/plans/package-storage.ts",
+            "packages/plans/project-workflow-scope.ts",
+        ],
     },
     "src/shared/workflow/validation-test-helpers.ts": {
         reason: "Arrange real executed Plans and historical checkpoints for validation qualification; no fake Plan store.",
@@ -417,7 +376,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/ui/tui/testing/published-plan-fixture.ts": {
         reason: "Golden fixture selects retained versus canonical historical delivery evidence before public presentation.",
-        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/access.ts", "src/plan-store/workflows.ts"],
+        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/access.ts"],
     },
     "src/ui/tui/testing/scenario-runner.ts": {
         reason: "Golden fixture seeds lifecycle states and inspects persisted metadata for terminal scenario assertions.",
@@ -425,7 +384,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/ui/workspace/package-surface-qa.ts": {
         reason: "Disposable headed-browser launcher creates real packages, stale checkout copies and malformed-package fixtures.",
-        modules: ["packages/plans/package-storage.ts", "src/plan-store/workflows.ts"],
+        modules: ["packages/plans/package-storage.ts"],
     },
 };
 

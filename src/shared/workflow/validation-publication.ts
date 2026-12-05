@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { formatWorkRecordRetryCommand } from "@runwield/workflow/work-record-recording";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
@@ -6,7 +7,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
 import {
@@ -265,7 +266,7 @@ export async function runPublicationPhase(
     for (let attempt = 1; ; attempt += 1) {
         try {
             args.session.assertLive();
-            await preparePlanWorkflow(context.projectRoot, args.planName);
+            await checkoutWorkflowPreparation.prepareWorkflow(context.projectRoot, args.planName);
             args.session.releaseActiveAgent();
             const outcome = await checkoutPlanPublication.withScope(
                 context.projectRoot,

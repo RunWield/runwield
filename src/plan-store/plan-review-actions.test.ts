@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, legacyPlanFixturePath, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
@@ -14,7 +15,6 @@ import {
     parsePlanFrontMatter,
     type PlanFrontMatter,
 } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "./index.ts";
 
 import {
     addEntry as addRegistryEntry,

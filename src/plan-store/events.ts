@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -24,7 +25,6 @@ import {
     commitPackageWorkflowMetadata,
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
-import { preparePlanWorkflow } from "./preparation.ts";
 
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
@@ -303,7 +303,7 @@ async function recordPlanEventCommit(
                 throw new Error("A historical package receipt cannot complete another execution.");
         }
     }
-    await preparePlanWorkflow(cwd, planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
     // The caller's project root locates the controller, not necessarily the Plan.
     // Resolve once before the transaction, then keep that document locked even
     // if the event retires its execution attempt.
@@ -397,7 +397,7 @@ async function recordPlanEventCommit(
                 typeof preflightPlan.attrs.parentPlan === "string"
                     ? preflightPlan.attrs.parentPlan
                     : "";
-            if (parentPlanName) await preparePlanWorkflow(cwd, parentPlanName);
+            if (parentPlanName) await checkoutWorkflowPreparation.prepareWorkflow(cwd, parentPlanName);
             const siblings = parentPlanName ? await prepareCompletionSiblings(cwd, parentPlanName) : [];
             const siblingPaths = new Map(siblings.map((child) => [child.name, child.path]));
             const resources: TransitionResource[] = [
@@ -590,7 +590,7 @@ export async function stageValidationPassedInExecutionWorktree({
     planName,
     details = {},
 }: StageValidationRequest): Promise<ValidationPassedStagingResult> {
-    await preparePlanWorkflow(executionCwd, planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(executionCwd, planName);
     const planPath = `docs/plans/${planName}.md`;
     const executionPlan = await checkoutPlanDocuments.open(executionCwd).load(planName);
     if (!executionPlan) throw new Error(`Plan not found in its execution worktree: ${planName}`);

@@ -457,6 +457,11 @@ Plans owns checkout selection, workflow admission, saved attempt continuation, a
 
 Plans locates Workflow Plans for checkout hosts, selects Git evidence for missing retained execution checkouts, and asks Project Runtime to reattach the verified attempt during deliberate actions. [Checkout Workflow Plan locations](runwield-package-architecture/checkout-plan-locations.md)
 
+Plans prepares controller, publication, and sibling dependency facts before deliberate actions. It owns admission
+through execution preparation, the reservation of reviewed inputs, and the retained inputs used by execution and
+validation. Workflow runs checkout preparation and verification using those records.
+[Deliberate workflow preparation](runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
+
 Plans owns checkout-bound operational catalog and document reads for native, managed and retained sources.
 `checkoutPlanUpdates` owns checked definition edits, validation checkpoints, Epic integration reviews and confirmed
 deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
