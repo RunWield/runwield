@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
+import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { startRemoteControlService } from "./control.ts";
 import process from "node:process";
 import { test } from "node:test";
@@ -15,7 +15,11 @@ import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { installMemoryProcessFixture } from "./memory-process-fixture.ts";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
-import { configureRemoteMemoryConnection, type MemoryRequest, requestRemoteMemory } from "./memory-bridge.ts";
+import {
+    configureRemoteMemoryConnection,
+    type MemoryRequest,
+    requestRemoteMemory,
+} from "@runwield/session-runtime/remote/memory";
 
 test("remote Memory stores on the laptop and shares local core memories without a server binary", async () => {
     await withRemoteRuntimeFixture(async (f) => {

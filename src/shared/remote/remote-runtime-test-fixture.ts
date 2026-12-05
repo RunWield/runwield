@@ -23,9 +23,9 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { projects } from "@runwield/projects";
-import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
+import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { writeWorkflowBinaryFixtures } from "../../testing/workflow-binary-fixtures.ts";
-import type { MemoryRequest } from "./memory-bridge.ts";
+import type { MemoryRequest } from "@runwield/session-runtime/remote/memory";
 import {
     type RuntimeCommandFixture,
     type RuntimeCommandFixtureOptions,

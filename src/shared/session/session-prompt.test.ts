@@ -27,8 +27,6 @@ import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import {
-    assembleFinalSystemPrompt,
-    assembleFinalSystemPromptWithContextProjection,
     buildAgentSession,
     ensureRootAgentSession,
     runIsolatedAgentSession,
@@ -36,6 +34,7 @@ import {
     runPrompt,
     runRootTurn,
 } from "./session.ts";
+import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { readGlobalAgentMd } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
@@ -69,7 +68,7 @@ function sessionPromptTest(name: string, fn: PromptTest) {
 
 const promptGitFixture = defineCommittedGitFixture();
 
-sessionPromptTest("assembleFinalSystemPrompt includes project-state context only when provided", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes project-state context only when provided", async () => {
     const agentDef = {
         name: "test",
         displayName: "Test",
@@ -80,26 +79,45 @@ sessionPromptTest("assembleFinalSystemPrompt includes project-state context only
             "## Project Context\n\n{{PROJECT_STATE_CONTEXT}}\n{{PROJECT_AGENTSMD}}\n\n{{AVAILABLE_TOOLS}}\n{{GLOBAL_AGENTSMD}}\n{{MEMORIES}}\n{{SKILLS}}\n{{IMAGE_ATTACHMENTS_SECTION}}\n{{BUNDLED_AGENT_DEFS_DIR}}",
     };
 
-    const withoutContext = await assembleFinalSystemPrompt(agentDef, [], [], getCwd());
-    const withContext = await assembleFinalSystemPrompt(agentDef, [], [], getCwd(), "Greenfield note.");
+    const { prompt: withoutContext } = await assembleNativeSystemPrompt({
+        agent: agentDef,
+        toolNames: [],
+        customTools: [],
+        cwd: getCwd(),
+    });
+    const { prompt: withContext } = await assembleNativeSystemPrompt({
+        agent: agentDef,
+        toolNames: [],
+        customTools: [],
+        cwd: getCwd(),
+        projectStateContext: "Greenfield note.",
+    });
 
     assertEquals(withoutContext.includes("### Project State"), false);
     assertStringIncludes(withContext, "### Project State\n\nGreenfield note.");
 });
 
-sessionPromptTest("assembleFinalSystemPrompt includes the Session naming reminder only while unnamed", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes the Session naming reminder only while unnamed", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-prompt-session-name-"));
     try {
         const reminder = "If this Session is unnamed, call `set_session_name` early with a short descriptive name.";
         const agentDef = await agentRegistry.get(primaryAgentIds.GUIDE, projectRoot);
         const sessionManager = SessionManager.inMemory(projectRoot);
 
-        const unnamed = await assembleFinalSystemPrompt(agentDef, agentDef.tools, [], projectRoot, "", {
+        const { prompt: unnamed } = await assembleNativeSystemPrompt({
+            agent: agentDef,
+            toolNames: agentDef.tools,
+            customTools: [],
+            cwd: projectRoot,
             sessionManager,
         });
 
         sessionManager.appendSessionInfo("router supplied name");
-        const named = await assembleFinalSystemPrompt(agentDef, agentDef.tools, [], projectRoot, "", {
+        const { prompt: named } = await assembleNativeSystemPrompt({
+            agent: agentDef,
+            toolNames: agentDef.tools,
+            customTools: [],
+            cwd: projectRoot,
             sessionManager,
         });
 
@@ -112,7 +130,7 @@ sessionPromptTest("assembleFinalSystemPrompt includes the Session naming reminde
     }
 });
 
-sessionPromptTest("assembleFinalSystemPrompt suppresses the Session naming reminder for sanitized names", async () => {
+sessionPromptTest("assembleNativeSystemPrompt suppresses the Session naming reminder for sanitized names", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-prompt-sanitized-session-name-"));
     try {
         const reminder = "If this Session is unnamed, call `set_session_name` early with a short descriptive name.";
@@ -120,7 +138,11 @@ sessionPromptTest("assembleFinalSystemPrompt suppresses the Session naming remin
         const sessionManager = SessionManager.inMemory(projectRoot);
         sessionManager.appendSessionInfo("  router\n\tsupplied name  ");
 
-        const prompt = await assembleFinalSystemPrompt(agentDef, agentDef.tools, [], projectRoot, "", {
+        const { prompt } = await assembleNativeSystemPrompt({
+            agent: agentDef,
+            toolNames: agentDef.tools,
+            customTools: [],
+            cwd: projectRoot,
             sessionManager,
         });
 
@@ -131,11 +153,11 @@ sessionPromptTest("assembleFinalSystemPrompt suppresses the Session naming remin
     }
 });
 
-sessionPromptTest("assembleFinalSystemPrompt includes Git branch and clean state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes Git branch and clean state for Git projects", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-clean-" });
     try {
-        const prompt = await assembleFinalSystemPrompt(
-            {
+        const { prompt } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -143,10 +165,10 @@ sessionPromptTest("assembleFinalSystemPrompt includes Git branch and clean state
                 tools: [],
                 systemPrompt: "{{PROJECT_STATE_CONTEXT}}",
             },
-            [],
-            [],
-            projectRoot,
-        );
+            toolNames: [],
+            customTools: [],
+            cwd: projectRoot,
+        });
 
         assertStringIncludes(prompt, "- Git Branch: main\n- Git Work tree: clean");
     } finally {
@@ -154,14 +176,14 @@ sessionPromptTest("assembleFinalSystemPrompt includes Git branch and clean state
     }
 });
 
-sessionPromptTest("assembleFinalSystemPrompt includes Git branch and dirty state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes Git branch and dirty state for Git projects", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-dirty-" });
     try {
         await fsWriteFile(join(projectRoot, "dirty.txt"), "changed\n");
         await git(projectRoot, ["checkout", "-b", "feature/git-prompt-state"]);
 
-        const prompt = await assembleFinalSystemPrompt(
-            {
+        const { prompt } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -169,10 +191,10 @@ sessionPromptTest("assembleFinalSystemPrompt includes Git branch and dirty state
                 tools: [],
                 systemPrompt: "{{PROJECT_STATE_CONTEXT}}",
             },
-            [],
-            [],
-            projectRoot,
-        );
+            toolNames: [],
+            customTools: [],
+            cwd: projectRoot,
+        });
 
         assertStringIncludes(prompt, "- Git Branch: feature/git-prompt-state\n- Git Work tree: dirty");
     } finally {
@@ -180,11 +202,11 @@ sessionPromptTest("assembleFinalSystemPrompt includes Git branch and dirty state
     }
 });
 
-sessionPromptTest("assembleFinalSystemPrompt omits Git state outside Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt omits Git state outside Git projects", async () => {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-prompt-non-git-"));
     try {
-        const prompt = await assembleFinalSystemPrompt(
-            {
+        const { prompt } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -192,10 +214,10 @@ sessionPromptTest("assembleFinalSystemPrompt omits Git state outside Git project
                 tools: [],
                 systemPrompt: "{{PROJECT_STATE_CONTEXT}}",
             },
-            [],
-            [],
-            projectRoot,
-        );
+            toolNames: [],
+            customTools: [],
+            cwd: projectRoot,
+        });
 
         assertEquals(prompt.includes("### Git State"), false);
     } finally {
@@ -203,7 +225,7 @@ sessionPromptTest("assembleFinalSystemPrompt omits Git state outside Git project
     }
 });
 
-sessionPromptTest("assembleFinalSystemPromptWithContextProjection attributes resident context", async () => {
+sessionPromptTest("assembleNativeSystemPrompt attributes resident context", async () => {
     const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-context-home-"));
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-context-project-"));
     const localSkillDir = join(projectRoot, ".wld", "skills", "visible-skill");
@@ -230,8 +252,8 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection attributes res
             ].join("\n"),
         );
 
-        const { prompt, projection } = await assembleFinalSystemPromptWithContextProjection(
-            {
+        const { prompt, projection } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -240,8 +262,8 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection attributes res
                 systemPrompt:
                     "Agent instructions {{AVAILABLE_TOOLS}} {{GLOBAL_AGENTSMD}} {{PROJECT_AGENTSMD}} {{MEMORIES}} {{SKILLS}} {{PROJECT_STATE_CONTEXT}} {{IMAGE_ATTACHMENTS_SECTION}} {{BUNDLED_AGENT_DEFS_DIR}}",
             },
-            ["read", "custom_tool"],
-            [
+            toolNames: ["read", "custom_tool"],
+            customTools: [
                 {
                     name: "custom_tool",
                     label: "Custom Tool",
@@ -250,15 +272,12 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection attributes res
                     parameters: Type.Object({
                         value: Type.String({ description: "Important schema-only value details" }),
                     }),
-                    execute: () => {
-                        throw new Error("Prompt projection must not execute the custom tool");
-                    },
                 },
             ],
-            projectRoot,
-            "Runtime project state",
-            { homeDir: tempHome },
-        );
+            cwd: projectRoot,
+            projectStateContext: "Runtime project state",
+            homeDir: tempHome,
+        });
 
         assertStringIncludes(prompt, "Global context instructions");
         assertStringIncludes(prompt, "Project context instructions");
@@ -298,6 +317,102 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection attributes res
         await fsRm(tempHome, { recursive: true }).catch(() => {});
         await fsRm(projectRoot, { recursive: true }).catch(() => {});
     }
+});
+
+sessionPromptTest("native prompt preserves effective tool order, schemas, and private attribution", async () => {
+    const schema = Type.Object({ value: Type.String({ description: "private schema" }) });
+    const shared = { description: "private shared sibling schema" };
+    const parameters = Object.assign(schema, {
+        first: shared,
+        second: shared,
+        cycle: schema,
+        method: () => "private function",
+    });
+    const customRead = {
+        name: "read",
+        label: "Project Reader",
+        description: "Read from the project",
+        promptSnippet: "Use the project reader",
+        promptGuidelines: ["Keep relative paths", "Read only what you need"],
+        parameters,
+        execute: () => {
+            throw new Error("Prompt projection must not execute a tool");
+        },
+    };
+    const customMemory = {
+        name: "memory",
+        label: "Project Memory",
+        description: "Use the project collection",
+        promptSnippet: "Use project Memory metadata",
+        promptGuidelines: ["Prefer Project keywords"],
+        parameters: Type.Object({ keyword: Type.String() }),
+    };
+    const { prompt, projection, effectiveToolDefinitions } = await assembleNativeSystemPrompt({
+        agent: {
+            name: "test",
+            displayName: "Test",
+            description: "",
+            model: "",
+            tools: [],
+            systemPrompt: "Tools:\n{{AVAILABLE_TOOLS}}",
+        },
+        toolNames: ["missing", "read", "memory"],
+        customTools: [customRead, customMemory],
+        cwd: getCwd(),
+    });
+
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    assertEquals(
+        prompt,
+        [
+            "Tools:",
+            "- missing - Built-in tool",
+            "- read - Use the project reader",
+            "- memory - Use project Memory metadata",
+            `Timezone: ${timezone}`,
+        ].join("\n"),
+    );
+    assertEquals(
+        effectiveToolDefinitions.map((tool) => tool.name),
+        ["read", "memory"],
+    );
+    assert(effectiveToolDefinitions[0].parameters === parameters);
+    assertEquals(effectiveToolDefinitions[1], customMemory);
+    assert(effectiveToolDefinitions[1].parameters === customMemory.parameters);
+    assertEquals("execute" in effectiveToolDefinitions[0], false);
+
+    const toolCategory = projection.categories.find((category) => category.id === "tools");
+    const schemaText =
+        '{"type":"object","properties":{"value":{"description":"private schema","type":"string"}},"required":["value"],' +
+        '"first":{"description":"private shared sibling schema"},"second":"[Circular]","cycle":"[Circular]"}';
+    const readTokens = estimateContextTextTokens(
+        [
+            "Tool: read",
+            "Label: Project Reader",
+            "Description: Read from the project",
+            "Prompt snippet: Use the project reader",
+            "Prompt guidelines: Keep relative paths\n- Read only what you need",
+            `Parameters schema: ${schemaText}`,
+        ].join("\n"),
+    );
+    assertEquals(
+        toolCategory?.items?.map((item) => item.name),
+        ["missing", "read", "memory"],
+    );
+    assertEquals(toolCategory?.items?.[1], { label: "read", name: "read", tokens: readTokens });
+    const memoryTokens = estimateContextTextTokens(
+        [
+            "Tool: memory",
+            "Label: Project Memory",
+            "Description: Use the project collection",
+            "Prompt snippet: Use project Memory metadata",
+            "Prompt guidelines: Prefer Project keywords",
+            `Parameters schema: ${JSON.stringify(customMemory.parameters)}`,
+        ].join("\n"),
+    );
+    assertEquals(toolCategory?.items?.[2], { label: "memory", name: "memory", tokens: memoryTokens });
+    assertEquals(JSON.stringify(projection).includes("private schema"), false);
+    assertEquals(JSON.stringify(projection).includes("Use the project reader"), false);
 });
 
 sessionPromptTest("core memories stored from the checkout are injected into its worktree prompt", async () => {
@@ -344,8 +459,8 @@ esac
             {} as ExtensionToolContext,
         );
 
-        const { prompt, projection } = await assembleFinalSystemPromptWithContextProjection(
-            {
+        const { prompt, projection } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -353,10 +468,10 @@ esac
                 tools: [],
                 systemPrompt: "Agent instructions {{MEMORIES}}",
             },
-            [],
-            [],
-            worktree,
-        );
+            toolNames: [],
+            customTools: [],
+            cwd: worktree,
+        });
 
         assertStringIncludes(prompt, "Core memory from Mnemoteca");
         assertStringIncludes(prompt, "Second core memory");
@@ -364,6 +479,36 @@ esac
         const coreMemoryItem = projection.categories.find((category) => category.id === "core_memories")?.items?.[0];
         assertEquals(coreMemoryItem?.source, "mnemoteca");
         assertEquals(coreMemoryItem?.label, "Core Memories");
+
+        const calls = await fsReadFile(commandLog, "utf8");
+        const base = {
+            name: "test",
+            displayName: "Test",
+            description: "",
+            model: "",
+            tools: [],
+        };
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const omitted = await assembleNativeSystemPrompt({
+            agent: { ...base, systemPrompt: "Agent instructions" },
+            toolNames: [],
+            customTools: [],
+            cwd: worktree,
+        });
+        const bounded = await assembleNativeSystemPrompt({
+            agent: { ...base, systemPrompt: "Agent instructions {{MEMORIES}}:{{MEMORIES}}" },
+            toolNames: [],
+            customTools: [],
+            cwd: worktree,
+            mode: "bounded-remote",
+        });
+        assertEquals(omitted.prompt, `Agent instructions\nTimezone: ${timezone}`);
+        assertEquals(bounded.prompt, `Agent instructions :\nTimezone: ${timezone}`);
+        assertEquals(await fsReadFile(commandLog, "utf8"), calls);
+        assertEquals(
+            bounded.projection.categories.some((category) => category.id === "core_memories"),
+            false,
+        );
     } finally {
         if (previousPath === undefined) delete process.env["PATH"];
         else process.env["PATH"] = previousPath;
@@ -372,7 +517,7 @@ esac
     }
 });
 
-sessionPromptTest("assembleFinalSystemPromptWithContextProjection excludes omitted placeholder context", async () => {
+sessionPromptTest("assembleNativeSystemPrompt excludes omitted placeholder context", async () => {
     const originalHome = process.env["HOME"];
     const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-context-home-"));
     const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-context-project-"));
@@ -388,8 +533,8 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection excludes omitt
             ["---", "name: visible-skill", "description: Visible skill", "---", "Full skill body"].join("\n"),
         );
 
-        const { prompt, projection } = await assembleFinalSystemPromptWithContextProjection(
-            {
+        const { prompt, projection } = await assembleNativeSystemPrompt({
+            agent: {
                 name: "test",
                 displayName: "Test",
                 description: "Test agent",
@@ -397,11 +542,11 @@ sessionPromptTest("assembleFinalSystemPromptWithContextProjection excludes omitt
                 tools: [],
                 systemPrompt: "Bare agent instructions.",
             },
-            ["see_image"],
-            [],
-            projectRoot,
-            "Runtime project state",
-        );
+            toolNames: ["see_image"],
+            customTools: [],
+            cwd: projectRoot,
+            projectStateContext: "Runtime project state",
+        });
 
         assertEquals(prompt.includes("Global context instructions"), false);
         assertEquals(prompt.includes("Project context instructions"), false);

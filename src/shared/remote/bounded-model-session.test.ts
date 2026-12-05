@@ -20,12 +20,14 @@ import {
     fauxAssistantMessage,
     fauxText,
     fauxToolCall,
+    getCurrentSystemPrompt,
     InMemoryCredentialStore,
     type ProviderStreams,
 } from "@earendil-works/pi-ai";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getModelRuntime } from "@runwield/pi-ai/models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
+import { configureRemoteMemoryConnection } from "@runwield/session-runtime/remote/memory";
 import { expandPromptTemplate, listPromptTemplates } from "@runwield/session-runtime/native-commands";
 import { expandSkillRecord, listSkills } from "@runwield/session-runtime/native-commands";
 import { createBoundedRemoteModelSession, resolveBoundedRemoteModelSelection } from "./bounded-model-session.ts";
@@ -106,7 +108,8 @@ test("bounded remote Pi session reads its project through a tool and sends the r
     await fsWriteFile(join(project, "RUNWIELD.md"), "remote-project-instructions");
     await fsWriteFile(
         join(project, ".wld", "agents", "engineer.md"),
-        "---\nname: Project Engineer\n---\nremote-project-agent-instructions\n",
+        "---\nname: Project Engineer\n---\nremote-project-agent-instructions\n" +
+            "Project Agent Core Memory [{{MEMORIES}}] ends here.\n",
     );
     await fsWriteFile(
         join(project, ".wld", "settings.json"),
@@ -121,11 +124,13 @@ test("bounded remote Pi session reads its project through a tool and sends the r
     const laptopSecret = `laptop-only-${crypto.randomUUID()}`;
     const contexts: string[] = [];
     const modelRequests: string[] = [];
+    const systemPrompts: string[] = [];
     const summary = `Laptop summary: ${scriptResult}`;
     const turnSummary = "Laptop turn context: shot.png described using see_image";
     const stream: ProviderStreams["streamSimple"] = (model, context, options) => {
         const result = createAssistantMessageEventStream();
         contexts.push(JSON.stringify(context));
+        systemPrompts.push(getCurrentSystemPrompt(context.messages));
         modelRequests.push(model.id);
         const reply =
             contexts.length === 1
@@ -198,14 +203,27 @@ test("bounded remote Pi session reads its project through a tool and sends the r
     await runtime.refresh({ allowNetwork: false });
     const bridge = new LocalModelBridge(runtime);
     const credential = "a".repeat(64);
-    const server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) =>
-        request.headers.get("Authorization") === `Bearer ${credential}`
-            ? handleModelRequest(bridge, request, new URL(request.url).pathname)
-            : new Response(null, { status: 401 }),
-    );
+    let memoryReads = 0;
+    const coreMemory = "private Core Memory available over the laptop route";
+    const server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
+        if (request.headers.get("Authorization") !== `Bearer ${credential}`) {
+            return new Response(null, { status: 401 });
+        }
+        const path = new URL(request.url).pathname;
+        if (path === "/memory") {
+            memoryReads++;
+            const { requestId }: { requestId: string } = await request.json();
+            return Response.json({
+                requestId,
+                result: { content: [{ type: "text", text: coreMemory }], details: { action: "list-core" } },
+            });
+        }
+        return handleModelRequest(bridge, request, path);
+    });
     const mount: RemoteMount = { globalRoot: root, lost: new Promise<void>(() => {}), close: () => Promise.resolve() };
+    const connection = { port: server.addr.transport === "tcp" ? server.addr.port : 0, credential };
+    const clearMemory = configureRemoteMemoryConnection({ ...connection, collection: "bounded-prompt-probe" });
     try {
-        const connection = { port: server.addr.transport === "tcp" ? server.addr.port : 0, credential };
         const tool = {
             name: "read_remote_sentinel",
             label: "Read remote sentinel",
@@ -389,9 +407,13 @@ test("bounded remote Pi session reads its project through a tool and sends the r
             );
             await session.prompt(request);
             assertEquals(contexts.length, 2);
+            assertStringIncludes(systemPrompts[0], "remote-project-agent-instructions");
+            assertStringIncludes(systemPrompts[0], "Project Agent Core Memory [] ends here.");
+            assertEquals(systemPrompts[0].includes("{{MEMORIES}}"), false);
+            assertEquals(systemPrompts[0].includes(coreMemory), false);
+            assertEquals(memoryReads, 0);
             assertStringIncludes(contexts[0], "mounted-laptop-instructions");
             assertStringIncludes(contexts[0], "remote-project-instructions");
-            assertStringIncludes(contexts[0], "remote-project-agent-instructions");
             assertStringIncludes(contexts[0], JSON.stringify(join(skillDir, "SKILL.md")).slice(1, -1));
             assertStringIncludes(contexts[0], "Run scripts/nested/read-sentinel.sh from this Skill directory");
             assertStringIncludes(contexts[0], "Use the remote-sentinel Skill and report the result");
@@ -443,6 +465,7 @@ test("bounded remote Pi session reads its project through a tool and sends the r
             session.dispose();
         }
     } finally {
+        clearMemory();
         bridge.close();
         await server.shutdown();
         await fsRm(root, { recursive: true });

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { getHomeDir } from "../../constants.ts";
-import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "../memory-collection.ts";
+import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { match as assertMatch, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { bindRemoteMemory, remoteMemoryIdentity } from "./memory-binding.ts";

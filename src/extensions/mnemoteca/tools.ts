@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
-import { requestRemoteMemory } from "../../shared/remote/memory-bridge.ts";
-import { resolveMemoryCollection } from "../../shared/memory-collection.ts";
+import { requestRemoteMemory } from "@runwield/session-runtime/remote/memory";
+import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
 import {
     toolRegistry,
     type DeleteMemoryRequest,

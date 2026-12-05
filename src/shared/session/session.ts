@@ -1,8 +1,5 @@
 import {
-    createSessionContextProjection,
-    estimateContextTextTokens,
     readNamedInvocationContextEntry,
-    type ContextProjectionItem,
     type NamedInvocationContextData,
     type NamedInvocationImageReference,
     type SessionContextProjection,
@@ -34,21 +31,8 @@ import type { RequestDispatchKind } from "@runwield/session-runtime/request-atte
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
-import { captureForegroundProcess } from "@runwield/resources/process";
 
-import { requestRemoteMemory } from "../remote/memory-bridge.ts";
-import { inspectMemoryCollection } from "../memory-collection.ts";
-
-import {
-    createBashToolDefinition,
-    createEditToolDefinition,
-    createFindToolDefinition,
-    createGrepToolDefinition,
-    createLsToolDefinition,
-    createReadToolDefinition,
-    createWriteToolDefinition,
-    SessionManager,
-} from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
@@ -57,13 +41,11 @@ import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import { createSingleEditToolDefinition } from "../../tools/edit.ts";
 import { createEditDocsToolDefinition, createWriteDocsToolDefinition } from "../../tools/docs-file-tools.ts";
-import { wrapPlanSafeFileTool } from "../../tools/plan-safe-file-tools.ts";
 import { createRunWieldGrepToolDefinition } from "../../tools/grep.ts";
 import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
 import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
 import { basename } from "node:path";
-import { getHomeDir } from "../../constants.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
 import cymbalExtension from "../../extensions/cymbal/index.ts";
@@ -95,12 +77,12 @@ import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { PersonalResourcePathError, remotePersonalResourcesActive } from "../remote/personal-resources.ts";
+import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
 import {
-    getPromptTemplatePaths,
-    listVisibleSkillCatalog,
-    readGlobalInstructionFile,
-    readProjectInstructionFile,
-} from "@runwield/session-runtime/native-commands";
+    assembleNativeSystemPrompt,
+    resolveEffectiveSessionToolNames,
+    type PromptToolDefinition,
+} from "@runwield/session-runtime/host/native-system-prompt";
 import {
     getPackagePromptTemplatePaths,
     resolveInstalledPackagePromptResources,
@@ -108,7 +90,6 @@ import {
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { sessionExecutionRecording, type ExecutionOutcome } from "@runwield/session-runtime/execution-recording";
-import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";
 import {
     nativePiRequestGuards,
@@ -135,12 +116,6 @@ interface SessionModelContext {
 }
 interface LegacyTextBlock {
     text?: string;
-}
-
-interface AssembleFinalSystemPromptWithContextProjectionResult {
-    prompt: string;
-    projection: SessionContextProjection;
-    effectiveToolDefinitions: PromptToolDefinition[];
 }
 
 type SessionSubAgentDefinition = RootAgentRebuildOptions["subAgentDefinition"];
@@ -363,376 +338,6 @@ function requireHostedSession(hostedSession: HostedSession | string | null | und
         throw new Error(`${caller}: hostedSession must be a HostedSession`);
     }
     return candidate;
-}
-
-/** Resolve the effective tool list for a session. */
-export function resolveEffectiveSessionToolNames(
-    agentTools: string[],
-    toolNames: string[] | undefined,
-    customToolNames: string[],
-): string[] {
-    const resolvedTools = agentRegistry.selectTools(agentTools, toolNames, customToolNames);
-    const normalizedTools = resolvedTools.map((toolName) =>
-        toolName === "multi_replace_file_content" ? "multi_file_edit" : toolName,
-    );
-    return [...new Set(normalizedTools)];
-}
-
-function removePromptPlaceholders(text: string): string {
-    return String(text || "").replace(/{{[A-Z0-9_]+}}/g, "");
-}
-
-function resolvePromptSessionName(options: SystemPromptContextProjectionOptions): string {
-    const names = [
-        options.sessionName,
-        options.hostedSession?.getRootSessionManager?.()?.getSessionName?.(),
-        options.sessionManager?.getSessionName?.(),
-    ];
-    for (const value of names) {
-        const name = setSessionName.sanitize(value || "");
-        if (name) return name;
-    }
-    return "";
-}
-
-function buildSessionNameReminder(tools: string[], options: SystemPromptContextProjectionOptions): string {
-    if (!tools.includes("set_session_name")) return "";
-    if (resolvePromptSessionName(options)) return "";
-    return "If this Session is unnamed, call `set_session_name` early with a short descriptive name.";
-}
-
-function createContextProjectionItem(
-    label: string,
-    text: string,
-    extra: Partial<ContextProjectionItem> = {},
-): ContextProjectionItem | null {
-    const tokens = estimateContextTextTokens(text);
-    if (tokens <= 0) return null;
-    return { label, tokens, ...extra };
-}
-
-type PromptToolDefinition = Pick<ToolDefinition, "name" | "label" | "description" | "promptSnippet" | "parameters"> & {
-    promptGuidelines?: readonly string[];
-};
-
-function mapToolDefinitionsByName(toolDefinitions: PromptToolDefinition[]): Map<string, PromptToolDefinition> {
-    const map = new Map<string, PromptToolDefinition>();
-    for (const tool of toolDefinitions) {
-        if (tool?.name) map.set(tool.name, tool);
-    }
-    return map;
-}
-
-/**
- * Estimate the resident provider tool context for one effective ToolDefinition.
- * Keep this text local to attribution only: reports expose token counts and tool names,
- * not schemas or prompt snippets.
- */
-function serializeToolContextForProjection(
-    name: string,
-    tool: PromptToolDefinition | undefined,
-    fallbackDescription: string,
-): string {
-    const parts = [`Tool: ${name}`];
-    const label = typeof tool?.label === "string" && tool.label ? tool.label : "";
-    if (label && label !== name) parts.push(`Label: ${label}`);
-    const description =
-        typeof tool?.description === "string" && tool.description ? tool.description : fallbackDescription;
-    if (description) parts.push(`Description: ${description}`);
-    if (typeof tool?.promptSnippet === "string" && tool.promptSnippet) {
-        parts.push(`Prompt snippet: ${tool.promptSnippet}`);
-    }
-    if (Array.isArray(tool?.promptGuidelines) && tool.promptGuidelines.length > 0) {
-        parts.push(`Prompt guidelines: ${tool.promptGuidelines.join("\n- ")}`);
-    }
-    const parametersText = stringifyToolParameters(tool?.parameters);
-    if (parametersText) parts.push(`Parameters schema: ${parametersText}`);
-    return parts.join("\n");
-}
-
-function stringifyToolParameters(parameters: ToolDefinition["parameters"] | undefined): string {
-    if (!parameters) return "";
-    const seen = new WeakSet();
-    try {
-        return JSON.stringify(parameters, (_key, value) => {
-            if (typeof value === "function") return undefined;
-            if (typeof value === "object" && value !== null) {
-                if (seen.has(value)) return "[Circular]";
-                seen.add(value);
-            }
-            return value;
-        });
-    } catch {
-        return "";
-    }
-}
-
-export interface SystemPromptContextProjectionOptions {
-    homeDir?: string;
-    hostedSession?: HostedSession;
-    sessionManager?: SessionManager;
-    sessionName?: string;
-}
-
-/** Assemble the final system prompt and resident-context projection by resolving placeholders. */
-export async function assembleFinalSystemPromptWithContextProjection(
-    agentDef: AgentDefinition,
-    tools: string[],
-    finalCustomTools: ToolDefinition[],
-    cwd: string | undefined,
-    projectStateContext: string = "",
-    options: SystemPromptContextProjectionOptions = {},
-): Promise<AssembleFinalSystemPromptWithContextProjectionResult> {
-    if (!cwd) throw new Error("assembleFinalSystemPrompt: cwd is required");
-    const piTools = [
-        createBashToolDefinition(cwd),
-        createGrepToolDefinition(cwd),
-        createFindToolDefinition(cwd),
-        createLsToolDefinition(cwd),
-        createReadToolDefinition(cwd),
-        wrapPlanSafeFileTool(createWriteToolDefinition(cwd), { cwd, mode: "write" }),
-        wrapPlanSafeFileTool(createEditToolDefinition(cwd), { cwd, mode: "edit" }),
-    ];
-
-    const extensionTools = toolRegistry.list("extension").map((name) => toolRegistry.get(name).definition);
-
-    let finalSystemPrompt = agentDef.systemPrompt;
-    const hasGlobalAgentsPlaceholder = finalSystemPrompt.includes("{{GLOBAL_AGENTSMD}}");
-    const hasProjectAgentsPlaceholder = finalSystemPrompt.includes("{{PROJECT_AGENTSMD}}");
-    const hasProjectStatePlaceholder = finalSystemPrompt.includes("{{PROJECT_STATE_CONTEXT}}");
-    const hasMemoriesPlaceholder = finalSystemPrompt.includes("{{MEMORIES}}");
-    const hasSkillsPlaceholder = finalSystemPrompt.includes("{{SKILLS}}");
-    const hasImageAttachmentsPlaceholder = finalSystemPrompt.includes("{{IMAGE_ATTACHMENTS_SECTION}}");
-    const hasBundledAgentDefsPlaceholder = finalSystemPrompt.includes("{{BUNDLED_AGENT_DEFS_DIR}}");
-
-    finalSystemPrompt = finalSystemPrompt.replace(
-        "{{SESSION_NAME_REMINDER}}",
-        buildSessionNameReminder(tools, options),
-    );
-
-    const effectiveToolMap = mapToolDefinitionsByName([...piTools, ...extensionTools, ...finalCustomTools]);
-    const customToolMap = new Map<string, string>();
-    for (const [name, tool] of effectiveToolMap.entries()) {
-        customToolMap.set(name, tool.promptSnippet || tool.description);
-    }
-
-    const toolItems = tools.map((t) => {
-        const desc =
-            customToolMap.get(t) ||
-            (t === "codemode"
-                ? "Run JavaScript against authorized tools; discover tools with ALL_TOOLS and emit filtered output with text(). Workflow decisions remain direct calls."
-                : "Built-in tool");
-        const line = `- ${t} - ${desc}`;
-        const schemaText = serializeToolContextForProjection(t, effectiveToolMap.get(t), desc);
-        return { line, item: createContextProjectionItem(t, schemaText, { name: t }) };
-    });
-    const availableToolsStr = toolItems.map((tool) => tool.line).join("\n");
-    finalSystemPrompt = finalSystemPrompt?.replace("{{AVAILABLE_TOOLS}}", availableToolsStr);
-
-    const instructionItems: ContextProjectionItem[] = [];
-    let globalAgentsMd = "";
-    const homeDir = options.homeDir || getHomeDir();
-    if (hasGlobalAgentsPlaceholder && homeDir) {
-        const globalFile = await readGlobalInstructionFile(homeDir);
-        if (globalFile) {
-            globalAgentsMd = globalFile.text;
-            const item = createContextProjectionItem(globalFile.path, globalFile.text, {
-                path: globalFile.path,
-                source: globalFile.source,
-            });
-            if (item) instructionItems.push(item);
-        }
-    }
-    finalSystemPrompt = finalSystemPrompt.replace("{{GLOBAL_AGENTSMD}}", globalAgentsMd);
-
-    let projectAgentsMd = "";
-    if (hasProjectAgentsPlaceholder) {
-        const projectFile = await readProjectInstructionFile(cwd);
-        if (projectFile) {
-            projectAgentsMd = projectFile.text;
-            const item = createContextProjectionItem(projectFile.path, projectFile.text, {
-                path: projectFile.path,
-                source: projectFile.source,
-            });
-            if (item) instructionItems.push(item);
-        }
-    }
-    finalSystemPrompt = finalSystemPrompt.replace("{{PROJECT_AGENTSMD}}", projectAgentsMd);
-
-    const gitPromptState = hasProjectStatePlaceholder ? await readGitPromptState(cwd) : null;
-    const projectStateSections = [];
-    if (projectStateContext) projectStateSections.push(["### Project State", "", projectStateContext].join("\n"));
-    if (gitPromptState) projectStateSections.push(formatGitPromptState(gitPromptState));
-    const projectStateContextSection =
-        hasProjectStatePlaceholder && projectStateSections.length > 0 ? `${projectStateSections.join("\n\n")}\n` : "";
-    finalSystemPrompt = finalSystemPrompt.replace("{{PROJECT_STATE_CONTEXT}}", projectStateContextSection);
-
-    let memories = "";
-    if (hasMemoriesPlaceholder) {
-        try {
-            if (remotePersonalResourcesActive()) {
-                const result = await requestRemoteMemory({ action: "list-core" });
-                memories = result.content
-                    .map((item) => item.text)
-                    .join("\n")
-                    .trim();
-            } else {
-                const collection = inspectMemoryCollection(cwd);
-                if (collection) {
-                    const output = await captureForegroundProcess("mnemoteca", {
-                        args: ["list", "--name", collection, "-t", "core", "-f", "plain"],
-                        cwd,
-                    });
-                    if (output.code === 0) {
-                        memories = new TextDecoder().decode(output.stdout).trim();
-                        if (memories.startsWith("No documents") || memories.startsWith("Error:")) memories = "";
-                    }
-                }
-            }
-        } catch {
-            memories = "";
-        }
-    }
-    finalSystemPrompt = finalSystemPrompt.replace("{{MEMORIES}}", memories);
-
-    let skillsBlock = "";
-    const skillItems: ContextProjectionItem[] = [];
-    if (hasSkillsPlaceholder) {
-        try {
-            const visibleSkills = await listVisibleSkillCatalog(cwd);
-            skillsBlock = visibleSkills
-                .map(({ skill, line }) => {
-                    const item = createContextProjectionItem(skill.name, line, {
-                        name: skill.name,
-                        path: skill.path,
-                        source: skill.source,
-                    });
-                    if (item) skillItems.push(item);
-                    return line;
-                })
-                .join("\n");
-        } catch {
-            skillsBlock = "";
-        }
-    }
-    finalSystemPrompt = finalSystemPrompt.replace("{{SKILLS}}", skillsBlock);
-
-    // Conditionally include the Image Attachments section only when see_image is available
-    // (i.e. the active model is text-only with a vision fallback configured).
-    const imageAttachmentsSection =
-        hasImageAttachmentsPlaceholder && tools.includes("see_image")
-            ? [
-                  "## Image Attachments",
-                  "",
-                  "When the user pastes an image and your current model cannot receive images directly, the image is stored as a session",
-                  "artifact and a text marker is placed in the conversation instead:",
-                  "",
-                  "```",
-                  "[Image attached: attachment:<uuid> <mimeType>]",
-                  "```",
-                  "",
-                  "If `see_image` is listed in your available tools, use it to inspect these markers. Call `see_image` with",
-                  '`imageRef: "attachment:<uuid>"` (the full reference from the marker) to get a textual description of the image from the',
-                  "configured vision fallback model. You can also pass an optional `question` parameter to ask about a specific aspect of",
-                  "the image.",
-              ].join("\n")
-            : "";
-
-    finalSystemPrompt = finalSystemPrompt.replace("{{IMAGE_ATTACHMENTS_SECTION}}", imageAttachmentsSection);
-
-    // Resolve the bundled agent definitions path (extracted cache or fallback)
-    const bundledAgentDefsPath = hasBundledAgentDefsPlaceholder ? await agentRegistry.getBundledDefinitionsPath() : "";
-    finalSystemPrompt = finalSystemPrompt.replace("{{BUNDLED_AGENT_DEFS_DIR}}", bundledAgentDefsPath);
-
-    // Append timezone so LLMs can reconcile the midnight boundary between the
-    // local date (pi-coding-agent's "Current date: YYYY-MM-DD") and UTC timestamps
-    // in session data and memories. No duplicated date line — pi-coding-agent's
-    // buildSystemPrompt already appends that after this function returns.
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const timezoneLine = `Timezone: ${tz}`;
-    finalSystemPrompt += `\n${timezoneLine}`;
-
-    const agentText = [
-        removePromptPlaceholders(agentDef.systemPrompt),
-        imageAttachmentsSection,
-        bundledAgentDefsPath,
-        timezoneLine,
-    ]
-        .filter(Boolean)
-        .join("\n");
-    const agentInstructionsItem = createContextProjectionItem("Agent Definition", agentText, { source: "agent" });
-    const memoriesItem = createContextProjectionItem("Core Memories", memories, { source: "mnemoteca" });
-    const projectStateItem = createContextProjectionItem("Project State", projectStateContextSection, {
-        source: "runtime",
-    });
-
-    const projection = createSessionContextProjection([
-        {
-            id: "agent_instructions",
-            label: "Agent instructions",
-            tokens: agentInstructionsItem?.tokens || 0,
-            items: agentInstructionsItem ? [agentInstructionsItem] : [],
-        },
-        {
-            id: "tools",
-            label: "Tools",
-            tokens: toolItems.reduce((sum, tool) => sum + (tool.item?.tokens || 0), 0),
-            items: toolItems.map((tool) => tool.item).filter(Boolean) as ContextProjectionItem[],
-        },
-        {
-            id: "instruction_files",
-            label: "Instruction files",
-            tokens: instructionItems.reduce((sum, item) => sum + item.tokens, 0),
-            items: instructionItems,
-        },
-        {
-            id: "core_memories",
-            label: "Core Memories",
-            tokens: memoriesItem?.tokens || 0,
-            items: memoriesItem ? [memoriesItem] : [],
-        },
-        {
-            id: "skill_catalog",
-            label: "Skill catalog",
-            tokens: estimateContextTextTokens(skillsBlock),
-            items: skillItems,
-        },
-        {
-            id: "project_state",
-            label: "Project State",
-            tokens: projectStateItem?.tokens || 0,
-            items: projectStateItem ? [projectStateItem] : [],
-        },
-    ]);
-
-    return {
-        prompt: finalSystemPrompt,
-        projection,
-        effectiveToolDefinitions: tools.flatMap((name) => {
-            const definition = effectiveToolMap.get(name);
-            return definition ? [definition] : [];
-        }),
-    };
-}
-
-/** Assemble the final system prompt by resolving placeholders. */
-export async function assembleFinalSystemPrompt(
-    agentDef: AgentDefinition,
-    tools: string[],
-    finalCustomTools: ToolDefinition[],
-    cwd?: string,
-    projectStateContext: string = "",
-    options: SystemPromptContextProjectionOptions = {},
-): Promise<string> {
-    const result = await assembleFinalSystemPromptWithContextProjection(
-        agentDef,
-        tools,
-        finalCustomTools,
-        cwd,
-        projectStateContext,
-        options,
-    );
-    return result.prompt;
 }
 
 function namedInvocationImageMarker(image: NamedInvocationImageReference): string {
@@ -1107,17 +712,15 @@ export async function buildAgentSession({
         prompt: finalSystemPrompt,
         projection: contextProjection,
         effectiveToolDefinitions,
-    } = await assembleFinalSystemPromptWithContextProjection(
-        agentDef,
-        tools,
-        finalCustomTools,
-        sessionCwd,
-        projectStateContext,
-        {
-            hostedSession: targetHostedSession || undefined,
-            sessionManager: effectiveSessionManager,
-        },
-    );
+    } = await assembleNativeSystemPrompt({
+        agent: agentDef,
+        toolNames: tools,
+        customTools: finalCustomTools,
+        cwd: sessionCwd,
+        projectStateContext: projectStateContext,
+        hostedSession: targetHostedSession || undefined,
+        sessionManager: effectiveSessionManager,
+    });
     const promptState = {
         text: finalSystemPrompt,
     };
@@ -1490,17 +1093,15 @@ export async function buildExecutionSession(
         prompt: finalSystemPrompt,
         projection: contextProjection,
         effectiveToolDefinitions,
-    } = await assembleFinalSystemPromptWithContextProjection(
-        agentDef,
-        rebuildToolNames,
-        finalCustomTools,
-        sessionCwd,
-        opts.projectStateContext,
-        {
-            hostedSession: targetHostedSession || undefined,
-            sessionManager: effectiveSessionManager,
-        },
-    );
+    } = await assembleNativeSystemPrompt({
+        agent: agentDef,
+        toolNames: rebuildToolNames,
+        customTools: finalCustomTools,
+        cwd: sessionCwd,
+        projectStateContext: opts.projectStateContext,
+        hostedSession: targetHostedSession || undefined,
+        sessionManager: effectiveSessionManager,
+    });
     const effectiveMcpIntegration =
         opts.mcpIntegration ||
         (opts.mcpRootTools?.length === 0 ? undefined : targetHostedSession?.getMcpIntegration?.() || undefined);

@@ -10,6 +10,7 @@
         "./git-evidence-cache": "./git-evidence-cache.ts",
         "./layout": "./layout.ts",
         "./legacy-paths": "./legacy-paths.ts",
+        "./memory-collection": "./memory-collection.ts",
         "./owned-paths": "./owned-paths.ts",
         "./registry-inspection": "./registry-inspection.ts",
         "./worktrees": "./worktrees.ts",

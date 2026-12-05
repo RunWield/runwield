@@ -122,7 +122,7 @@ export async function runRemoteView(): Promise<void> {
     configureRemoteSettingsConnection(config.connection);
     const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
     const clearMcp = configureRemoteMcpConnection(config.connection);
-    const { configureRemoteMemoryConnection } = await import("./memory-bridge.ts");
+    const { configureRemoteMemoryConnection } = await import("@runwield/session-runtime/remote/memory");
     const clearMemory = configureRemoteMemoryConnection({ ...config.connection, collection: config.memoryCollection });
     const { configureRemoteClipboardConnection } = await import("../../ui/tui/clipboard.ts");
     const clearClipboard = configureRemoteClipboardConnection(config.connection);

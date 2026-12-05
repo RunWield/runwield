@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { assembleFinalSystemPrompt } from "./session.ts";
+import { Type } from "typebox";
+import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import {
     expandPromptTemplate,
     listPromptTemplates,
@@ -19,9 +20,6 @@ import { getCustomSetting, setCustomSetting } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-
-type PromptAgentDefinition = Parameters<typeof assembleFinalSystemPrompt>[0];
-type PromptCustomTools = Parameters<typeof assembleFinalSystemPrompt>[2];
 
 test("two project roots keep local catalogs settings and Plans isolated", async () => {
     const alpha = await fsMkdtemp(join(tmpdir(), "runwield-project-alpha-"));
@@ -210,7 +208,7 @@ test("readGlobalAgentMd falls through configured global instruction paths", asyn
     }
 });
 
-test("assembleFinalSystemPrompt fills tools, instruction files, skills, and bundled paths", async () => {
+test("assembleNativeSystemPrompt fills tools, instruction files, skills, and bundled paths", async () => {
     await withProcessGlobalTestLock(async () => {
         const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-assemble-prompt-"));
         const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-assemble-project-"));
@@ -235,8 +233,13 @@ test("assembleFinalSystemPrompt fills tools, instruction files, skills, and bund
                 ].join("\n"),
             );
 
-            const prompt = await assembleFinalSystemPrompt(
-                {
+            const { prompt } = await assembleNativeSystemPrompt({
+                agent: {
+                    name: "test",
+                    displayName: "Test",
+                    description: "",
+                    model: "",
+                    tools: [],
                     systemPrompt: [
                         "Tools:",
                         "{{AVAILABLE_TOOLS}}",
@@ -251,19 +254,20 @@ test("assembleFinalSystemPrompt fills tools, instruction files, skills, and bund
                         "Bundled:",
                         "{{BUNDLED_AGENT_DEFS_DIR}}",
                     ].join("\n"),
-                } as PromptAgentDefinition,
-                ["read", "custom_tool", "unknown_tool"],
-                [
+                },
+                toolNames: ["read", "custom_tool", "unknown_tool"],
+                customTools: [
                     {
                         name: "custom_tool",
+                        label: "Custom Tool",
+                        parameters: Type.Object({}),
                         description: "custom description",
                         promptSnippet: "custom snippet",
                     },
-                ] as PromptCustomTools,
-                projectRoot,
-                "",
-                { homeDir: tempHome },
-            );
+                ],
+                cwd: projectRoot,
+                homeDir: tempHome,
+            });
 
             assertStringIncludes(prompt, "- read -");
             assertStringIncludes(prompt, "- custom_tool - custom snippet");

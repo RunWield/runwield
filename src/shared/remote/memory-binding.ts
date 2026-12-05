@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
-import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "../memory-collection.ts";
+import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import {
     listProjectsFromDisk,
     remoteProjectRoot,
