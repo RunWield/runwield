@@ -90,6 +90,7 @@ export async function checkBunPackage(
             ["plans"],
             ["package-smoke", "image-resize"],
             ["package-smoke", "codemode"],
+            ["package-smoke", "metrics-export"],
             ["package-smoke", "skills"],
         ]) {
             const running = start(args);
@@ -100,6 +101,7 @@ export async function checkBunPackage(
                 else if (args[0] === "--version") ok(running.output().includes(metadata.version));
                 else if (args[0] === "plans") match(running.output(), /No saved plans found/);
                 else if (args[1] === "codemode") match(running.output(), /Packaged codemode passed/);
+                else if (args[1] === "metrics-export") match(running.output(), /Packaged metrics export passed/);
                 else if (args[1] === "skills") match(running.output(), /Packaged skills passed/);
                 else match(running.output(), /Packaged image resize passed/);
             } finally {
