@@ -12,7 +12,6 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { LOOP_GUARD_MAX_MODEL_TURNS } from "../session/runaway-loop-guard.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
@@ -22,7 +21,7 @@ import type { SemanticRoundState } from "@runwield/workflow/state";
 const PLAN_NAME = "budget-review";
 const REVIEW_TEXT = "# Budget review\n\nOne file changes in the reviewed commit.\n";
 const CORRECTION_TEXT = "No review_complete was accepted";
-const EXPECTED_PROVIDER_CALLS = LOOP_GUARD_MAX_MODEL_TURNS;
+const EXPECTED_PROVIDER_CALLS = 100;
 
 /** Metrics record shape this test reads back from the real workflow metrics file. */
 type ExecutionRecord = {

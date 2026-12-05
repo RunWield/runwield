@@ -948,6 +948,8 @@ Session Runtime owns [installed root Agent state](runwield-package-architecture/
 
 Session Runtime owns [live turn control and queue delivery](runwield-package-architecture/session-turn-control.md). Interactive clients use the Runtime contract and queue events. In-process host code uses the Agent turn controls when it needs to settle an outgoing root or stop the Agents it owns.
 
+Native Pi hosts use a separate entry to preserve the SDK's tool-call hook and enforce request-scoped loop limits. [Native Pi request guards](runwield-package-architecture/session-turn-control.md#native-pi-request-guards)
+
 Session Runtime owns [live transport and Session availability](runwield-package-architecture/session-live-transport.md).
 Native hosts use the existing same-account operation socket. Workspace uses the browser-safe projection, and the resume picker uses the native catalog and committed transcript evidence. Plans retains the private review evidence shared with the lifecycle.
 

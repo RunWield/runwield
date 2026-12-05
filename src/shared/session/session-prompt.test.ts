@@ -45,7 +45,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
 import { RuntimeEventTypes, type ImageAttachment } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
+import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";
 import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
 import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";

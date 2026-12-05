@@ -593,6 +593,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ),
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
+    const nativeRequestGuardEntry = session && join(session.directory, "native-request-guards.ts");
+    const nativeRequestGuardFiles = new Set(
+        session && [
+            join(session.directory, "native-request-guards.ts"),
+            join(session.directory, "native-request-guards", "early-steering.ts"),
+            join(session.directory, "native-request-guards", "runaway-loop-guard.ts"),
+        ],
+    );
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -866,6 +874,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session transcript rollover is available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => nativeRequestGuardFiles.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Pi request guards are available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1074,6 +1089,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         boundary,
                         files.filter((file) => contains(join(boundary.directory, "mcp"), file)),
                         fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === nativeRequestGuardEntry),
+                        runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(
                         root,
