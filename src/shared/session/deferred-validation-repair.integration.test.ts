@@ -27,6 +27,7 @@ import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { getLockHostname } from "@runwield/resources/locks";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
@@ -447,6 +448,16 @@ for (const interruption of ["disconnect", "stop", "cancel", "disconnect_compacti
     });
 }
 
+interface RecoveryJournalRow {
+    event: string;
+    category: string;
+    outcome: string;
+    planId: string;
+    attemptId: string;
+    managedSessionId: string;
+    segmentId: string;
+}
+
 test("paused AI review keeps Reviewer active and accepts new directions in the same Session", async () => {
     await withRuntimeCommandFixture("paused-review-continuation-", async (fixture) => {
         const settings = JSON.parse(await fsReadFile(fixture.settingsPath, "utf8"));
@@ -457,11 +468,13 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
         const store = openFileSessionStore();
         const runtime = createSessionRuntime({ sessionStore: store });
         try {
+            await setCustomSetting("retry.enabled", false, "project", root);
             await withRetainedPlanFixture(root, async () => {
                 const name = "paused-review";
+                const planId = "paused-review-plan";
                 const body = "# Paused review\n\nImplement the requested change.\n";
                 await seedPlan(root, name, body, {
-                    planId: "paused-review-plan",
+                    planId,
                     classification: "PLANNED_CHANGE",
                     status: "validated_ci",
                     executionAgent: "engineer",
@@ -473,7 +486,7 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                 const tree = await createTestWorktreeAttempt({
                     projectRoot: root,
                     planName: name,
-                    planId: "paused-review-plan",
+                    planId,
                     worktreeRoot,
                 });
                 await fsWriteFile(join(tree.path, "implementation.txt"), "review-continuity-sentinel\n");
@@ -492,12 +505,22 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                 );
                 const ready = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertExists(ready);
+                await setCustomSetting("workflowMetrics", true, "project", root);
                 const { sessionId: id } = await runtime.createSession({ cwd: root, agentName: "engineer" });
-                const interrupted = () =>
-                    fauxAssistantMessage(fauxText("Review interrupted."), {
+                assertEquals(
+                    (await runtime.recordPlanAssociation(id, { planId, planName: name, purpose: "execution" })).ok,
+                    true,
+                );
+                const managed = runtime.getSessionSnapshot(id)?.managed;
+                assertExists(managed?.currentSegmentId);
+                let interruptedTurns = 0;
+                const interrupted = () => {
+                    interruptedTurns++;
+                    return fauxAssistantMessage(fauxText("Review interrupted."), {
                         stopReason: "error",
                         errorMessage: "Unexpected EOF",
                     });
+                };
                 fixture.setModelResponseFactories([
                     () => fauxAssistantMessage(fauxToolCall("review_diff", { command: "list" })),
                     () =>
@@ -512,6 +535,8 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                     triageMeta: { ...ready.attrs, revision: ready.revision },
                 });
                 assertEquals(result?.kind, "paused");
+                assertEquals(interruptedTurns, 1);
+                assertStringIncludes(result?.reason ?? "", "Retry budget is spent.");
                 const paused = await checkoutPlanDocuments.open(tree.path).load(name);
                 assertEquals(paused?.attrs.validationCheckpoint?.state, "paused");
                 assertEquals(paused?.attrs.validationCheckpoint?.nextPhase, "semantic");
@@ -519,6 +544,20 @@ test("paused AI review keeps Reviewer active and accepts new directions in the s
                 assertEquals(pausedSession?.activeAgent, "reviewer");
                 assertEquals(pausedSession?.activeAgentInfo?.agentName, "reviewer");
                 assertExists(pausedSession?.managed);
+                const recoveryRows = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
+                    .trim()
+                    .split("\n")
+                    .map((line): RecoveryJournalRow => JSON.parse(line))
+                    .filter(({ event }) => event === "operational_recovery");
+                assertEquals(recoveryRows.length, 1);
+                for (const recovery of recoveryRows) {
+                    assertEquals(recovery.category, "recovery");
+                    assertEquals(recovery.outcome, "ongoing");
+                    assertEquals(recovery.planId, planId);
+                    assertEquals(recovery.attemptId, tree.id);
+                    assertEquals(recovery.managedSessionId, managed.runwieldSessionId);
+                    assertEquals(recovery.segmentId, managed.currentSegmentId);
+                }
                 let resumedTools = "";
                 let resumedMessages = "";
                 let resumedRequest = "";

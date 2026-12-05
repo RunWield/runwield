@@ -628,6 +628,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
+    const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
     const plans = byName.get("@runwield/plans");
     const projectRuntime = byName.get("@runwield/project-runtime");
     const executionEvidenceFiles = new Set([
@@ -915,6 +916,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Workflow metrics storage is available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowValidationRecovery)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow validation recovery is available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowPreferences)) {
                     nativeImports.push({
                         file,
@@ -1164,6 +1172,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "validation-command.ts",
                     "validation-host-composition.ts",
                     "validation-host-evidence.ts",
+                    "validation-recovery.ts",
                 ].map((entry) => join(boundary.directory, entry));
                 return [
                     ...checkRootSourceDependencies(
@@ -1173,12 +1182,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => independentEntries.includes(file)),
                         fileDependencies,
                     ),
-                    ...(session && workflowValidationComposition
+                    ...(session
                         ? checkRootSourceDependencies(
                               root,
                               session.directory,
                               boundary,
-                              [workflowValidationComposition],
+                              files.filter(
+                                  (file) => file === workflowValidationComposition || file === workflowValidationRecovery,
+                              ),
                               fileDependencies,
                               undefined,
                               "Session Runtime",

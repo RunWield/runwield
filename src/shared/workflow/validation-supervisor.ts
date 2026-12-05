@@ -39,7 +39,8 @@ import {
     type ValidationHostReportReceipt,
 } from "@runwield/plans/controller-state";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
-import { executionRoles, retryValidationLater, validationUserMessage } from "@runwield/workflow/decisions";
+import { executionRoles, validationUserMessage } from "@runwield/workflow/decisions";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
@@ -497,7 +498,7 @@ function operationalFailureResult(
         projectRoot: args.projectRoot,
         reason: message,
         retainTaskCompletionClaim: true,
-        recovery: retryValidationLater(
+        recovery: validationRecovery.retryLater(
             canceled ? "validation_canceled" : "validation_operation_interrupted",
             message,
             phase,
@@ -516,7 +517,7 @@ function pausedResult(
         planName: args.planName,
         projectRoot: args.projectRoot,
         reason: message,
-        recovery: retryValidationLater(code, message, phase),
+        recovery: validationRecovery.retryLater(code, message, phase),
     };
 }
 
@@ -620,7 +621,7 @@ async function continueValidationAttempt(
                 planName: args.planName,
                 projectRoot: claimed.projectRoot,
                 reason: message,
-                recovery: retryValidationLater("validation_owner_active", message),
+                recovery: validationRecovery.retryLater("validation_owner_active", message),
             };
         }
         if (claimed.kind === "settled_completion") {
@@ -766,7 +767,7 @@ async function continueValidationAttempt(
                 planName: args.planName,
                 projectRoot: args.projectRoot,
                 reason: message,
-                recovery: retryValidationLater("validation_owner_active", message),
+                recovery: validationRecovery.retryLater("validation_owner_active", message),
             };
         }
         const result = operationalFailureResult(args, failure, claim?.checkpoint.nextPhase);

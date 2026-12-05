@@ -5,7 +5,7 @@ import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
  * Repository CI and the repair loop that returns failures to the execution Agent.
  */
 
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import { recordOperationalRecoveryMetric, recordWorkflowOutcome } from "./outcome-observations.ts";
 import { agentRegistry } from "@runwield/agents";
 
 import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
@@ -25,12 +25,7 @@ import { pauseForUserAction, requestInteraction } from "@runwield/workflow/inter
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
-import {
-    decideValidationRecovery,
-    readValidationRetryPolicy,
-    recordOperationalRecoveryMetric,
-    waitForValidationRetryWithSessionCancellation,
-} from "./validation-recovery.ts";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
@@ -69,13 +64,13 @@ async function handleMechanicalOperationalFailure(
     ciResult: Extract<ValidationLocalCIResult, { kind: "operational_failure" }>,
     operationalAttempt: number,
 ): Promise<{ kind: "retry" } | { kind: "done"; result: ValidationPhaseResult }> {
-    const decision = decideValidationRecovery({
+    const decision = validationRecovery.decide({
         failure: ciResult.failure,
         attempt: operationalAttempt,
-        policy: readValidationRetryPolicy(context.projectRoot),
+        policy: validationRecovery.readRetryPolicy(context.projectRoot),
         nextPhase: "mechanical",
     });
-    await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+    await recordOperationalRecoveryMetric(args, context.projectRoot);
     emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
     if (decision.action === "retry" && args.hostTurn) {
         await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
@@ -91,7 +86,7 @@ async function handleMechanicalOperationalFailure(
         };
     }
     if (decision.action === "retry") {
-        const wait = await waitForValidationRetryWithSessionCancellation(args, decision.delayMs, "mechanical");
+        const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "mechanical");
         if (wait === "completed") return { kind: "retry" };
         return {
             kind: "done",

@@ -3,7 +3,8 @@ import type {
     ValidationLocalCIPort,
     ValidationLocalCIResult,
 } from "@runwield/workflow/host-contract";
-import { buildValidationUserMessage, classifyValidationOperationalError } from "@runwield/workflow/decisions";
+import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
 import {
     workflowValidationCommand,
     type ValidationCommandOptions,
@@ -96,7 +97,7 @@ async function runLocalCI({
             return {
                 kind: "operational_failure",
                 output,
-                failure: classifyValidationOperationalError({
+                failure: validationRecovery.classify({
                     source: "local_process",
                     kind: "command_missing",
                     operation: "local_ci",

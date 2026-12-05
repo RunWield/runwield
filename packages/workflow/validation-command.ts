@@ -10,7 +10,7 @@ import {
     recordValidationSettingsWrite,
 } from "@runwield/project-runtime/worktree-project-context";
 import type { ValidationLocalCIResult } from "./host-contract.ts";
-import { classifyValidationOperationalError } from "./validation-operational-errors.ts";
+import { validationRecovery } from "./validation-recovery.ts";
 import { openValidationLog, formatValidationOutput, VALIDATION_OUTPUT_LIMIT_BYTES } from "./validation-log.ts";
 
 export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-project";
@@ -110,7 +110,7 @@ async function runValidationCommand({
         return {
             kind: "operational_failure",
             output,
-            failure: classifyValidationOperationalError({
+            failure: validationRecovery.classify({
                 source: "local_process",
                 kind: "process_start_failed",
                 operation: "local_ci",

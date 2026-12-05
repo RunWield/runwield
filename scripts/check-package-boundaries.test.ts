@@ -990,6 +990,32 @@ test("Workflow validation host composition cannot import application or Session 
     );
 });
 
+test("Workflow validation recovery stays with native Workflow and its host contract", async (context) => {
+    const recovery = "packages/workflow/validation-recovery.ts";
+    const settings = "packages/workflow/retry-settings.ts";
+    const browser = "src/ui/workspace/browser/workflow.ts";
+    const entry = "@runwield/workflow/validation-recovery";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-recovery": "./validation-recovery.ts" },
+        }),
+        [recovery]: 'import "./retry-settings.ts"; import type { Session } from "@runwield/session-runtime/host";',
+        [settings]: 'import "../../src/settings.ts";',
+        "src/settings.ts": "export {};",
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host": "./host.ts" },
+        }),
+        "packages/session-runtime/host.ts": "export type Session = string;",
+        [browser]: `import type { Retry } from "${entry}";\nimport "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> ${settings} -> src/settings.ts`)));
+    assert(diagnostics.some(({ file, message }) => file === recovery && message.includes("Session Runtime")));
+    assert.deepEqual(diagnostics.filter(({ file }) => file === browser).map(({ line }) => line), [2]);
+});
+
 test("checkout Workflow recovery stays native and cannot reach app helpers", async (context) => {
     const recovery = "packages/session-runtime/execution-workflow-recovery.ts";
     const helper = "packages/session-runtime/recovery-helper.ts";

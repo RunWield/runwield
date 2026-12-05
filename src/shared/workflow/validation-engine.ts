@@ -22,16 +22,11 @@ import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
 import { emitStatus } from "./validation-emit.ts";
 import { validationPhaseForStatus } from "@runwield/workflow/state";
-import {
-    classifyValidationOperationalError,
-    validationPhasePauseMessage,
-    validationUserMessage,
-    type ValidationOperationalErrorSource,
-} from "@runwield/workflow/decisions";
+import { validationPhasePauseMessage, validationUserMessage } from "@runwield/workflow/decisions";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";
 import type { ValidationPhaseName } from "@runwield/workflow/state";
-import { decideValidationRecovery, readValidationRetryPolicy } from "./validation-recovery.ts";
+import { validationRecovery, type ValidationOperationalErrorSource } from "@runwield/workflow/validation-recovery";
 import type { ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
 import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "@runwield/workflow/decisions";
@@ -218,11 +213,11 @@ function canonicalOperationalResult(
     projectRoot: string,
     source: ValidationOperationalErrorSource,
 ): ValidationPhaseResult {
-    const failure = classifyValidationOperationalError(source);
-    const decision = decideValidationRecovery({
+    const failure = validationRecovery.classify(source);
+    const decision = validationRecovery.decide({
         failure,
         attempt: 1,
-        policy: readValidationRetryPolicy(projectRoot),
+        policy: validationRecovery.readRetryPolicy(projectRoot),
         nextPhase: validationPhaseForStatus(args.triageMeta.status, args.triageMeta.validationPhase) || undefined,
     });
     return {

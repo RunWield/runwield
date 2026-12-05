@@ -45,10 +45,7 @@ import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index
 import {
     shouldContinueParentEpicAfterValidation,
     buildValidationUserMessage,
-    classifyValidationOperationalError,
     validationUserMessage,
-    type GitPublicationErrorKind,
-    type ValidationOperationalFailure,
 } from "@runwield/workflow/decisions";
 import type {
     PhaseContext,
@@ -70,15 +67,11 @@ import {
     type PublicationStage,
 } from "./validation-merge-repair.ts";
 import { recordLifecycleEvent } from "./validation-context.ts";
+import { recordOperationalRecoveryMetric } from "./outcome-observations.ts";
 import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
 import { emitProgress, emitStatus } from "./validation-emit.ts";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
-import {
-    decideValidationRecovery,
-    readValidationRetryPolicy,
-    recordOperationalRecoveryMetric,
-    waitForValidationRetryWithSessionCancellation,
-} from "./validation-recovery.ts";
+import { validationRecovery, type ValidationOperationalFailure } from "@runwield/workflow/validation-recovery";
 
 type DeliveryEvidence = import("@runwield/plans").DeliveryEvidence;
 type WorktreeDeliveryEvidence = import("@runwield/plans").WorktreeDeliveryEvidence;
@@ -90,46 +83,16 @@ function firstMarkdownHeading(markdown: string, fallback: string): string {
     return heading ? heading.replace(/^#\s+/, "").trim() : fallback;
 }
 
-export function publicationFailureKindFromMergeKind(failureKind: string | undefined): GitPublicationErrorKind {
-    switch (failureKind) {
-        case "target_reference_race":
-            return "target_reference_race";
-        case "remote_unavailable":
-            return "remote_unavailable";
-        case "target_sync_conflict":
-        case "isolated_publication_conflict":
-        case "detached_merge_conflict":
-        case "current_checkout_merge_conflict":
-        case "local_publication_conflict":
-        case "content_conflict":
-            return "content_conflict";
-        case "primary_checkout_dirty":
-        case "runwield_runtime_tracked":
-            return "primary_checkout_dirty";
-        case "target_branch_advanced":
-        case "target_history_rewrite":
-            return "target_reference_race";
-        case "permission_denied":
-            return "permission_denied";
-        case "policy_violation":
-        case "target_checked_out":
-        case "publication_target_changed":
-            return "policy_violation";
-        default:
-            return "post_publication_bookkeeping";
-    }
-}
-
 function operationalPhaseResult(
     args: ValidationLoopArgs,
     projectRoot: string,
     failure: ValidationOperationalFailure,
     attempt: number,
 ): PublicationOutcome {
-    const decision = decideValidationRecovery({
+    const decision = validationRecovery.decide({
         failure,
         attempt,
-        policy: readValidationRetryPolicy(projectRoot),
+        policy: validationRecovery.readRetryPolicy(projectRoot),
         nextPhase: "delivery",
     });
     return {
@@ -213,7 +176,7 @@ async function prepareEpicChildManualQaArtifact(
             outcome = {
                 kind: "manual_qa" as const,
                 outcome: "operational_failure" as const,
-                failure: classifyValidationOperationalError({
+                failure: validationRecovery.classify({
                     source: "provider",
                     kind: "legacy_text",
                     operation: "agent_session",
@@ -234,16 +197,16 @@ async function prepareEpicChildManualQaArtifact(
             return { kind: "ready", relativePath: outcome.relativePath };
         }
         if (outcome.outcome === "operational_failure") {
-            const decision = decideValidationRecovery({
+            const decision = validationRecovery.decide({
                 failure: outcome.failure,
                 attempt,
-                policy: readValidationRetryPolicy(projectRoot),
+                policy: validationRecovery.readRetryPolicy(projectRoot),
                 nextPhase: "delivery",
             });
-            await recordOperationalRecoveryMetric(args, projectRoot, decision.result);
+            await recordOperationalRecoveryMetric(args, projectRoot);
             if (decision.action === "retry") {
                 emitStatus(args, decision.result.message, "warning");
-                const wait = await waitForValidationRetryWithSessionCancellation(args, decision.delayMs, "publication");
+                const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "publication");
                 if (wait === "completed") {
                     attempt += 1;
                     continue;
@@ -294,7 +257,7 @@ export async function runPublicationPhase(
             args.session.assertLive();
             // A sibling's publication can change the checkout inventory during a passive read.
             // Release our Plan lock before waiting, then re-enter admission and durable publication.
-            const decision = decideValidationRecovery({
+            const decision = validationRecovery.decide({
                 failure: {
                     code: "publication/runtime_pending",
                     message: "Concurrent workflow updates are still settling.",
@@ -303,14 +266,13 @@ export async function runPublicationPhase(
                     retry: { idempotent: true },
                 },
                 attempt,
-                policy: readValidationRetryPolicy(context.projectRoot),
+                policy: validationRecovery.readRetryPolicy(context.projectRoot),
                 nextPhase: "delivery",
             });
-            await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+            await recordOperationalRecoveryMetric(args, context.projectRoot);
             if (
                 decision.action === "retry" &&
-                (await waitForValidationRetryWithSessionCancellation(args, decision.delayMs, "publication")) ===
-                    "completed"
+                (await validationRecovery.waitForRetry(args, decision.delayMs, "publication")) === "completed"
             )
                 continue;
             return {
@@ -402,7 +364,7 @@ async function runLockedPublicationPhase(
         : context.worktreeBaseBranch;
     if (!worktreeBaseBranch) {
         const reason = `Target branch metadata is missing for worktree branch ${context.worktreeBranch}; Workflow Validation cannot publish Delivery Evidence without a concrete target branch.`;
-        const failure = classifyValidationOperationalError({
+        const failure = validationRecovery.classify({
             source: "validation_state",
             kind: "worktree_record_missing",
             operation: "publication",
@@ -410,7 +372,7 @@ async function runLockedPublicationPhase(
         });
         const outcome = operationalPhaseResult(args, context.projectRoot, failure, 1);
         if (outcome.result.recovery) {
-            await recordOperationalRecoveryMetric(args, context.projectRoot, outcome.result.recovery);
+            await recordOperationalRecoveryMetric(args, context.projectRoot);
         }
         return outcome;
     }
@@ -487,24 +449,24 @@ async function runLockedPublicationPhase(
             );
         }
         const failureKind = getMergeFailureKind(failure);
-        const operationalFailure = classifyValidationOperationalError({
+        const operationalFailure = validationRecovery.classify({
             source: "git_publication",
-            kind: publicationFailureKindFromMergeKind(failureKind),
+            kind: validationRecovery.publicationFailureKind(failureKind),
             operation: "publication",
             message: reason,
         });
-        const decision = decideValidationRecovery({
+        const decision = validationRecovery.decide({
             failure: operationalFailure,
             attempt: publicationOperationalAttempt,
             correctionAttempt: agentRepairs + 1,
-            policy: readValidationRetryPolicy(context.projectRoot),
+            policy: validationRecovery.readRetryPolicy(context.projectRoot),
             nextPhase: "delivery",
         });
-        await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+        await recordOperationalRecoveryMetric(args, context.projectRoot);
 
         if (decision.action === "retry") {
             emitStatus(args, decision.result.message, "warning");
-            const wait = await waitForValidationRetryWithSessionCancellation(args, decision.delayMs, "publication");
+            const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "publication");
             if (wait === "completed") {
                 publicationOperationalAttempt += 1;
                 continue;

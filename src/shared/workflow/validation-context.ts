@@ -4,7 +4,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
  * @module shared/workflow/validation-context
- * Phase-context resolution and shared lifecycle/metric helpers for the
+ * Phase-context resolution and shared lifecycle helpers for the
  * session-independent engine.
  *
  * `resolvePhaseContext` turns a loop call into the concrete execution facts a phase
@@ -13,8 +13,6 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import {
@@ -121,26 +119,6 @@ export function getProjectRoot(args: ValidationLoopArgs): string {
     const projectRoot = activeWorkflow?.projectRoot || args.executionContext?.projectRoot || args.session.cwd;
     if (!projectRoot) throw new Error("runValidationLoop: hostedSession or active workflow projectRoot is required");
     return projectRoot;
-}
-
-export async function recordMetric(
-    args: ValidationLoopArgs,
-    cwd: string,
-    metric: WorkflowMetricV1Input,
-): Promise<void> {
-    if (metric.event === "operational_recovery") {
-        await recordWorkflowOutcome(cwd, {
-            category: "recovery",
-            event: "operational_recovery",
-            operationId: crypto.randomUUID(),
-            planName: args.planName,
-            attemptId: args.session.getActiveWorkflow()?.worktreeId,
-            session: args.session.metricsSession,
-            outcome: "ongoing",
-        });
-        return;
-    }
-    await workflowMetrics.recording.record(metric, cwd);
 }
 
 export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {

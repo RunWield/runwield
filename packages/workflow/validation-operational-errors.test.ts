@@ -2,10 +2,10 @@ import { test } from "node:test";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertLessOrEqual } from "../../test-support/assertions.ts";
 
-import { classifyValidationOperationalError } from "./decisions.ts";
+import { validationRecovery } from "./validation-recovery.ts";
 
 test("classifies typed provider failures without retrying unknown legacy text", () => {
-    const rateLimit = classifyValidationOperationalError({
+    const rateLimit = validationRecovery.classify({
         source: "provider",
         kind: "rate_limited",
         operation: "semantic_review",
@@ -16,7 +16,7 @@ test("classifies typed provider failures without retrying unknown legacy text", 
     assertEquals(rateLimit.recoveryClass, "transient");
     assertEquals(rateLimit.retry?.retryAfterMs, 1000);
 
-    const legacy = classifyValidationOperationalError({
+    const legacy = validationRecovery.classify({
         source: "provider",
         kind: "legacy_text",
         operation: "semantic_review",
@@ -36,7 +36,7 @@ test("provider failure classification rejects unbounded retry delays", () => {
             [120, undefined],
             [new Date(1_800_000_001_000), 1000],
         ] as const) {
-            const failure = classifyValidationOperationalError({
+            const failure = validationRecovery.classify({
                 source: "provider",
                 kind: "rate_limited",
                 operation: "semantic_review",
@@ -52,7 +52,7 @@ test("provider failure classification rejects unbounded retry delays", () => {
 
 test("classifies reviewer protocol, missing state, git, auth, permission, and policy failures", () => {
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "reviewer_protocol",
             kind: "missing_review_complete",
             operation: "semantic_review",
@@ -63,7 +63,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "validation_state",
             kind: "plan_missing",
             operation: "validation_state",
@@ -73,7 +73,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "git_publication",
             kind: "target_reference_race",
             operation: "publication",
@@ -83,7 +83,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "git_publication",
             kind: "remote_unavailable",
             operation: "publication",
@@ -93,7 +93,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "provider",
             kind: "authentication",
             operation: "semantic_review",
@@ -103,7 +103,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "provider",
             kind: "permission_denied",
             operation: "semantic_review",
@@ -113,7 +113,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
     );
 
     assertEquals(
-        classifyValidationOperationalError({
+        validationRecovery.classify({
             source: "policy",
             kind: "prohibited",
             operation: "publication",
@@ -124,7 +124,7 @@ test("classifies reviewer protocol, missing state, git, auth, permission, and po
 });
 
 test("sanitizes operational text before metrics or user output", () => {
-    const { message } = classifyValidationOperationalError({
+    const { message } = validationRecovery.classify({
         source: "provider",
         kind: "rate_limited",
         operation: "semantic_review",
