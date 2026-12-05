@@ -604,6 +604,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         ],
     );
     const nativePromptCompactionEntry = session && join(session.directory, "native-prompt-compaction.ts");
+    const nativeSystemPromptFiles = new Set(
+        session && [join(session.directory, "native-system-prompt.ts"), join(session.directory, "remote", "memory.ts")],
+    );
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -928,6 +931,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Pi prompt compaction is available only to native Session hosts.",
                     });
                 }
+                if (destinations.some((destination) => nativeSystemPromptFiles.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message:
+                            "System prompt assembly and the remote Memory client are available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1046,6 +1057,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !executionEvidenceFiles.has(target) &&
                     !isNativeCommandFile(target) &&
                     !nativeSettingsFiles.has(target) &&
+                    !nativeSystemPromptFiles.has(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&

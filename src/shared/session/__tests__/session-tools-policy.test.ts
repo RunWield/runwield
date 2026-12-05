@@ -35,12 +35,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { __resetSettingsForTests, getSettingsManager } from "@runwield/pi-ai/settings";
 import { HostedSession, type HostedRuntimeEventObservation } from "@runwield/session-runtime/host";
-import {
-    buildAgentSession,
-    buildExecutionSession,
-    composeClaudeCliBridgedTools,
-    resolveEffectiveSessionToolNames,
-} from "../session.ts";
+import { buildAgentSession, buildExecutionSession, composeClaudeCliBridgedTools } from "../session.ts";
+import { resolveEffectiveSessionToolNames } from "@runwield/session-runtime/host/native-system-prompt";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../mcp/integration-fixture.ts";
@@ -178,12 +174,15 @@ test("Claude CLI bridges the session name tool", async () => {
     }
 });
 
-test("resolveEffectiveSessionToolNames normalizes legacy multi replace tool name", () => {
-    assertEquals(resolveEffectiveSessionToolNames(["read", "edit", "multi_replace_file_content"], undefined, []), [
-        "read",
-        "edit",
-        "multi_file_edit",
-    ]);
+test("resolveEffectiveSessionToolNames deduplicates canonical and legacy tool names in selection order", () => {
+    assertEquals(
+        resolveEffectiveSessionToolNames(
+            ["read", "multi_file_edit", "edit", "multi_replace_file_content", "grep"],
+            ["grep", "multi_replace_file_content", "edit", "multi_file_edit", "read"],
+            ["write", "multi_file_edit"],
+        ),
+        ["grep", "multi_file_edit", "edit", "read", "write"],
+    );
 });
 
 test("root Pi Agent builds keep MCP tools when using a subagent definition", async () => {

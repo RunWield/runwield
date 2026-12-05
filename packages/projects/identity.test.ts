@@ -14,7 +14,7 @@ import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile, readdir, lsta
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { configureFixtureIdentity, defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const fixture = defineCommittedGitFixture();
 async function assertStoredBinding(home: string, identity: ProjectIdentity, roots: string[], checkouts = [identity]) {
@@ -227,9 +227,7 @@ async function linkedNonGitProject(home: string, context: ProjectLaunchContext, 
     await mkdir(primary);
     const first = admitted(await projects.checkout.admit(primary, { context }));
     await git(primary, ["init", "-b", "main"]);
-    await git(primary, ["config", "user.email", "fixture@runwield.test"]);
-    await git(primary, ["config", "user.name", "RunWield Fixture"]);
-    await git(primary, ["config", "commit.gpgsign", "false"]);
+    await configureFixtureIdentity(primary);
     if (markerEol === "crlf") {
         await writeFile(join(primary, ".gitattributes"), ".wld-project.json text eol=crlf\n");
         await git(primary, ["add", ".gitattributes"]);

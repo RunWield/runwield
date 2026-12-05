@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { assertEquals } from "../testing/assertions.ts";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
-import { inspectMemoryCollection, resolveMemoryCollection } from "./memory-collection.ts";
+import { inspectMemoryCollection, resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
 
 const fixture = defineCommittedGitFixture();
 

@@ -4,7 +4,7 @@ import { stat as fsStat } from "node:fs/promises";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import { assembleFinalSystemPrompt } from "../session/session.ts";
+import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import type { InvocationAgentModel } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
@@ -180,14 +180,14 @@ export async function createBoundedRemoteModelSession(options: {
             );
         }
     }
-    const systemPrompt = await assembleFinalSystemPrompt(
-        { ...agentDef, systemPrompt: agentDef.systemPrompt.replace("{{MEMORIES}}", "") },
-        customTools.map((tool) => tool.name),
+    const toolNames = customTools.map((tool) => tool.name);
+    const { prompt: systemPrompt } = await assembleNativeSystemPrompt({
+        agent: agentDef,
+        toolNames,
         customTools,
-        options.cwd,
-        "",
-        { homeDir: personalGlobalRoot() },
-    );
+        cwd: options.cwd,
+        mode: "bounded-remote",
+    });
     const settingsManager = getSettingsManager(options.cwd);
     const packagePrompts = await resolveInstalledPackagePromptResources({ cwd: options.cwd });
     const promptPaths = [...getPromptTemplatePaths(options.cwd), ...getPackagePromptTemplatePaths(packagePrompts)];
@@ -225,7 +225,7 @@ export async function createBoundedRemoteModelSession(options: {
         settingsManager,
         resourceLoader: loader,
         sessionManager,
-        tools: customTools.map((tool) => tool.name),
+        tools: toolNames,
         customTools,
         ...(customTools.length ? {} : { noTools: "all" }),
     });

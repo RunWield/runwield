@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
 import type { MemoryParams } from "@runwield/tools";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
-import { assembleFinalSystemPrompt } from "../session/session.ts";
+import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { agentRegistry } from "@runwield/agents";
 import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../cmd/sleep/index.ts";
 import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
@@ -16,7 +16,7 @@ import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources, type RemotePersonalResources } from "./personal-resources.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
-import { configureRemoteMemoryConnection } from "./memory-bridge.ts";
+import { configureRemoteMemoryConnection } from "@runwield/session-runtime/remote/memory";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
@@ -604,12 +604,12 @@ async function runCommands() {
                 console.log(JSON.stringify({ kind: "memory", text: result.content, ok: true }));
             } else if (command.kind === "core-prompt") {
                 const definition = await agentRegistry.get("guide", input.cwd);
-                const text = await assembleFinalSystemPrompt(
-                    { ...definition, systemPrompt: "{{MEMORIES}}" },
-                    [],
-                    [],
-                    input.cwd,
-                );
+                const { prompt: text } = await assembleNativeSystemPrompt({
+                    agent: { ...definition, systemPrompt: "{{MEMORIES}}" },
+                    toolNames: [],
+                    customTools: [],
+                    cwd: input.cwd,
+                });
                 console.log(JSON.stringify({ kind: "core-prompt", text, ok: true }));
             } else if (command.kind === "sleep") {
                 const notices: string[] = [];

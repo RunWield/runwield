@@ -2,7 +2,7 @@ import { getCwd } from "../../constants.ts";
 import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { createMnemotecaTools, MISSING_BINARY_MSG } from "../../extensions/mnemoteca/tools.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import type { MemoryReceipt, MemoryRequest, MemoryResult } from "./memory-bridge.ts";
+import type { MemoryReceipt, MemoryRequest, MemoryResult } from "@runwield/session-runtime/remote/memory";
 
 function validate(input: MemoryRequest): void {
     if (

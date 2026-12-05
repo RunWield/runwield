@@ -1170,6 +1170,33 @@ import "${entry}";`,
     assert(diagnostics.some(({ message }) => message.includes(`${compaction} -> ${policy} -> src/native.ts`)));
 });
 
+test("native system prompt assembly and remote Memory stay out of the Workspace browser graph", async (context) => {
+    const entry = "@runwield/session-runtime/host/native-system-prompt";
+    const memory = "@runwield/session-runtime/remote/memory";
+    const browser = "src/ui/workspace/browser/system-prompt.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./host/native-system-prompt": "./native-system-prompt.ts",
+                "./remote/memory": "./remote/memory.ts",
+            },
+        }),
+        "packages/session-runtime/native-system-prompt.ts":
+            'import "./remote/memory.ts"; export type NativeSystemPrompt = string;',
+        "packages/session-runtime/remote/memory.ts": "export {};",
+        [browser]: `import type { NativeSystemPrompt } from "${entry}";
+import "${entry}";
+import "${memory}";`,
+    });
+    assert.deepEqual(
+        lintRepository()
+            .filter(({ file }) => file === browser)
+            .map(({ line }) => line),
+        [2, 3],
+    );
+});
+
 test("native Session command discovery does not depend on root host or enter the Workspace browser graph", async (context) => {
     const entry = "@runwield/session-runtime/native-commands";
     const settings = "@runwield/pi-ai/settings";

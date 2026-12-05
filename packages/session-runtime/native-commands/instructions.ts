@@ -45,7 +45,7 @@ export async function readGlobalAgentMd(homeDir: string, options: GlobalAgentMdO
 
 /**
  * Report which instruction files exist in the locations
- * `assembleFinalSystemPrompt` reads from. Used by the boot banner to show
+ * `assembleNativeSystemPrompt` reads from. Used by the boot banner to show
  * the user what context was actually injected into the system prompt.
  */
 export async function listLoadedAgentMdFiles(cwd?: string): Promise<LoadedAgentInstruction[]> {

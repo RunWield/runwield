@@ -4,7 +4,7 @@ import { serveHttp } from "../http-server.ts";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
 import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";
-import { USE_PROJECT_MEMORY } from "../memory-collection.ts";
+import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
