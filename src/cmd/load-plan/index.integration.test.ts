@@ -8,6 +8,19 @@ import {
     seedPlan,
     seedPlanController,
 } from "../../shared/testing/plan-state-fixture.ts";
+import {
+    readEpicDeliveryState,
+    reconcileEpicDelivery,
+    runEpicIntegrationGate,
+} from "../../shared/workflow/epic-integration.ts";
+import {
+    gateSession,
+    PASSING_CHECKS,
+    scriptedChecks,
+    scriptedReviewer,
+    type ReviewerCall,
+} from "../../shared/workflow/epic-integration-test-fixture.ts";
+import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
@@ -38,6 +51,7 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { plans } from "@runwield/plans";
+import { projects } from "@runwield/projects";
 import { parsePlanFrontMatter, type PlanFrontMatterInput } from "@runwield/plans/format";
 
 import {
@@ -47,7 +61,7 @@ import {
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { addEntry, findById, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, listEntries, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -620,6 +634,239 @@ test("load-plan browses a saved Epic and its children without preparing its bran
         }
     });
 });
+
+test("load-plan resumes an older retained release draft before its unnamed Epic has a branch", async () => {
+    await withRuntimeCommandFixture("runwield-legacy-release-draft-", async ({ setModelResponseFactory }) => {
+        const root = await recoverableArchiveFixture.checkout();
+        await withRetainedPlanFixture(root, async () => {
+            const parentName = "family";
+            const childName = "family/legacy";
+            const defaultEpicBranch = "epic/family";
+            await git(root, ["switch", "-c", "release"]);
+            await fsWriteFile(join(root, "release-only.txt"), "Release baseline");
+            await git(root, ["add", "release-only.txt"]);
+            await git(root, ["commit", "-m", "Create the actual release baseline"]);
+            const release = await git(root, ["rev-parse", "HEAD"]);
+            await git(root, ["switch", "-"]);
+            await writePlan(root, parentName, {
+                classification: "PROJECT",
+                type: "epic",
+                planId: "legacy-release-epic",
+                status: "ready_for_work",
+            });
+            const prose = "Preserve the original release-specific scope.";
+            const childPath = await seedPlan(root, childName, `# Legacy release draft\n\n${prose}`, {
+                classification: "PLANNED_CHANGE",
+                planId: "legacy-release-draft",
+                parentPlan: parentName,
+                status: "draft",
+                targetBranch: "release",
+            });
+            const before = await fsReadFile(childPath, "utf8");
+            assertEquals(parsePlanFrontMatter(before).attrs.inheritEpicTargetBranch, undefined);
+            const { runtime, sessionId } = await createRuntime(root);
+            const context: string[] = [];
+            setModelResponseFactory((request) => {
+                context.push(JSON.stringify(request.messages));
+                return fauxAssistantMessage(fauxText("The saved Plan is open for planning."));
+            });
+            try {
+                const browsed = makeUi(["cancel"]);
+                await runLoadPlanCommand([childName], { sessionRuntime: runtime, sessionId, uiAPI: browsed.uiAPI });
+                assertStringIncludes(browsed.messages.join("\n"), `Plan loaded: ${childName}`);
+                assertEquals(
+                    browsed.promptOptions.flat().some(({ value }) => value === "resume"),
+                    true,
+                );
+                assertEquals(await fsReadFile(childPath, "utf8"), before);
+                assertEquals(await git(root, ["branch", "--list", defaultEpicBranch]), "");
+                assertEquals((await listEntries(root)).length, 0);
+
+                const resumed = makeUi(["resume"]);
+                await runLoadPlanCommand([childName], { sessionRuntime: runtime, sessionId, uiAPI: resumed.uiAPI });
+                const attempt = (await listEntries(root)).find(({ planName }) => planName === childName);
+                assertEquals(attempt?.status, "planning", resumed.messages.join("\n"));
+                assertEquals(attempt?.baseBranch, "release");
+                assertEquals(attempt?.baseCommit, release);
+                if (!attempt) throw new Error("The retained planning worktree was not registered.");
+                assertEquals(await fsReadFile(join(attempt.path, "release-only.txt"), "utf8"), "Release baseline");
+                const copied = await fsReadFile(join(attempt.path, "docs/plans", `${childName}.md`), "utf8");
+                assertStringIncludes(copied, prose);
+                assertEquals(parsePlanFrontMatter(copied).attrs.inheritEpicTargetBranch, false);
+                assertStringIncludes(context.join("\n"), childName);
+                assertEquals(await git(root, ["rev-parse", "release"]), release);
+                assertEquals(await git(root, ["branch", "--list", defaultEpicBranch]), "");
+            } finally {
+                runtime.closeAllSessions();
+            }
+        });
+    });
+});
+
+for (const branchParent of ["missing", "foreign"] as const) {
+    test(`load-plan rejects a legacy release child when the published branch Epic is ${branchParent}`, async () => {
+        await withRuntimeCommandFixture("runwield-legacy-release-ownership-", async () => {
+            const root = await recoverableArchiveFixture.checkout();
+            await withRetainedPlanFixture(root, async () => {
+                const child = {
+                    classification: "PLANNED_CHANGE",
+                    parentPlan: "family",
+                    planId: "legacy-release-child",
+                    targetBranch: "release",
+                    status: "draft",
+                } as const;
+                const branch = "epic/family";
+                const name = "family/legacy";
+                await git(root, ["branch", "release"]);
+                await git(root, ["switch", "-c", branch]);
+                if (branchParent === "foreign") {
+                    await writePlan(root, "family", {
+                        classification: "PROJECT",
+                        type: "epic",
+                        planId: "foreign-release-epic",
+                        status: "ready_for_work",
+                    });
+                }
+                await writePlan(root, name, { ...child, targetBranch: branch }, "# Unverified branch child");
+                await git(root, ["add", "docs/plans"]);
+                await git(root, ["commit", "-m", "Record the branch occupant"]);
+                const head = await git(root, ["rev-parse", "HEAD"]);
+                await git(root, ["switch", "-"]);
+                await writePlan(root, "family", {
+                    classification: "PROJECT",
+                    type: "epic",
+                    planId: "owned-release-epic",
+                    status: "ready_for_work",
+                });
+                const path = await seedPlan(root, name, "# Retained release-specific Plan", child);
+                const before = await fsReadFile(path, "utf8");
+                const { runtime, sessionId } = await createRuntime(root);
+                try {
+                    await assertRejects(
+                        () =>
+                            runLoadPlanCommand([name], {
+                                sessionRuntime: runtime,
+                                sessionId,
+                                uiAPI: makeUi(["cancel"]).uiAPI,
+                            }),
+                        PlanAccessMismatchError,
+                        "different or unverified Epic identity",
+                    );
+                    assertEquals(await fsReadFile(path, "utf8"), before);
+                    assertEquals(await git(root, ["rev-parse", branch]), head);
+                    assertEquals((await listEntries(root)).length, 0);
+                } finally {
+                    runtime.closeAllSessions();
+                }
+            });
+        });
+    });
+}
+
+for (const scenario of ["explicit opt-out", "older saved target", "distinct independent child"] as const) {
+    test(`load-plan follows a published Epic child name by identity: ${scenario}`, async () => {
+        await withRuntimeCommandFixture("runwield-retained-child-rename-", async ({ setModelResponseFactory }) => {
+            const root = await recoverableArchiveFixture.checkout();
+            await withRetainedPlanFixture(root, async () => {
+                const epic = "family";
+                const branch = "epic/family";
+                const oldName = "family/old";
+                const newName = "family/new";
+                const independent = scenario === "distinct independent child";
+                const planId = "legacy-shared-child-id";
+                const parent = {
+                    classification: "PROJECT",
+                    type: "epic",
+                    planId: "renamed-child-epic",
+                    status: "ready_for_work",
+                } as const;
+                const child = { classification: "PLANNED_CHANGE", parentPlan: epic, planId, status: "draft" } as const;
+
+                await git(root, ["branch", "release"]);
+                const release = await git(root, ["rev-parse", "release"]);
+                await git(root, ["switch", "-c", branch]);
+                await writePlan(root, epic, parent, "# The branch owns this Epic");
+                const currentProse = "Current published child requirements.";
+                await writePlan(
+                    root,
+                    newName,
+                    {
+                        ...child,
+                        planId: independent ? "different-published-child" : planId,
+                        targetBranch: branch,
+                    },
+                    `# Published child\n\n${currentProse}`,
+                );
+                await git(root, ["add", "docs/plans"]);
+                await git(root, ["commit", "-m", "Publish the child at its new name"]);
+                const publishedHead = await git(root, ["rev-parse", "HEAD"]);
+                await git(root, ["switch", "-"]);
+                await writePlan(root, epic, parent, "# Saved Epic");
+                const localProse = "Keep the existing release notes and draft edits.";
+                const oldPath = await seedPlan(root, oldName, `# Local draft\n\n${localProse}`, {
+                    ...child,
+                    targetBranch: "release",
+                    ...(scenario !== "older saved target" ? { inheritEpicTargetBranch: false } : {}),
+                });
+                const before = await fsReadFile(oldPath, "utf8");
+                const delivery = await readEpicDeliveryState(root, epic);
+                assertEquals(
+                    delivery?.children.map(({ name }) => name).sort(),
+                    independent ? [newName, oldName] : [newName],
+                );
+                setModelResponseFactory(() => fauxAssistantMessage(fauxText("The Plan is open.")));
+                const open = async (name: string) => {
+                    process.chdir(root);
+                    const { runtime, sessionId } = await createRuntime(root);
+                    try {
+                        await runLoadPlanCommand([name], {
+                            sessionRuntime: runtime,
+                            sessionId,
+                            uiAPI: makeUi(["resume"]).uiAPI,
+                        });
+                    } finally {
+                        runtime.closeAllSessions();
+                    }
+                };
+                try {
+                    if (independent) {
+                        await open(oldName);
+                        const [legacy] = await listEntries(root);
+                        assertEquals([legacy?.planName, legacy?.baseBranch], [oldName, "release"]);
+                        assertStringIncludes(
+                            await fsReadFile(join(legacy.path, "docs/plans", `${oldName}.md`), "utf8"),
+                            localProse,
+                        );
+                    } else {
+                        await assertRejects(() => open(oldName), PlanAccessMismatchError, `now named ${newName}`);
+                        assertEquals(await listEntries(root), []);
+                        assertEquals(
+                            (await git(root, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)?.length,
+                            1,
+                        );
+                    }
+                    assertEquals(await fsReadFile(oldPath, "utf8"), before);
+                    assertEquals(await git(root, ["rev-parse", "release"]), release);
+                    await open(newName);
+                    const current = (await listEntries(root)).find(({ planName }) => planName === newName);
+                    if (!current) throw new Error("The current published child has no planning worktree.");
+                    assertEquals(current.baseBranch, branch);
+                    assertEquals(current.baseCommit, publishedHead);
+                    assertStringIncludes(
+                        await fsReadFile(join(current.path, "docs/plans", `${newName}.md`), "utf8"),
+                        currentProse,
+                    );
+                    assertEquals(
+                        (await listEntries(root)).map(({ planName }) => planName).sort(),
+                        independent ? [newName, oldName] : [newName],
+                    );
+                } finally {
+                    process.chdir(root);
+                }
+            });
+        });
+    });
+}
 
 test("load-plan picker leaves a registered Git worktree and recreated legacy records untouched", async () => {
     await withRuntimeCommandFixture("runwield-picker-worktree-", async ({ homeDir }) => {
@@ -1263,6 +1510,7 @@ for (const ordinaryChildPending of [false, true]) {
             return await withRetainedPlanFixture(projectRoot, async () => {
                 await writePlan(projectRoot, "epic", {
                     classification: "PROJECT",
+                    planId: "retry-owned-epic",
                     status: "implemented",
                     targetBranch: "epic/epic",
                     epicIntegrationReport: "docs/plans/epic/integration-report.md",
@@ -1275,6 +1523,32 @@ for (const ordinaryChildPending of [false, true]) {
                 await git(projectRoot, ["add", "docs/plans"]);
                 await git(projectRoot, ["commit", "-m", "Delivered Epic"]);
                 await git(projectRoot, ["branch", "epic/epic"]);
+                const primaryBranch = await git(projectRoot, ["branch", "--show-current"]);
+                const base = await git(projectRoot, ["rev-parse", "HEAD"]);
+                await git(projectRoot, ["switch", "-c", "release"]);
+                await git(projectRoot, ["commit", "--allow-empty", "-m", "Deliver the independent child"]);
+                const delivered = await git(projectRoot, ["rev-parse", "HEAD"]);
+                const independent = {
+                    parentPlan: "epic",
+                    planId: "independent-load-plan-child",
+                    status: "verified",
+                    order: 4,
+                    targetBranch: "release",
+                    inheritEpicTargetBranch: false,
+                    deliveryEvidence: {
+                        version: 1,
+                        mode: "worktree_merge",
+                        executionCommit: delivered,
+                        targetBranch: "release",
+                        targetHeadBeforeMerge: base,
+                    },
+                } as const;
+                await writePlan(projectRoot, "epic/04-independent", independent);
+                await git(projectRoot, ["add", "docs/plans/epic/04-independent.md"]);
+                await git(projectRoot, ["commit", "-m", "Publish the independently delivered Plan"]);
+                await git(projectRoot, ["switch", primaryBranch]);
+                await writePlan(projectRoot, "epic/04-independent", independent);
+
                 const repairName = "epic/02-repair-integration-findings";
                 await writePlan(projectRoot, repairName, {
                     parentPlan: "epic",
@@ -1290,7 +1564,7 @@ for (const ordinaryChildPending of [false, true]) {
                     });
                 }
                 const { runtime, sessionId } = await createRuntime(projectRoot);
-                const ui = makeUi(["cancel"]);
+                const ui = makeUi(["pick_child", null, "cancel"]);
                 try {
                     await runLoadPlanCommand(["epic"], {
                         sessionRuntime: runtime,
@@ -1299,10 +1573,14 @@ for (const ordinaryChildPending of [false, true]) {
                         editor: ui.editor,
                     });
                     assertEquals(
-                        ui.promptOptions.flat().filter((option) => option.value === "integration_gate"),
+                        ui.promptOptions[0].filter((option) => option.value === "integration_gate"),
                         ordinaryChildPending
                             ? []
                             : [{ value: "integration_gate", label: "Retry the integration gate" }],
+                    );
+                    assertEquals(
+                        ui.promptOptions[1].some(({ value }) => value === "epic/04-independent"),
+                        true,
                     );
                     if (!ordinaryChildPending) {
                         assertStringIncludes(ui.messages.join("\n"), repairName);
@@ -1315,6 +1593,258 @@ for (const ordinaryChildPending of [false, true]) {
                 } finally {
                     runtime.closeAllSessions();
                 }
+            });
+        });
+    });
+}
+
+for (const foreign of ["Epic", "child"] as const) {
+    test(`load-plan and integration gate reject a foreign retained ${foreign} with the same name on the default branch`, async () => {
+        await withRuntimeCommandFixture("runwield-foreign-epic-gate-", async () => {
+            const projectRoot = await recoverableArchiveFixture.checkout({ prefix: "runwield-foreign-epic-git-" });
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const parent = {
+                    classification: "PROJECT",
+                    type: "epic",
+                    status: "ready_for_work",
+                    planId: "original-epic",
+                } as const;
+                const child = { parentPlan: "epic", status: "draft", planId: "original-child", order: 1 } as const;
+                const branch = "epic/epic";
+                await git(projectRoot, ["switch", "-c", branch]);
+                await writePlan(
+                    projectRoot,
+                    "epic",
+                    {
+                        ...parent,
+                        planId: foreign === "Epic" ? "foreign-epic" : parent.planId,
+                    },
+                    "# Saved branch Epic",
+                );
+                await writePlan(
+                    projectRoot,
+                    "epic/child",
+                    {
+                        ...child,
+                        status: "user_verified",
+                        planId: "foreign-child",
+                    },
+                    "# Foreign child accepted by someone else",
+                );
+                await git(projectRoot, ["add", "docs/plans"]);
+                await git(projectRoot, ["commit", "-m", "Publish the other family"]);
+                const foreignHead = await git(projectRoot, ["rev-parse", "HEAD"]);
+                const foreignText = await git(projectRoot, ["show", `${branch}:docs/plans/epic/child.md`]);
+                await git(projectRoot, ["switch", "-"]);
+                await writePlan(projectRoot, "epic", parent, "# Local original requirements");
+                await writePlan(projectRoot, "epic/child", child, "# Local unfinished work");
+                const docs = checkoutPlanDocuments.open(projectRoot);
+                const beforeEpic = await docs.load("epic");
+                const beforeChild = await docs.load("epic/child");
+
+                const { runtime, sessionId } = await createRuntime(projectRoot);
+                const ui = makeUi(["pick_child", null, "cancel"]);
+                try {
+                    await runLoadPlanCommand(["epic"], {
+                        sessionRuntime: runtime,
+                        sessionId,
+                        uiAPI: ui.uiAPI,
+                        editor: ui.editor,
+                    });
+                    assertEquals(
+                        ui.promptOptions[0].some(({ value }) => value === "integration_gate"),
+                        false,
+                    );
+                    assertEquals(
+                        ui.promptOptions[1].some(({ value }) => value === "epic/child"),
+                        true,
+                    );
+                    assertStringIncludes(ui.messages.join("\n"), "0 RunWield verified / 0 User Verified");
+                } finally {
+                    runtime.closeAllSessions();
+                }
+
+                assertEquals(await readEpicDeliveryState(projectRoot, "epic"), null);
+                const reconciled = await reconcileEpicDelivery(projectRoot, "epic");
+                assertEquals(reconciled.state, null);
+                assertEquals(reconciled.gateReady, false);
+                const { hostedSession } = gateSession();
+                const agentCalls: ReviewerCall[] = [];
+                const checkCwds: string[] = [];
+                try {
+                    const gate = await runEpicIntegrationGate({
+                        hostedSession,
+                        projectRoot,
+                        epicPlanName: "epic",
+                        semanticReviewPort: scriptedReviewer({ approved: true }, agentCalls),
+                        localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
+                        workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    });
+                    assertEquals(gate.kind, "not_ready");
+                    assertEquals(agentCalls, []);
+                    assertEquals(checkCwds, []);
+                } finally {
+                    hostedSession.dispose();
+                }
+                assertEquals((await docs.load("epic"))?.revision, beforeEpic?.revision);
+                assertEquals((await docs.load("epic/child"))?.revision, beforeChild?.revision);
+                assertEquals(await git(projectRoot, ["rev-parse", branch]), foreignHead);
+                assertEquals(await git(projectRoot, ["show", `${branch}:docs/plans/epic/child.md`]), foreignText);
+            });
+        });
+    });
+}
+
+for (const scenario of [
+    "foreign occupant",
+    "owned occupant",
+    "new child",
+    "archived rename",
+    "anonymous occupant",
+    "anonymous owned",
+] as const) {
+    test(`load-plan and gate check the selected retained family: ${scenario}`, async () => {
+        await withRuntimeCommandFixture("runwield-epic-registered-gate-", async () => {
+            const root = await recoverableArchiveFixture.checkout();
+            await withRetainedPlanFixture(root, async () => {
+                const epic = "epic";
+                const name = "epic/registered";
+                const branch = "epic/epic";
+                const archivedRename = scenario === "archived rename";
+                const anonymous = scenario === "anonymous occupant" || scenario === "anonymous owned";
+                const conflict = scenario === "foreign occupant" || scenario === "anonymous occupant";
+                const parent = {
+                    classification: "PROJECT",
+                    type: "epic",
+                    status: "ready_for_work",
+                    planId: "registered-family-epic",
+                } as const;
+                const child = {
+                    planId: anonymous ? undefined : "registered-family-child",
+                    parentPlan: epic,
+                    status: "user_verified",
+                    order: 1,
+                } as const;
+                await git(root, ["switch", "-c", branch]);
+                await writePlan(root, epic, parent, "# Owned Epic requirements");
+                if (scenario !== "new child") {
+                    await writePlan(
+                        root,
+                        archivedRename ? "epic/renamed" : name,
+                        scenario === "foreign occupant"
+                            ? { ...child, parentPlan: "different-epic", planId: "foreign-occupant" }
+                            : child,
+                        "# Independently saved contents at the target path",
+                    );
+                }
+                if (archivedRename) {
+                    await writePlan(root, "epic/kept", {
+                        ...child,
+                        planId: "stable-kept-child",
+                        order: 2,
+                    });
+                }
+                await git(root, ["add", "docs/plans"]);
+                await git(root, ["commit", "-m", "Publish the target family"]);
+                const targetHead = await git(root, ["rev-parse", "HEAD"]);
+                await git(root, ["switch", "-"]);
+                await writePlan(root, epic, parent, "# Current saved Epic");
+                const primary = checkoutPlanDocuments.open(root);
+                const original = await primary.load(epic);
+                assertEquals(await primary.load(name), null);
+                let savedPath: string;
+                if (anonymous) {
+                    savedPath = await seedPlan(root, name, "# A different anonymous local draft", {
+                        classification: "PLANNED_CHANGE",
+                        ...child,
+                    });
+                    if (scenario === "anonymous owned") {
+                        const committed = await captureForegroundProcess("git", {
+                            cwd: root,
+                            args: ["show", `${branch}:docs/plans/${name}.md`],
+                        });
+                        assertEquals(committed.success, true);
+                        await fsWriteFile(savedPath, committed.stdout);
+                    }
+                } else {
+                    const worktree = join(root, "registered-checkout");
+                    await git(root, ["worktree", "add", "-b", "registered-child-attempt", worktree]);
+                    const binding = await projects.checkout.admit(worktree);
+                    if (binding.kind !== "existing") throw new Error("The test worktree was not admitted.");
+                    const storedName = archivedRename ? `archived/${name}` : name;
+                    savedPath = await seedPlan(worktree, storedName, "# Authoritative registered child", {
+                        classification: "PLANNED_CHANGE",
+                        ...child,
+                    });
+                    await addEntry(root, {
+                        id: "registered-family-attempt",
+                        checkoutId: binding.identity.checkoutId,
+                        path: worktree,
+                        branch: "registered-child-attempt",
+                        baseBranch: branch,
+                        baseRef: `refs/heads/${branch}`,
+                        baseCommit: targetHead,
+                        planId: child.planId,
+                        planName: name,
+                        status: "active",
+                        createdAt: "2026-01-01T00:00:00.000Z",
+                        updatedAt: "2026-01-01T00:00:00.000Z",
+                    });
+                }
+                const savedMarkdown = await fsReadFile(savedPath, "utf8");
+                const state = await readEpicDeliveryState(root, epic);
+                await setCustomSetting(
+                    "worktree_setup_command",
+                    "echo registered-family-gate-pause >&2; exit 7",
+                    "project",
+                    root,
+                );
+                const { runtime, sessionId } = await createRuntime(root);
+                const ui = makeUi(["pick_child", null, "cancel"]);
+                try {
+                    await runLoadPlanCommand([epic], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+                    assertEquals(
+                        ui.promptOptions[0].some(({ value }) => value === "integration_gate"),
+                        !conflict,
+                        JSON.stringify({ state, messages: ui.messages }),
+                    );
+                    assertEquals(
+                        ui.promptOptions[1].filter(({ value }) => value.startsWith("epic/")).map(({ value }) => value),
+                        [archivedRename ? "epic/kept" : name],
+                    );
+                } finally {
+                    runtime.closeAllSessions();
+                }
+                assertEquals((await primary.load(epic))?.revision, original?.revision);
+                if (conflict) assertEquals(state, null);
+                else
+                    assertEquals(
+                        state?.children.map(({ name, settled }) => [name, settled]),
+                        [[archivedRename ? "epic/kept" : name, true]],
+                    );
+
+                const { hostedSession } = gateSession();
+                const calls: ReviewerCall[] = [];
+                const checkCwds: string[] = [];
+                try {
+                    const gate = await runEpicIntegrationGate({
+                        hostedSession,
+                        projectRoot: root,
+                        epicPlanName: epic,
+                        semanticReviewPort: scriptedReviewer({ approved: true }, calls),
+                        localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
+                        workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    });
+                    assertEquals(gate.kind, conflict ? "not_ready" : "paused");
+                    if (gate.kind === "paused") assertStringIncludes(gate.reason, "registered-family-gate-pause");
+                    assertEquals(calls, []);
+                    assertEquals(checkCwds, []);
+                } finally {
+                    hostedSession.dispose();
+                }
+                assertEquals((await primary.load(epic))?.attrs.status, conflict ? "ready_for_work" : "implemented");
+                assertEquals(await git(root, ["rev-parse", branch]), targetHead);
+                assertEquals(await fsReadFile(savedPath, "utf8"), savedMarkdown);
             });
         });
     });

@@ -32,6 +32,7 @@ import { test as hasFrontMatter } from "@runwield/parsing/front-matter";
 
 import { constants, type BigIntStats } from "node:fs";
 import type { PlanFrontMatter } from "./document.ts";
+import { resolveIndependentExecutionBase } from "./target-plan-read.ts";
 
 export interface ReconciledPlanIdentity {
     from: string | undefined;
@@ -138,6 +139,7 @@ function executionMetadataOverrides(canonicalAttrs: PlanFrontMatter, executionAt
         "executionAgent",
         "collaborationRecommendation",
         "targetBranch",
+        "inheritEpicTargetBranch",
         "deliveryBranch",
         "origin",
         "parentPlan",
@@ -520,7 +522,12 @@ async function ensureExecutionPlanFile(options: EnsureExecutionPlanFileOptions):
         }
         try {
             const { attrs } = parsePlanFrontMatter(markdown);
-            if (!reconcileFromCanonical && hasPlanIdConflict(canonicalSource.attrs.planId, attrs.planId)) {
+            const canonicalId = canonicalSource.attrs.planId;
+            const independent = canonicalSource.attrs.inheritEpicTargetBranch === false;
+            if (
+                !reconcileFromCanonical &&
+                (hasPlanIdConflict(canonicalId, attrs.planId) || (independent && canonicalId !== attrs.planId))
+            ) {
                 return {
                     kind: "restore_failed",
                     path: targetPath,
@@ -796,6 +803,7 @@ async function restoreExecutionPlanFromBaseline({
 export const checkoutExecutionDocuments = {
     inspect: loadCanonicalExecutionPlanSource,
     materialize: ensureExecutionPlanFile,
+    resolveIndependentBase: resolveIndependentExecutionBase,
     prepare: prepareExecutionPlanFile,
     restore: restoreExecutionPlanFromBaseline,
     prepareSetupLifecycleEvidence,

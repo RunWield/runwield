@@ -43,6 +43,7 @@
         "./remote/save": "./remote/save.ts",
         "./request-attempts": "./request-attempts.ts",
         "./services": "./services.ts",
+        "./slicer": "./slicer.ts",
         "./transcript": "./transcript.ts",
         "./transcript/host": "./segment-rollover.ts",
         "./validation-feedback": "./validation-feedback.ts",

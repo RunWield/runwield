@@ -837,7 +837,7 @@ for (const scenario of ["detached edit", "detached edit with a replacement", "re
                 try {
                     // Capture a real native receipt while keeping its inode reachable.
                     await link(staged, pinned);
-                    await removeContainedCopy(stage, staged, digest, receipt, undefined, approvedIdentity);
+                    await removeContainedCopy(stage, staged, digest, receipt, { expectedIdentity: approvedIdentity });
                     const saved: { stageId: string; settled: boolean } = JSON.parse(await readFile(receipt, "utf8"));
                     equal(saved.settled, true);
                     await rejects(stat(staged), { code: "ENOENT" });

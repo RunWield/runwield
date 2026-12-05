@@ -1,5 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
+import { seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -17,7 +18,8 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
-import { checkpointExecutionWorktree } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, checkpointExecutionWorktree, listEntries } from "@runwield/project-runtime/test-fixtures";
+import { projects } from "@runwield/projects";
 import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
@@ -52,6 +54,23 @@ test("a validated child with pending publication does not complete the Epic", as
         );
         assertEquals(reconciled.gateReady, false);
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
+        const { hostedSession } = gateSession();
+        try {
+            const result = await runEpicIntegrationGate({
+                hostedSession,
+                projectRoot: repo,
+                epicPlanName: "epic",
+                semanticReviewPort: scriptedReviewer({ approved: true }),
+                localCIPort: scriptedChecks(PASSING_CHECKS),
+                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            assertEquals(result, {
+                kind: "not_ready",
+                reason: "Not every child of the Epic is delivered to the Epic branch yet.",
+            });
+        } finally {
+            hostedSession.dispose();
+        }
     });
 });
 
@@ -66,6 +85,226 @@ test("delivering the last child to the Epic branch makes the Epic implemented", 
         const epic = await checkoutPlanDocuments.open(repo).load("epic");
         assertEquals(epic?.attrs.status, "implemented");
         assert(epic?.attrs.implementedAt);
+    });
+});
+
+for (const collision of [
+    {
+        label: "a different Plan ID and parent",
+        publishedId: "plan-child-2",
+        localId: "unrelated-plan",
+        parent: "other",
+    },
+    { label: "a different Plan ID and no parent", publishedId: "plan-child-2", localId: "unrelated-plan" },
+    { label: "anonymous Plans with different parents", parent: "other" },
+    {
+        label: "a different Plan ID under the same Epic",
+        publishedId: "plan-child-2",
+        publishedStatus: "user_verified",
+        localId: "unrelated-plan",
+        parent: "epic",
+    },
+    { label: "distinct anonymous Plans under the same Epic", parent: "epic" },
+] as const) {
+    test(`an Epic gate reports a child identity conflict when primary has ${collision.label}`, async () => {
+        const { repo } = await epicWithPendingSecondChild();
+        await withRetainedPlanFixture(repo, async () => {
+            await setCustomSetting("codereview", "none", "project", repo);
+            const branch = "epic/epic";
+            const child = "epic/02-second";
+            const document = `docs/plans/${child}.md`;
+            const target = join(repo, "published-family");
+            await git(repo, ["worktree", "add", target, branch]);
+            const status =
+                "publishedStatus" in collision && collision.publishedStatus ? collision.publishedStatus : "draft";
+            const pending = childAttrs(2, { status });
+            if ("publishedId" in collision && collision.publishedId) pending.planId = collision.publishedId;
+            else delete pending.planId;
+            await writePlan(target, child, pending, "# Pending committed Epic child");
+            await git(target, ["add", "--", document]);
+            await git(target, ["commit", "-m", "Publish an unfinished child alongside its settled sibling"]);
+            const head = await git(target, ["rev-parse", "HEAD"]);
+            const published = await fsReadFile(join(target, document), "utf8");
+            await git(repo, ["worktree", "remove", target]);
+
+            const foreign = childAttrs(2, { status: "user_verified" });
+            if ("localId" in collision && collision.localId) foreign.planId = collision.localId;
+            else delete foreign.planId;
+            if ("parent" in collision && collision.parent) foreign.parentPlan = collision.parent;
+            else delete foreign.parentPlan;
+            await writePlan(repo, child, foreign, "# Unrelated local Plan and user edits");
+            const local = await fsReadFile(join(repo, document), "utf8");
+            const state = await readEpicDeliveryState(repo, "epic");
+            assertEquals(state, null);
+
+            const { hostedSession } = gateSession();
+            const calls: ReviewerCall[] = [];
+            try {
+                const result = await runEpicIntegrationGate({
+                    hostedSession,
+                    projectRoot: repo,
+                    epicPlanName: "epic",
+                    semanticReviewPort: scriptedReviewer({ approved: true }, calls),
+                    localCIPort: scriptedChecks(PASSING_CHECKS),
+                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                });
+                assertEquals(result.kind, "not_ready");
+                if (result.kind === "not_ready") assertStringIncludes(result.reason, `Published Epic child ${child}`);
+                assertEquals(calls, []);
+            } finally {
+                hostedSession.dispose();
+            }
+            assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
+            assertEquals(await fsReadFile(join(repo, document), "utf8"), local);
+            assertEquals(await git(repo, ["rev-parse", branch]), head);
+            assertEquals(await git(repo, ["show", `${head}:${document}`]), published);
+        });
+    });
+}
+
+for (const lifecycle of [
+    { published: "user_verified", active: "in_progress", gate: "not_ready" },
+    { published: "draft", active: "user_verified", gate: "passed" },
+] as const) {
+    test(`Epic gate reads a renamed child's active ${lifecycle.active} state over published ${lifecycle.published}`, async () => {
+        const { repo } = await epicWithPendingSecondChild();
+        await withRetainedPlanFixture(repo, async () => {
+            await deliverSecondChild(repo);
+            await setCustomSetting("codereview", "none", "project", repo);
+            const oldName = "epic/02-second";
+            const publishedName = "epic/02-renamed";
+            const branch = "epic/epic";
+            const checkout = join(repo, "running-child");
+            const baseCommit = await git(repo, ["rev-parse", "HEAD"]);
+            await git(repo, ["switch", branch]);
+            await writePlan(repo, publishedName, childAttrs(2, { status: lifecycle.published }), "# Published child");
+            await git(repo, ["add", "--", `docs/plans/${publishedName}.md`]);
+            await git(repo, ["commit", "-m", "Publish the new child name"]);
+            const targetHead = await git(repo, ["rev-parse", "HEAD"]);
+            await git(repo, ["switch", "main"]);
+            await git(repo, ["worktree", "add", "-b", "running-child", checkout, baseCommit]);
+            const binding = await projects.checkout.admit(checkout);
+            assert(binding.kind === "existing");
+            await writePlan(checkout, oldName, childAttrs(2, { status: lifecycle.active }), "# Active child edits");
+            await addEntry(repo, {
+                id: "running-alias",
+                checkoutId: binding.identity.checkoutId,
+                path: checkout,
+                branch: "running-child",
+                baseBranch: branch,
+                baseRef: `refs/heads/${branch}`,
+                baseCommit,
+                planName: oldName,
+                planId: "plan-child-2",
+                status: "active",
+                createdAt: "2026-01-01",
+                updatedAt: "2026-01-01",
+            });
+            const savedPath = join(checkout, "docs/plans", `${oldName}.md`);
+            const original = await fsReadFile(savedPath, "utf8");
+            const state = await readEpicDeliveryState(repo, "epic");
+            assertEquals(
+                state?.children.map(({ name, status, settled }) => [name, status, settled]),
+                [
+                    ["epic/01-first", "reviewed", true],
+                    [publishedName, lifecycle.active, lifecycle.gate === "passed"],
+                ],
+            );
+            assertEquals(state?.allSettled, lifecycle.gate === "passed");
+            const calls: ReviewerCall[] = [];
+            const { hostedSession } = gateSession();
+            try {
+                const result = await runEpicIntegrationGate({
+                    hostedSession,
+                    projectRoot: repo,
+                    epicPlanName: "epic",
+                    semanticReviewPort: scriptedReviewer({ approved: true }, calls),
+                    localCIPort: scriptedChecks(PASSING_CHECKS),
+                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                });
+                assertEquals(result.kind, lifecycle.gate);
+                assertEquals(calls.length, lifecycle.gate === "passed" ? 1 : 0);
+            } finally {
+                hostedSession.dispose();
+            }
+            assertEquals(await git(repo, ["rev-parse", branch]), targetHead);
+            assertEquals(await fsReadFile(savedPath, "utf8"), original);
+            assertEquals((await listEntries(repo)).find(({ id }) => id === "running-alias")?.planName, oldName);
+        });
+    });
+}
+
+test("the mixed Epic gate requires independent delivery proof on the child's recorded target", async () => {
+    const { repo } = await epicWithPendingSecondChild();
+    return await withRetainedPlanFixture(repo, async () => {
+        await deliverSecondChild(repo);
+        await setCustomSetting("codereview", "none", "project", repo);
+        const epicHead = await git(repo, ["rev-parse", "epic/epic"]);
+        const independentBase = await git(repo, ["rev-parse", "main"]);
+        await git(repo, ["switch", "-c", "child-target"]);
+        await fsWriteFile(join(repo, "separate.js"), "export const separate = true;\n");
+        await git(repo, ["add", "separate.js"]);
+        await git(repo, ["commit", "-m", "Deliver independently of the Epic"]);
+        const independentCommit = await git(repo, ["rev-parse", "HEAD"]);
+        await git(repo, ["switch", "main"]);
+
+        const child = "epic/03-independent";
+        const documents = checkoutPlanDocuments.open(repo);
+        await seedPlan(repo, child, "# Independent child", {
+            classification: "PLANNED_CHANGE",
+            planId: "independent-child",
+            status: "verified",
+            parentPlan: "epic",
+            order: 3,
+            targetBranch: "child-target",
+            inheritEpicTargetBranch: false,
+        });
+        for (const recordedCommit of [undefined, epicHead, independentCommit]) {
+            const existing = await documents.load(child);
+            assert(existing);
+            if (recordedCommit) {
+                await seedPlanState(
+                    repo,
+                    child,
+                    {
+                        deliveryEvidence: {
+                            version: 1,
+                            mode: "worktree_merge",
+                            targetBranch: "child-target",
+                            executionCommit: recordedCommit,
+                            targetHeadBeforeMerge: independentBase,
+                        },
+                    },
+                    {},
+                    { expectedRevision: existing.revision },
+                );
+            }
+            const reconciliation = await reconcileEpicDelivery(repo, "epic");
+            assertEquals(
+                reconciliation.state?.children.map(({ name, settled }) => [name, settled]),
+                [
+                    ["epic/01-first", true],
+                    ["epic/02-second", true],
+                    [child, recordedCommit === independentCommit],
+                ],
+            );
+            assertEquals(reconciliation.gateReady, recordedCommit === independentCommit);
+        }
+
+        const { hostedSession } = gateSession();
+        const reviewerCalls: ReviewerCall[] = [];
+        const result = await runEpicIntegrationGate({
+            hostedSession,
+            projectRoot: repo,
+            epicPlanName: "epic",
+            semanticReviewPort: scriptedReviewer({ approved: true }, reviewerCalls),
+            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+            localCIPort: scriptedChecks(PASSING_CHECKS),
+        });
+        assertEquals(result, { kind: "passed", commit: epicHead });
+        assertStringIncludes(reviewerCalls[0].userRequest, "independent target child-target");
+        assertEquals(reviewerCalls[0].userRequest.includes("separate.js"), false);
+        assertEquals(await git(repo, ["rev-parse", "epic/epic"]), epicHead);
     });
 });
 

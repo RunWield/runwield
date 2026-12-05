@@ -34,6 +34,7 @@
         "./project-plan-files": "./project-plan-files.ts",
         "./local-plan-owner": "./local-plan-owner.ts",
         "./epic-branch": "./epic-branch.ts",
+        "./checkout-epic-decomposition": "./checkout-epic-decomposition.ts",
         "./checkout-epic-branches": "./checkout-epic-branches.ts",
         "./managed-retained-execution-files": "./managed-retained-execution-files.ts",
         "./checkout-plan-document-files": "./checkout-plan-document-files.ts",
@@ -115,6 +116,7 @@
         "@runwield/resources": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
+        "mdast-util-from-markdown": "2.1.0",
         "quikdown": "1.2.23",
         "@runwield/workflow-metrics-journal": "workspace:*"
     }

@@ -23,8 +23,8 @@ export interface ChildFeaturePlanDescriptor {
     worktreeBaseBranch?: string | null;
     /** Recorded base commit for worktree recovery. */
     worktreeBaseCommit?: string | null;
-    /** User-selected target branch for this child. */
-    targetBranch?: string;
+    /** User-selected branch. Null suppresses inheritance. */
+    targetBranch?: string | null;
     /** Sibling child plan names or identifiers required first. */
     dependencies: string[];
     /** Direct child Ticket References; omitted preserves existing child references, [] clears. */

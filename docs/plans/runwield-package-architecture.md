@@ -521,6 +521,7 @@ through execution preparation, the reservation of reviewed inputs, and the retai
 validation. Workflow runs checkout preparation and verification using those records.
 [Deliberate workflow preparation](runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
 
+Slicer finalization and repair child authoring use [checkout Epic decomposition](runwield-package-architecture/checkout-epic-decomposition.md).
 Plans owns [checkout Epic branch preparation and child delivery routing](runwield-package-architecture/checkout-epic-branches.md).
 
 Plans owns checkout-bound document reads, editor and review evidence, linked documents, and Session artifact

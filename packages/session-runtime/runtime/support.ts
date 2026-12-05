@@ -126,16 +126,17 @@ export async function resolvePersistedRootConfiguration(
     agentName: string,
     sessionManager: import("@earendil-works/pi-coding-agent").SessionManager,
     cwd: string,
+    projectId?: string,
 ) {
     if (agentName !== agentRegistry.ids.primary.SLICER) return {};
     const planName = readPersistedWorkflowContext(sessionManager)?.planName || "";
     if (!planName) {
         throw new Error("Cannot resume Slicer because its Epic context is missing from the Session transcript.");
     }
-    const { createSlicerFinalizeTool } = await import("../../../src/shared/workflow/workflow-slicer.ts");
+    const { createResumedSlicerFinalizeTool } = await import("../slicer.ts");
     return {
         subAgentDefinition: { id: agentRegistry.ids.isolated.SLICER },
-        customTools: [createSlicerFinalizeTool({ planName, cwd })],
+        customTools: [createResumedSlicerFinalizeTool(sessionManager, cwd, planName, projectId)],
     };
 }
 

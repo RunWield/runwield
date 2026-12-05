@@ -4,12 +4,13 @@ import { recoverMissingExecutionCheckoutForPlanning } from "./retained-plan-loca
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { checkoutPlanAccess } from "./checkout-access.ts";
 
-import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "./format.ts";
+import { getPlanRevisionForText, mergeFrontMatterText, parsePlanFrontMatter, planDocumentMarkdown } from "./format.ts";
 
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
 import { checkoutEpicBranches } from "./checkout-epic-branches.ts";
 import { packageWorkflowLocks } from "./project-workflow-scope.ts";
+import { updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { reconcileSiblingScopes } from "./planning-sibling-scopes.ts";
 
@@ -40,7 +41,7 @@ async function prepareSession({
         return await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     await recoverMissingExecutionCheckoutForPlanning(projectRoot, planName);
-    const location = await checkoutPlanLocations.inspect(projectRoot, planName);
+    let location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const staleApproval = () =>
         new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
     if (expectedRevision && location.plan?.revision !== expectedRevision) throw staleApproval();
@@ -51,22 +52,40 @@ async function prepareSession({
     )
         return location;
 
-    if (location.plan.attrs.parentPlan) {
-        await checkoutEpicBranches.prepare(location.registryRoot, location.plan.attrs.parentPlan, {
+    const selected = location.plan;
+    if (
+        selected.attrs.inheritEpicTargetBranch === false &&
+        parsePlanFrontMatter(selected.markdown).attrs.inheritEpicTargetBranch !== false
+    ) {
+        const saved = await updateRetainedPlanFrontMatter(
+            location.documentRoot,
+            planName,
+            { inheritEpicTargetBranch: false },
+            {},
+            { expectedRevision: selected.revision, expectedPlanId: selected.attrs.planId },
+        );
+        location = await checkoutPlanLocations.inspect(projectRoot, planName);
+        if (!location.plan || location.plan.revision !== saved.revision) throw staleApproval();
+        if (expectedRevision) expectedRevision = saved.revision;
+    }
+    const plan = location.plan;
+    if (!plan) throw staleApproval();
+    if (plan.attrs.parentPlan && plan.attrs.inheritEpicTargetBranch !== false) {
+        await checkoutEpicBranches.prepare(location.documentRoot, plan.attrs.parentPlan, {
             forChildPlanning: true,
         });
     }
-    const planning = await preparePlanningWorktreeForPlan(location.registryRoot, planName, location.plan.attrs);
+    const planning = await preparePlanningWorktreeForPlan(location.documentRoot, planName, plan.attrs);
     // Sequence review can save the approved child in its parent's worktree before the child has its own.
     if (location.parentDocument && !planning.reused) {
         const markdown = planDocumentMarkdown(
-            mergeFrontMatterText(location.plan.markdown, { planId: planning.plan.attrs.planId }),
+            mergeFrontMatterText(plan.markdown, { planId: planning.plan.attrs.planId }),
         );
         const result = await checkoutExecutionDocuments.materialize({
             executionCwd: planning.entry.path,
             planName,
             canonicalSource: {
-                attrs: { ...location.plan.attrs, planId: planning.plan.attrs.planId },
+                attrs: { ...plan.attrs, planId: planning.plan.attrs.planId },
                 markdown,
             },
             replaceFromCanonical: true,
@@ -74,10 +93,10 @@ async function prepareSession({
         if (!["present", "restored", "reconciled"].includes(result.kind)) {
             throw new Error(result.reason || `Cannot prepare the saved child Plan ${planName}.`);
         }
-        const plan = await checkoutPlanDocuments.open(planning.entry.path).load(planName);
+        const preparedPlan = await checkoutPlanDocuments.open(planning.entry.path).load(planName);
         if (expectedRevision) expectedRevision = await getPlanRevisionForText(markdown);
-        if (expectedRevision && plan?.revision !== expectedRevision) throw staleApproval();
-        if (plan) planning.plan = plan;
+        if (expectedRevision && preparedPlan?.revision !== expectedRevision) throw staleApproval();
+        if (preparedPlan) planning.plan = preparedPlan;
     }
     if (expectedRevision && planning.plan.revision !== expectedRevision) throw staleApproval();
     return { ...location, documentRoot: planning.entry.path, plan: planning.plan, planningNotStarted: false };
