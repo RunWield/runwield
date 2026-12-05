@@ -23,7 +23,7 @@ import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "../../shared/http-server.ts";
 import { env, versions } from "node:process";
 import { readFile, realpath } from "node:fs/promises";
-import { readContainedTextFile } from "../../shared/contained-text-file.ts";
+import { readContainedTextFile } from "@runwield/resources/fs";
 import { readWorkspaceStyles } from "./workspace-styles.ts";
 import { sessionArtifactKindLabel } from "../../shared/session/session-sidebar.ts";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";

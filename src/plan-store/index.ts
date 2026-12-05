@@ -67,8 +67,6 @@ export {
 
 export { recordPlanHumanReview } from "./transitions.ts";
 
-export { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
-
 export {
     detachPlanExecution,
     resetPlanExecutionMetadata,
@@ -108,17 +106,6 @@ export {
     type UnsharePlanOptions,
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
-
-export {
-    selectArchivedPlansForPrune,
-    type ArchiveRetentionPolicy,
-    type ArchivePruneSelection,
-} from "./retention-selection.ts";
-export { previewPlanRetention, previewRecordRetention, confirmRetention } from "./retention.ts";
-
-export { readExecutionRetention, type RetentionContext } from "./retention.ts";
-
-export { pendingPruneRequest, confirmPruneRequest } from "./prune-requests.ts";
 
 export {
     openProjectPlanLifecycle,

@@ -710,6 +710,12 @@ The same Plan lifecycle and Markdown driver write the same Work Record paths. A 
 store error and retry stays bound to the same owner. The SSHFS trial supports one writing machine at a time. A Linux retry after an in-flight disconnect and a Mac lookup returned the same store-assigned ID.
 [Mounted Plan Store target and qualification](runwield-package-architecture/work-record-recording.md#target-for-a-remote-shell)
 
+#### Plan and Work Record retention
+
+Plans reads Project retention policy and owns passive previews, approved pruning, and recovery. The archive reminder,
+Work Record list, and both prune commands call the same Plans entry point.
+[Retention interface and ownership](runwield-package-architecture/retention.md)
+
 #### Derived Work Record index
 
 Plans owns the index format, Mnemoteca command arguments and result parsing, and hydration from the canonical

@@ -1,3 +1,4 @@
+import { projectRetention } from "@runwield/plans/retention";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { recorderSubmitting, backfillRecordingFixture } from "./test-fixtures/recording.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -522,7 +523,6 @@ test("a linked checkout process waits for the shared native record lock", async 
 test("Work Record retention keeps the count floor first and every record inside the age window", async () => {
     const f = await packageFixture();
     try {
-        const { previewRecordRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const dir = workRecordOwnerLayout()!.records;
@@ -540,15 +540,15 @@ test("Work Record retention keeps the count floor first and every record inside 
                 );
             }
             await seed(0, 30, "2000-01-01T00:00:00Z");
-            equal((await previewRecordRetention(f.root)).due.length, 0);
+            equal((await projectRetention.previewRecords(f.root)).due.length, 0);
             await seed(100, 400, new Date().toISOString());
             const old = Array.from({ length: 30 }, (_, i) => id(i));
             deepEqual(
-                (await previewRecordRetention(f.root)).due.map((r) => r.recordId),
+                (await projectRetention.previewRecords(f.root)).due.map((r) => r.recordId),
                 old,
             );
             await setCustomSetting("workRecords", { retentionDays: 0 }, "project", f.root);
-            const due = (await previewRecordRetention(f.root)).due.map((r) => r.recordId);
+            const due = (await projectRetention.previewRecords(f.root)).due.map((r) => r.recordId);
             deepEqual(due, [...Array.from({ length: 300 }, (_, i) => id(200 + i)), ...old]);
             const all = Array.from({ length: 400 }, (_, i) => id(100 + i)).concat(old);
             deepEqual(
@@ -564,7 +564,6 @@ test("Work Record retention keeps the count floor first and every record inside 
 test("retention prunes records exactly at and before the cutoff while preserving the next millisecond", async (t) => {
     const f = await packageFixture();
     try {
-        const { previewRecordRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const now = Date.parse("2030-06-01T12:03:04.567Z");
         const cutoff = now - 2 * 86_400_000;
@@ -581,7 +580,7 @@ test("retention prunes records exactly at and before the cutoff while preserving
             }
             const clock = t.mock.method(Date, "now", () => now);
             try {
-                const due = await previewRecordRetention(f.root);
+                const due = await projectRetention.previewRecords(f.root);
                 deepEqual(
                     due.due.map((r) => r.recordId),
                     [ids[1], ids[0]],
@@ -635,7 +634,6 @@ test("the personal store reserves one Work Record identity for each recording at
 test("a new Recorder pin survives earlier confirmation and its release restores eligibility", async () => {
     const f = await packageFixture();
     try {
-        const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
@@ -646,10 +644,10 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
             const path = join(workRecordOwnerLayout()!.internal, "preparations", "recording-fixture.json");
             await fs.unlink(path);
             await restoreWorkRecordDocument(f.root, recordAttrs({ recordId: reserved.recordId }), recordBody);
-            const [approved] = (await previewRecordRetention(f.root)).due;
+            const [approved] = (await projectRetention.previewRecords(f.root)).due;
             await fs.writeFile(path, "");
-            await rejects(previewRecordRetention(f.root), /preparation is empty/);
-            await rejects(confirmRetention(f.root, "records", approved.token), /preparation is empty/);
+            await rejects(projectRetention.previewRecords(f.root), /preparation is empty/);
+            await rejects(confirmOnePrune(f.root, "records", approved.token), /preparation is empty/);
             equal((await listWorkRecords(f.root)).length, 1);
             await fs.writeFile(
                 path,
@@ -663,12 +661,12 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
                     },
                 }),
             );
-            equal(await confirmRetention(f.root, "records", approved.token), false);
+            equal(await confirmOnePrune(f.root, "records", approved.token), false);
             await fs.writeFile(path, JSON.stringify(reserved));
-            equal(await confirmRetention(f.root, "records", approved.token), false);
-            equal((await previewRecordRetention(f.root)).due.length, 0);
+            equal(await confirmOnePrune(f.root, "records", approved.token), false);
+            equal((await projectRetention.previewRecords(f.root)).due.length, 0);
             await fs.writeFile(path, JSON.stringify({ ...reserved, settled: true }));
-            equal(await confirmRetention(f.root, "records", approved.token), true);
+            equal(await confirmOnePrune(f.root, "records", approved.token), true);
         });
     } finally {
         await f.cleanup();
@@ -678,7 +676,6 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
 test("retry after canonical unlink clears the old index and copy locations before reimport", async () => {
     const f = await packageFixture();
     try {
-        const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const { readWorkRecordLocations } = await import("@runwield/plans/work-record-store");
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
@@ -690,7 +687,7 @@ test("retry after canonical unlink clears the old index and copy locations befor
             await fs.writeFile(path, markdown);
             const [record] = await checkoutWorkRecords.import(f.root, path, options.mnemotecaPort);
             const oldLocations = await readWorkRecordLocations(attrs.recordId);
-            const [approved] = (await previewRecordRetention(f.root)).due;
+            const [approved] = (await projectRetention.previewRecords(f.root)).due;
             const owner = workRecordOwnerLayout()!;
             const receipts = join(owner.root, "internal", "retention", "records");
             await fs.mkdir(receipts, { recursive: true });
@@ -709,7 +706,7 @@ test("retry after canonical unlink clears the old index and copy locations befor
             );
             await fs.unlink(record.path);
             equal(options.mnemotecaPort.snapshot().length, 1);
-            equal(await confirmRetention(f.root, "records", approved.token, options.mnemotecaPort), true);
+            equal(await confirmOnePrune(f.root, "records", approved.token, options.mnemotecaPort), true);
             equal(await readWorkRecordLocations(attrs.recordId), null);
             equal(options.mnemotecaPort.snapshot().length, 0);
             const replacement = join(f.root, "replacement.md");
@@ -720,13 +717,13 @@ test("retry after canonical unlink clears the old index and copy locations befor
                 JSON.stringify(oldLocations),
             );
             await checkoutWorkRecords.import(f.root, replacement, options.mnemotecaPort);
-            await confirmRetention(f.root, "records", approved.token, options.mnemotecaPort);
+            await confirmOnePrune(f.root, "records", approved.token, options.mnemotecaPort);
             const locations = (await readWorkRecordLocations(attrs.recordId))?.locations;
             equal(locations?.length, 1);
             equal(locations?.[0].sourcePath, replacement);
             equal(options.mnemotecaPort.snapshot().length, 1);
-            const [next] = (await previewRecordRetention(f.root)).due;
-            await confirmRetention(f.root, "records", next.token, options.mnemotecaPort);
+            const [next] = (await projectRetention.previewRecords(f.root)).due;
+            await confirmOnePrune(f.root, "records", next.token, options.mnemotecaPort);
             equal(await fs.readFile(path, "utf8"), markdown);
         });
     } finally {
@@ -741,8 +738,6 @@ test(
         const f = await packageFixture();
         const directory = join(f.root, "read-only");
         try {
-            const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
-                await import("../../plan-store/index.ts");
             const { setCustomSetting } = await import("@runwield/pi-ai/settings");
             const port = createWorkRecordMnemotecaFixture();
             await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
@@ -754,7 +749,7 @@ test(
                 await fs.writeFile(path, markdown);
                 await checkoutWorkRecords.import(f.root, path, port);
                 await restoreWorkRecordDocument(f.root, recordAttrs({ createdAt: "2000-01-01T00:00:00Z" }), recordBody);
-                const approved = (await previewRecordRetention(f.root)).due.map(({ recordId, token }) => ({
+                const approved = (await projectRetention.previewRecords(f.root)).due.map(({ recordId, token }) => ({
                     label: recordId,
                     token,
                 }));
@@ -762,10 +757,10 @@ test(
                 equal(approved[0].label, attrs.recordId);
                 await fs.chmod(directory, 0o555);
                 try {
-                    const result = await confirmPruneRequest(f.root, "records", approved, port);
+                    const result = await projectRetention.confirm(f.root, "records", approved, port);
                     deepEqual(result, { deleted: approved.map((item) => item.label), skipped: [] });
                     equal((await listWorkRecords(f.root)).length, 0);
-                    equal(await pendingPruneRequest(f.root, "records"), undefined);
+                    equal(await projectRetention.pending(f.root, "records"), undefined);
                     equal(await fs.readFile(path, "utf8"), markdown);
                 } finally {
                     await fs.chmod(directory, 0o755);
@@ -780,8 +775,6 @@ test(
 test("interrupted confirmation resumes its original set and skips unsafe, moved or missing copies", async () => {
     const f = await packageFixture();
     try {
-        const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
-            await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
         const port = createWorkRecordMnemotecaFixture();
@@ -832,29 +825,43 @@ test("interrupted confirmation resumes its original set and skips unsafe, moved 
                 second.attrs.recordId + ".json",
             );
             await fs.writeFile(secondLocation, "incomplete");
-            const approved = (await previewRecordRetention(f.root)).due.map(({ recordId, token }) => ({
+            const approved = (await projectRetention.previewRecords(f.root)).due.map(({ recordId, token }) => ({
                 label: recordId,
                 token,
             }));
             const editorSave = join(f.root, "editor-save.md");
             await fs.writeFile(editorSave, "Local editor changes.");
             await fs.rename(editorSave, edited);
-            await rejects(confirmPruneRequest(f.root, "records", approved, port));
+            await rejects(projectRetention.confirm(f.root, "records", approved, port));
             equal((await listWorkRecords(f.root)).length, 1);
-            const reserved = await pendingPruneRequest(f.root, "records");
+            const reserved = await projectRetention.pending(f.root, "records");
             equal(reserved?.length, 1);
             const newer = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
             await fs.unlink(secondLocation);
-            const result = await confirmPruneRequest(f.root, "records", reserved!, port);
+            const conflicting = (await projectRetention.previewRecords(f.root)).due
+                .filter(({ recordId }) => recordId === newer.attrs.recordId)
+                .map(({ recordId, token }) => ({ label: recordId, token }));
+            equal(conflicting.length, 1);
+            const result = await projectRetention.confirm(f.root, "records", conflicting, port);
             equal(result.deleted[0], second.attrs.recordId);
             equal((await listWorkRecords(f.root))[0].attrs.recordId, newer.attrs.recordId);
             equal(await fs.readFile(outside, "utf8"), first.markdown);
             equal(await fs.readFile(decoy, "utf8"), first.markdown);
             equal(await fs.readFile(edited, "utf8"), "Local editor changes.");
             ok((await fs.lstat(join(f.root, "link.md"))).isSymbolicLink());
-            equal(await pendingPruneRequest(f.root, "records"), undefined);
+            equal(await projectRetention.pending(f.root, "records"), undefined);
         });
     } finally {
         await f.cleanup();
     }
 });
+
+async function confirmOnePrune(
+    root: string,
+    kind: import("@runwield/plans/retention").RetentionKind,
+    token: string,
+    mnemotecaPort?: import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort,
+): Promise<boolean> {
+    const result = await projectRetention.confirm(root, kind, [{ token, label: token }], mnemotecaPort);
+    return result.deleted.length > 0;
+}

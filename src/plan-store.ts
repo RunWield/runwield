@@ -173,13 +173,7 @@ import {
 
 import fs from "node:fs/promises";
 
-import {
-    mkdir as fsMkdir,
-    readdir as fsReaddir,
-    readFile as fsReadFile,
-    rm as fsRm,
-    stat as fsStat,
-} from "node:fs/promises";
+import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/promises";
 
 /**
  * @module plan-store
@@ -1014,81 +1008,6 @@ export async function archivePlansByStatus(
     options: ArchivePlanOptions = {},
 ): Promise<BulkArchivePlansResult> {
     return await (await import("./plan-store/archiving.ts")).archivePlansByStatus(cwd, status, options);
-}
-
-/**
- * Delete one top-level archived Plan unit. If the Plan has an archived child
- * directory, every file in that directory must be markdown and is removed with
- * the parent Plan.
- *
- * @param {string} cwd
- * @param {string} archivedPlanName
- * @returns {Promise<string[]>}
- */
-export async function deleteArchivedPlanUnit(cwd: string, archivedPlanName: string): Promise<string[]> {
-    const owner = inspectLocalHomeStore(cwd);
-    if (owner.kind === "local" || owner.kind === "empty")
-        throw new Error("Pruning home Plans requires a confirmed retention preview.");
-    const location = getArchivedPlanLocation(cwd, archivedPlanName);
-    if (location.segments.length !== 1) {
-        throw new Error(`Archived Plan prune target must be top-level: ${archivedPlanName}`);
-    }
-    const directoryPath = join(getArchivedPlansDir(cwd), location.name);
-
-    return await withPlanCatalogLock(cwd, async () => {
-        const removedPaths = [];
-        let planStat;
-        try {
-            planStat = await fsStat(location.filePath);
-        } catch (error) {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-                throw new Error(`Archived Plan not found: ${location.name}`);
-            }
-            throw error;
-        }
-        if (!planStat.isFile()) {
-            throw new Error(`Archived Plan is not a file: ${projectRelativePath(cwd, location.filePath)}`);
-        }
-
-        let directoryExists = false;
-        const directoryEntries = [];
-        try {
-            const directoryStat = await fsStat(directoryPath);
-            if (!directoryStat.isDirectory()) {
-                throw new Error(
-                    `Refusing to prune ${location.name}: archived Plan directory path is not a directory ${projectRelativePath(
-                        cwd,
-                        directoryPath,
-                    )}`,
-                );
-            }
-            directoryExists = true;
-            for await (const entry of await fsReaddir(directoryPath, { withFileTypes: true })) {
-                const entryPath = join(directoryPath, entry.name);
-                if (!entry.isFile() || !entry.name.endsWith(".md")) {
-                    throw new Error(
-                        `Refusing to prune ${location.name}: archived Plan directory contains non-markdown entry ${projectRelativePath(
-                            cwd,
-                            entryPath,
-                        )}`,
-                    );
-                }
-                directoryEntries.push(entryPath);
-            }
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-
-        await fsRm(location.filePath);
-        removedPaths.push(projectRelativePath(cwd, location.filePath));
-        if (directoryExists) {
-            await fsRm(directoryPath, { recursive: true });
-            removedPaths.push(...directoryEntries.map((entryPath) => projectRelativePath(cwd, entryPath)));
-        }
-        await syncDirectory(dirname(location.filePath));
-        if (directoryExists) await syncDirectory(dirname(directoryPath));
-        return removedPaths.sort((a, b) => a.localeCompare(b));
-    });
 }
 
 /**

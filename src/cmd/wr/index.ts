@@ -4,7 +4,7 @@ import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "@runwield/p
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { previewRecordRetention, pendingPruneRequest, confirmPruneRequest } from "../../plan-store/index.ts";
+import { projectRetention } from "@runwield/plans/retention";
 import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work-record-files";
 /**
  * @module cmd/wr
@@ -228,11 +228,11 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         const flags = parseArgs(rest, { boolean: ["dry-run", "yes"] });
         rejectUnknownFlags(flags, ["yes", "dry-run"]);
         if (flags._.length) throw new Error("Usage: wld wr prune [--dry-run] [--yes]");
-        let approved = await pendingPruneRequest(getCwd(), "records");
+        let approved = await projectRetention.pending(getCwd(), "records");
         if (approved)
             console.log(`[RunWield] Interrupted prune has ${approved.length} approved Work Record(s) remaining.`);
         else {
-            const { due, policy } = await previewRecordRetention(getCwd());
+            const { due, policy } = await projectRetention.previewRecords(getCwd());
             console.log(
                 `[RunWield] Work Record retention keeps the newest ${policy.keepLast} and records within ${policy.retentionDays} days. Due: ${due.length}`,
             );
@@ -247,7 +247,7 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
             console.log("[RunWield] Work Record prune canceled.");
             return;
         }
-        const { deleted, skipped } = await confirmPruneRequest(getCwd(), "records", approved, mnemotecaPort);
+        const { deleted, skipped } = await projectRetention.confirm(getCwd(), "records", approved, mnemotecaPort);
         console.log(`[RunWield] Pruned ${deleted.length} Work Record(s). Skipped ${skipped.length}.`);
         return;
     }
@@ -476,7 +476,7 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         }),
     );
     try {
-        const { due } = await previewRecordRetention(getCwd());
+        const { due } = await projectRetention.previewRecords(getCwd());
         if (due.length) console.log(`[RunWield] ${due.length} Work Record(s) past retention · run \`wld wr prune\``);
     } catch (error) {
         console.warn(`Work Record retention warning: ${error instanceof Error ? error.message : String(error)}`);

@@ -2,7 +2,7 @@
 
 import { realpathSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isPathInside, readContainedTextFile } from "../../../../shared/contained-text-file.ts";
+import { isPathInside, readContainedTextFile } from "@runwield/resources/fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/project-runtime/git-snapshot";

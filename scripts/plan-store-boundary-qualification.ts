@@ -66,6 +66,10 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/workflow-controller.ts",
         ],
     },
+    "packages/plans/retention/selection.test.ts": {
+        reason: "Verify original archive discovery and safe deletion inside a disposable retained checkout.",
+        modules: ["packages/plans/retained-checkout.ts"],
+    },
     "packages/plans/share-attempt-journal.test.ts": {
         reason: "Verify legacy share attempt recovery, receipt matching, and the locked callback lifetime.",
         modules: ["packages/plans/share-attempt-journal.ts"],

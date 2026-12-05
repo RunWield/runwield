@@ -12,7 +12,7 @@ import { renamePlan } from "../../plan-store/index.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
+import { checkedProjectRuntimeLayout, enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
 import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -748,10 +748,26 @@ test("listing, preview and decline preserve an imported record and its committed
             "-m",
             "Record",
         ]);
+        const project = projects.checkout.inspect(projectRoot);
+        if (project.kind !== "existing") throw new Error("Missing Work Record fixture.");
+        const identity = project.identity;
+        const { selected } = await checkedProjectRuntimeLayout(projectRoot);
+        await fs.mkdir(selected.transitionJournalsDir, { recursive: true });
+        const journal = join(selected.transitionJournalsDir, "prune-records.json");
+        const binding = JSON.stringify([
+            identity.projectId,
+            identity.repositoryId,
+            identity.checkoutId,
+            identity.personalOwner,
+        ]);
+        const empty = JSON.stringify({ binding, approved: [] });
+        await fs.writeFile(journal, empty);
+
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         await captureCommand(["import", path], options);
         assertStringIncludes(await captureCommand([], options), "wld wr prune");
         assertStringIncludes(await captureCommand(["prune", "--dry-run"], options), "Due: 1");
+        assertEquals(await fs.readFile(journal, "utf8"), empty);
         const original = globalThis.prompt;
         try {
             globalThis.prompt = () => "no";
@@ -762,6 +778,7 @@ test("listing, preview and decline preserve an imported record and its committed
         assertEquals(await fs.readFile(path, "utf8"), bytes);
         assertEquals((await findWorkRecordById(projectRoot, CURRENT_RECORD_ID))?.markdown, bytes);
         assertStringIncludes(await captureCommand(["prune", "--yes"], options), "Pruned 1");
+        assertEquals(await fs.stat(journal).catch(() => null), null);
         assertEquals(await findWorkRecordById(projectRoot, CURRENT_RECORD_ID), null);
         assertEquals(await fs.stat(path).catch(() => null), null);
         assertStringIncludes(await git(projectRoot, ["status", "--short", "--", "delivered.md"]), "D delivered.md");

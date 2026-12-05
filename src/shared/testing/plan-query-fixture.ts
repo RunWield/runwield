@@ -3,7 +3,7 @@ export { archiveSavedPlan, restoreSavedPlan, archivePlansByStatus } from "../../
 import { plans } from "@runwield/plans";
 
 /** Checkout mutations used by retained and managed integration fixtures. */
-export { archivePlan, deleteArchivedPlanUnit, restoreArchivedPlan } from "../../plan-store/checkout-mutations.ts";
+export { archivePlan, restoreArchivedPlan } from "../../plan-store/checkout-mutations.ts";
 
 export {
     applyPlanReviewForExecution,

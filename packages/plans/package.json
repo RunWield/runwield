@@ -14,6 +14,7 @@
         "./project-plan-catalog": "./project-plan-catalog.ts",
         "./authoring": "./authoring.ts",
         "./maintenance": "./maintenance.ts",
+        "./retention": "./retention.ts",
         "./planning-target": "./planning-target.ts",
         "./execution": "./execution.ts",
         "./sharing": "./sharing.ts",
@@ -97,6 +98,7 @@
     },
     "dependencies": {
         "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
         "@runwield/plan-document-format": "workspace:*",
         "@runwield/plan-storage-format": "workspace:*",
         "@runwield/project-runtime": "workspace:*",

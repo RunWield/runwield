@@ -111,21 +111,6 @@ export interface DoctorResult {
     repaired: number;
 }
 
-export type RetentionKind = "plans" | "records";
-
-export interface PruneCopy {
-    repositoryId: string;
-    path: string;
-    digest: string;
-    sourcePath?: string;
-}
-
-export interface PruneResult {
-    deleted: boolean;
-    indexWarning?: string;
-    copies: PruneCopy[];
-}
-
 /** A registry attempt as stored, before doctor proves anything about it. */
 type RegistryEntry = Awaited<ReturnType<typeof inspectWorktreeRegistryAtPath>>["entries"][number];
 

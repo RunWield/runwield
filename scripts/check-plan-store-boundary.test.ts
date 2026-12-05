@@ -788,6 +788,22 @@ test("the public Plan store omits historical checkout query exports", async () =
         equal(Object.hasOwn(store, name), false, name);
 });
 
+test("retention callers use the grouped Plans entry", () => {
+    const caller = "src/cmd/plans/prune.ts";
+    for (const source of [
+        'import { projectRetention } from "../../../packages/plans/retention.ts";',
+        'import { selectArchivedPlansForPrune } from "../../../packages/plans/retention/selection.ts";',
+        'const driver = await import("../../plan-store/prune-effects.ts");',
+        'import { confirmPruneRequest } from "../../plan-store/index.ts";',
+        'import { getPlanArchiveRetentionPolicy } from "../../shared/settings.ts";',
+        'import { deleteArchivedPlanUnit } from "../../plan-store.ts";',
+    ]) {
+        const [violation] = inspectPlanStoreImports(caller, source);
+        equal(violation?.message.includes("@runwield/plans/retention"), true, source);
+    }
+    equal(inspectPlanStoreImports(caller, 'import { projectRetention } from "@runwield/plans/retention";').length, 0);
+});
+
 test("only qualification code can import Plan mutation fixtures through test support", () => {
     for (const source of [
         'import * as fixture from "../shared/testing/plan-query-fixture.ts";',
