@@ -14,7 +14,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { extractYaml } from "../front-matter.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
-import { resolveValidationExecutionContext } from "./execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
     normalizeLedger,
     readValidationReviewState,
@@ -42,7 +42,7 @@ export async function resolvePhaseContext(
     if (checkoutPlanAccess.requiresWorkflow(projectRoot))
         return await checkoutPlanAccess.withWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
     const activeWorkflow = args.session.getActiveWorkflow();
-    const resolution = await resolveValidationExecutionContext({
+    const resolution = await workflowValidationContext.resolve({
         projectRoot,
         planName: args.planName,
         triageMeta: args.triageMeta,

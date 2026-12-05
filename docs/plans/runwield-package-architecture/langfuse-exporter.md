@@ -134,9 +134,10 @@ with its original owner. [Outcome recorder](../../../packages/workflow/metrics-o
 
 Native outcome capture accepts an optional Plan name and managed Session locator. An explicit Plan ID takes
 precedence. Otherwise, a Session segment can supply a Plan ID only from its committed association for that name and
-instant. Missing Session evidence leaves the Plan unassigned. Without a Session segment, capture can use the attempt
-registry when the attempt was already recorded at the observation time and the name matches if provided. The Plan
-name stays in the lookup. Outcome and model usage capture share Session Runtime's
+instant. Missing Session evidence leaves the Plan unassigned. Without a Session segment, the native adapter and
+Workflow's execution context resolver use `workflowMetrics.outcomes.recordWithAttempt(cwd, observation)`. This
+method uses registry evidence when the attempt was already recorded at the observation time and its name matches the
+supplied Plan name, if any. The name stays in the lookup. Outcome and model usage capture share Session Runtime's
 `readCommittedSessionPlanIdAtTime(runwieldSessionId, { segmentId, ts, planName }, projectId?)`. It uses the latest
 committed association in that segment at the observation time. The association must be unambiguous, its Plan name
 must match, and the observation must precede any segment seal. The optional Project ID uses the existing Session

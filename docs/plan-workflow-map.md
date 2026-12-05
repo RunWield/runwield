@@ -269,7 +269,7 @@ Sources: [supervisor](../src/shared/workflow/validation-supervisor.ts),
 [checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
 [checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
 [context resolution](../src/shared/workflow/validation-context.ts),
-[execution identity validation](../src/shared/workflow/execution-context.ts),
+[execution identity validation](../packages/workflow/validation-execution-context.ts),
 [validation scope and candidate identity](../packages/workflow/validation-scope.ts).
 
 ## V1 — Mechanical validation and CI repair

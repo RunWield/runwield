@@ -38,7 +38,7 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { resolveValidationExecutionContext } from "./execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { executePlanAction } from "../../plan-store/index.ts";
@@ -238,7 +238,7 @@ for (const caller of ["Session planning", "Validation"]) {
                         "execution Plan is missing",
                     );
                 } else {
-                    const ambiguous = await resolveValidationExecutionContext({ projectRoot: root, planName: "demo" });
+                    const ambiguous = await workflowValidationContext.resolve({ projectRoot: root, planName: "demo" });
                     assert(ambiguous.kind === "blocked");
                     assertEquals(ambiguous.reason, "worktree_path_mismatch");
                 }
@@ -262,7 +262,7 @@ for (const caller of ["Session planning", "Validation"]) {
                     const prepared = await prepareSessionPlanningWorktree(root, "demo");
                     assertEquals(prepared.documentRoot, executionPath);
                 } else {
-                    const result = await resolveValidationExecutionContext({ projectRoot: root, planName: "demo" });
+                    const result = await workflowValidationContext.resolve({ projectRoot: root, planName: "demo" });
                     assert(result.kind === "ok", result.kind === "blocked" ? result.message : "");
                     assert(result.context.executionMode === "worktree");
                     assertEquals(result.context.executionCwd, fsRealpathSync(executionPath));

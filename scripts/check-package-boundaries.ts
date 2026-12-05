@@ -627,6 +627,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
     const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
+    const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
     const plans = byName.get("@runwield/plans");
@@ -909,6 +910,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                             "Mechanical Validation commands and their Session host are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowValidationContext)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow validation execution context is available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowMetrics)) {
                     nativeImports.push({
                         file,
@@ -1170,6 +1178,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "publication-runtime.ts",
                     "segment-handoff.ts",
                     "validation-command.ts",
+                    "validation-execution-context.ts",
                     "validation-host-composition.ts",
                     "validation-host-evidence.ts",
                     "validation-recovery.ts",
@@ -1188,7 +1197,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               session.directory,
                               boundary,
                               files.filter(
-                                  (file) => file === workflowValidationComposition || file === workflowValidationRecovery,
+                                  (file) =>
+                                      file === workflowValidationComposition ||
+                                      file === workflowValidationContext ||
+                                      file === workflowValidationRecovery,
                               ),
                               fileDependencies,
                               undefined,

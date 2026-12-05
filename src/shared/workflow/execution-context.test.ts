@@ -23,7 +23,7 @@ import { dirname } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { addEntry, findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
-import { resolveValidationExecutionContext } from "./execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
 // One base repository for the module, copied per test. Building it per test cost
@@ -35,7 +35,7 @@ test("resolveValidationExecutionContext blocks FEATURE validation without durabl
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await seedPlan(cwd, "p", "# Plan", { classification: "PLANNED_CHANGE", status: "implemented" });
-            const result = await resolveValidationExecutionContext({ projectRoot: cwd, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot: cwd, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "blocked");
             if (result.kind === "blocked") assertEquals(result.reason, "unknown_execution_mode");
         } finally {
@@ -53,7 +53,7 @@ test("resolveValidationExecutionContext accepts explicit non-Git mode", async ()
                 status: "implemented",
                 executionMode: "non_git_in_place",
             });
-            const result = await resolveValidationExecutionContext({ projectRoot: cwd, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot: cwd, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "ok");
             if (result.kind === "ok") assertEquals(result.context.executionMode, "non_git_in_place");
         } finally {
@@ -67,13 +67,12 @@ test("resolveValidationExecutionContext preserves active QUICK_FIX non-Git execu
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await seedPlan(cwd, "p", "# Plan", { classification: "QUICK_FIX", status: "implemented" });
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot: cwd,
                 planName: "p",
                 triageMeta: { classification: "QUICK_FIX" },
                 activeWorkflow: {
                     planName: "p",
-                    projectRoot: cwd,
                     executionCwd: cwd,
                     nonGitInPlace: true,
                 },
@@ -175,7 +174,7 @@ test("resolveValidationExecutionContext preserves an explicit QUICK_FIX worktree
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await seedPlan(cwd, "p", "# Plan", { classification: "QUICK_FIX", status: "validated_ci" });
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot: cwd,
                 planName: "p",
                 triageMeta: { classification: "QUICK_FIX" },
@@ -229,7 +228,7 @@ test("validation rejects replacement checkout text before it can select quick fi
                 "---\nclassification: QUICK_FIX\nstatus: implemented\nplanId: stable-p\n---\n# Replacement checkout\n";
             await fsWriteFile(path, text);
             const before = await git(reservation.path, ["status", "--porcelain"]);
-            const result = await resolveValidationExecutionContext({ projectRoot: root, planName: "p" });
+            const result = await workflowValidationContext.resolve({ projectRoot: root, planName: "p" });
             assertEquals(result.kind, "blocked");
             if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
             assertEquals(await fsReadFile(path, "utf8"), text);
@@ -277,7 +276,7 @@ test("validation preserves a moved worktree whose Plan does not prove the record
             await fsMkdir(dirname(movedPlan), { recursive: true });
             await fsWriteFile(movedPlan, "---\nplanId: stable-p\nworktreeId: another-attempt\n---\n# Preserved\n");
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p" });
 
             assertEquals(result.kind, "blocked");
             if (result.kind === "blocked") assertEquals(result.reason, "worktree_recovery_blocked");
@@ -329,7 +328,7 @@ test("resolveValidationExecutionContext allows a legacy creation tree to differ 
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "ok");
             if (result.kind === "ok") {
                 assertEquals(result.context.executionMode, "worktree");
@@ -377,7 +376,7 @@ test("resolveValidationExecutionContext fixes a stale registry path from Git", a
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p" });
 
             assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
             if (result.kind === "ok") assertEquals(result.context.executionCwd, await fsRealpath(actualPath));
@@ -425,7 +424,7 @@ test("resolveValidationExecutionContext recovers missing worktree metadata from 
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "ok");
             if (result.kind === "ok") {
                 assertEquals(result.context.executionMode, "worktree");
@@ -499,14 +498,14 @@ test("pre-registry recovery uses the saved checkout Plan baseline instead of the
                 `---\nworktreePath: ${JSON.stringify(join(parent, "different-missing-checkout"))}\n`,
             );
             await fsWriteFile(planPath, conflictingMarkdown);
-            const conflict = await resolveValidationExecutionContext(options);
+            const conflict = await workflowValidationContext.resolve(options);
             assertEquals(conflict.kind, "blocked");
             if (conflict.kind === "blocked") assertEquals(conflict.reason, "missing_registry_entry");
             assertEquals(await findById(projectRoot, attemptId), null);
             assertEquals(await fsReadFile(planPath, "utf8"), conflictingMarkdown);
 
             await fsWriteFile(planPath, planMarkdown);
-            const result = await resolveValidationExecutionContext(options);
+            const result = await workflowValidationContext.resolve(options);
 
             assertEquals(result.kind, "ok", result.kind === "blocked" ? result.message : undefined);
             if (result.kind === "ok" && result.context.executionMode === "worktree") {
@@ -564,7 +563,7 @@ test("resolveValidationExecutionContext repairs a saved baseline that hides comp
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p" });
             assertEquals(result.kind, "ok");
             if (result.kind === "ok" && result.context.executionMode === "worktree") {
                 assertEquals(result.context.baselineTree, creationTree);
@@ -586,7 +585,7 @@ test("resolveValidationExecutionContext ignores stale caller and session context
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await seedPlan(cwd, "p", "# Plan", { classification: "PLANNED_CHANGE", status: "implemented" });
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot: cwd,
                 planName: "p",
                 explicitContext: { planName: "p", executionMode: "worktree", executionCwd: "/worktree-a" },
@@ -614,7 +613,7 @@ test("resolveValidationExecutionContext uses imported controller mode instead of
                 worktreeBranch: "runwield/worktree/p-wt",
                 worktreeBaseBranch: "main",
             });
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot: cwd,
                 planName: "p",
                 explicitContext: { planName: "p", nonGitInPlace: true },
@@ -667,7 +666,7 @@ test("resolveValidationExecutionContext recovers committed worktree baseline wit
 
             const canonicalMarkdownBeforeResolution = (await checkoutPlanDocuments.open(projectRoot).load("p"))
                 ?.markdown;
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot,
                 planName: "p",
                 triageMeta: {},
@@ -769,7 +768,7 @@ test("resolveValidationExecutionContext makes registry identity authoritative ov
             // and the registry entry. Once execution starts, the registry identifies
             // the attempt and the execution Plan is its authoritative Plan file. The
             // unrelated primary checkout is never rewritten.
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "ok");
             if (result.kind !== "ok") return;
             const notices = result.selfHealNotices || [];
@@ -846,7 +845,7 @@ test("a damaged worktree registry blocks with commands instead of a stack trace"
                 JSON.stringify({ version: 2, entries: [attempt("wt-x", "active"), attempt("wt-y", "completed")] }),
             );
 
-            const result = await resolveValidationExecutionContext({ projectRoot, planName: "p", triageMeta: {} });
+            const result = await workflowValidationContext.resolve({ projectRoot, planName: "p", triageMeta: {} });
             assertEquals(result.kind, "blocked");
             if (result.kind !== "blocked") return;
             assertEquals(result.reason, "worktree_registry_ambiguous");
@@ -898,7 +897,7 @@ test("resolveValidationExecutionContext replaces a stale caller path with the sa
                 createdAt: "2026-01-01T00:00:00.000Z",
                 updatedAt: "2026-01-01T00:00:00.000Z",
             });
-            const result = await resolveValidationExecutionContext({
+            const result = await workflowValidationContext.resolve({
                 projectRoot,
                 planName: "p",
                 explicitContext: {
@@ -956,7 +955,7 @@ for (const primaryBranch of [false, true]) {
                 const before = await findById(projectRoot, "primary-guard");
                 const status = await git(projectRoot, ["status", "--porcelain"]);
                 const head = await git(projectRoot, ["rev-parse", "HEAD"]);
-                const result = await resolveValidationExecutionContext({ projectRoot, planName: "p" });
+                const result = await workflowValidationContext.resolve({ projectRoot, planName: "p" });
                 assertEquals(result.kind, "blocked");
                 if (result.kind === "blocked")
                     assertEquals(result.reason, "primary_checkout_is_not_execution_worktree");

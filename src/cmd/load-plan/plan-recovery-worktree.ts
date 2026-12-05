@@ -15,7 +15,7 @@ import { stat as fsStat } from "node:fs/promises";
 import { refreshPlanExecutionReference, reopenPlanReview } from "../../plan-store/index.ts";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 
-import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
     buildPlanRecoveryUserMessage,
     buildValidationRecoveryNotice,
@@ -266,7 +266,7 @@ export async function rehydrateActiveRecoveryWorkflow(
     };
     let resolvedContext: RecoveryExecutionContext = explicitContext;
     if (action !== "continue") {
-        const resolution = await resolveValidationExecutionContext({
+        const resolution = await workflowValidationContext.resolve({
             projectRoot,
             planName: plan.planName,
             triageMeta: plan.attrs,

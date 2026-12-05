@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { resolveValidationExecutionContext } from "./execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
     runArchiveTransition,
     runEpicDecompositionFinalizeTransition,
@@ -176,7 +176,7 @@ test("restored execution Plan observation retains its committed attempt Plan ass
                 await fsWriteFile(join(fixture.executionCwd, "feature.txt"), "implemented feature\n");
                 await git(fixture.executionCwd, ["add", "."]);
                 await git(fixture.executionCwd, ["commit", "-m", "Implementation without Plan copy"]);
-                const result = await resolveValidationExecutionContext({
+                const result = await workflowValidationContext.resolve({
                     projectRoot: metrics.projectRoot,
                     planName: "demo",
                 });

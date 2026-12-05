@@ -1,5 +1,6 @@
 import { projects } from "@runwield/projects";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
@@ -149,23 +150,34 @@ test("outcomes use only the committed Plan association in their observation time
                     attempt: 1,
                 });
             }
-            await recordWorkflowOutcome(metrics.projectRoot, {
-                category: "validation",
-                event: "validation_attempt",
-                operationId: "explicit-plan",
-                outcome: "failed",
-                planId: "plan-explicit",
-                planName: "beta",
-                session: metadata,
-                attemptId,
-                ts: "2026-01-01T00:00:15.000Z",
-            });
+            for (const [operationId, scope] of [
+                ["explicit-plan", metadata],
+                ["explicit-plan-without-segment", withoutSegment],
+            ] as const) {
+                await recordWorkflowOutcome(metrics.projectRoot, {
+                    category: "validation",
+                    event: "validation_attempt",
+                    operationId,
+                    outcome: "failed",
+                    planId: "plan-explicit",
+                    planName: "beta",
+                    session: scope,
+                    attemptId,
+                    ts: "2026-01-01T00:00:15.000Z",
+                });
+            }
             const rows = await metrics.readMetrics();
-            assertEquals(rows.length, cases.length + fallbackCases.length + 1);
+            assertEquals(rows.length, cases.length + fallbackCases.length + 2);
             assertEquals(
                 rows.map((row) => row.planId),
-                [...[...cases, ...fallbackCases].map((item) => item.expected), "plan-explicit"],
+                [...[...cases, ...fallbackCases].map((item) => item.expected), "plan-explicit", "plan-explicit"],
             );
+            const segmentless = rows.find(
+                ({ eventId }) => eventId === "validation_attempt:explicit-plan-without-segment",
+            );
+            assertEquals(segmentless?.planId, "plan-explicit");
+            assertEquals(segmentless?.managedSessionId, session.runwieldSessionId);
+            assertEquals(segmentless?.segmentId, undefined);
             assertEquals(rows.filter((row) => row.outcome === "abandoned").length, 0);
             assertEquals(
                 rows.every((row) => !row.planName),
@@ -222,12 +234,20 @@ test("Workflow owns stable outcome and recorder IDs across repeated writes", asy
         const retry = await workflowMetrics.outcomes.record(metrics.projectRoot, observation);
         assert(first.persisted);
         assert(retry.persisted);
-        const expired = await workflowMetrics.outcomes.record(metrics.projectRoot, {
+        const expired = await workflowMetrics.outcomes.recordWithAttempt(metrics.projectRoot, {
             ...observation,
             operationId: "expired",
             persistenceDeadline: Date.now() - 1,
         });
         assertEquals(expired, { persisted: false, reason: "lock_timeout" });
+        await setCustomSetting("workflowMetrics", false, "project", metrics.projectRoot);
+        const declined = await workflowMetrics.outcomes.recordWithAttempt(metrics.projectRoot, {
+            ...observation,
+            operationId: "declined",
+            attemptId: "unknown-attempt",
+        });
+        assertEquals(declined.persisted, false);
+        assertEquals(declined.reason, "disabled");
         const rows = await metrics.readMetrics();
         assertEquals(rows.length, 1);
         assertEquals(workflowMetrics.outcomes.eventId(observation.event, operationId), expectedEventId);

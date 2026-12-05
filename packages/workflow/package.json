@@ -25,6 +25,7 @@
         "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts",
         "./validation-command": "./validation-command.ts",
+        "./validation-execution-context": "./validation-execution-context.ts",
         "./validation-host-composition": "./validation-host-composition.ts",
         "./validation-host-evidence": "./validation-host-evidence.ts",
         "./validation-recovery": "./validation-recovery.ts",

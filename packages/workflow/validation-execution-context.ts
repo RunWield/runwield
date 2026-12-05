@@ -1,7 +1,23 @@
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
+/** Resolve the checkout and baseline that Workflow Validation can safely use. */
+import { resolve } from "node:path";
+import type { PlanFrontMatter } from "@runwield/plans";
+import { checkoutExecutionBindings } from "@runwield/plans/checkout-execution";
+import { checkoutExecutionDocuments, type ExecutionPlanFileResult } from "@runwield/plans/checkout-execution-documents";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { projects } from "@runwield/projects";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
+import { isInValidation } from "@runwield/plans/lifecycle";
+import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
+import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import {
+    enterProjectRuntime,
+    ProjectRuntimeReadPendingError,
+    withProjectRuntimeReadScope,
+} from "@runwield/project-runtime/layout";
+import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
+import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
 import {
     executionWorktreePathExists,
     openHostCheckoutWorktrees,
@@ -10,125 +26,144 @@ import {
     readLegacyActiveCheckoutWorktree,
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
-import { checkoutExecutionBindings } from "@runwield/plans/checkout-execution";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-
-import { resolve } from "node:path";
+import { projects } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
-import { resolveReviewTarget, type ReviewTarget } from "@runwield/workflow/review-target";
-/**
- * Fail-closed resolver for Workflow Validation execution context.
- */
-
-import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
-
-import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
-import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
-import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
-import {
-    enterProjectRuntime,
-    ProjectRuntimeReadPendingError,
-    withProjectRuntimeReadScope,
-} from "@runwield/project-runtime/layout";
-import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { isInValidation } from "@runwield/plans/lifecycle";
-import {
-    hasImplementationDiff,
-    requiresImplementationDiff,
-    type ValidationRecoveryNotice,
-} from "@runwield/workflow/decisions";
+import { hasImplementationDiff, requiresImplementationDiff, type ValidationRecoveryNotice } from "./decisions.ts";
+import { workflowMetrics } from "./metrics.ts";
+import { resolveReviewTarget, type ReviewTarget } from "./review-target.ts";
 
 const VALIDATION_ELIGIBLE_WORKTREE_STATUSES = new Set(["active", "completed", "validation_failed", "validated"]);
 
-type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
-type ResolutionSource = "explicit" | "active_session" | "durable_recovery";
-type ScalarValue = string | number | boolean | null | undefined;
+/** Which input supplied candidate facts when saved records did not provide them. */
+export type ValidationContextSource = "explicit" | "active_session" | "durable_recovery";
+
+/** Legacy and live execution facts that can supplement the stored Plan and attempt. */
 export interface ExecutionContextCandidate {
+    /** Plan name associated with these execution facts. */
     planName?: string;
-    projectRoot?: string;
+    /** Plan identity saved with the candidate, for reconciliation against the canonical Plan. */
     triageMeta?: Pick<PlanFrontMatter, "planId">;
     executionMode?: "worktree" | "non_git_in_place" | null;
     executionCwd?: string | null;
+    /** Git tree from which the implementation can be reviewed. */
     baselineTree?: string | null;
     worktreeId?: string | null;
     worktreeBranch?: string | null;
     worktreeBaseBranch?: string | null;
     worktreeBaseRef?: string | null;
     worktreeBaseCommit?: string | null;
+    /** Legacy marker for execution in the Project directory without Git. */
     nonGitInPlace?: boolean;
+    /** Legacy alias for the worktree creation commit. */
     baseCommit?: string;
+    /** Legacy alias for the worktree base ref. */
     baseRef?: string;
-    inPlaceAttemptId?: string;
-    packageSelection?: import("@runwield/plans/checkout-access").PlanAccess;
-    packageAttemptId?: string;
-    packageInput?: import("@runwield/plans/store").PackageWorkflowInput;
 }
 
-export interface ResolvedWorktreeValidationContext {
-    executionMode: "worktree";
+interface ValidationCheckoutContext {
     planName: string;
+    /** Project checkout from which the host requested validation. */
     projectRoot: string;
+    /** Directory in which validation should run. */
     executionCwd: string;
+    source: ValidationContextSource;
+}
+
+/** Git checkout and comparison range selected for validation. */
+export interface ResolvedWorktreeValidationContext extends ValidationCheckoutContext {
+    executionMode: "worktree";
+    /** Verified review baseline for a planned change. Direct validation can omit this. */
     baselineTree?: string;
     worktreeId?: string;
     worktreeBranch?: string;
+    /** Delivery target branch and ref resolved from the latest Plan. */
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
+    /** Commit and tree retained as evidence of where the attempt started. */
     worktreeBaseCommit?: string;
     worktreeBaseTree?: string;
-    source: ResolutionSource;
 }
 
-export interface ResolvedNonGitValidationContext {
+/** In-place validation uses the Project directory without a Git comparison range. */
+export interface ResolvedNonGitValidationContext extends ValidationCheckoutContext {
     executionMode: "non_git_in_place";
-    planName: string;
-    projectRoot: string;
-    executionCwd: string;
-    source: ResolutionSource;
 }
 
 export type ResolvedValidationContext = ResolvedWorktreeValidationContext | ResolvedNonGitValidationContext;
 
+type UnusableExecutionPlanFile = Exclude<ExecutionPlanFileResult["kind"], "present" | "restored" | "reconciled">;
+
+/** Stable reason codes for a failed validation preflight. */
+export type ValidationContextBlockReason =
+    | "missing_plan"
+    | "plan_not_implemented"
+    | "plan_name_mismatch"
+    | "unknown_execution_mode"
+    | "incomplete_worktree_identity"
+    | "worktree_registry_ambiguous"
+    | "missing_registry_entry"
+    | "registry_plan_mismatch"
+    | "registry_status_not_validation_eligible"
+    | "primary_checkout_is_not_execution_worktree"
+    | "worktree_inspection_failed"
+    | "worktree_recovery_blocked"
+    | "worktree_path_mismatch"
+    | "git_common_dir_mismatch"
+    | "worktree_branch_mismatch"
+    | "invalid_target_branch"
+    | "missing_target_branch"
+    | "baseline_tree_mismatch"
+    | `execution_plan_${UnusableExecutionPlanFile}`;
+
+/** Validation cannot proceed on the available execution evidence. */
 export interface BlockedValidationContext {
     kind: "blocked";
-    reason: string;
+    reason: ValidationContextBlockReason;
+    /** User-facing description with recovery choices where available. */
     message: string;
 }
 
+/** A safe execution location and any repairs made while resolving it. */
 export interface ValidationContextResolutionOk {
     kind: "ok";
     context: ResolvedValidationContext;
+    /** The resolver found a legacy Plan that lacked the resolved execution mode. */
     persistedLegacyExecutionMode?: boolean;
+    /** The missing Plan was restored at this path relative to the execution checkout. */
     restoredPlanFile?: { relativePath: string };
+    /** Repairs the host can report before starting validation. */
     selfHealNotices?: ValidationRecoveryNotice[];
 }
 
 export type ValidationContextResolution = ValidationContextResolutionOk | BlockedValidationContext;
 
+/** Select a Plan and optionally provide the caller's and active Session's execution facts. */
+export interface ResolveValidationExecutionContextOptions {
+    projectRoot: string;
+    planName: string;
+    /** Fallback metadata when the canonical Plan cannot be loaded. */
+    triageMeta?: Partial<PlanFrontMatter>;
+    /** Explicit attempt facts have priority over a named active workflow. */
+    explicitContext?: ExecutionContextCandidate;
+    /** Live state supplies candidates without taking precedence over saved evidence. */
+    activeWorkflow?: ExecutionContextCandidate | null;
+}
+
 interface CandidateSelection {
-    source: ResolutionSource;
+    source: ValidationContextSource;
     context: ExecutionContextCandidate | null;
 }
 
 interface ResolutionMetricOptions {
     cwd: string;
     planName: string;
-    reason: string;
+    reason: ValidationContextSource | ValidationContextBlockReason;
     recovered?: boolean;
     planFileRestored?: boolean;
     worktreeId?: string;
 }
 
-export interface ResolveValidationExecutionContextOptions {
-    projectRoot: string;
-    planName: string;
-    triageMeta?: Partial<PlanFrontMatter>;
-    explicitContext?: ExecutionContextCandidate;
-    activeWorkflow?: ExecutionContextCandidate | null;
-}
+type ScalarValue = string | number | boolean | null | undefined;
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
     const command = captureForegroundProcess("git", { cwd, args });
@@ -182,7 +217,7 @@ function planIdentityMatches(left: ScalarValue, right: ScalarValue): boolean {
     return normalizedLeft.length > 0 && normalizedLeft === normalizedRight;
 }
 
-function blocked(reason: string, message: string): BlockedValidationContext {
+function blocked(reason: ValidationContextBlockReason, message: string): BlockedValidationContext {
     return { kind: "blocked", reason, message };
 }
 
@@ -215,7 +250,7 @@ async function recordResolutionMetric({
     worktreeId,
 }: ResolutionMetricOptions): Promise<void> {
     if (planFileRestored) {
-        await recordWorkflowOutcome(cwd, {
+        await workflowMetrics.outcomes.recordWithAttempt(cwd, {
             category: "validation",
             event: "execution_context_resolution",
             operationId: crypto.randomUUID(),
@@ -238,8 +273,7 @@ async function recordResolutionMetric({
         .catch(() => {});
 }
 
-/** One validation context resolution verifies each checkout's runtime layout once. */
-export async function resolveValidationExecutionContext(
+async function resolveValidationExecutionContext(
     options: ResolveValidationExecutionContextOptions,
 ): Promise<ValidationContextResolution> {
     const { projectRoot, planName } = options;
@@ -813,3 +847,9 @@ async function resolveValidationExecutionContextInScope({
         ...(selfHealNotices.length > 0 ? { selfHealNotices } : {}),
     };
 }
+
+/** Workflow owns validation execution resolution and reconciliation across native hosts. */
+export const workflowValidationContext = {
+    /** Verify the execution evidence, repair owned records where possible, and return the checkout or a blocked result. */
+    resolve: resolveValidationExecutionContext,
+} as const;
