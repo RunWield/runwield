@@ -35,7 +35,7 @@ import {
     isStandalonePlannedChange,
     shouldAdoptPlanBranch,
 } from "./plan-branch.ts";
-import { resolveChildEpicExecutionBranch } from "./epic-branch.ts";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -652,7 +652,8 @@ async function startActiveExecutionWorkflowInScope({
     const reusable = activeReusable || planningReusable;
     const epicLanding =
         checkoutPlanAccess.hasCanonicalAccess() && triageMeta.parentPlan && !deliveryBranch
-            ? reusable?.baseBranch || (await resolveChildEpicExecutionBranch(projectRoot, triageMeta.parentPlan))
+            ? reusable?.baseBranch ||
+              (await checkoutEpicBranches.resolveChildExecutionTarget(projectRoot, triageMeta.parentPlan))
             : undefined;
     if (reusable) {
         const requestedTarget =

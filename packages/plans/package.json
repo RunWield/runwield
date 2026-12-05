@@ -28,6 +28,7 @@
         "./project-plan-files": "./project-plan-files.ts",
         "./local-plan-owner": "./local-plan-owner.ts",
         "./epic-branch": "./epic-branch.ts",
+        "./checkout-epic-branches": "./checkout-epic-branches.ts",
         "./managed-retained-execution-files": "./managed-retained-execution-files.ts",
         "./checkout-plan-document-files": "./checkout-plan-document-files.ts",
         "./checkout-workflow-preparation": "./checkout-workflow-preparation.ts",

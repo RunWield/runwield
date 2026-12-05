@@ -81,6 +81,7 @@ const targetPlanRead = "packages/plans/target-plan-read.ts";
 const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const workflowEpicArtifacts = "packages/plans/workflow-epic-artifacts.ts";
 const epicBranch = "packages/plans/epic-branch.ts";
+const checkoutEpicBranches = "packages/plans/checkout-epic-branches.ts";
 const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts";
 const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
@@ -433,12 +434,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [activePlanCatalog]: ["readLegacyEpicBranch"],
         [retainedPlanLocation]: ["readLegacyEpicBranch"],
         "src/cmd/load-plan/plan-epic-flow.ts": ["defaultEpicBranchName", "readLegacyEpicBranch"],
-        "src/shared/workflow/epic-branch.ts": [
-            "defaultEpicBranchName",
-            "epicTargetBranch",
-            "isProjectEpic",
-            "isSequenceEpic",
-        ],
+        [checkoutEpicBranches]: ["defaultEpicBranchName", "epicTargetBranch", "isProjectEpic", "isSequenceEpic"],
         "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
@@ -1060,7 +1056,6 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     return (
         name === "TargetBranchSnapshotUnavailableError" &&
         (file === "src/cmd/load-plan/plan-epic-flow.ts" ||
-            file === "src/shared/workflow/epic-branch.ts" ||
             file === "src/shared/workflow/planning-target.ts" ||
             file === "src/shared/workflow/planning-worktree-inspection.test.ts")
     );

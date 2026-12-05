@@ -18,7 +18,7 @@ import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-at
 import type { RuntimeSlicerOptions } from "@runwield/session-runtime/services";
 import { SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { buildSlicerRequest } from "./workflow-prompts.ts";
-import { ensureEpicBranch } from "./epic-branch.ts";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { TriageMeta } from "@runwield/workflow/state";
 
@@ -206,11 +206,9 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
  */
 async function prepareEpicBranchSummary(cwd, planName) {
     try {
-        const branch = await ensureEpicBranch(cwd, planName);
+        const branch = await checkoutEpicBranches.prepare(cwd, planName);
         if (branch.kind !== "ready") return "";
-        const seeded = branch.seededChildren?.length
-            ? ` ${branch.seededChildren.length} child draft(s) are on it.`
-            : "";
+        const seeded = branch.seededChildren.length ? ` ${branch.seededChildren.length} child draft(s) are on it.` : "";
         return `\nEpic branch: ${branch.branch}${
             branch.created ? " (created from the latest primary branch)" : ""
         }.${seeded}`;

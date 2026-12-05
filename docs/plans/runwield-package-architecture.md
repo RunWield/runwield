@@ -486,6 +486,8 @@ through execution preparation, the reservation of reviewed inputs, and the retai
 validation. Workflow runs checkout preparation and verification using those records.
 [Deliberate workflow preparation](runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
 
+Plans owns [checkout Epic branch preparation and child delivery routing](runwield-package-architecture/checkout-epic-branches.md).
+
 Plans owns checkout-bound operational catalog and document reads for native, managed and retained sources.
 `checkoutPlanUpdates` owns checked definition edits, validation checkpoints, Epic integration reviews and confirmed
 deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
