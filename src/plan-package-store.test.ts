@@ -1,5 +1,4 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects, type ProjectLaunchContext } from "@runwield/projects";
 import { tmpdir } from "node:os";
@@ -344,10 +343,10 @@ test("managed-remote ownership cannot select the execution account's package sto
         const remote = { ...f.identity, personalOwner: { kind: "managed-remote" as const, identity: "laptop-owner" } };
         const homeBefore = await tree(f.identity.executionAccountHome);
         const checkoutBefore = await tree(f.root);
-        await rejects(
-            () => create(remote, { planId: "remote-attempt", name: "remote-attempt" }),
-            (error) => error instanceof PlanPackageError && error.kind === "unavailable",
-        );
+        await rejects(() => create(remote, { planId: "remote-attempt", name: "remote-attempt" }), {
+            name: "PlanPackageError",
+            kind: "unavailable",
+        });
         equal((await readPlanPackage(remote, { name: "one" })).kind, "unavailable");
         deepEqual(await tree(f.identity.executionAccountHome), homeBefore);
         deepEqual(await tree(f.root), checkoutBefore);
