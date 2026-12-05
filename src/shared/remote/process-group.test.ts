@@ -3,7 +3,7 @@ import { ok as assert } from "node:assert/strict";
 import { terminateOwnedLinuxGroup } from "@runwield/resources/process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import process from "node:process";
 import { text } from "node:stream/consumers";
 import { join } from "node:path";
@@ -124,11 +124,32 @@ test(
 
 // A separate process is the subreaper and sweep root, never this test runner.
 const descendantFixture = String.raw`
+import { mock } from "bun:test";
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
-import { setChildSubreaper, terminateOwnedLinuxDescendants } from "MODULE";
+import * as fs from "node:fs/promises";
+
+const { readdir, readFile, readlink, writeFile } = fs;
+const [, , mode, unrelatedPid, fixtureDirectory] = process.argv;
+const fixturePids = new Set([String(process.pid), unrelatedPid]);
+// Keep real process stats and signals, but exclude other tests' process churn
+// from the inventory. Fixture children inherit this private directory, even
+// after starting a new session or getting adopted. Keep known PIDs visible
+// until they disappear from /proc, since zombies have no cwd.
+mock.module("node:fs/promises", () => ({ ...fs,
+    readdir: async (path: string) => {
+        const entries = await readdir(path);
+        if (path !== "/proc") return entries;
+        const visible = await Promise.all(entries.filter((entry) => /^\d+$/.test(entry)).map(async (entry) => {
+            if (fixturePids.has(entry)) return entry;
+            if (await readlink('/proc/' + entry + '/cwd').catch(() => '') !== fixtureDirectory) return;
+            fixturePids.add(entry);
+            return entry;
+        }));
+        return visible.filter((entry) => entry !== undefined);
+    },
+}));
+const { setChildSubreaper, terminateOwnedLinuxDescendants } = await import("MODULE");
 setChildSubreaper();
-const mode = process.argv[2];
 const live = async (pid: number) => {
     try {
         const stat = await readFile('/proc/' + pid + '/stat', 'utf8');
@@ -184,14 +205,14 @@ process.exit(0);
 
 for (const mode of ["sessions", "late-fork"]) {
     test(`remote descendant cleanup stops ${mode} without stopping unrelated work`, { skip: !linux }, async () => {
-        const directory = await mkdtemp(join(tmpdir(), "runwield-descendants-"));
+        const directory = await realpath(await mkdtemp(join(tmpdir(), "runwield-descendants-")));
         const source = join(directory, "fixture.ts");
         await writeFile(
             source,
             descendantFixture.replace("MODULE", import.meta.resolve("@runwield/resources/process")),
         );
         const unrelated = await startProcess("sleep", ["60"]);
-        const fixture = spawn(process.execPath, [source, mode], {
+        const fixture = spawn(process.execPath, [source, mode, String(unrelated.pid), directory], {
             cwd: directory,
             env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: "0" },
             stdio: ["ignore", "pipe", "pipe"],
