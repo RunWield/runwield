@@ -14,7 +14,7 @@ import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
-import { ClaudeCliExecutionSession } from "./execution-session.ts";
+import { openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 import { deliver } from "../../../../../packages/langfuse-exporter/exporter.ts";
 import {
     attributes,
@@ -59,7 +59,10 @@ for (const { label, toolName, openBridge } of [
                 await fsMkdir(bin);
                 const stream = join(root, "stream.jsonl");
                 const captured = await fsReadFile(
-                    new URL("./fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
+                    new URL(
+                        "../../../../../test-support/fixtures/claude-2.1.284-read-tool-stream.jsonl",
+                        import.meta.url,
+                    ),
                     "utf8",
                 );
                 await fsWriteFile(stream, captured.replaceAll('"Read"', JSON.stringify(toolName)));
@@ -83,7 +86,7 @@ for (const { label, toolName, openBridge } of [
                 assert(model);
                 const manager = await createRootSessionManager("new", root);
                 const hostedSession = new HostedSession({ id: "usage-fixture", cwd: root, sessionManager: manager });
-                const session = new ClaudeCliExecutionSession({
+                const session = await openClaudeCliExecutionSession({
                     cwd: root,
                     agentName: "Guide",
                     agentDisplayName: "Guide",

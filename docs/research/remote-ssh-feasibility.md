@@ -46,9 +46,9 @@ Source:
 - [`model-registry.ts`](../../packages/pi-ai/model-registry.ts): `ExecutionBackend`, `RunWieldCredentialStore`,
   `createRunWieldModelRuntime`, `getApiKeyAndHeaders`.
 - [`session.ts`](../../src/shared/session/session.ts): `buildAgentSession`, resource loading, and `createAgentSession`.
-- [`Claude command`](../../src/shared/session/backends/claude-cli/command.ts): `prepareClaudeCliCommand` explicitly
+- [`Claude command`](../../packages/session-runtime/claude-cli/command.ts): `prepareClaudeCliCommand` explicitly
   enables native project tools and passes `--no-session-persistence`.
-- [`Claude process`](../../src/shared/session/backends/claude-cli/process.ts) and
+- [`Claude process`](../../packages/session-runtime/claude-cli/process.ts) and
   [historical Antigravity process](https://github.com/RunWield/runwield/blob/dd19df28b/src/shared/session/backends/agy-cli/process.ts): subprocesses use the supplied `cwd`.
 - [`Antigravity integration`](https://github.com/RunWield/runwield/blob/3c90f9dfb5cc498d78250122becf6b5c3756850f/src/shared/session/backends/agy-cli/execution-session.ts),
   [`custom Agent`](https://github.com/RunWield/runwield/blob/3c90f9dfb5cc498d78250122becf6b5c3756850f/src/shared/session/backends/agy-cli/custom-agent.ts), and

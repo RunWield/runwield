@@ -1,5 +1,6 @@
 import type { ClaudeCliControlReply } from "./process.ts";
 
+/** Measured Claude tokens, caches, and cost with missing values preserved. */
 export interface ClaudeCliUsage {
     inputTokens: number | null;
     outputTokens: number | null;
@@ -8,26 +9,35 @@ export interface ClaudeCliUsage {
     costUsd: number | null;
 }
 
-export interface ClaudeCliFinalMetadata {
+/** Terminal outcome and usage from the stream. */
+interface ClaudeCliFinalMetadata {
     externalSessionId?: string;
     isError: boolean;
+    errorDetails?: string;
     usage: ClaudeCliUsage;
 }
 
-export interface ClaudeCliParseResult {
+/** Visible assistant text and its terminal metadata. */
+interface ClaudeCliParseResult {
     text: string;
     metadata: ClaudeCliFinalMetadata;
+    sawResult: boolean;
+    /** Whether Claude closed stdout as opposed to RunWield accepting a workflow transition. */
+    stdoutClosed: boolean;
 }
 
-export interface ClaudeCliAssistantDelta {
+/** An incremental piece of visible assistant text. */
+interface ClaudeCliAssistantDelta {
     text: string;
 }
 
-export interface ClaudeCliThinkingDelta {
+/** An incremental piece of assistant thinking. */
+interface ClaudeCliThinkingDelta {
     text: string;
 }
 
-export type ClaudeCliStreamEvent =
+/** Parsed stream items that update visible text, thinking, tool activity, or the terminal result. */
+type ClaudeCliStreamEvent =
     | { kind: "assistant_delta"; text: string }
     | { kind: "assistant_continuation"; text: string }
     | { kind: "plain_text"; text: string }
@@ -35,12 +45,15 @@ export type ClaudeCliStreamEvent =
     | { kind: "thinking_partial"; text: string }
     | { kind: "tool_start"; callId: string; toolName: string; args: JsonRecord }
     | { kind: "tool_result"; callId: string; isError: boolean; resultText?: string }
-    | { kind: "result"; text: string; externalSessionId?: string; isError: boolean; usage: ClaudeCliUsage };
+    | ({ kind: "result"; text: string } & ClaudeCliFinalMetadata);
 
-export interface ClaudeCliStreamCallbacks {
+/** Live observations consumed by native turn execution. */
+interface ClaudeCliStreamCallbacks {
     onDelta: (delta: ClaudeCliAssistantDelta) => void;
     onUserReplay?: (id: string) => void;
     onResult?: () => void;
+    /** Observe SDK authentication and cloud credential error codes independently of assistant prose. */
+    onAssistantAuthenticationFailure?: () => void;
     onControlReply?: (reply: ClaudeCliControlReply) => void;
     /** Live thinking chunks from `stream_event` partial messages; display-only, never persisted as visible text. */
     onThinkingDelta?: (delta: ClaudeCliThinkingDelta) => void;
@@ -61,6 +74,7 @@ export interface ClaudeCliStreamCallbacks {
 
 type JsonScalar = string | number | boolean | null;
 type JsonArray = JsonValue[];
+/** Fields carried in a parsed JSON line. */
 interface JsonRecord {
     [key: string]: JsonValue;
 }
@@ -74,18 +88,22 @@ const emptyUsage: ClaudeCliUsage = {
     costUsd: null,
 };
 
+/** Recognize the record shape used by protocol events. */
 function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
     return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+/** Read a JSON string or use the protocol’s empty default. */
 function asString(value: JsonValue | undefined): string {
     return typeof value === "string" ? value : "";
 }
 
+/** Read a finite measurement, preserving missing or invalid values. */
 function asNullableNumber(value: JsonValue | undefined): number | null {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** Normalize Claude’s token and cost counters from a protocol event. */
 function readUsage(value: JsonValue | undefined, topCost?: JsonValue): ClaudeCliUsage {
     const usage = isJsonRecord(value) ? value : {};
     let cost: number | null = null;
@@ -118,6 +136,7 @@ function readUsage(value: JsonValue | undefined, topCost?: JsonValue): ClaudeCli
     };
 }
 
+/** Read the visible text in a message’s content blocks. */
 function contentText(value: JsonValue | undefined): string {
     if (typeof value === "string") return value;
     if (Array.isArray(value)) {
@@ -132,12 +151,33 @@ function contentText(value: JsonValue | undefined): string {
     return "";
 }
 
+/** Running result order and cumulative cost for one stream. */
 interface ClaudeCliResultState {
     ordinal: number;
     totalCostUsd: number;
 }
 
-export function parseClaudeCliJsonLine(
+/** Read current SDK results and the legacy text field without coercing terminal values. */
+function readTerminalResult(frame: JsonRecord) {
+    const { result, text, errors, is_error: errorFlag } = frame;
+    const isError = errorFlag === true || asString(frame.subtype).startsWith("error_");
+    if (
+        (result !== undefined && typeof result !== "string") ||
+        (text !== undefined && typeof text !== "string") ||
+        (errorFlag !== undefined && typeof errorFlag !== "boolean") ||
+        (!isError && result === undefined && text === undefined)
+    ) {
+        throw new Error("Claude CLI emitted an invalid terminal result");
+    }
+    const errorDetails =
+        isError && Array.isArray(errors)
+            ? errors.filter((error): error is string => typeof error === "string").join("\n")
+            : "";
+    return { text: result ?? text ?? "", isError, ...(errorDetails ? { errorDetails } : {}) };
+}
+
+/** Decode one Claude JSONL line and emit protocol-side observations. */
+function parseClaudeCliJsonLine(
     line: string,
     callbacks?: ClaudeCliStreamCallbacks,
     resultState: ClaudeCliResultState = { ordinal: 0, totalCostUsd: 0 },
@@ -164,6 +204,9 @@ export function parseClaudeCliJsonLine(
         return null;
     }
     if (eventType === "assistant") {
+        if (parsed.error === "authentication_failed" || parsed.error === "cloud_credential_error") {
+            callbacks?.onAssistantAuthenticationFailure?.();
+        }
         const message = isJsonRecord(parsed.message) ? parsed.message : parsed;
         const messageId = asString(message.id);
         if (messageId && isJsonRecord(message.usage)) {
@@ -260,7 +303,7 @@ export function parseClaudeCliJsonLine(
         return null;
     }
     if (eventType === "result") {
-        const text = asString(parsed.result) || asString(parsed.text);
+        const result = readTerminalResult(parsed);
         const usage = readUsage(parsed.usage, parsed.total_cost_usd ?? parsed.cost);
         const ordinal = ++resultState.ordinal;
         const totalCostUsd = asNullableNumber(parsed.total_cost_usd);
@@ -286,8 +329,7 @@ export function parseClaudeCliJsonLine(
         const externalSessionId = asString(parsed.session_id) || asString(parsed.sessionId) || undefined;
         return {
             kind: "result",
-            text,
-            isError: parsed.is_error === true,
+            ...result,
             usage,
             ...(externalSessionId ? { externalSessionId } : {}),
         };
@@ -295,6 +337,15 @@ export function parseClaudeCliJsonLine(
     return null;
 }
 
+/** End of stdout before any usable reply or accepted terminal workflow result. */
+export class ClaudeCliMissingResultError extends Error {
+    /** Create the parser's signal for a stream that ended without a result. */
+    constructor() {
+        super("Claude CLI stream ended without a terminal result");
+    }
+}
+
+/** Read Claude output in order, delivering live events and reconciling the terminal text. */
 export async function parseClaudeCliStream(
     stream: ReadableStream<Uint8Array>,
     callbacks: ClaudeCliStreamCallbacks,
@@ -307,6 +358,7 @@ export async function parseClaudeCliStream(
     let resultText = "";
     let metadata: ClaudeCliFinalMetadata = { isError: false, usage: emptyUsage };
     let sawResult = false;
+    let stdoutClosed = false;
     // Text already forwarded live through `text_partial` `stream_event`s for the block currently
     // in progress; used to avoid re-emitting it when the matching complete `assistant` message arrives.
     let streamedBlockText = "";
@@ -391,16 +443,16 @@ export async function parseClaudeCliStream(
         sawResult = true;
         callbacks.onResult?.();
         resultText = event.text;
-        metadata = {
-            isError: event.isError,
-            usage: event.usage,
-            ...(event.externalSessionId ? { externalSessionId: event.externalSessionId } : {}),
-        };
+        const { isError, errorDetails, usage, externalSessionId } = event;
+        metadata = { isError, errorDetails, usage, externalSessionId };
     };
 
     streamLoop: while (callbacks.isTerminalAccepted?.() !== true) {
         const chunk = await reader.read();
-        if (chunk.done) break;
+        if (chunk.done) {
+            stdoutClosed = true;
+            break;
+        }
         buffered += decoder.decode(chunk.value, { stream: true });
         const lines = buffered.split(/\r?\n/);
         buffered = lines.pop() || "";
@@ -427,15 +479,20 @@ export async function parseClaudeCliStream(
     endThinking();
     if (!sawResult) {
         if (visibleText || callbacks.isTerminalAccepted?.() === true) {
-            return { text: visibleText, metadata: { isError: false, usage: emptyUsage } };
+            return { text: visibleText, metadata: { isError: false, usage: emptyUsage }, sawResult, stdoutClosed };
         }
-        throw new Error("Claude CLI stream ended without a terminal result");
+        throw new ClaudeCliMissingResultError();
     }
     if (!metadata.isError && resultText !== visibleText && callbacks.isTerminalAccepted?.() !== true) {
         if (!resultText || !visibleText.includes(resultText)) {
             throw new Error("Claude CLI terminal result did not match visible assistant stream");
         }
-        return { text: visibleText, metadata };
+        return { text: visibleText, metadata, sawResult, stdoutClosed };
     }
-    return { text: callbacks.isTerminalAccepted?.() === true ? visibleText : resultText, metadata };
+    return {
+        text: callbacks.isTerminalAccepted?.() === true ? visibleText : resultText,
+        metadata,
+        sawResult,
+        stdoutClosed,
+    };
 }

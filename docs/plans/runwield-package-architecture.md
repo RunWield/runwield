@@ -1083,6 +1083,8 @@ Session Runtime owns [workflow recovery](runwield-package-architecture/session-w
 Session Runtime owns [request attempts and Pair checkpoints](runwield-package-architecture/session-request-attempts-and-pair-checkpoints.md). The request-attempt journal preserves the original request identity across retries. The Pair journal records the report, its Workflow attempt, and the later user request that resolves it. Session Runtime also binds the Tools registry's Pair checkpoint definition to the active Session for hosted Agent turns.
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
+Session Runtime owns [native Claude CLI execution](runwield-package-architecture/session-claude-cli-execution.md)
+for root and isolated turns. The application admits the backend and composes the Agent’s eligible tools.
 Session Runtime also owns [per-turn MCP tool serving and host prompt guidance](runwield-package-architecture/session-mcp-turn.md).
 Session Runtime binds the [native Memory, code intelligence, and web tools](runwield-package-architecture/session-native-capabilities.md)
 for Pi and Claude CLI. The personal SSH host uses the same Memory engine behind its connection and receipt handling.

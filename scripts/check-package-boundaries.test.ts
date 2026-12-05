@@ -985,6 +985,47 @@ test("Session MCP turns reject retired paths and stay outside the browser and SS
     );
 });
 
+test("Claude CLI execution keeps its parser private and stays outside browser and SSH save graphs", async (context) => {
+    const session = "packages/session-runtime";
+    const claude = `${session}/claude-cli`;
+    const entry = "@runwield/session-runtime/host/claude-cli";
+    const host = `${claude}/host.ts`;
+    const parser = `${claude}/stream-parser.ts`;
+    const app = "src/shared/session/caller.ts";
+    const browser = "src/ui/workspace/browser/claude.ts";
+    const worker = `${session}/remote/session-save-worker.ts`;
+    const { lintRepository } = await makeRepository(context, {
+        [`${session}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/claude-cli": "./claude-cli/host.ts" },
+        }),
+        [host]: 'export type Claude = string; export const openClaude = () => import("./stream-parser.ts");',
+        [parser]: 'import type { App } from "../../../src/shared/session/caller.ts";',
+        [app]: [
+            `import { openClaude } from "${entry}";`,
+            'import "./external-cli-conversation.ts";',
+            'import "./backends/claude-cli/process.ts";',
+            "export type App = string;",
+        ].join("\n"),
+        [browser]: `void import("${entry}");`,
+        [worker]: `import type { Claude } from "${entry}"; import "../claude-cli/stream-parser.ts";`,
+    });
+    assert.deepEqual(lintRepository(), [
+        { file: parser, line: 1, message: "Native Claude CLI execution cannot import root src/." },
+        ...[2, 3].map((line) => ({
+            file: app,
+            line,
+            message: `Import native Claude CLI execution from ${entry}.`,
+        })),
+        {
+            file: worker,
+            line: 1,
+            message: `@runwield/session-runtime depends on native Claude CLI execution: ${worker} -> ${parser}.`,
+        },
+        { file: browser, line: 1, message: "Claude CLI execution is available only to native Session hosts." },
+    ]);
+});
+
 test("Workflow Plan action evidence cannot import the app journal through a helper", async (context) => {
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({

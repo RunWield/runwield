@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { ClaudeCliExecutionSession } from "./backends/claude-cli/execution-session.ts";
+import type { ClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 
 export interface PiExecutionSession {
     kind: "pi";

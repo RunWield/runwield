@@ -2,9 +2,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "node:process";
 import { open as fsOpen, rm as fsRm } from "node:fs/promises";
-import { sessionMcpTurn, type ClaudeMcpTurnConfig } from "@runwield/session-runtime/mcp/turn";
+import { sessionMcpTurn, type ClaudeMcpTurnConfig } from "../mcp/turn/host.ts";
 
-export interface ClaudeCliCommandRequest {
+/** The selected model, system prompt, and optional bridge configuration for this turn. */
+interface ClaudeCliCommandRequest {
     selector: string;
     systemPrompt: string;
     /** Additive Claude MCP config for this turn. */
@@ -13,6 +14,7 @@ export interface ClaudeCliCommandRequest {
     allowedToolNames?: readonly string[];
 }
 
+/** Direct subprocess arguments and the temporary files this turn owns. */
 export interface PreparedClaudeCliCommand {
     command: "claude";
     args: string[];
@@ -38,6 +40,7 @@ const CLAUDE_CLI_PROJECT_TOOL_NAMES = [
     "EnterWorktree",
 ];
 
+/** Create and write a private temporary file, cleaning up if setup fails. */
 async function writeOwnerOnlyTempFile(prefix: string, suffix: string, content: string): Promise<string> {
     const path = join(tmpdir(), `${prefix}${crypto.randomUUID()}${suffix}`);
     const file = await fsOpen(path, "wx", 0o600);
@@ -55,6 +58,7 @@ async function writeOwnerOnlyTempFile(prefix: string, suffix: string, content: s
     return path;
 }
 
+/** Prepare Claude print mode and its owner-only prompt and MCP configuration files. */
 export async function prepareClaudeCliCommand(request: ClaudeCliCommandRequest): Promise<PreparedClaudeCliCommand> {
     const selector = request.selector.trim();
     if (!selector) throw new Error("Claude CLI model selector is required");
@@ -107,7 +111,8 @@ export async function prepareClaudeCliCommand(request: ClaudeCliCommandRequest):
     };
 }
 
-export async function removeClaudeCliPromptFile(command: PreparedClaudeCliCommand): Promise<void> {
+/** Remove the temporary system prompt, tolerating earlier cleanup. */
+async function removeClaudeCliPromptFile(command: PreparedClaudeCliCommand): Promise<void> {
     try {
         await fsRm(command.promptFilePath);
     } catch (error) {
@@ -115,7 +120,8 @@ export async function removeClaudeCliPromptFile(command: PreparedClaudeCliComman
     }
 }
 
-export async function removeClaudeCliMcpConfigFile(command: PreparedClaudeCliCommand): Promise<void> {
+/** Remove an optional temporary bridge configuration, tolerating earlier cleanup. */
+async function removeClaudeCliMcpConfigFile(command: PreparedClaudeCliCommand): Promise<void> {
     if (!command.mcpConfigPath) return;
     try {
         await fsRm(command.mcpConfigPath);
@@ -124,6 +130,7 @@ export async function removeClaudeCliMcpConfigFile(command: PreparedClaudeCliCom
     }
 }
 
+/** Attempt to remove both turn files, even if the first removal fails. */
 export async function removeClaudeCliFiles(command: PreparedClaudeCliCommand): Promise<void> {
     try {
         await removeClaudeCliPromptFile(command);

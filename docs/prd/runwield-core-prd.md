@@ -3364,6 +3364,8 @@ omitting required tools, or moving project operations to laptop files.
 - Given Validation Repair Engineer without its own model, repair uses Engineer's model and thinking level.
 - Given a CLI backend without its executable or sign-in, the first turn shows that backend's setup action.
 - Given an active Claude CLI turn, text steering reaches Claude before its next model step and appears once in history.
+- Given Claude CLI finishes its response and closes stdout with steering still pending, RunWield settles the turn and
+  keeps the unacknowledged steering available for the next turn.
 
 ### Installation and updates
 
@@ -4016,8 +4018,30 @@ Agent-stop event sends an OSC 777 notification with the Session name, plus a bel
 and suppresses provider error and retry notices arriving after the prompt is canceled. A later prompt can
 report its own provider failures. [Native Pi Session events](../plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
 
-**Acceptance scenario:** Given a canceled Pi turn, a provider error arriving during settlement leaves the turn
-canceled. A later turn in the same Session reports an independent provider failure.
+**Requirement: Settle native Claude execution before returning to idle.** A canceled Claude CLI request reports one
+canceled outcome whether it reaches launch or is canceled during startup. A malformed stream reports a backend
+failure. If Claude exits before completing the turn, Session Runtime reports its observed exit code and diagnoses
+authentication failures from its diagnostics. Session Runtime stops any running child and releases the turn's
+resources before returning the Session to idle. On Linux and macOS, settlement also stops work left in the
+owned process group after Claude exits. [Native Claude CLI execution](../plans/runwield-package-architecture/session-claude-cli-execution.md)
+
+**Acceptance scenarios:**
+
+- Given a canceled Pi turn, a provider error arriving during settlement leaves the turn canceled. A later turn in
+  the same Session reports an independent provider failure.
+- Given a Claude CLI turn canceled before launch or while Claude is running, the Session reports one canceled
+  outcome. An already canceled request stays canceled even if its input exceeds the model window. If Claude
+  launched, it has exited when the Session returns to idle.
+- Given Claude exits with an authentication error before reading the request, the Session reports that failure
+  with Claude's exit code, including when a diagnostic arrives before the input is accepted. An explicit
+  authentication failure with no terminal result is reported even when Claude exits zero. A tool deadline is
+  reported as an execution failure.
+- Given Claude CLI emits an invalid terminal result, the Session reports a stream failure. Given Claude exits
+  without a result or visible reply, the failure preserves its observed exit code, including zero.
+- Given Claude CLI closes stdout and keeps running, the Session stops the child and reports a stream failure.
+  This includes blocked replay and a final result followed by stdin closure. Given Claude exits after starting a process in its owned group on Linux or macOS, the Session
+  stops that process before returning to idle. On macOS, a separate cleanup process also releases the group and
+  its private handoff files if RunWield is killed.
 
 #### Bounded model and tool loops
 

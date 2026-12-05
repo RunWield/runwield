@@ -12,7 +12,7 @@ import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
-import { ClaudeCliBackendError } from "../../shared/session/backends/claude-cli/failure.ts";
+import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import { resourceExhaustionMessage } from "../../shared/resource-exhaustion.ts";
 
 type ThinkingLevel = Parameters<typeof persistThinkingLevel>[0];

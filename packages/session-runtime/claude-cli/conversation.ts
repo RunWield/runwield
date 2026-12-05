@@ -1,18 +1,21 @@
-import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
+import { readNamedInvocationText } from "../named-invocation-record.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { getRootSessionBranchEntries } from "@runwield/session-runtime/persistence/host";
+import { getRootSessionBranchEntries } from "../persistence/local-root-session.ts";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
 
+/** JSON fields carried in tool arguments. */
 interface JsonRecord {
     [key: string]: JsonValue;
 }
 
+/** A transcript block containing visible text. */
 interface TextBlock {
     type: "text";
     text: string;
 }
 
+/** Current or historical transcript representation of a tool call. */
 interface ToolUseBlock {
     type: "tool_use" | "toolCall";
     name?: string;
@@ -20,6 +23,7 @@ interface ToolUseBlock {
     input?: JsonRecord;
 }
 
+/** Historical inline tool result and its common field spellings. */
 interface ToolResultBlock {
     type: "tool_result";
     text?: string;
@@ -32,6 +36,7 @@ interface ToolResultBlock {
 
 type TranscriptContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
 
+/** The transcript message fields used for replay. */
 interface TranscriptMessage {
     role?: string;
     content?: string | TranscriptContentBlock[];
@@ -41,17 +46,20 @@ interface TranscriptMessage {
     is_error?: boolean;
 }
 
+/** The branch entry fields used when reconstructing the conversation. */
 interface TranscriptEntry {
     type?: string;
     message?: TranscriptMessage;
 }
 
-export interface ExternalCliConversationMessage {
+/** A visible conversation item ready to serialize for Claude. */
+interface ExternalCliConversationMessage {
     role: "user" | "assistant";
     text: string;
 }
 
-export function readExternalCliConversation(sessionManager: SessionManager): ExternalCliConversationMessage[] {
+/** Read the active branch and expand saved named invocations once. */
+function readExternalCliConversation(sessionManager: SessionManager): ExternalCliConversationMessage[] {
     const messages: ExternalCliConversationMessage[] = [];
     let skipNextCompactInvocation = "";
     for (const entry of getRootSessionBranchEntries(sessionManager)) {
@@ -74,10 +82,14 @@ export function readExternalCliConversation(sessionManager: SessionManager): Ext
     return messages;
 }
 
-export function serializeExternalCliConversation(messages: ExternalCliConversationMessage[]): string {
+/** Replay the authoritative Session branch and append the current request as Claude input. */
+export function buildClaudeCliInput(sessionManager: SessionManager, userRequest: string): string {
+    const messages = readExternalCliConversation(sessionManager);
+    messages.push({ role: "user", text: userRequest });
     return messages.map((message) => `${message.role.toUpperCase()}: ${message.text}`).join("\n\n");
 }
 
+/** Convert a transcript entry into replayable user or assistant text. */
 function normalizeTranscriptEntry(entry: TranscriptEntry): ExternalCliConversationMessage[] {
     if (entry.type !== "message" || !entry.message) return [];
     const text = extractText(entry.message.content);
@@ -93,6 +105,7 @@ function normalizeTranscriptEntry(entry: TranscriptEntry): ExternalCliConversati
     return [];
 }
 
+/** Collect replayable text from plain or structured message content. */
 function extractText(content: string | TranscriptContentBlock[] | undefined): string {
     if (typeof content === "string") return content;
     if (!Array.isArray(content)) return "";
@@ -102,14 +115,17 @@ function extractText(content: string | TranscriptContentBlock[] | undefined): st
         .join("\n");
 }
 
+/** Recognize current and historical tool-call blocks. */
 function isToolUseBlock(block: TranscriptContentBlock): block is ToolUseBlock {
     return block.type === "tool_use" || block.type === "toolCall";
 }
 
+/** Recognize inline tool-result blocks. */
 function isToolResultBlock(block: TranscriptContentBlock): block is ToolResultBlock {
     return block.type === "tool_result";
 }
 
+/** Render a transcript content block into its replay text. */
 function transcriptContentBlockText(block: TranscriptContentBlock): string {
     if (block.type === "text") return block.text;
     if (isToolUseBlock(block)) {

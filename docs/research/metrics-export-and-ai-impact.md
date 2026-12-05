@@ -56,7 +56,7 @@ Important limits:
 - Antigravity records input/output usage but sets cache and cost values to zero. Claude's parser reads cost from
   `usage.cost`; it does not read a top-level `total_cost_usd`. Do not treat all zero values as measured zero cost.
   Sources: `src/shared/session/backends/agy-cli/execution-session.ts:645–663`;
-  `src/shared/session/backends/claude-cli/stream-parser.ts:71–80,133–143`.
+  `packages/session-runtime/claude-cli/stream-parser.ts`.
 - Tool-call IDs are used for in-memory timing but are not written. Tool metrics omit Session identity. The record
   contract has no standard event ID, Plan ID, attempt ID, commit, or PR link. `cwdHash` identifies a checkout path, not
   the same repository across developer machines. Source: `src/shared/workflow/metrics.js:17–30,104–113,390–425`.
