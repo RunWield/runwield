@@ -5,6 +5,7 @@ import type { ManagedSessionMetadata, MinimalSessionManagerLike } from "./hosted
 import type { RuntimeEventDraft } from "./events.ts";
 
 export { HostedSession };
+export type { RootAgentRebuildOptions, RootAgentRegistration, RootAgentTurnConfiguration } from "./root-agent.ts";
 export type { HostedRuntimeEventObservation } from "./events.ts";
 export { createNamedInvocationPayload } from "./named-invocation-record.ts";
 export type { NamedInvocationPayload, NamedInvocationSource } from "./named-invocation-record.ts";

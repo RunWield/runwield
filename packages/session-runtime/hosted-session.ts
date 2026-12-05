@@ -9,6 +9,7 @@ import type {
     WorkflowEventJournalWriter,
 } from "@runwield/workflow/events";
 import type { SessionHostEventSink } from "./host.ts";
+import { RootAgentState, type RootAgentReads, type RootAgentRegistration } from "./root-agent.ts";
 import type { ThinkingLevel } from "./named-invocation-record.ts";
 import type { ContextUsageState } from "./session-context-report.ts";
 import type { RuntimeContextModel, RuntimeContextSettingsManager } from "./runtime/types.ts";
@@ -299,7 +300,7 @@ export class HostedSession {
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
     declare liveCodeReviewUrl: string;
-    declare rootAgentSession: DisposableLike | null;
+    readonly #rootAgent = new RootAgentState();
     declare rootAgentName: string | null;
     declare subAgentSessions: Set<DisposableLike>;
     declare steeringTargetStack: SteeringTargetRecord[];
@@ -359,7 +360,6 @@ export class HostedSession {
         this.activeInteractions = new Map();
         // Browser review lifetime spans the gaps between interaction requests, including repair and CI.
         this.liveCodeReviewUrl = "";
-        this.rootAgentSession = null;
         this.rootAgentName = null;
         this.subAgentSessions = new Set();
         this.steeringTargetStack = [];
@@ -643,7 +643,7 @@ export class HostedSession {
     /** Dispose attached Agents and detach the transcript writer while retaining the session identity. */
     dehydrateManagedSession() {
         this.assertActive();
-        disposeIfPresent(this.rootAgentSession);
+        disposeIfPresent(this.#detachRootAgent());
         for (const session of this.subAgentSessions) disposeIfPresent(session);
         disposeIfPresent(this.rootSessionManager);
         this.activeOnMessage = null;
@@ -651,7 +651,6 @@ export class HostedSession {
         this.interactionAdapter?.cancelAll?.();
         this.activeInteractions.clear();
         this.liveCodeReviewUrl = "";
-        this.rootAgentSession = null;
         this.rootAgentName = null;
         this.agentInfoStack = [];
         this.userModelOverrideId = "";
@@ -795,11 +794,50 @@ export class HostedSession {
         return canceled;
     }
 
-    /** Bind the root Agent to this session and require the active writer for managed roots. */
-    setRootAgentSession(session: DisposableLike | null, capability: ManagedOperationCapability | null = null) {
+    /** The current root backend, shared with the root registration methods. */
+    get rootAgentSession(): DisposableLike | null {
+        return this.#rootAgent.session;
+    }
+
+    /** Assign or clear the root backend directly. Reassigning the same backend preserves its registration. */
+    set rootAgentSession(session: DisposableLike | null) {
+        this.#replaceRootAgent(session);
+    }
+
+    /**
+     * Bind the root Agent after it is built. Managed roots require the active writer.
+     * Reassigning the same backend with no new registration preserves its installed state.
+     * Replacing or clearing the binding detaches the old observers and steering target.
+     * Session closure and managed dehydration dispose the installed backend.
+     */
+    setRootAgentSession(
+        session: DisposableLike | null,
+        capability: ManagedOperationCapability | null = null,
+        registration?: RootAgentRegistration,
+    ) {
         this.assertActive();
         if (session) this.#assertManagedWritableCapability(capability);
-        this.rootAgentSession = session;
+        this.#replaceRootAgent(session, registration);
+    }
+
+    #replaceRootAgent(session: DisposableLike | null, registration?: RootAgentRegistration) {
+        if (!registration && this.#rootAgent.session === session) return;
+        this.#detachRootAgent();
+        if (session) {
+            const steeringTargetId = registration && this.pushSteeringTargetSession(registration.steeringTarget);
+            this.#rootAgent.install(session, registration, steeringTargetId);
+        }
+    }
+
+    #detachRootAgent() {
+        const binding = this.#rootAgent.detach();
+        if (binding?.steeringTargetId) this.popSteeringTargetSession(binding.steeringTargetId);
+        return binding?.session;
+    }
+
+    /** Read the configuration and context of the installed root. */
+    get rootAgentState(): RootAgentReads {
+        return this.#rootAgent;
     }
 
     /** Read the root Agent session, when attached. */
@@ -1389,7 +1427,7 @@ export class HostedSession {
         await this.backgroundTasks.cancelAllAndSuppress();
         await this.planReviewConversations.dispose();
         const pendingDisposals = [
-            disposeIfPresentAsync(this.rootAgentSession),
+            disposeIfPresentAsync(this.#detachRootAgent()),
             ...Array.from(this.subAgentSessions, (session) => disposeIfPresentAsync(session)),
             disposeIfPresentAsync(this.rootSessionManager),
         ];
@@ -1406,7 +1444,6 @@ export class HostedSession {
         this.interactionAdapter = null;
         this.activeInteractions.clear();
         this.toolExecutionIds.clear();
-        this.rootAgentSession = null;
         this.rootAgentName = null;
         this.subAgentSessions.clear();
         this.delegatedReaderCount = 0;

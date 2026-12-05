@@ -57,6 +57,35 @@ and dispatches follow-up Workflow actions from accepted tool outcomes. Runtime o
 Workflow owns the validation outcome and Epic decision.
 [Native handler](../../../src/shared/session/agent-handler.ts)
 
+## Installed root Agent state
+
+`HostedSession` owns one installed root binding. The host builds and registers the backend, then records Agent
+selection in the existing transcript format. Before invoking the backend for a turn, the host reads the installed
+turn configuration, validates required tools, handles steering, and tracks request attempts.
+[Backend composition](../../../src/shared/session/session.ts)
+
+| Caller           | Interface                                                                                                        | Behavior                                                                                                                                                                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host             | `setRootAgentSession(session, capability?, registration?)`, `getRootAgentSession()`, writable `rootAgentSession` | All share one binding, initially `null`. The registration method checks the writer capability when binding a managed root. Assigning a different handle through the property binds that handle alone. Reassigning the same handle without a new registration preserves its state. |
+| Host             | `setRootAgentName(name, capability?)`, `getRootAgentName()`                                                      | Store and read the configured root name. For a managed Session, setting a name requires the writer capability.                                                                                                                                                                    |
+| Host             | `RootAgentRegistration`                                                                                          | Combines rebuild options and turn configuration with the Agent name and display name, optional model reference, MCP tool names, live message reader, observer cleanup callback, and steering target.                                                                              |
+| Agent switching  | `rootAgentState.readSelection()`                                                                                 | Returns the installed Agent name, model reference, and working directory, or `null` without a registration.                                                                                                                                                                       |
+| Reload           | `rootAgentState.readRebuildOptions()`                                                                            | Returns the working directory, optional subagent definition, custom tools, selected tool names, and project state context defined by `RootAgentRebuildOptions`. Filters MCP tools by name so reload can discover the current catalog. Returns `{}` without a registration.        |
+| Context report   | `rootAgentState.readContextProjection()`                                                                         | Returns the prompt projection, live message token estimate, Agent name, and display name, or `null` without a projection.                                                                                                                                                         |
+| Session snapshot | `rootAgentState.readStaticContextTokens()`                                                                       | Reads stored static tokens without loading conversation messages. Returns `null` without a projection.                                                                                                                                                                            |
+| Root turn        | `rootAgentState.readTurnConfiguration(session)`                                                                  | Returns working directory, selected tool names, and optional projection as `RootAgentTurnConfiguration` for the currently registered handle, or `null` otherwise.                                                                                                                 |
+| Token estimate   | `codingAgent.estimateMessageTokens(messages)`                                                                    | Sums the Pi SDK's token estimates for a read-only message array.                                                                                                                                                                                                                  |
+
+[Host entry](../../../packages/session-runtime/host.ts) · [Hosted Session methods](../../../packages/session-runtime/hosted-session.ts) ·
+[Registration and read types](../../../packages/session-runtime/root-agent.ts) · [Pi adapter](../../../packages/pi-ai/coding-agent.ts) ·
+[Reload](../../../packages/session-runtime/runtime/agent-settings.ts) · [Context reads](../../../packages/session-runtime/runtime/reads.ts)
+
+The binding stays installed until its replacement is ready. Replacement clears the old registration and steering
+target and runs the registration's cleanup callback. For a native Pi root, the callback unsubscribes the RunWield
+Session event and metrics observers. In-flight work keeps its original backend. Closing the Session, including a
+TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
+[Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
+
 ## Delivery and recall
 
 `RuntimeQueues` retains the Session queue, submission order, and backend subscriptions. Steering is tracked before

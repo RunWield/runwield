@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
-import { drainSessionCompactionMetrics, getRootSessionRebuildOptions } from "../../../src/shared/session/session.ts";
+import { drainSessionCompactionMetrics } from "../../../src/shared/session/session.ts";
 import { runIsolatedAgentSession } from "./isolated-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
@@ -502,7 +502,7 @@ export class RuntimeAgentSettings {
             async (session, capability) => {
                 const agentName = session.getRootAgentName();
                 if (!agentName) return { ok: false };
-                const rebuildOptions = getRootSessionRebuildOptions(session);
+                const rebuildOptions = session.rootAgentState.readRebuildOptions();
                 await getSettingsManager(session.cwd).reload();
                 await this.activateSessionAgent(session, {
                     ...rebuildOptions,

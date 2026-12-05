@@ -15,18 +15,14 @@ import type { JsonValue } from "@runwield/parsing/jsonc";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
+    type RootAgentRebuildOptions,
     recordExecutionWorkflowSnapshot,
     type AgentHandler,
     type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import type { EarlySteeringSession } from "./early-steering.ts";
-import {
-    agentRegistry,
-    type AgentDefinition,
-    type LoadSubAgentDefinitionOptions,
-    type SubAgentDefinitionId,
-} from "@runwield/agents";
+import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import type {
     ToolDefinition,
     AgentSession,
@@ -43,7 +39,6 @@ import type { RequestDispatchKind } from "@runwield/session-runtime/request-atte
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSwitchOptions } from "./agent-switching.ts";
 import type { ContextSnapshotObservation, ExecutionOutcome } from "../workflow/execution-metrics.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -144,9 +139,6 @@ const setSessionName = toolRegistry.get("set_session_name");
 
 export type SessionRoot = AgentSession | ExecutionSession;
 type ResolvedSessionModel = ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
-interface SessionManagerCarrier {
-    sessionManager?: SessionManager;
-}
 interface SessionModelContext {
     runWieldProjectRoot?: string;
     runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
@@ -182,10 +174,7 @@ interface AssembleFinalSystemPromptWithContextProjectionResult {
     effectiveToolDefinitions: PromptToolDefinition[];
 }
 
-interface SessionSubAgentDefinition {
-    id: SubAgentDefinitionId;
-    options?: LoadSubAgentDefinitionOptions;
-}
+type SessionSubAgentDefinition = RootAgentRebuildOptions["subAgentDefinition"];
 interface SessionPromptState {
     text: string;
 }
@@ -1668,14 +1657,6 @@ export interface PreparedPromptContent {
     images?: PreparedPromptImage[];
 }
 
-function estimateAgentMessagesTokens(messages: AgentMessage[]): number {
-    let tokens = 0;
-    for (const message of messages) {
-        tokens += estimateTokens(message);
-    }
-    return tokens;
-}
-
 export interface AssistantToolCallContent {
     type?: string;
     name?: string;
@@ -1922,7 +1903,7 @@ function estimateCurrentContextTokens(session: AgentSession): number {
         toolsAdded: currentSystem?.toolsAdded,
         timestamp: Date.now(),
     });
-    return systemTokens + estimateAgentMessagesTokens(messages.filter((message) => message.role !== "system"));
+    return systemTokens + codingAgent.estimateMessageTokens(messages.filter((message) => message.role !== "system"));
 }
 
 function assertPreparedPromptFitsContext(
@@ -2873,29 +2854,17 @@ export async function runPrompt({
 
 const executionMetricsForSession: WeakMap<AgentSession, ExecutionMetricsRecorder> = new WeakMap();
 
-interface RootSessionMetadata {
+interface RootBackendState {
     agentDef: AgentDefinition;
-    subAgentDefinition?: SessionSubAgentDefinition;
     promptState: SessionPromptState;
     subscriberState: SubscriberState;
-    unsubscribeMetrics: () => void;
-    agentName: string;
-    tools: string[];
     finalCustomTools: ToolDefinition[];
-    callerCustomTools?: ToolDefinition[];
     effectiveToolDefinitions: PromptToolDefinition[];
-    mcpToolNames?: string[];
-    projectStateContext: string;
-    cwd: string;
-    model?: string;
     resolvedModel?: RunWieldModel;
-    contextProjection?: SessionContextProjection;
-    imageMode?: string;
-    visionFallbackModelRef?: string;
-    steeringTargetId?: string;
 }
 
-const rootSessionMetadata = new WeakMap<DisposableLike, RootSessionMetadata>();
+const rootBackendState = Symbol("rootBackendState");
+type RegisteredRoot = SessionRoot & { [rootBackendState]?: RootBackendState };
 
 const pendingAgentSwitchLogs: WeakMap<HostedSession, MarkRootAgentSwitchOptions> = new WeakMap();
 
@@ -2909,110 +2878,6 @@ function consumePendingAgentSwitchLog(hostedSession: HostedSession): MarkRootAge
     return state;
 }
 
-/** Test-only access to root session metadata. */
-export function __getRootSessionMetadataForTests(session: SessionRoot): RootSessionMetadata | undefined {
-    return rootSessionMetadata.get(session);
-}
-
-export function getRootSessionSwitchState(
-    hostedSession: HostedSession,
-): { agentName: string; model?: string; cwd?: string } | null {
-    const session = hostedSession?.getRootAgentSession?.();
-    if (!session) return null;
-    const meta = rootSessionMetadata.get(session);
-    if (!meta) return null;
-    return {
-        agentName: meta.agentName,
-        model: meta.model,
-        cwd: meta.cwd,
-    };
-}
-
-export function getRootSessionRebuildOptions(hostedSession: HostedSession): Partial<AgentSwitchOptions> {
-    const session = hostedSession?.getRootAgentSession?.() as SessionRoot | null | undefined;
-    if (!session) return {};
-    const meta = rootSessionMetadata.get(session);
-    if (!meta) return {};
-    const mcpToolNames = new Set(meta.mcpToolNames || []);
-    return {
-        cwd: meta.cwd,
-        subAgentDefinition: meta.subAgentDefinition,
-        customTools: (meta.callerCustomTools || []).filter((tool) => !mcpToolNames.has(tool.name)),
-        toolNames: (meta.tools || []).filter((name) => !mcpToolNames.has(name)),
-        projectStateContext: meta.projectStateContext,
-    };
-}
-
-export function getRootSessionContextProjection(hostedSession: HostedSession): {
-    projection: SessionContextProjection;
-    activeMessageTokens: number;
-    agentName: string;
-    agentDisplayName: string;
-    model?: string;
-} | null {
-    const session = hostedSession?.getRootAgentSession?.();
-    if (!session) return null;
-    const meta = rootSessionMetadata.get(session);
-    if (!meta?.contextProjection) return null;
-    const contextMessages = (session as SessionManagerCarrier).sessionManager?.buildSessionContext?.().messages;
-    const messages = Array.isArray(contextMessages)
-        ? contextMessages
-        : getRootExecutionMessages(session as SessionRoot);
-    return {
-        projection: meta.contextProjection,
-        activeMessageTokens: estimateAgentMessagesTokens(messages),
-        agentName: meta.agentName,
-        agentDisplayName: meta.agentDef.displayName,
-        model: meta.model,
-    };
-}
-
-/**
- * Return the stable prompt/setup portion of the root Agent Session context
- * without rebuilding or estimating its conversation messages. This is safe to
- * use from lightweight Runtime snapshots read frequently by consumers.
- */
-export function getRootSessionStaticContextTokens(hostedSession: HostedSession): number | null {
-    const session = hostedSession?.getRootAgentSession?.();
-    if (!session) return null;
-    const projection = rootSessionMetadata.get(session)?.contextProjection;
-    return projection ? Math.max(0, Number(projection.staticTokens) || 0) : null;
-}
-
-/**
- * Dispose and clear the active root AgentSession for an explicit fresh-session
- * boundary. This is intentionally separate from ensureRootAgentSession() so
- * agent switches, model switches, and reloads cannot accidentally kill root
- * context. /new is the only production caller.
- */
-export function disposeRootAgentSessionForNewSession(hostedSession: HostedSession) {
-    const targetHostedSession = requireHostedSession(hostedSession, "disposeRootAgentSessionForNewSession");
-    const existing = targetHostedSession.getRootAgentSession() as SessionRoot | null;
-    if (existing) {
-        const meta = rootSessionMetadata.get(existing);
-        try {
-            meta?.subscriberState.unsubscribe();
-            meta?.unsubscribeMetrics();
-        } catch (_e) {
-            /* ignore */
-        }
-        try {
-            if (meta?.steeringTargetId) targetHostedSession.popSteeringTargetSession(meta.steeringTargetId);
-        } catch (_e) {
-            /* ignore */
-        }
-        try {
-            if (isExecutionSession(existing)) existing.session.dispose();
-            else existing.dispose();
-        } catch (_e) {
-            /* ignore */
-        }
-        rootSessionMetadata.delete(existing);
-    }
-    targetHostedSession.setRootAgentSession(null);
-    targetHostedSession.setRootAgentName(null);
-}
-
 /**
  * Eagerly build and install the root AgentSession for the given agent.
  * If a root already exists, it is detached from RunWield UI state only after
@@ -3022,8 +2887,6 @@ export function disposeRootAgentSessionForNewSession(hostedSession: HostedSessio
  */
 export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions): Promise<SessionRoot> {
     const hostedSession = requireHostedSession(opts.hostedSession, "ensureRootAgentSession");
-    const existing = hostedSession.getRootAgentSession() as SessionRoot | null;
-    const existingMeta = existing ? rootSessionMetadata.get(existing) : undefined;
     const rootProjectStateContext = opts.projectStateContext ?? hostedSession.getProjectStateContext();
     const built = await buildExecutionSession({
         ...opts,
@@ -3042,11 +2905,9 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         effectiveToolDefinitions,
         resolvedModel,
         contextProjection,
-        imageMode,
-        visionFallbackModelRef,
     } = built;
     const executionSession = built.executionSession || null;
-    const rootSession =
+    const rootSession: RegisteredRoot =
         executionSession && executionSession.kind !== "pi" ? executionSession : (session as AgentSession);
 
     try {
@@ -3075,21 +2936,6 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
               }
             : attachSessionEventSubscribers(session as AgentSession, agentDef, opts.debugLogPath, hostedSession);
 
-    if (existing) {
-        try {
-            existingMeta?.subscriberState.unsubscribe();
-            existingMeta?.unsubscribeMetrics();
-        } catch (_e) {
-            /* ignore */
-        }
-        try {
-            if (existingMeta?.steeringTargetId) hostedSession.popSteeringTargetSession(existingMeta.steeringTargetId);
-        } catch (_e) {
-            /* ignore */
-        }
-        rootSessionMetadata.delete(existing);
-    }
-
     const finalModelForUi = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
     hostedSession.resetAgentInfoStack(
         agentDef.displayName,
@@ -3098,10 +2944,40 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         opts.agentName,
     );
 
-    hostedSession.setRootAgentSession(rootSession, opts.managedOperationCapability || null);
-    const steeringTargetId = hostedSession.pushSteeringTargetSession(
-        executionSession ? getExecutionSteeringTarget(executionSession) : session,
-    );
+    rootSession[rootBackendState] = {
+        agentDef,
+        promptState,
+        subscriberState,
+        finalCustomTools,
+        effectiveToolDefinitions,
+        resolvedModel,
+    };
+    hostedSession.setRootAgentSession(rootSession, opts.managedOperationCapability || null, {
+        agentName: opts.agentName,
+        agentDisplayName: agentDef.displayName,
+        subAgentDefinition: opts.subAgentDefinition,
+        toolNames: tools,
+        customTools: opts.customTools || [],
+        mcpToolNames: (opts.mcpRootTools || hostedSession.getMcpRootTools?.() || []).map((tool) => tool.name),
+        projectStateContext: rootProjectStateContext,
+        cwd: opts.cwd || hostedSession.cwd,
+        model: finalModelForUi,
+        contextProjection,
+        steeringTarget: executionSession ? getExecutionSteeringTarget(executionSession) : session,
+        readContextMessages() {
+            const messages =
+                !isExecutionSession(rootSession) && rootSession.sessionManager.buildSessionContext().messages;
+            return Array.isArray(messages) ? messages : getRootExecutionMessages(rootSession);
+        },
+        detachObservers() {
+            delete rootSession[rootBackendState];
+            try {
+                subscriberState.unsubscribe();
+            } finally {
+                unsubscribeMetrics();
+            }
+        },
+    });
     hostedSession.setRootAgentName(opts.agentName, opts.managedOperationCapability || null);
     if (opts.activeHandler) hostedSession.setActiveOnMessage(opts.activeHandler);
     const activeSessionManager = (opts.sessionManager ||
@@ -3113,28 +2989,6 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         agentDef.displayName,
         resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
     );
-    rootSessionMetadata.set(rootSession, {
-        agentDef,
-        subAgentDefinition: opts.subAgentDefinition,
-        promptState,
-        subscriberState,
-        unsubscribeMetrics,
-        agentName: opts.agentName,
-        tools,
-        finalCustomTools,
-        callerCustomTools: opts.customTools || [],
-        effectiveToolDefinitions,
-        mcpToolNames: (opts.mcpRootTools || hostedSession.getMcpRootTools?.() || []).map((tool) => tool.name),
-        projectStateContext: rootProjectStateContext,
-        cwd: opts.cwd || hostedSession.cwd,
-        model: finalModelForUi,
-        resolvedModel,
-        contextProjection,
-        imageMode,
-        visionFallbackModelRef,
-        steeringTargetId,
-    });
-
     return rootSession;
 }
 
@@ -3205,7 +3059,7 @@ function piContextSnapshot(
     const toolTokens = categories.find((category) => category.id === "tools")?.tokens ?? 0;
     const staticTokens = projection?.staticTokens ?? 0;
     const messages = session.sessionManager?.buildSessionContext?.().messages || [];
-    const messageTokens = estimateAgentMessagesTokens(messages);
+    const messageTokens = codingAgent.estimateMessageTokens(messages);
     const contextUsage = session.getContextUsage?.();
     const unknown = contextUsage?.tokens === null;
     const estimate = staticTokens + messageTokens;
@@ -3249,7 +3103,7 @@ export async function runRootTurn({
     disableAutoCompaction = false,
 }: RunRootTurnOptions): Promise<AgentMessage[]> {
     const targetHostedSession = requireHostedSession(hostedSession, "runRootTurn");
-    const session = targetHostedSession.getRootAgentSession() as SessionRoot | null;
+    const session = targetHostedSession.getRootAgentSession() as RegisteredRoot | null;
     if (!session) {
         throw new Error(`runRootTurn: no root AgentSession (expected agent "${agentName}")`);
     }
@@ -3258,8 +3112,9 @@ export async function runRootTurn({
             `runRootTurn: root agent is "${targetHostedSession.getRootAgentName()}", not "${agentName}". The agent activation transaction must rebuild first.`,
         );
     }
-    const meta = rootSessionMetadata.get(session);
-    if (!meta) {
+    const configuration = targetHostedSession.rootAgentState.readTurnConfiguration(session);
+    const meta = session[rootBackendState];
+    if (!configuration || !meta) {
         throw new Error(
             "runRootTurn: root AgentSession is missing metadata (was it built via ensureRootAgentSession?)",
         );
@@ -3352,7 +3207,7 @@ export async function runRootTurn({
         } else {
             const piSession = isExecutionSession(session) ? session.session : session;
             const recorder = new ExecutionMetricsRecorder({
-                projectRoot: meta.cwd || targetHostedSession.cwd,
+                projectRoot: configuration.cwd || targetHostedSession.cwd,
                 hostedSession: targetHostedSession,
                 sessionId: sessionManager.getSessionId?.(),
                 managedSessionId: targetHostedSession.getManagedMetadata()?.runwieldSessionId,
@@ -3374,12 +3229,12 @@ export async function runRootTurn({
             });
             await recorder.recordExecutionStart();
             const exposureTools = assembleToolExposureDefinitions(
-                meta.tools,
+                configuration.toolNames,
                 meta.effectiveToolDefinitions,
-                meta.contextProjection,
+                configuration.contextProjection,
             );
             await recorder.recordToolExposure(exposureTools);
-            await recordPiExecutionContext(recorder, piSession, meta.contextProjection, "execution_start");
+            await recordPiExecutionContext(recorder, piSession, configuration.contextProjection, "execution_start");
             const priorEntryIds = new Set(sessionManager.getEntries().map((entry: SessionEntry) => entry.id));
             executionMetricsForSession.set(piSession, recorder);
             let piOutcome: ExecutionOutcome = "succeeded";
@@ -3419,9 +3274,9 @@ export async function runRootTurn({
             } finally {
                 executionMetricsForSession.delete(piSession);
                 await recorder.reconcilePiEntries(sessionManager.getEntries(), priorEntryIds);
-                await recordPiExecutionContext(recorder, piSession, meta.contextProjection, "execution_end");
+                await recordPiExecutionContext(recorder, piSession, configuration.contextProjection, "execution_end");
                 await recorder.settleExecution(piOutcome, piReason);
-                hostedSession?.forgetExecutionToolCalls(recorder.executionId);
+                targetHostedSession.forgetExecutionToolCalls(recorder.executionId);
             }
         }
         completeRequestDispatch(sessionManager, dispatch);

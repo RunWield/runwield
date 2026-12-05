@@ -3,7 +3,7 @@ import type { TextContent } from "@earendil-works/pi-ai/compat";
 import type { createSetSessionNameTool } from "../../../tools/set-session-name.ts";
 import type { createBackgroundTaskTool } from "../../../tools/background-task.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
-import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { AgentSession, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type DelegatedSubAgentDefinitionId } from "@runwield/agents";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
@@ -1044,8 +1044,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
     await withProcessGlobalTestLock(async () => {
         const originalHome = process.env["HOME"];
         const cwd = await fsMkdtemp(join(tmpdir(), "runwield-guide-bash-policy-"));
-        const { ensureRootAgentSession, getRootSessionRebuildOptions, __getRootSessionMetadataForTests } =
-            await import("../session.ts");
+        const { ensureRootAgentSession } = await import("../session.ts");
         const overrideDir = join(cwd, ".wld", "agents");
         const overridePath = join(overrideDir, "guide.md");
         const hostedSession = new HostedSession({ id: "guide-bash-policy", cwd });
@@ -1053,10 +1052,12 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             await fsMkdir(overrideDir, { recursive: true });
             await fsWriteFile(overridePath, `---\nbashAllowedCommands: ${value}\n---\n`);
         };
-        const findTool = (name: string) => {
-            const metadata = __getRootSessionMetadataForTests(hostedSession.getRootAgentSession() as AgentSession);
-            return ((metadata?.finalCustomTools || []) as ToolDefinition[]).find((tool) => tool.name === name);
+        const getPiRoot = () => {
+            const root = hostedSession.getRootAgentSession();
+            assert(root instanceof AgentSession);
+            return root;
         };
+        const findTool = (name: string) => getPiRoot().agent.state.tools.find((tool) => tool.name === name);
         try {
             process.env["HOME"] = cwd;
             __resetSettingsForTests();
@@ -1072,11 +1073,9 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
                 agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
             });
-            const execute = (tool: ToolDefinition | undefined, params: PolicyToolInput) => {
+            const execute = (tool: ReturnType<typeof findTool>, params: PolicyToolInput) => {
                 assert(tool);
-                return tool.execute("call", params, new AbortController().signal, () => {}, {
-                    sessionManager: SessionManager.inMemory(cwd),
-                } as PolicyToolContext);
+                return tool.execute("call", params, new AbortController().signal);
             };
             assertEquals(
                 (await execute(findTool("bash"), { command: "git version" })).content.some(
@@ -1098,21 +1097,17 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
             const denied = await execute(findTool("background_task"), { action: "start", command: "touch forbidden" });
             assert(denied.content.some((item) => item.type === "text" && item.text.includes("git version")));
             assertEquals(
-                getRootSessionRebuildOptions(hostedSession).customTools?.some((tool) => tool.name === "bash"),
+                hostedSession.rootAgentState.readRebuildOptions().customTools?.some((tool) => tool.name === "bash"),
                 false,
             );
             assert(findTool("bash")?.description.includes("git version"));
-            assert(
-                __getRootSessionMetadataForTests(
-                    hostedSession.getRootAgentSession() as AgentSession,
-                )?.promptState.text.includes("git version"),
-            );
+            assert(getPiRoot().systemPrompt.includes("git version"));
             await setPolicy("[git status]");
             await ensureRootAgentSession({
                 hostedSession,
                 agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
-                ...getRootSessionRebuildOptions(hostedSession),
+                ...hostedSession.rootAgentState.readRebuildOptions(),
             });
             await assertRejects(() => execute(findTool("bash"), { command: "git version" }), Error, "git status");
             const started = await execute(findTool("background_task"), {
@@ -1140,7 +1135,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
                 hostedSession,
                 agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
-                ...getRootSessionRebuildOptions(hostedSession),
+                ...hostedSession.rootAgentState.readRebuildOptions(),
             });
             await assertRejects(() => execute(findTool("bash"), { command: "pwd" }), Error, "(none)");
             await setPolicy("null");
@@ -1148,12 +1143,12 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
                 hostedSession,
                 agentName: primaryAgentIds.GUIDE,
                 modelOverride: "test/text",
-                ...getRootSessionRebuildOptions(hostedSession),
+                ...hostedSession.rootAgentState.readRebuildOptions(),
             });
             await execute(findTool("bash"), { command: "touch unrestricted-file" });
             assertEquals((await fsStat(join(cwd, "unrestricted-file"))).isFile(), true);
         } finally {
-            hostedSession.getRootAgentSession()?.dispose?.();
+            await hostedSession.dispose();
             if (originalHome === undefined) delete process.env["HOME"];
             else process.env["HOME"] = originalHome;
             __resetSettingsForTests();
