@@ -1,35 +1,41 @@
-import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { readLocalHomeStore } from "./local-plan-owner.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
 import { dirname, posix, resolve } from "node:path";
-import { plans } from "@runwield/plans";
-import { readCheckoutEpicArtifact } from "@runwield/plans/artifact-files";
+import { packageArtifactFiles, readCheckoutEpicArtifact } from "./artifact-files.ts";
 import {
     PLANS_DIR_NAME,
+    normalizePlanId,
     isEpicArtifactName,
     parsePlanArtifactReference,
     planArtifactReference,
     type PlanArtifactResource,
-} from "@runwield/plans/format";
+} from "./format.ts";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 
-import { readPlanDocuments, readPlanResource } from "./documents.ts";
+import { bindProjectPlanStore } from "./project-store-binding.ts";
 
-import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";
-
-type PlanSessionArtifactKind = "plan" | "epic-artifact";
+export type PlanSessionArtifactKind = "plan" | "epic-artifact";
 
 export interface RegisteredPlanSessionProject {
     projectId: string;
     registry: ProjectRegistry;
 }
 
-export function planSessionArtifactAlias(planName: string): string {
+/** Produce the portable display alias used by legacy Plan references. */
+function alias(planName: string): string {
     const name = planName.replaceAll("\\", "/");
     if (!name || name.startsWith("/") || name.split("/").some((part) => !part || part === "." || part === ".."))
         throw new Error("Invalid Plan artifact name.");
     return `${PLANS_DIR_NAME}/${name}.md`;
+}
+
+/** Resolved Plan Markdown with the paths for registration, display and relative images. */
+export interface PlanSessionArtifact {
+    relativePath: string;
+    sessionPath: string;
+    markdown: string;
+    imageBaseDir: string;
 }
 
 function artifactResult(
@@ -38,9 +44,8 @@ function artifactResult(
     planId: string,
     resource: PlanArtifactResource,
     markdown: string,
-) {
-    const relativePath =
-        resource === "context.md" ? planSessionArtifactAlias(planName) : `${PLANS_DIR_NAME}/${planName}/${resource}`;
+): PlanSessionArtifact {
+    const relativePath = resource === "context.md" ? alias(planName) : `${PLANS_DIR_NAME}/${planName}/${resource}`;
     return {
         relativePath,
         sessionPath: planId ? planArtifactReference(planId, resource) : relativePath,
@@ -50,7 +55,7 @@ function artifactResult(
 }
 
 /** Persisted Sessions may also contain ordinary file paths with the same display kind. */
-export function isPlanSessionArtifactReference(path: string, kind: PlanSessionArtifactKind): boolean {
+function isReference(path: string, kind: PlanSessionArtifactKind): boolean {
     const normalized = posix.normalize(path.replaceAll("\\", "/"));
     return (
         normalized.startsWith(`${PLANS_DIR_NAME}/`) ||
@@ -60,12 +65,12 @@ export function isPlanSessionArtifactReference(path: string, kind: PlanSessionAr
 }
 
 /** Resolve registration against the authoritative source, never a stale delivery copy. */
-export async function readPlanSessionArtifact(
+async function read(
     cwd: string,
     requestedPath: string,
     kind: PlanSessionArtifactKind,
     registration?: RegisteredPlanSessionProject,
-) {
+): Promise<PlanSessionArtifact> {
     if (registration) {
         const projectId = parseProjectId(registration.projectId);
         if (!projectId) throw new Error("Project not found.");
@@ -75,7 +80,11 @@ export async function readPlanSessionArtifact(
     return await readPlanSessionArtifactForCheckout(cwd, requestedPath, kind);
 }
 
-async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: string, kind: PlanSessionArtifactKind) {
+async function readPlanSessionArtifactForCheckout(
+    cwd: string,
+    requestedPath: string,
+    kind: PlanSessionArtifactKind,
+): Promise<PlanSessionArtifact> {
     const path = requestedPath.replaceAll("\\", "/");
     if (path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "."))
         throw new Error("Plan artifact path must be a relative Plan resource.");
@@ -88,17 +97,15 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
         cwd,
         async () => {
             if (planId && currentPackageProject()) {
-                const document = await readPlanDocuments(planId, resource);
+                const document = await checkoutPlanDocuments.readPackageDocument(planId, resource);
                 return artifactResult(cwd, document.planName, planId, resource, document.body);
             }
             const catalog = await checkoutPlanDocuments.open(cwd).catalog();
             const plan = catalog.resources.find((entry) =>
                 planId
                     ? entry.planId === planId
-                    : path ===
-                          (artifactName
-                              ? `${PLANS_DIR_NAME}/${entry.name}/${resource}`
-                              : planSessionArtifactAlias(entry.name)) || path === `plans/${entry.planId}/${resource}`,
+                    : path === (artifactName ? `${PLANS_DIR_NAME}/${entry.name}/${resource}` : alias(entry.name)) ||
+                      path === `plans/${entry.planId}/${resource}`,
             );
             if (!plan && planId) {
                 const archived = await checkoutPlanDocuments.open(cwd).archived(planId, true);
@@ -111,14 +118,18 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
             }
             if (!plan) throw new Error("Plan artifact is not available in the authoritative Plan store.");
             if (!artifactName) {
-                const document = await readPlanResource(cwd, { planId: plan.planId, planName: plan.name });
+                const document = await checkoutPlanDocuments.readResource(cwd, {
+                    planId: plan.planId,
+                    planName: plan.name,
+                });
                 return artifactResult(cwd, plan.name, plan.planId, resource, document.body);
             }
             let markdown: string | null | undefined;
-            if (currentPackageProject()) {
-                const planId = plans.identity.parse(plan.planId);
+            const owner = currentPackageProject();
+            if (owner) {
+                const planId = normalizePlanId(plan.planId);
                 if (!planId) throw new Error("Epic artifacts require a durable Plan ID.");
-                markdown = (await checkoutPlanStore.open(cwd)?.artifacts.read(planId, artifactName))?.body;
+                markdown = (await packageArtifactFiles(owner).read(planId, artifactName))?.body;
             } else {
                 markdown = await readCheckoutEpicArtifact(cwd, plan.name, artifactName);
             }
@@ -130,3 +141,6 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
         },
     );
 }
+
+/** Plan artifact references and Markdown resolved through the selected Plan authority. */
+export const planSessionArtifacts = { alias, isReference, read } as const;

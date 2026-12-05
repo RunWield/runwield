@@ -541,7 +541,6 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
             await withRetainedPlanFixture(root, async () => {
                 const { addEntry } = await import("@runwield/project-runtime/test-fixtures");
 
-                const { assertAuthorizedPlanPath } = await import("./ui/workspace/server/project-artifacts.ts");
                 const { symlink } = await import("node:fs/promises");
                 const { RegisteredPlanDocumentUnavailableError } = await import("@runwield/plans/store-errors");
                 await enterProjectRuntime(root);
@@ -582,7 +581,12 @@ for (const invalid of ["directory", "foreign-repository", "symlink", "document-s
                     () => checkoutWorkflowPreparation.prepareController(root, "ordinary"),
                     RegisteredPlanDocumentUnavailableError,
                 );
-                await rejects(() => assertAuthorizedPlanPath(root, join(path, "docs/plans/ordinary.md"), "ordinary"));
+                await rejects(() =>
+                    checkoutPlanDocuments.assertReadableResource(root, {
+                        path: join(path, "docs/plans/ordinary.md"),
+                        planName: "ordinary",
+                    }),
+                );
             });
         } finally {
             await rm(root, { recursive: true, force: true });

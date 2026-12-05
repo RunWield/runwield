@@ -25,7 +25,6 @@ export async function assertContainedProjectPath(root, path) {
     return canonicalPath;
 }
 
-export { assertAuthorizedPlanPath, assertReadablePlanResource } from "../../../plan-store/index.ts";
 export { readSessionArtifact } from "../../../shared/session/read-session-artifact.ts";
 
 /** @param {string} root @param {string} relativePath */

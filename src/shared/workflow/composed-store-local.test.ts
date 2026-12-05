@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
@@ -5,7 +6,7 @@ import { mkdir, readFile, writeFile, lstat, rm, realpath } from "node:fs/promise
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { importPlans, savePlanProse } from "../../plan-store/index.ts";
+import { importPlans } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
@@ -100,7 +101,12 @@ test("imported Epic sibling edits survive execution and another host resumes the
         ok(active.nextAction.kind === "implementation");
         const sibling = await checkoutPlanDocuments.open(root).load("family/second");
         ok(sibling);
-        await savePlanProse(root, "family/second", "# Sibling\n\nUnpublished sentinel scope.\n", sibling.revision);
+        await checkoutPlanUpdates.saveProse(
+            root,
+            "family/second",
+            "# Sibling\n\nUnpublished sentinel scope.\n",
+            sibling.revision,
+        );
         const later = await checkoutPlanAccess.withWorkflow(root, "family/second", () =>
             prepareSessionPlanningWorktree(root, "family/second"),
         );

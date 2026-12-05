@@ -540,8 +540,33 @@ async function writeRetainedCheckoutBody(filePath: string, name: string, input: 
     return { attrs, body: input.body, markdown, revision, bodyHash: await hashPlanBody(input.body) };
 }
 
+/** Replace prose against an observed revision while preserving all owner metadata. */
+export async function savePlanProse(
+    cwd: string,
+    name: string,
+    body: string,
+    expectedRevision: string,
+): Promise<string> {
+    return await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
+        const owner = currentPackageProject();
+        if (owner) {
+            return await readLocalHomeStore(
+                cwd,
+                () =>
+                    projectPlanDocuments
+                        .forOwner(owner)
+                        .saveProse(name, body, expectedRevision, currentPackageSelection()),
+                () => {
+                    throw new StalePlanWriteError(expectedRevision, "missing");
+                },
+            );
+        }
+        return await saveRetainedCheckoutProse(cwd, name, body, expectedRevision);
+    });
+}
+
 /** Edit prose by saved name after the host has admitted the retained workflow. */
-export async function saveRetainedCheckoutProse(cwd: string, name: string, body: string, expectedRevision: string) {
+async function saveRetainedCheckoutProse(cwd: string, name: string, body: string, expectedRevision: string) {
     const location = storedCheckoutPlanLocation(cwd, name);
     if (isEpicArtifactPlanName(location.name)) throw new StalePlanWriteError(expectedRevision, "missing");
     const saved = await withPlanLock(cwd, location.name, () =>

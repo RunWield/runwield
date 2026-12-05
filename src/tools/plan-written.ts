@@ -1,8 +1,9 @@
+import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
-import { planSessionArtifactAlias } from "../plan-store/index.ts";
+
 import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../plan-store/index.ts";
 import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { reviewSourceStillMatches } from "@runwield/plans/review-markdown";
@@ -495,7 +496,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         kind: "plan",
                         path: reviewContainerPlanId
                             ? planArtifactReference(reviewContainerPlanId)
-                            : planSessionArtifactAlias(planName),
+                            : planSessionArtifacts.alias(planName),
                         title: planName.replaceAll("-", " "),
                         registeredBy: agentName,
                     });

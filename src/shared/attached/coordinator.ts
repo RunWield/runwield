@@ -24,7 +24,6 @@ import {
     AcceptedPlanReviewSupersededError,
     finishAcceptedIndividualPlanReadiness,
 } from "../workflow/accepted-plan-review.ts";
-import { readPlanResource } from "../../plan-store/index.ts";
 
 import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../../plan-store/index.ts";
 
@@ -2762,7 +2761,7 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
             let canonicalMarkdown: string | undefined;
             if (envelope.content === "read_plan") {
                 if (!workflow.plan) throw new Error("This action has no selected Plan.");
-                const document = await readPlanResource(cwd, workflow.plan, envelope.resource);
+                const document = await checkoutPlanDocuments.readResource(cwd, workflow.plan, envelope.resource);
                 text = document.body;
                 planRevision = document.revision;
             } else if (envelope.content === "work_record_read") {

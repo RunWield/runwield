@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlanAttemptReference } from "../../shared/testing/plan-state-fixture.ts";
@@ -380,7 +381,6 @@ plansTest("Plans list and read preserve unimported sources without live discover
 });
 
 plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { savePlanProse } = await import("../../plan-store/index.ts");
     const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
     await authorCheckoutPlan(projectRoot, {
         planName: "proposal",
@@ -395,7 +395,7 @@ plansTest("plans history lists and shows the approved documents and restores the
     const history = await listFixturePlanHistory(projectRoot, "proposal");
     const version = history.milestones[0].version;
     assertStringIncludes((await captureOutput(() => runPlansCommand(["history", history.planId]))).join("\n"), version);
-    await savePlanProse(projectRoot, "proposal", "# Changed\n", history.revision);
+    await checkoutPlanUpdates.saveProse(projectRoot, "proposal", "# Changed\n", history.revision);
     const shown = (await captureOutput(() => runPlansCommand(["history", "show", "proposal", version]))).join("\n");
     assertStringIncludes(shown, "validation.md");
     assertStringIncludes(shown, "# Approved");

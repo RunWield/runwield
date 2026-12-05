@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual as same } from "node:assert/strict";
@@ -6,7 +7,7 @@ import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { packageFixture, create, read, tree } from "../testing/plan-package-fixture.ts";
-import { savePlanDocument } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
@@ -104,7 +105,12 @@ test("Connect document reads bind canonical Plan pages and Work Records to the c
             assert(!unrelated.ok);
             same(await tree((await read(f.identity)).path), beforePackage);
             equal(await readRecordBytes(f.root, envelope.workflowId), beforeWorkflow);
-            await savePlanDocument("plan-one", "context.md", first.planRevision, "# Newer content\n");
+            await checkoutPlanUpdates.savePackageDocument(
+                "plan-one",
+                "context.md",
+                first.planRevision,
+                "# Newer content\n",
+            );
             const stale = await call("read_plan", {
                 offsetBytes: first.nextOffsetBytes,
                 documentRevision: first.documentRevision,

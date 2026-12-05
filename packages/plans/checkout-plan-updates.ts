@@ -1,7 +1,7 @@
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { withPlanLock } from "./checkout-locks.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
-import { updatePlanFrontMatter } from "./checkout-plan-writes.ts";
+import { savePlanProse, updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import type { PlanFrontMatter } from "./document.ts";
 import {
     appendPlanDeviation,
@@ -9,6 +9,9 @@ import {
     type PlanDefinitionChanges,
     type PlanDeviationProposal,
 } from "./format.ts";
+import type { CollaborationWriteOptions } from "./collaboration-lock.ts";
+import { projectPlanDocuments, type PlanDocumentView } from "./project-plan-documents.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
 import { PlanAccessMismatchError, StalePlanWriteError } from "./store-errors.ts";
 
 export interface PlanWritePrecondition {
@@ -81,9 +84,24 @@ async function recordDeviation(
     );
 }
 
-/** Checked writes for the Plan definition and named Workflow evidence. */
+/** Save a named package document in the admitted Project against its observed revision. */
+async function savePackageDocument(
+    planId: string,
+    name: string,
+    revision: string,
+    body: string,
+    options: CollaborationWriteOptions = {},
+): Promise<PlanDocumentView> {
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Plan document access requires Project admission.");
+    return await projectPlanDocuments.forOwner(owner).savePlanDocument(planId, name, revision, body, options);
+}
+
+/** Checked writes for Plan prose, definition and Workflow evidence. */
 export const checkoutPlanUpdates = {
     saveDefinition,
+    saveProse: savePlanProse,
+    savePackageDocument,
     saveValidationCheckpoint,
     saveEpicIntegrationReview,
     recordDeviation,

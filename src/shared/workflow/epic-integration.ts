@@ -31,7 +31,7 @@ import { rm as fsRm } from "node:fs/promises";
  */
 
 import { join } from "node:path";
-import { savePlanProse, preparePlanRepairDraft } from "../../plan-store/index.ts";
+import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 import { compareChildPlansByOrder, parsePlanFrontMatter, isPlannedChangeClassification } from "@runwield/plans/format";
 import { saveChildFeaturePlans } from "../../plan-store/index.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -77,6 +77,14 @@ import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { type ValidationSessionPort } from "./validation-types.ts";
 
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+
+/** Preserve the selected draft after Workflow creates the retained planning checkout. */
+async function preparePlanRepairDraft(projectRoot: string, name: string) {
+    const draft = await checkoutWorkflowPreparation.observeRepairDraft(projectRoot, name);
+    if (!draft.location.planningNotStarted) return draft.location;
+    const writable = await prepareSessionPlanningWorktree(projectRoot, name);
+    return await draft.preserve(writable);
+}
 
 /** Child statuses that end a child's own workflow. */
 const FINISHED_CHILD_STATUSES = new Set(["validated", "verified", "user_verified", "closed_without_verification"]);
@@ -1153,7 +1161,7 @@ export async function runEpicIntegrationGate(
                     ),
                     findings,
                 );
-                await savePlanProse(
+                await checkoutPlanUpdates.saveProse(
                     writable.documentRoot,
                     newestDraft.name,
                     parsePlanFrontMatter(markdown).body,

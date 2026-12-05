@@ -37,7 +37,52 @@ Workspace's body editor imports `PlanBodyResource` from the same Plans entry poi
 - Explicitly retained executions read their original documents and checked controller view, including on managed SSH. A missing local owner provides empty, missing or typed failure outcomes according to the operation. Checkout files become a source only under existing retained or explicit file access.
 - Reads leave Plan documents, controller state and Git refs untouched. The canonical catalog retains its existing recovery of blocking package transactions. Store writes and lifecycle transitions retain revision checks and own all Plan state changes.
 - Host file diagnostics and legacy review use `checkoutPlanDocumentFiles` with an explicit path. `read` checks a file and can skip the controller projection. `inspect` also reports pending controller repairs. `readExternal` supplies default fields in the returned Markdown without changing the file. The Plan boundary limits this subpath to the existing trusted path readers and their tests.
-- Workspace and TUI keep presentation, menu state and linked-document authorization at their respective entry points. Named document attachments and uploads use the document operation and transport contracts. Milestone history still uses `store.history`. Workflow checkout preparation, remote refresh and interrupted execution recovery still enter through checkout Plan access and the host orchestration that owns those effects.
+- Workspace and TUI keep presentation, menu state and the permission to open a linked document in a particular review at their respective entry points. Plans resolves the link within the admitted Project. Named document attachments and uploads use the document operation and transport contracts. Milestone history still uses `store.history`. Workflow checkout preparation, remote refresh and interrupted execution recovery still enter through checkout Plan access and the host orchestration that owns those effects.
+
+### Resources, editor details, and review links
+
+Checkout and registered hosts use the following operations on `checkoutPlanDocuments`. Operations that accept a
+checkout select its existing owner. Operations that accept only a Plan ID use the caller's admitted Project.
+
+| Method                                   | Input and result                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `readResource(cwd, identity, resource?)` | Reads the named resource using the selected Plan ID and saved name. Canonical packages supply body, revision, editability, metadata revision and document index. Retained checkout Plans supply only context and must match both the name and ID. Missing authorities and unavailable resources fail. |
+| `readPackageDocument(planId, resource?)` | Reads named Markdown and revision inside an already admitted package store. Archived documents remain readable. The default resource is `context.md`.                                                                                                                                                 |
+| `assertReadableResource(cwd, resource)`  | Checks the package scope and admitted ID, or the contained retained file and its registered execution. For a Git snapshot, checks the exact Plan name and locally available commit. Returns the checked path for browsing.                                                                            |
+| `readDetail(cwd, planId, reviewOnly?)`   | Returns the current resource, any package editor document and the body-edit capability from the same selected source. Retained Git snapshots, pending controller evidence, and retained Epic bodies are read-only.                                                                                    |
+| `readEditorDocument(planId, resource)`   | Reads package resources for the editor, including archived documents. For context, returns the observed body hash and revision. An unfinished imported Plan uses its checked retained context when available.                                                                                         |
+| `readLink(planId, target, options?)`     | Resolves an internal document or sibling Plan link after removing its fragment. Rejects absolute, URI, or backslash paths and returns no match for links outside the Plan catalog. The editor option opens the linked Plan's editor document. An expected revision limits links within the selected Plan to that revision.       |
+| `readReviewPresentation(planId?)`        | Returns the admitted review's Markdown, definition, revision and linked documents from one package generation. Omitting the ID uses the selected canonical Plan. Without an admitted package or Plan ID there is no package presentation.                                                                                         |
+
+The context link uses the same Markdown as the review, including when an unfinished imported Plan displays its
+retained execution document. Other linked documents use the selected package generation. In a live Sequence review,
+each tab's context link uses its displayed Markdown. Embedded Workspace and standalone review both open a companion
+in the same Plan against the tab's ID and displayed revision. A newer revision asks the user to refresh before
+opening that companion. The browser chooses
+which Plan IDs a review may open and serializes the response.
+Plans supplies the saved evidence. `checkoutPlanAccess.selectsPlan` compares the selected durable ID.
+`checkoutPlanAccess.controllerRoot`
+uses the admitted package owner's storage root when available so controller writes survive execution checkout
+cleanup. For a retained checkout, the caller's supplied root continues to apply.
+
+### Plan artifacts in Sessions
+
+`@runwield/plans/session-artifacts` exposes `planSessionArtifacts` to `plan_written`, `artifact_written`, and the
+shared Session artifact reader used by the TUI and Workspace.
+
+| Method                                 | Input and result                                                                                                                                                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alias(planName)`                      | Returns the portable display path `docs/plans/<name>.md`, including nested Plan names. Rejects absolute paths and empty, dot, or parent segments.                                                                                               |
+| `isReference(path, kind)`              | Recognizes Plan-layout paths and persisted `plans/<id>/<resource>` references for Plan context or a supported Epic artifact. The Session reader handles other contained Markdown paths.                                                         |
+| `read(cwd, path, kind, registration?)` | Opens the checkout authority or a verified Project registration. Returns the Markdown, its display path, a persistent Session path and the image base directory. It rejects absolute and dot-segment traversal and unknown Epic artifact names. |
+
+A durable reference continues to identify the same Plan after renaming, reuse of its name, and archive. A legacy
+name alias uses the currently admitted active catalog. A retained archive can be reopened by durable ID. For an
+Epic alias on the canonical store, the artifact driver checks that the active ID belongs to an Epic. Plans reads
+only the admitted Plan source. A checkout delivery copy cannot supply a missing package document. A locally
+resolved checkout path that enters the Plan layout goes back through Plans before the host returns Markdown.
+Session Runtime keeps artifact registration and the saved references. Generic Markdown reads and Session-level
+access stay with the host.
 
 ### Execution documents and implementation reports
 
@@ -79,17 +124,25 @@ Checkout authoring, the confirmed deviation tool and Workflow call `checkoutPlan
 `@runwield/plans/checkout-plan-updates` for checked definition and evidence writes. These methods use the admitted
 checkout scope and return the saved attributes or the deviation append result.
 
-| Method                                                          | Fields and checks                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `saveDefinition(cwd, name, changes, precondition)`              | Applies only `PLAN_DEFINITION_FIELDS`. An ordinary checkout enters its admitted Workflow before writing. Inside an admitted family, the named member can be updated under its own ID. Protected fields are rejected before any write.                                                                          |
-| `saveValidationCheckpoint(cwd, name, checkpoint, precondition)` | Writes `validationCheckpoint` through the selected Plan authority. A retry with a matching pending journal uses its original attempt and operation ID, even after the owner reserves a replacement.                              |
-| `saveEpicIntegrationReview(cwd, name, review, precondition)`    | Writes `epicIntegrationReview`.                                                                                                                                                                                                       |
-| `recordDeviation(cwd, name, proposal, source)`                  | Appends the confirmed requirement replacement to `planDeviations`. Uses the ID and revision shown at confirmation. The writer checks the name, ID and revision under the Plan lock and returns the append result. |
+| Method                                                            | Fields and checks                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `saveProse(cwd, name, body, expectedRevision)`                    | Admits the named Workflow and replaces only prose. The owner checks the observed revision and collaboration lock, then returns the saved revision. Retained writes preserve front matter.                                                                                          |
+| `savePackageDocument(planId, resource, revision, body, options?)` | Saves a named document inside the admitted Project under the existing family locks. The driver checks the revision, archive and collaboration state, and review invalidation. The Workspace context editor uses the existing Project body edit for its additional body hash check. |
+| `saveDefinition(cwd, name, changes, precondition)`                | Applies only `PLAN_DEFINITION_FIELDS`. An ordinary checkout enters its admitted Workflow before writing. Inside an admitted family, the named member can be updated under its own ID. Protected fields are rejected before any write.                                              |
+| `saveValidationCheckpoint(cwd, name, checkpoint, precondition)`   | Writes `validationCheckpoint` through the selected Plan authority. A retry with a matching pending journal uses its original attempt and operation ID, even after the owner reserves a replacement.                                                                                |
+| `saveEpicIntegrationReview(cwd, name, review, precondition)`      | Writes `epicIntegrationReview`.                                                                                                                                                                                                                                                    |
+| `recordDeviation(cwd, name, proposal, source)`                    | Appends the confirmed requirement replacement to `planDeviations`. Uses the ID and revision shown at confirmation. The writer checks the name, ID and revision under the Plan lock and returns the append result.                                                                  |
 
 `PlanWritePrecondition` carries `expectedRevision` and optional `expectedPlanId` and
 `expectedControllerRevision`. When supplied for a named write, the Plan ID must match the name even if two
 Plans share a revision. The native package verifies the name and ID under the package lock and compares its
 Workflow revision. The retained writer also compares the supplied controller revision. For validation checkpoints, the writer also checks the attempt. A matching retry uses the committed receipt and reloads the current attributes for that Plan. Other checked writes can use name lookup when the caller has no observed ID.
+
+Before Workflow creates a writable checkout for an unpublished Epic repair draft, it calls
+`checkoutWorkflowPreparation.observeRepairDraft`. The returned operation rechecks the prepared location and copies
+the observed Markdown against the revision returned by checkout preparation. If the original draft had no ID, the
+copy retains the ID assigned to the prepared checkout. A concurrent edit leaves the prepared bytes intact. Plans
+reloads the saved draft. Workflow keeps Git worktree preparation and the decision to start repair.
 
 For `recordDeviation`, the confirmation source includes `expectedPlanId` and `expectedRevision`. An older
 retained document can be confirmed without an ID. That confirmation binds to the named document and exact

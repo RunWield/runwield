@@ -5,9 +5,7 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { projects } from "@runwield/projects";
-import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
-import { isCurrentPlan } from "../../plan-store/index.ts";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
@@ -388,7 +386,7 @@ export async function runLoadPlanCommand(
             );
         }
         const resolved = await resolvePlanWithPrimaryRecovery(projectRoot, planArg);
-        if (!isCurrentPlan(resolved.plan.attrs.planId)) {
+        if (!checkoutPlanAccess.selectsPlan(resolved.plan.attrs.planId)) {
             const selection = await checkoutPlanAccess.select(
                 projectRoot,
                 resolved.plan.planName,

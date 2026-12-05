@@ -1,3 +1,5 @@
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { projects } from "@runwield/projects";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -10,6 +12,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { create, documents, packageFixture } from "../testing/plan-package-fixture.ts";
+import { notEqual } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { readSessionArtifact } from "./read-session-artifact.ts";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
@@ -89,6 +92,30 @@ test("reopening Plan and Epic references uses the owning store and rejects stale
         );
     } finally {
         await cleanup();
+    }
+});
+
+test("registered Session Plan references cannot cross an admitted Project with the same Plan ID", async () => {
+    const first = await packageFixture();
+    const second = await packageFixture();
+    const registry = projects.registrations.open();
+    try {
+        const a = registry.register({ root: first.root });
+        const b = registry.register({ root: second.root });
+        notEqual(a.projectId, b.projectId);
+        await create(first.identity, { documents: { ...documents, "context.md": "# First Project\n" } });
+        await create(second.identity, { documents: { ...documents, "context.md": "# Second Project\n" } });
+        const plan = { ...artifact, kind: "plan", path: "plans/plan-one/context.md" } as const;
+        const registered = { projectId: b.projectId, registry };
+        const resolved = await readSessionArtifact(first.root, plan, registered);
+        assertEquals(resolved.markdown, "# Second Project\n");
+        assertEquals(resolved.imageBaseDir, join(second.root, "docs/plans"));
+        await checkoutPlanAccess.withWorkflow(first.root, "one", async () => {
+            await assertRejects(() => readSessionArtifact(first.root, plan, registered), Error, "different Project");
+        });
+    } finally {
+        registry.close();
+        await Promise.all([first.cleanup(), second.cleanup()]);
     }
 });
 

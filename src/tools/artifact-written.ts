@@ -1,5 +1,6 @@
+import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
 import { toolRegistry } from "@runwield/tools";
-import { readPlanSessionArtifact } from "../plan-store/index.ts";
+
 import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 /**
  * @module artifact-written
@@ -64,7 +65,7 @@ export function createArtifactWrittenTool(options: ArtifactWrittenOptions = {}) 
                 const kind = params.kind;
                 const resolved =
                     kind === "plan" || kind === "epic-artifact"
-                        ? await readPlanSessionArtifact(hostedSession.cwd, params.path, kind)
+                        ? await planSessionArtifacts.read(hostedSession.cwd, params.path, kind)
                         : await resolveArtifact(hostedSession.cwd, params.path);
                 artifactWritten.assertKindPath(kind, resolved.relativePath);
                 const title = artifactWritten.resolveTitle(resolved.relativePath, resolved.markdown, params.title);

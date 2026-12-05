@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -16,7 +17,7 @@ import type { ReviewLedger } from "@runwield/plans/controller-state";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { approvePlanForExecution } from "../../shared/testing/ready-plan-fixture.ts";
-import { savePlanProse } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -220,7 +221,7 @@ test("execution re-anchor keeps the reviewed documents after the live Plan chang
     const session = await hostedSession({ planName: "frozen-plan" });
     const before = await checkoutPlanDocuments.open(session.cwd).load("frozen-plan");
     assert(before);
-    await savePlanProse(session.cwd, "frozen-plan", "# Later unreviewed body", before.revision);
+    await checkoutPlanUpdates.saveProse(session.cwd, "frozen-plan", "# Later unreviewed body", before.revision);
     const harness = setup({ agentName: "plan-engineer", hostedSession: session });
     harness.compact();
     const text = await harness.injected();

@@ -1,10 +1,12 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { StalePlanWriteError } from "@runwield/plans/store-errors";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { writeFile as fsWriteFile } from "node:fs/promises";
+import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
@@ -227,6 +229,59 @@ test("a passing retry can close a repair draft already published on the Epic bra
         assertEquals(closed?.attrs.status, "closed_without_verification");
         assertEquals(closed?.body, `${original?.body}\nKeep my local note.\n`);
         assertEquals((await reconcileEpicDelivery(repo, "epic")).state?.allSettled, true);
+    });
+});
+
+test("preparing an anonymous repair draft preserves its assigned ID and local prose", async () => {
+    const { repo, repairName } = await epicWithOpenRepairDraft();
+    return await withRetainedPlanFixture(repo, async () => {
+        const attrs = childAttrs(3, { status: "draft" });
+        delete attrs.planId;
+        await git(repo, ["switch", "epic/epic"]);
+        await writePlan(repo, repairName, attrs, "# Published repair draft");
+        await git(repo, ["add", `docs/plans/${repairName}.md`]);
+        await git(repo, ["commit", "-m", "Publish anonymous repair draft"]);
+        await git(repo, ["switch", "main"]);
+        await writePlan(repo, repairName, attrs, "# Locally amended repair draft");
+        const before = await checkoutPlanLocations.inspect(repo, repairName);
+        assertEquals(before.planningNotStarted, true);
+        assertEquals(before.plan?.attrs.planId, undefined);
+        const result = await runEpicIntegrationGate({
+            hostedSession: gateSession().hostedSession,
+            projectRoot: repo,
+            epicPlanName: "epic",
+            semanticReviewPort: scriptedReviewer({ approved: true }),
+            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+            localCIPort: scriptedChecks(PASSING_CHECKS),
+        });
+        assertEquals(result.kind, "passed");
+        const closed = await checkoutPlanLocations.inspect(repo, repairName);
+        assertEquals(Boolean(closed.plan?.attrs.planId), true);
+        assertEquals(closed.plan?.attrs.status, "closed_without_verification");
+        assertEquals(closed.plan?.body, before.plan?.body);
+    });
+});
+
+test("preserving a repair draft refuses edits made after its checkout was prepared", async () => {
+    const { repo, repairName } = await epicWithOpenRepairDraft();
+    return await withRetainedPlanFixture(repo, async () => {
+        await git(repo, ["switch", "epic/epic"]);
+        await git(repo, ["add", `docs/plans/${repairName}.md`]);
+        await git(repo, ["commit", "-m", "Publish repair draft"]);
+        await git(repo, ["switch", "main"]);
+        await writePlan(repo, repairName, childAttrs(3, { status: "draft" }), "# Locally amended repair draft");
+        const observed = await checkoutWorkflowPreparation.observeRepairDraft(repo, repairName);
+        assertEquals(observed.location.planningNotStarted, true);
+        assertEquals(observed.location.publishedSnapshot, false);
+
+        const prepared = await prepareSessionPlanningWorktree(repo, repairName);
+        const plan = prepared.plan;
+        if (!plan) throw new Error("Expected the repair draft in its planning checkout.");
+        const edited = plan.markdown + "\nPreserve my latest edit.\n";
+        await fsWriteFile(plan.path, edited);
+
+        await assertRejects(() => observed.preserve(prepared), StalePlanWriteError);
+        assertEquals(await fsReadFile(plan.path, "utf8"), edited);
     });
 });
 

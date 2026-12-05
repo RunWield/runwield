@@ -356,12 +356,10 @@ test("production Workspace reads target-only Plans from local Git objects withou
             await git(root, ["remote", "add", "origin", `${root}-unavailable.git`]);
             const before = await snapshot(root);
             owner = await workspace(root);
-            const { assertAuthorizedPlanPath, assertReadablePlanResource } =
-                await import("./server/project-artifacts.ts");
             const { loadWorkspaceDetail } = await import("./server/plan-adapter.ts");
             const resource = await checkoutPlanDocuments.open(root).byId("target-id");
-            await assertReadablePlanResource(root, resource);
-            await rejects(() => assertAuthorizedPlanPath(root, resource.path, resource.planName));
+            await checkoutPlanDocuments.assertReadableResource(root, resource);
+            await rejects(() => checkoutPlanDocuments.assertReadableResource(root, { ...resource, planName: "wrong" }));
             strictEqual((await loadWorkspaceDetail(root, "target-id")).capabilities.bodyEditing, false);
             for (let repeat = 0; repeat < 2; repeat++) {
                 const detail = await (

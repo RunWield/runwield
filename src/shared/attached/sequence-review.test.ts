@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { ok as assert, deepStrictEqual as equal, rejects } from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { test } from "node:test";
-import { acceptPlanReview, savePlanDocument } from "../../plan-store/index.ts";
+import { acceptPlanReview } from "../../plan-store/index.ts";
 import { createPlanReviewSubmission } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
@@ -208,7 +209,7 @@ test("Later saves the whole Sequence, while a child edit invalidates a stale gro
         }
         const reopened = await fixture.open("review-again");
         await checkoutPlanAccess.withWorkflow(root, "a-later", () =>
-            savePlanDocument(
+            checkoutPlanUpdates.savePackageDocument(
                 "a-later",
                 "context.md",
                 reopened.basis.sequenceDocuments![2].revision,
@@ -271,7 +272,12 @@ test("browser Approve & Run rejects execution after the authorized child changes
         assert(current);
         const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
         await checkoutPlanAccess.withWorkflow(root, "z-first", () =>
-            savePlanDocument("z-first", "context.md", current.revision, "# Edited after approval\n"),
+            checkoutPlanUpdates.savePackageDocument(
+                "z-first",
+                "context.md",
+                current.revision,
+                "# Edited after approval\n",
+            ),
         );
         const edited = await checkoutPlanDocuments.open(root).load("z-first");
         assert(edited?.body.includes("Edited after approval") && edited.revision !== current.revision);

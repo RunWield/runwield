@@ -1,4 +1,4 @@
-import { readPlanReviewPresentation } from "../../plan-store/index.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 import { captureForegroundProcess } from "@runwield/resources/process";
 import process from "node:process";
@@ -351,7 +351,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     refreshPlanReview,
 }: PlanReviewSurfaceOptions): Promise<ReviewSurface<TDecision>> {
     if (!cwd) throw new Error("startPlanReviewSurface: cwd is required");
-    const presentation = await readPlanReviewPresentation();
+    const presentation = await checkoutPlanDocuments.readReviewPresentation();
     const attrs = presentation?.frontmatter || parsePlanFrontMatter(plan).attrs;
     const policy = resolvePlanExecutionPolicy(attrs);
     const executionPolicy = policy.ok ? policy.policy : undefined;
@@ -383,7 +383,8 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         (async () => {
             const source = await refreshPlanReview();
             if (source instanceof Response) return source;
-            const currentPresentation = presentation && (await readPlanReviewPresentation(presentation.planId));
+            const currentPresentation =
+                presentation && (await checkoutPlanDocuments.readReviewPresentation(presentation.planId));
             const policy = resolvePlanExecutionPolicy(source.frontmatter);
             return {
                 onDecision: source.onDecision,
@@ -405,7 +406,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     const externalDecision = onDecision;
     if (presentation && !externalDecision)
         onDecision = async (decision) => {
-            const current = await readPlanReviewPresentation(presentation.planId);
+            const current = await checkoutPlanDocuments.readReviewPresentation(presentation.planId);
             if (!decision.exit && !decision.canceled && current?.documentRevision !== reviewPayload.documentRevision)
                 throw new Error("Plan documents changed. Refresh the review; your draft was kept.");
         };

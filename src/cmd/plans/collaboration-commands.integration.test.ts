@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { seedPlan as seedStoredPlan } from "../../shared/testing/plan-state-fixture.ts";
@@ -2266,7 +2267,6 @@ test("unstarted shared child refuses push and unshare before changing remote rev
 test("admitted package sharing keeps remote revisions and refuses independent local edits", async () => {
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { readPlanDocuments, savePlanDocument } = await import("../../plan-store/index.ts");
     const f = await packageFixture();
     try {
         await create(f.identity, { controller: { validationCiAttempts: 3 } });
@@ -2277,10 +2277,15 @@ test("admitted package sharing keeps remote revisions and refuses independent lo
                 await withCollaborationServer(async ({ serverUrl }) => {
                     const shared = await sharePlanForReview({ target: "one", cwd: f.root, planServer: serverUrl });
                     assertEquals(shared.revision, 1);
-                    const document = await readPlanDocuments("plan-one");
+                    const document = await checkoutPlanDocuments.readPackageDocument("plan-one");
                     assertEquals(document.writable, false);
                     await assertRejects(() =>
-                        savePlanDocument("plan-one", "context.md", document.revision, "unapproved local write"),
+                        checkoutPlanUpdates.savePackageDocument(
+                            "plan-one",
+                            "context.md",
+                            document.revision,
+                            "unapproved local write",
+                        ),
                     );
                     await fsWriteFile(join((await read(f.identity)).path, "context.md"), "# Maintainer revision\n");
                     const pushed = await pushPlanRevision({ target: "one", cwd: f.root });

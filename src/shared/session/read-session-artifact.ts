@@ -1,10 +1,6 @@
 import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import {
-    isPlanSessionArtifactReference,
-    readPlanSessionArtifact,
-    type RegisteredPlanSessionProject,
-} from "../../plan-store/index.ts";
+import { planSessionArtifacts, type RegisteredPlanSessionProject } from "@runwield/plans/session-artifacts";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 
 /** Load a registered artifact without following links outside its Project. */
@@ -15,8 +11,8 @@ export async function readSessionArtifact(
 ) {
     const { kind, path } = artifact;
     const planArtifact = kind === "plan" || kind === "epic-artifact";
-    if (planArtifact && isPlanSessionArtifactReference(path, kind)) {
-        const { markdown, imageBaseDir } = await readPlanSessionArtifact(root, path, kind, registration);
+    if (planArtifact && planSessionArtifacts.isReference(path, kind)) {
+        const { markdown, imageBaseDir } = await planSessionArtifacts.read(root, path, kind, registration);
         return { ...artifact, markdown, imageBaseDir };
     }
     const canonicalRoot = await fsRealpath(root);
@@ -30,8 +26,8 @@ export async function readSessionArtifact(
     ) {
         throw new Error("Session artifact is outside its Project.");
     }
-    if (planArtifact && isPlanSessionArtifactReference(artifactRelativePath, kind)) {
-        const { markdown, imageBaseDir } = await readPlanSessionArtifact(
+    if (planArtifact && planSessionArtifacts.isReference(artifactRelativePath, kind)) {
+        const { markdown, imageBaseDir } = await planSessionArtifacts.read(
             root,
             artifactRelativePath,
             kind,

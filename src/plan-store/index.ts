@@ -10,7 +10,6 @@ export {
     type PlanFileCommand,
     type PlanFileResult,
 } from "./agent-files.ts";
-export { readPlanDocuments, savePlanDocument, readPlanDocumentLink } from "./documents.ts";
 export { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "./imports.ts";
 export {
     onboardExternalPlan,
@@ -35,8 +34,6 @@ export {
     type ValidationPassedStagingResult,
 } from "./events.ts";
 
-export { assertAuthorizedPlanPath, assertReadablePlanResource, readPlanReviewPresentation } from "./resources.ts";
-
 export { prepareEditedSiblingPlans } from "./sibling-scopes.ts";
 export {
     resolvePlanWithPrimaryRecovery,
@@ -48,11 +45,6 @@ export {
 
 export type { TransitionResult } from "./transitions.ts";
 
-export { loadReviewPlanDocument, isCurrentPlan, planControllerRoot } from "./resources.ts";
-export { readPlanResource, type PlanDocumentIdentity } from "./documents.ts";
-
-export { loadPlanDetail } from "./resources.ts";
-
 export { runPlansDoctor } from "./doctor.ts";
 
 // Named effect coordination derives its lock resources internally; callers perform external Git effects.
@@ -60,13 +52,6 @@ export { runExecutionPreparationTransition, runImplementationCheckpointTransitio
 
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";
-
-export {
-    isPlanSessionArtifactReference,
-    planSessionArtifactAlias,
-    readPlanSessionArtifact,
-    type RegisteredPlanSessionProject,
-} from "./session-artifacts.ts";
 
 export {
     archiveObservedPlan,
@@ -85,8 +70,6 @@ export {
 export { recordPlanHumanReview } from "./transitions.ts";
 
 export { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
-
-export { savePlanProse, preparePlanRepairDraft } from "./documents.ts";
 
 export {
     detachPlanExecution,

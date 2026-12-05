@@ -100,7 +100,9 @@ function usePlanDocumentLinks(payload) {
                 ? projectPath.slice(0, projectPath.lastIndexOf("/"))
                 : "docs/plans";
             const params = new URLSearchParams({ path: requestedPath, base });
-            if (payload.documentRevision && payload.planId) params.set("planId", payload.planId);
+            if (payload.planId && (payload.documentRevision || payload.sequenceDocumentRevision))
+                params.set("planId", payload.planId);
+            if (payload.sequenceDocumentRevision) params.set("planRevision", payload.sequenceDocumentRevision);
             if (payload.mode === "workspace" && payload.projectId) {
                 return `/api/owner/projects/${encodeURIComponent(payload.projectId)}/files/content?${params}`;
             }
@@ -116,6 +118,7 @@ function usePlanDocumentLinks(payload) {
             payload.planName,
             payload.planId,
             payload.documentRevision,
+            payload.sequenceDocumentRevision,
         ],
     );
     return useCodeFilePopout({ buildUrl: buildFileContentUrl });
@@ -245,6 +248,11 @@ function SequenceReviewSurface({ payload, presentation, pendingAnswer }) {
                                 ...payload,
                                 ...document,
                                 ...interaction,
+                                sequenceDocumentRevision: payload.planId ? document.revision : undefined,
+                                linkedFiles:
+                                    document.planId === payload.planId && !document.revision
+                                        ? payload.linkedFiles
+                                        : undefined,
                                 classification: document.frontmatter.classification,
                                 sequenceDocuments: undefined,
                             }}
@@ -480,7 +488,11 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                 : [],
         [parsed.frontmatter],
     );
-    const codeFilePopout = usePlanDocumentLinks(initialPayload);
+    const codeFilePopout = usePlanDocumentLinks(
+        initialPayload.sequenceDocumentRevision
+            ? { ...initialPayload, linkedFiles: { "context.md": extractFrontmatter(initialPayload.plan).content } }
+            : initialPayload,
+    );
     const trustedPolicy = readPlanReviewExecutionPolicy(initialPayload, parsed.frontmatter);
     const planClassification = trustedPolicy.classification;
     const showExecutionPolicyControls = trustedPolicy.canSelectExecutionPolicy;

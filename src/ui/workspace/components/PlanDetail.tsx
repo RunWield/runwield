@@ -1,3 +1,4 @@
+import type { PlanDocumentView } from "@runwield/plans/checkout-plan-documents";
 import type { WorkflowPresentationInput } from "../../../shared/workflow/workflow-presentation.ts";
 import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import type { LifecycleActions, PlanLifecycleActionPlan } from "../islands/PlanLifecycleActions.tsx";
@@ -79,7 +80,7 @@ export interface PlanDetailData
     markdown?: string;
     frontMatter?: PlanFrontMatterInput;
     attrs?: PlanFrontMatterInput;
-    packageDocument?: Awaited<ReturnType<typeof import("../../../plan-store/index.ts").readPlanDocuments>>;
+    packageDocument?: PlanDocumentView;
     relativePath?: string;
     worktreeStatus?: PlanFrontMatter["worktreeStatus"] | "";
     humanReviewMode?: PlanFrontMatter["humanReviewMode"] | "";

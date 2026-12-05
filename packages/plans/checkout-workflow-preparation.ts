@@ -8,12 +8,13 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { writePlanMarkdownWithRevisionLocked } from "./checkout-plan-writes.ts";
 import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "./checkout-plan-locations.ts";
 import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { prepareWorktreeRegistry } from "./checkout-worktree-registry.ts";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "./execution.ts";
-import { isProjectPlan, parsePlanFrontMatter } from "./format.ts";
+import { isProjectPlan, mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import {
     loadPackageWorkflowPlan,
     packageWorkflowLocks,
@@ -336,12 +337,52 @@ async function preparePlanValidationInput(cwd: string, planName: string): Promis
     });
 }
 
+interface RepairDraftPreparation {
+    location: CheckoutPlanLocation;
+    /** Copy the observed draft to the same Plan's prepared checkout at its observed revision. */
+    preserve(writable: CheckoutPlanLocation): Promise<CheckoutPlanLocation>;
+}
+
+/** Observe the repair draft before Workflow deliberately prepares its checkout. */
+async function observeRepairDraft(projectRoot: string, planName: string): Promise<RepairDraftPreparation> {
+    const location = await checkoutPlanLocations.inspect(projectRoot, planName);
+    const observed = location.planningNotStarted && !location.publishedSnapshot ? location.plan : null;
+    const source = observed && { markdown: observed.markdown, planId: observed.attrs.planId };
+    return {
+        location,
+        async preserve(writable) {
+            if (!source || !writable.plan) return writable;
+            const current = await checkoutPlanLocations.inspect(projectRoot, planName);
+            const planId = current.plan?.attrs.planId;
+            if (
+                !current.plan ||
+                !planId ||
+                planId !== writable.plan.attrs.planId ||
+                current.documentRoot !== writable.documentRoot ||
+                current.plan.path !== writable.plan.path ||
+                (source.planId && planId !== source.planId)
+            )
+                throw new Error("The prepared checkout no longer owns this repair draft.");
+            const markdown = source.planId ? source.markdown : mergeFrontMatterText(source.markdown, { planId });
+            await writePlanMarkdownWithRevisionLocked(
+                current.documentRoot,
+                planName,
+                current.plan.path,
+                markdown,
+                writable.plan.revision,
+            );
+            return { ...writable, plan: await checkoutPlanDocuments.open(current.documentRoot).load(planName) };
+        },
+    };
+}
+
 /** Deliberate Plan action preparation and the admitted execution's retained inputs. */
 export const checkoutWorkflowPreparation = {
     /** Prepare controller authority and return the checked document checkout. */
     prepareController: preparePlanController,
     /** Admit the selected Plan, reconcile its saved workflow state, and return the current document location. */
     prepareWorkflow: preparePlanWorkflow,
+    observeRepairDraft,
     /** Prepare each child's workflow state before the host checks sibling dependencies. */
     prepareDependencies: preparePlanDependencies,
     /** Run execution preparation under the admitted package locks and execution journal scope. */

@@ -1,3 +1,5 @@
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,7 +12,7 @@ import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/proj
 import { openOwnerCoordinationDatabase } from "@runwield/resources/owner-database";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import type { PlanReviewDecisionInput } from "@runwield/plans/lifecycle";
+import type { PlanReviewDecisionInput, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import {
     preparePlanReviewVersion,
@@ -28,6 +30,7 @@ import { makeManagedSessionFixture } from "../../testing/managed-session-fixture
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Window } from "happy-dom";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { seedPlan as savePlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -339,6 +342,48 @@ test("Workspace accepts a refreshed approval after Plan content changed during s
     });
 });
 
+type AstroProp<Value> = [tag: number, value: Value];
+interface EmbeddedSequenceDocumentProps {
+    planId: AstroProp<string>;
+    plan: AstroProp<string>;
+    revision: AstroProp<string>;
+}
+
+interface EmbeddedSequenceReviewProps {
+    payload: AstroProp<{
+        mode: AstroProp<string>;
+        planId: AstroProp<string>;
+        projectId: AstroProp<string>;
+        sequenceDocuments: AstroProp<AstroProp<EmbeddedSequenceDocumentProps>[]>;
+    }>;
+}
+
+async function readEmbeddedSequenceReview(response: Response) {
+    const html = await response.text();
+    assert.equal(response.status, 200, html);
+    const browser = new Window();
+    try {
+        const page = new browser.DOMParser().parseFromString(html, "text/html");
+        const props = page.querySelector('astro-island[component-export="PlanReviewSurface"]')?.getAttribute("props");
+        assert(props, "Expected live Plan Review props from the embedded Workspace page");
+        const {
+            payload: [, payload],
+        } = JSON.parse(props) as EmbeddedSequenceReviewProps;
+        return {
+            mode: payload.mode[1],
+            planId: payload.planId[1],
+            projectId: payload.projectId[1],
+            documents: payload.sequenceDocuments[1].map(([, entry]) => ({
+                planId: entry.planId[1],
+                plan: entry.plan[1],
+                revision: entry.revision[1],
+            })),
+        };
+    } finally {
+        await browser.happyDOM.close();
+    }
+}
+
 test("owner Sequence review refuses changed siblings and commits the refreshed group before Session delivery", async () => {
     await withRuntimeCommandFixture("owner-sequence-review-", async (fixture) => {
         const root = fixture.projectRoot;
@@ -356,6 +401,20 @@ test("owner Sequence review refuses changed siblings and commits the refreshed g
                 parentPlan: "sequence",
                 order: index + 1,
             });
+        const readInProject = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+        const changeValidation = (planId: string, validation: string) =>
+            readInProject(root, async () => {
+                const document = await checkoutPlanDocuments.readPackageDocument(planId, "validation.md");
+                return await checkoutPlanUpdates.savePackageDocument(
+                    planId,
+                    "validation.md",
+                    document.revision,
+                    validation,
+                );
+            });
+        const initialDocuments = await prepareSequenceReviewPresentation(root, "sequence");
+        await changeValidation(initialDocuments[1].planId, "# First Plan checks\n");
+        await changeValidation(initialDocuments[2].planId, "# Second Plan checks\n");
         const documents = await prepareSequenceReviewPresentation(root, "sequence");
         await withExistingRuntimeInteraction(
             fixture,
@@ -369,12 +428,65 @@ test("owner Sequence review refuses changed siblings and commits the refreshed g
                     sequenceDocuments: documents,
                 },
             },
-            async ({ service, reference, response }) => {
+            async ({ app, cookie, origin, service, reference, response }) => {
+                const handler = app.handler();
+                const projectUrl = `${origin}/projects/${reference.projectId}`;
+                const query = new URLSearchParams({
+                    session: reference.runwieldSessionId,
+                    operation: reference.operationId,
+                    interaction: reference.interactionId,
+                });
+                const reviewUrl = `${projectUrl}/plans/${documents[0].planId}?${query}`;
+                const request = (url: string) => handler(new Request(url, { headers: { cookie } }));
+                const openCompanion = (
+                    projectId: string,
+                    tab: Pick<SequenceReviewPresentation, "planId" | "revision">,
+                ) =>
+                    request(
+                        `${origin}/api/owner/projects/${projectId}/files/content?${new URLSearchParams({
+                            planId: tab.planId,
+                            planRevision: tab.revision,
+                            path: "validation.md",
+                        })}`,
+                    );
+
+                const embedded = await readEmbeddedSequenceReview(await request(reviewUrl));
+                assert.equal(embedded.mode, "workspace");
+                assert.equal(embedded.projectId, reference.projectId);
+                assert.equal(embedded.planId, documents[0].planId);
+                const [, firstTab, secondTab] = embedded.documents;
+                assert.equal(firstTab.plan, "# first\n");
+                assert.equal(secondTab.plan, "# second\n");
+                for (const [tab, expected] of [
+                    [firstTab, "# First Plan checks\n"],
+                    [secondTab, "# Second Plan checks\n"],
+                ] as const) {
+                    const linked = await openCompanion(embedded.projectId, tab);
+                    assert.equal(linked.status, 200, await linked.clone().text());
+                    assert.equal((await linked.json()).contents, expected);
+                }
+
                 const originalReview = await service.getLivePlanReview({ ...reference, planId: documents[0].planId });
                 const originalRevision = originalReview?.request.planReview?.documentRevision;
                 assert(originalRevision);
                 const second = documents[2];
                 await writeFile(second.planPath, `${second.plan}\nNew requirements.`);
+                await changeValidation(second.planId, "# Revised second Plan checks\n");
+                const staleLink = await openCompanion(embedded.projectId, secondTab);
+                assert.equal(staleLink.status, 409, await staleLink.clone().text());
+                assertStringIncludes((await staleLink.json()).error, "Refresh the review");
+                const firstLink = await openCompanion(embedded.projectId, firstTab);
+                assert.equal(firstLink.status, 200, await firstLink.clone().text());
+                assert.equal((await firstLink.json()).contents, "# First Plan checks\n");
+
+                const refreshed = await readEmbeddedSequenceReview(await request(reviewUrl));
+                const updatedTab = refreshed.documents[2];
+                assert.equal(updatedTab.planId, secondTab.planId);
+                assert.notEqual(updatedTab.revision, secondTab.revision);
+                assertStringIncludes(updatedTab.plan, "New requirements.");
+                const revisedLink = await openCompanion(refreshed.projectId, updatedTab);
+                assert.equal(revisedLink.status, 200, await revisedLink.clone().text());
+                assert.equal((await revisedLink.json()).contents, "# Revised second Plan checks\n");
                 const decision = {
                     approved: true,
                     approvalAction: "later" as const,
@@ -652,7 +764,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
         equal(sidebar.projects.find((entry) => entry.projectId === project.projectId).plans.length, 2);
 
         const emptyPage = await handler(new Request(`${origin}/projects/${empty.projectId}/plans`, { headers }));
-        equal(emptyPage.status, 200);
+        equal(emptyPage.status, 200, await emptyPage.clone().text());
         assert((await emptyPage.text()).includes("import"));
         equal((await handler(new Request(url.replace(project.projectId, empty.projectId), { headers }))).status, 403);
         deepEqual(await tree(emptyRoot), beforeEmpty);
@@ -743,10 +855,9 @@ test("owner requests retain admitted document identity and reject stale saves wi
     }
 });
 
-test("document reads keep the revision paired with the displayed bytes during external edits", async () => {
+test("document and review reads keep the revision paired with the displayed bytes during external edits", async () => {
     const { packageFixture, create } = await import("../../shared/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { readPlanDocuments, savePlanDocument } = await import("../../plan-store/index.ts");
     const { writeFile, rename } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { equal } = await import("node:assert/strict");
@@ -757,8 +868,8 @@ test("document reads keep the revision paired with the displayed bytes during ex
             f.root,
             (await checkoutPlanAccess.select(f.root, "plan-one"))!,
             async () => {
-                const first = await readPlanDocuments("plan-one");
-                const second = await savePlanDocument(
+                const first = await checkoutPlanDocuments.readPackageDocument("plan-one");
+                const second = await checkoutPlanUpdates.savePackageDocument(
                     "plan-one",
                     "context.md",
                     first.revision,
@@ -779,12 +890,16 @@ test("document reads keep the revision paired with the displayed bytes during ex
                 })();
                 try {
                     for (let index = 0; index < 30; index++) {
-                        const current = await readPlanDocuments("plan-one");
+                        const current = await checkoutPlanDocuments.readPackageDocument("plan-one");
                         equal(
                             current.revision,
                             revisions.get(current.body),
                             "Revision must describe the returned bytes",
                         );
+                        const review = await checkoutPlanDocuments.readReviewPresentation();
+                        assert(review);
+                        equal(review.documentRevision, revisions.get(review.plan));
+                        equal(review.linkedFiles["context.md"], review.plan, "Review and linked context must match");
                     }
                 } finally {
                     running = false;
@@ -792,6 +907,74 @@ test("document reads keep the revision paired with the displayed bytes during ex
                 }
             },
         );
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("review companions match the displayed generation during atomic package edits", async () => {
+    const { packageFixture, create } = await import("../../shared/testing/plan-package-fixture.ts");
+    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+    const { savePlanFileBatch } = await import("../../plan-store/index.ts");
+    const f = await packageFixture();
+    const planId = "plan-one";
+    const versions = [
+        { context: "# Context A\n", validation: "# Checks A\n" },
+        { context: "# Context B\n", validation: "# Checks B\n" },
+    ];
+    try {
+        await create(f.identity, {
+            planId,
+            documents: { "context.md": versions[0].context, "validation.md": versions[0].validation },
+        });
+        const access = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+        await access(f.root, async () => {
+            let current = await checkoutPlanDocuments.readPackageDocument(planId);
+            const versionsByRevision = new Map([[current.revision, versions[0]]]);
+            let writing = true;
+            const writer = (async () => {
+                for (let index = 1; writing; index++) {
+                    const version = versions[index % versions.length];
+                    await savePlanFileBatch(f.root, [
+                        { planId, resource: "context.md", expectedRevision: current.revision, body: version.context },
+                        {
+                            planId,
+                            resource: "validation.md",
+                            expectedRevision: current.revision,
+                            body: version.validation,
+                        },
+                    ]);
+                    current = await checkoutPlanDocuments.readPackageDocument(planId);
+                    versionsByRevision.set(current.revision, version);
+                }
+            })();
+            const observed = [];
+            try {
+                for (let index = 0; index < 120 && observed.length < 40; index++) {
+                    try {
+                        const review = await checkoutPlanDocuments.readReviewPresentation(planId);
+                        assert(review);
+                        observed.push(review);
+                    } catch (error) {
+                        if (!(error instanceof Error && "kind" in error && error.kind === "pending_recovery"))
+                            throw error;
+                        await delay(2);
+                    }
+                }
+            } finally {
+                writing = false;
+                await writer;
+            }
+            assert(observed.length >= 20, "The reader must sample enough committed generations");
+            assert(new Set(observed.map((review) => review.plan)).size > 1, "The reader must see both versions");
+            for (const review of observed) {
+                const expected = versionsByRevision.get(review.documentRevision);
+                assert(expected);
+                assert.equal(review.plan, expected.context);
+                assert.equal(review.linkedFiles["context.md"], expected.context);
+                assert.equal(review.linkedFiles["validation.md"], expected.validation);
+            }
+        });
     } finally {
         await f.cleanup();
     }

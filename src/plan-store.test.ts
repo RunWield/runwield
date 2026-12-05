@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
@@ -52,7 +53,6 @@ import {
     operatePlanFile,
     saveChildFeaturePlans,
     savePlanBodyById,
-    savePlanProse,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";
 import {
@@ -678,10 +678,13 @@ testWithFs("body-only save preserves front matter bytes and markdown body fideli
             assertEquals(parsePlanFrontMatter(after).attrs.status, "in_progress");
             assertEquals(parsePlanFrontMatter(after).attrs.worktreeStatus, "active");
             const prose = "# Named prose edit\n";
-            const proseRevision = await savePlanProse(cwd, "body", prose, saved.revision);
+            const proseRevision = await checkoutPlanUpdates.saveProse(cwd, "body", prose, saved.revision);
             assertEquals(await fsReadFile(join(cwd, "docs/plans/body.md"), "utf8"), frontMatter + prose);
             assertEquals((await checkoutPlanDocuments.open(cwd).load("body"))?.revision, proseRevision);
-            await assertRejects(() => savePlanProse(cwd, "body", "# Stale prose", saved.revision), StalePlanWriteError);
+            await assertRejects(
+                () => checkoutPlanUpdates.saveProse(cwd, "body", "# Stale prose", saved.revision),
+                StalePlanWriteError,
+            );
         } finally {
             await fsRm(cwd, { recursive: true });
         }
@@ -2280,7 +2283,7 @@ testWithFs("a denied historical shared Plan write preserves its missing controll
                 SharedPlanLockError,
             );
             await assertRejects(
-                () => savePlanProse(cwd, identity.planName, "# Changed", before.revision),
+                () => checkoutPlanUpdates.saveProse(cwd, identity.planName, "# Changed", before.revision),
                 SharedPlanLockError,
             );
             await assertRejects(() => operatePlanFile(cwd, { path, mode: "prepare-edit" }), SharedPlanLockError);

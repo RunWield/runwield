@@ -7,6 +7,7 @@ import { PlanReviewSurface } from "../../../../react/PlanReviewSurface.tsx";
 import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
 import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
     getAstroOwnerWorkspaceStore,
@@ -29,7 +30,7 @@ type WorkspaceSessionContinuation = {
                 plan?: string;
                 documentRevision?: string;
                 frontmatter?: PlanFrontMatter;
-                sequenceDocuments?: Array<{ path?: string; title?: string; markdown?: string }>;
+                sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
                 previousPlan?: string;
                 planVersions?: Array<{ label?: string; markdown?: string; createdAt?: string }>;
                 classification?: string;
@@ -162,6 +163,7 @@ const reviewPayload = plan && liveReview && !liveReview.recovery
         previousPlan: liveReview.request?.planReview?.previousPlan || undefined,
         planVersions: liveReview.request?.planReview?.planVersions || undefined,
         projectId,
+        planId,
         planPath: plan.path,
         classification: liveReview.request?.planReview?.classification,
         agentLabel: liveReview.request?.planReview?.agentLabel || "Planner",
