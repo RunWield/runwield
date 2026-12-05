@@ -18,7 +18,6 @@ import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-regis
 import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
 import { sessionExecutionSetupInteraction } from "@runwield/session-runtime/execution-setup";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
-import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
 import { getPlanFrontMatterRevisionForText, getPlanRevisionForText } from "@runwield/plans/format";
 
@@ -747,8 +746,8 @@ async function startActiveExecutionWorkflowInScope({
     // Reconcile cross-worktree planning edits before acquiring the active Plan's
     // transition lock, so simultaneous sibling starts cannot lock each other out.
     const editedSiblingPaths =
-        !checkoutPlanAccess.hasCanonicalAccess() && reusable && needsPreparationCheckpoint
-            ? await prepareEditedSiblingPlans(reusable.path, planName, preflightCanonicalPlanSource.relativePath)
+        reusable && needsPreparationCheckpoint
+            ? await checkoutPlanning.reconcileSiblingScopes({ checkoutRoot: reusable.path, planName })
             : [];
     const transition = await runExecutionPreparationTransition({
         // Lock the approved source document. A fresh execution directory does
@@ -1095,11 +1094,9 @@ async function startActiveExecutionWorkflowInScope({
                 // Sibling drafts Planner reshaped while planning this child travel with it.
                 relatedPlanPaths = [
                     ...relatedPlanPaths,
-                    ...(!checkoutPlanAccess.hasCanonicalAccess() && reusedWorktree
+                    ...(reusedWorktree
                         ? editedSiblingPaths
-                        : checkoutPlanAccess.hasCanonicalAccess()
-                          ? []
-                          : await prepareEditedSiblingPlans(worktree.path, planName, planFile.relativePath)),
+                        : await checkoutPlanning.reconcileSiblingScopes({ checkoutRoot: worktree.path, planName })),
                 ];
                 const preparationToken = await workflowExecutionSetup.recordCheckpoint(
                     worktree.path,

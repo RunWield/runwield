@@ -630,7 +630,9 @@ records remain available for inspection. [Plan Doctor](../../packages/plans/main
 
 CLI, Session Runtime, Workflow, and attached callers use [checkout planning](runwield-package-architecture/checkout-planning.md)
 to prepare the selected Plan document. Plans owns document source selection, stable identity, retained checkout
-preparation and refresh, and recovery. Project Runtime manages Git and the worktree registry.
+preparation and refresh, and recovery. During execution preparation, Workflow uses
+[Epic sibling scope](runwield-package-architecture/checkout-planning.md#epic-sibling-scope) to carry planning edits
+into the preparation checkpoint. Project Runtime manages Git and the worktree registry.
 
 ### Checkout planning target
 

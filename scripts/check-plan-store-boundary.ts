@@ -134,12 +134,20 @@ const retainedPlanningFixtureTests = new Set([
     "src/shared/workflow/planning-worktree.test.ts",
 ]);
 const checkoutPlanning = "packages/plans/checkout-planning.ts";
+const planningSiblingScopes = "packages/plans/planning-sibling-scopes.ts";
+const retiredSiblingScopeMembers = new Set([
+    "prepareEditedSiblingPlans",
+    "reconcileSiblingScopes",
+    "SiblingScopeRequest",
+]);
 const privatePlanningPreparation = [
+    planningSiblingScopes,
     "packages/plans/planning-source.ts",
     "packages/plans/planning-worktree.ts",
     "packages/plans/planning-worktree-refresh.ts",
 ];
 const retiredPlanningPreparation = new Set([
+    "src/plan-store/sibling-scopes.ts",
     "src/plan-store/planning-source.ts",
     "src/shared/workflow/planning-worktree.ts",
     "src/shared/workflow/planning-worktree-refresh.ts",
@@ -376,7 +384,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutExecution]: ["updatePlanFrontMatter"],
         "packages/plans/checkout-recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
-        "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
+        [planningSiblingScopes]: ["saveRetainedCheckoutPlan", "updatePlanFrontMatter"],
         "packages/plans/checkout-transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
         "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
@@ -759,6 +767,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkflowAccess]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [checkoutPlanLocations]: ["inspectLocalHomeStore"],
+    [planningSiblingScopes]: ["inspectLocalHomeStore"],
     "src/plan-store/access.ts": ["inspectLocalHomeStore"],
     "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
     [checkoutArchiveOperations]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
@@ -1675,10 +1684,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         if (
             target === checkoutPlanning ||
             privatePlanningPreparation.includes(target) ||
-            retiredPlanningPreparation.has(target)
+            retiredPlanningPreparation.has(target) ||
+            (target === publicSurface && importsNamedMember(node, retiredSiblingScopeMembers))
         ) {
             if (
                 retiredPlanningPreparation.has(target) ||
+                target === publicSurface ||
                 (!file.startsWith("packages/plans/") &&
                     (target !== checkoutPlanning ||
                         specifier !== "@runwield/plans/checkout-planning" ||
@@ -1686,6 +1697,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                             "checkoutPlanning",
                             "SessionPlanningRequest",
                             "SelectedPlanningRequest",
+                            "SiblingScopeRequest",
                         ])))
             )
                 violations.push({

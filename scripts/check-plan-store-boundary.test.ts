@@ -1064,13 +1064,19 @@ test("checkout planning exports only deliberate operations to hosts", () => {
     const file = "src/shared/attached/planning.ts";
     const entry = "@runwield/plans/checkout-planning";
     equal(
-        inspectPlanStoreImports(file, `import { checkoutPlanning, type SessionPlanningRequest } from "${entry}";`)
-            .length,
+        inspectPlanStoreImports(
+            file,
+            `import { checkoutPlanning, type SessionPlanningRequest, type SiblingScopeRequest } from "${entry}";`,
+        ).length,
         0,
     );
     for (const source of [
         `export { checkoutPlanning } from "${entry}";`,
         `import { preparePlanningWorktreeForPlan } from "${entry}";`,
+        `import { reconcileSiblingScopes } from "${entry}";`,
+        'import { reconcileSiblingScopes } from "../../../packages/plans/planning-sibling-scopes.ts";',
+        'import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";',
+        'import { prepareEditedSiblingPlans } from "../../plan-store/sibling-scopes.ts";',
         'import { checkoutPlanning } from "../../../packages/plans/checkout-planning.ts";',
         'import { preparePlanningWorktreeForPlan } from "../../../packages/plans/planning-worktree.ts";',
         'import { bindPlanningDocument } from "../../../packages/plans/planning-source.ts";',

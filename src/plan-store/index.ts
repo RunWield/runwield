@@ -27,7 +27,6 @@ export {
     type EpicReviewContext,
 } from "./epic-context.ts";
 
-export { prepareEditedSiblingPlans } from "./sibling-scopes.ts";
 export {
     resolvePlanWithPrimaryRecovery,
     discoverPlanDocumentRoot,

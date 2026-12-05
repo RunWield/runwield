@@ -11,6 +11,9 @@ import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
 import { checkoutEpicBranches } from "./checkout-epic-branches.ts";
 import { packageWorkflowLocks } from "./project-workflow-scope.ts";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
+import { reconcileSiblingScopes } from "./planning-sibling-scopes.ts";
+
+export type { SiblingScopeRequest } from "./planning-sibling-scopes.ts";
 
 export interface SessionPlanningRequest {
     /** Checkout from which the user starts the Session. */
@@ -116,4 +119,5 @@ async function prepareSelected({ projectRoot, planName, location }: SelectedPlan
     }
 }
 
-export const checkoutPlanning = { prepareSession, prepareSelected } as const;
+/** Prepare selected checkout Plans and their related planning documents. */
+export const checkoutPlanning = { prepareSession, prepareSelected, reconcileSiblingScopes } as const;
