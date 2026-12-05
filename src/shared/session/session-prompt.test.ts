@@ -19,7 +19,6 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import {
     AgentSession,
     SessionManager,
-    type ExtensionToolContext,
     type ProviderModelConfig,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -42,8 +41,7 @@ import { RuntimeEventTypes, type ImageAttachment } from "@runwield/session-runti
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";
 import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
-import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
-import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
+import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
@@ -450,13 +448,10 @@ esac
         );
         await fsChmod(executable, 0o755);
         process.env["PATH"] = previousPath ? `${fakeBin}${pathSeparator}${previousPath}` : fakeBin;
-        const [memoryTool] = createMnemotecaTools({ cwd: projectRoot, exec: denoHelperBinaryExec });
+        const memoryTool = openNativeMemory({ cwd: projectRoot });
         await memoryTool.execute(
-            "store-core",
             { action: "store", content: "Core memory from Mnemoteca\nSecond core memory", core: true },
             new AbortController().signal,
-            () => {},
-            {} as ExtensionToolContext,
         );
 
         const { prompt, projection } = await assembleNativeSystemPrompt({

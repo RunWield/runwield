@@ -75,13 +75,13 @@ Official provider documentation confirms that remote browser login is not the sa
 - Project Memory currently uses the primary repository directory name, with a current-directory name fallback. Unrelated
   same-name folders can select the same collection. Core Memory injection and `/sleep` use additional selection paths.
   Remote support must not infer shared project knowledge from a folder name alone. Sources:
-  [`resolveProjectCollectionName`](../../src/extensions/mnemoteca/tools.ts),
+  [`resolveProjectCollectionName`](https://github.com/RunWield/runwield/blob/77ec91f369d31a7b4849d9ce4ea9a3dae61bfacc/src/extensions/mnemoteca/tools.ts#L88),
   [`session.ts`](../../src/shared/session/session.ts), [`sleep`](../../src/cmd/sleep/index.ts).
 - MCP servers and helper binaries currently execute against one `cwd`. Some need local credentials; others need remote
   project files. An arbitrary personal integration cannot be assumed portable. Sources:
   [`MCP integration`](../../packages/pi-ai/mcp.ts),
   [`RunWield MCP bridge`](../plans/runwield-package-architecture/session-mcp-turn.md),
-  [`helper execution`](../../src/extensions/helper-binary-exec.ts).
+  [`helper execution`](../../packages/session-runtime/native-capabilities/helper-binary-exec.ts).
 - Working outside Git is already supported in parts of Core. A remote home directory is not inherently invalid, but
   Git-dependent workflows must retain their existing checks. Sources:
   [`Session prompt tests`](../../src/shared/session/session-prompt.test.ts),

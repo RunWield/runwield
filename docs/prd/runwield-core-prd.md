@@ -2516,6 +2516,7 @@ existing collection binding.
   reports that it is not available without a backup, Agent switch, or Memory operation.
 - **Cymbal:** external semantic/structural code intelligence for search, symbol lookup, impact analysis, tracing, and
   related code queries.
+  [Native capability ownership](../plans/runwield-package-architecture/session-native-capabilities.md)
 - **Snip:** optional, fail-open filtering of command output into compact diagnostics. RunWield wraps only an eligible
   leading plain command, preserving shell syntax, exit status, and output destinations under the Snip filtering contract.
   Unsupported constructs, live expansions, and stderr redirections pass through unchanged.

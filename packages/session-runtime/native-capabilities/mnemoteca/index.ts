@@ -1,11 +1,7 @@
-/**
- * @module extensions/mnemoteca
- * Mnemoteca memory extension for RunWield agent invocations.
- */
-
-import { getCwd } from "../../constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createMnemotecaTools, type MnemotecaToolHost } from "./tools.ts";
+import type { MnemotecaToolHost } from "./operations.ts";
+import { createMnemotecaTools } from "./tools.ts";
 
 /**
  * Register Mnemoteca lifecycle hooks and memory tools.

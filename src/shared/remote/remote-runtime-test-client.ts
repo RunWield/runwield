@@ -5,9 +5,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
+import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import type { MemoryParams } from "@runwield/tools";
-import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
 import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { agentRegistry } from "@runwield/agents";
 import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../cmd/sleep/index.ts";
@@ -593,14 +592,8 @@ async function runCommands() {
                 report("cancel", result.ok);
             } else if (command.kind === "memory") {
                 if (!command.memory) throw new Error("Missing Memory operation");
-                const [tool] = createMnemotecaTools({ cwd: input.cwd, exec: denoHelperBinaryExec });
-                const result = await tool.execute(
-                    "remote-memory",
-                    command.memory,
-                    undefined,
-                    undefined,
-                    {} as Parameters<typeof tool.execute>[4],
-                );
+                const tool = openNativeMemory({ cwd: input.cwd });
+                const result = await tool.execute(command.memory);
                 console.log(JSON.stringify({ kind: "memory", text: result.content, ok: true }));
             } else if (command.kind === "core-prompt") {
                 const definition = await agentRegistry.get("guide", input.cwd);

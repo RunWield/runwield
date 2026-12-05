@@ -96,7 +96,7 @@ Pi codemode runs JavaScript in QuickJS and can call tools in parallel. RunWield 
 up to five known show/outline reads and excludes search. Codemode could extend that capability rather than replace a
 feature that is absent.
 
-Sources: [Cymbal tools](../../src/extensions/cymbal/tools.ts),
+Sources: [Cymbal tools](../../packages/session-runtime/native-capabilities/cymbal/tools.ts),
 [Pi codemode](https://pi.dev/docs/latest/cli#how-codemode-works),
 [extension tool contracts](https://pi.dev/docs/latest/extensions#tools).
 

@@ -1,10 +1,10 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { createCymbalTools } from "../../../../extensions/cymbal/tools.ts";
-import { denoHelperBinaryExec } from "../../../../extensions/helper-binary-exec.ts";
-import { createKetchTools } from "../../../../extensions/ketch/tools.ts";
-import { createMnemotecaTools } from "../../../../extensions/mnemoteca/tools.ts";
+import { createCymbalTools } from "./cymbal/tools.ts";
+import { runHelperBinary } from "./helper-binary-exec.ts";
+import { createKetchTools } from "./ketch/tools.ts";
+import { createMnemotecaTools } from "./mnemoteca/tools.ts";
 
-export const CLAUDE_CLI_CAPABILITY_TOOL_NAMES = [
+const CLAUDE_CLI_CAPABILITY_TOOL_NAMES = [
     "memory",
     "code_search",
     "code_structure",
@@ -23,8 +23,15 @@ export const CLAUDE_CLI_CAPABILITY_TOOL_NAMES = [
     "web_docs_search",
 ] as const;
 
-export function createClaudeCliCapabilityTools(options: { cwd: string }): ToolDefinition[] {
-    const host = { cwd: options.cwd, exec: denoHelperBinaryExec };
+/** Configuration for the helper tools offered by a Claude CLI Session. */
+export interface ClaudeCliCapabilityOptions {
+    /** The Session checkout used for helper execution. */
+    cwd: string;
+}
+
+/** Bind the allowed helper tools in Claude CLI bridge registration order. */
+export function createClaudeCliCapabilityTools(options: ClaudeCliCapabilityOptions): ToolDefinition[] {
+    const host = { cwd: options.cwd, exec: runHelperBinary };
     const tools = [...createMnemotecaTools(host), ...createCymbalTools(host), ...createKetchTools(host)];
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     return CLAUDE_CLI_CAPABILITY_TOOL_NAMES.map((name) => {

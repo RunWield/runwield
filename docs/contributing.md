@@ -235,11 +235,10 @@ startup/raw-terminal layer rather than replacing these deterministic scenarios.
 
 ## Bundled runtime extensions
 
-Runtime integrations live under `src/extensions/`. They are loaded as Pi extension factories during Agent Session setup.
-
-- `src/extensions/mnemoteca/` adds memory recall, storage, and deletion tools backed by Mnemoteca.
-- `src/extensions/cymbal/` adds code search, symbol lookup, impact analysis, and tracing tools backed by Cymbal.
-- `src/extensions/snip/` adds a fail-open `tool_call` hook that prefixes eligible agent `bash` commands with Snip.
+Session Runtime supplies [native capability adapters](plans/runwield-package-architecture/session-native-capabilities.md)
+for Memory, Cymbal code intelligence, and Ketch web tools. Agent Session setup loads the Pi extension factories or
+the Claude CLI tool definitions from that host entry. `src/extensions/snip/` adds a fail-open `tool_call` hook that
+prefixes eligible agent `bash` commands with Snip.
 
 Keep extension behavior isolated to the extension package where practical. Session wiring should decide whether an
 extension is available and register it; the extension should own its event handlers, tool definitions, command

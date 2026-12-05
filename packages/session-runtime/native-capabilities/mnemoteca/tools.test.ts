@@ -1,8 +1,9 @@
 import { writeFileSync } from "node:fs";
-import { assertEquals } from "../../testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { createMnemotecaTools, type MnemotecaToolHost } from "./tools.ts";
+import type { MnemotecaToolHost } from "./operations.ts";
+import { createMnemotecaTools } from "./tools.ts";
 import type { HelperBinaryExecResult } from "../helper-binary-exec.ts";
 
 interface RecordedCall {

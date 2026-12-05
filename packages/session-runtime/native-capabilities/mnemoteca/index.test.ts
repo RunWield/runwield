@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { test } from "node:test";
-import { assertEquals, assertArrayIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertArrayIncludes } from "../../../../test-support/assertions.ts";
 import { match as assertMatch } from "node:assert/strict";
 import { join } from "node:path";
 import mnemotecaExtension from "./index.ts";

@@ -14,8 +14,8 @@ Session Runtime binds these inputs to the execution checkout and native Session 
 The assembly input includes the resolved Agent definition, effective tool names, registered tool definitions, and
 execution checkout. It accepts optional Runtime Project State and Session naming inputs. The terminal, ACP, and
 Workspace native hosts reach this adapter through their root and isolated Pi builds or Claude CLI builds. The
-bounded remote model bootstrap uses the same adapter with Core Memories omitted. Native tool registration and
-provider startup remain in the application Session builders. The future Pi Durable worker can compose Agents and
+bounded remote model bootstrap uses the same adapter with Core Memories omitted. Application Session builders select tools, use the
+[native capability adapters](session-native-capabilities.md) for Memory, Cymbal, and Ketch, and start providers. The future Pi Durable worker can compose Agents and
 Tools separately. Session Runtime exposes this adapter through a dedicated native-host export. Package boundary
 checks exclude it from the Workspace browser graph.
 

@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
-import { requestRemoteMemory } from "@runwield/session-runtime/remote/memory";
-import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
+import { remotePersonalResourcesActive } from "@runwield/resources/personal";
+import { requestRemoteMemory, type MemoryResult } from "../../remote/memory.ts";
+import { resolveMemoryCollection, type MemoryCollectionContext } from "@runwield/project-runtime/memory-collection";
 import {
     toolRegistry,
     type DeleteMemoryRequest,
@@ -11,14 +11,11 @@ import {
     type MemoryScopePresence,
     type StoreMemoryRequest,
 } from "@runwield/tools";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { HelperBinaryExec } from "../helper-binary-exec.ts";
+import { runHelperBinary, type HelperBinaryExec } from "../helper-binary-exec.ts";
 
 const memory = toolRegistry.get("memory");
 
-export interface MnemotecaToolHost {
-    cwd: string;
-    boundCollection?: string;
+export interface MnemotecaToolHost extends MemoryCollectionContext {
     exec: HelperBinaryExec;
 }
 
@@ -43,10 +40,25 @@ interface SearchFailure {
 
 type SearchResult = SearchSuccess | SearchFailure;
 
-export const MISSING_BINARY_MSG =
+const MISSING_BINARY_MSG =
     "Error: mnemoteca binary not found. Rerun the RunWield installer to install required runtime helpers: curl -fsSL https://raw.githubusercontent.com/gandazgul/runwield/main/install.sh | bash";
 
-export function createMnemotecaTools(host: MnemotecaToolHost): ToolDefinition[] {
+/** A Memory binding that keeps collection initialization for its lifetime. */
+export interface NativeMemory {
+    /** Recall, store, or delete through the current local or managed SSH Memory route. */
+    execute(params: MemoryParams, signal?: AbortSignal): Promise<MemoryResult>;
+}
+
+/** Checkout and verified collection for a request served by the laptop. */
+export interface LaptopMemoryOptions extends MemoryCollectionContext {
+    /** The collection selected by the laptop host for this connection. */
+    boundCollection: string;
+}
+
+/** Agent Memory actions and the laptop core read used in native prompts. */
+export type LaptopMemoryOperation = MemoryParams | { action: "list-core" };
+
+export function createMemoryExecutor(host: MnemotecaToolHost): NativeMemory["execute"] {
     const initializations = new Map<string, Promise<void>>();
 
     async function mnemoteca(args: string[], signal?: AbortSignal): Promise<string> {
@@ -217,19 +229,42 @@ export function createMnemotecaTools(host: MnemotecaToolHost): ToolDefinition[] 
         };
     }
 
-    return [
-        defineTool({
-            ...memory.definition,
-            promptGuidelines: [...memory.definition.promptGuidelines],
-            async execute(_id, params, signal) {
-                if (remotePersonalResourcesActive()) return await requestRemoteMemory(params, signal);
-                const prepared = memory.prepare(params);
-                if (!prepared.ok) return errorResult(prepared.error, params);
-                const { request } = prepared;
-                if (request.action === "recall") return await recall(request.query, params, signal);
-                if (request.action === "store") return await store(request, params, signal);
-                return await deleteMemory(request, params, signal);
-            },
-        }),
-    ];
+    return async (params, signal) => {
+        if (remotePersonalResourcesActive()) return await requestRemoteMemory(params, signal);
+        const prepared = memory.prepare(params);
+        if (!prepared.ok) return errorResult(prepared.error, params);
+        const { request } = prepared;
+        if (request.action === "recall") return await recall(request.query, params, signal);
+        if (request.action === "store") return await store(request, params, signal);
+        return await deleteMemory(request, params, signal);
+    };
+}
+
+/** Keep collection initialization for the lifetime of this Memory binding. */
+export function openNativeMemory(options: MemoryCollectionContext): NativeMemory {
+    return { execute: createMemoryExecutor({ ...options, exec: runHelperBinary }) };
+}
+
+/** Fulfill one request with the collection already verified by the laptop host. */
+export async function executeLaptopMemory(
+    options: LaptopMemoryOptions,
+    operation: LaptopMemoryOperation,
+    signal?: AbortSignal,
+): Promise<MemoryResult> {
+    if (operation.action === "list-core") {
+        const output = await runHelperBinary(
+            "mnemoteca",
+            ["list", "--name", options.boundCollection, "-t", "core", "-f", "plain"],
+            { cwd: options.cwd, signal },
+        );
+        if (output.code !== 0) throw new Error(output.stderr || "Laptop core Memory read failed");
+        const text = output.stdout.trim();
+        return {
+            details: { action: "list-core" },
+            content: [{ type: "text", text: text.startsWith("No documents") || text.startsWith("Error:") ? "" : text }],
+        };
+    }
+    const result = await openNativeMemory(options).execute(operation, signal);
+    if (result.content.some((item) => item.text === MISSING_BINARY_MSG)) throw new Error(MISSING_BINARY_MSG);
+    return result;
 }

@@ -17,7 +17,7 @@ export type HelperBinaryExec = (
     options: HelperBinaryExecOptions,
 ) => Promise<HelperBinaryExecResult>;
 
-export const denoHelperBinaryExec: HelperBinaryExec = async (command, args, options) => {
+export const runHelperBinary: HelperBinaryExec = async (command, args, options) => {
     try {
         options.signal?.throwIfAborted();
         const child = spawnForegroundProcess({ command, args, ...options });

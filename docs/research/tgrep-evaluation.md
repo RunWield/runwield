@@ -38,7 +38,7 @@ architectural commitment was made.
   [compatibility details](https://github.com/microsoft/tgrep/blob/main/README.md).
 - tgrep's fastest mode adds a server and an index. Its default index location is `.tgrep/`, but a custom location is
   supported. It does not replace Cymbal's symbol and relationship tools. Sources:
-  [tgrep README](https://github.com/microsoft/tgrep), [RunWield Cymbal tools](../../src/extensions/cymbal/tools.ts).
+  [tgrep README](https://github.com/microsoft/tgrep), [RunWield Cymbal tools](../../packages/session-runtime/native-capabilities/cymbal/tools.ts).
 
 ## Inference
 

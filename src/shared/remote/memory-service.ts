@@ -1,8 +1,6 @@
 import { getCwd } from "../../constants.ts";
-import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
-import { createMnemotecaTools, MISSING_BINARY_MSG } from "../../extensions/mnemoteca/tools.ts";
-import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import type { MemoryReceipt, MemoryRequest, MemoryResult } from "@runwield/session-runtime/remote/memory";
+import { executeLaptopMemory } from "@runwield/session-runtime/host/memory";
+import type { MemoryReceipt, MemoryRequest } from "@runwield/session-runtime/remote/memory";
 
 function validate(input: MemoryRequest): void {
     if (
@@ -89,39 +87,11 @@ export class LaptopMemoryService {
     }
 
     private async execute(input: MemoryRequest): Promise<MemoryReceipt> {
-        let result: MemoryResult;
-        if (input.action === "list-core") {
-            const output = await denoHelperBinaryExec(
-                "mnemoteca",
-                ["list", "--name", this.collection, "-t", "core", "-f", "plain"],
-                { cwd: getCwd(), signal: this.abort.signal },
-            );
-            if (output.code !== 0) throw new Error(output.stderr || "Laptop core Memory read failed");
-            const text = output.stdout.trim();
-            result = {
-                details: { action: "list-core" },
-                content: [
-                    {
-                        type: "text",
-                        text: text.startsWith("No documents") || text.startsWith("Error:") ? "" : text,
-                    },
-                ],
-            };
-        } else {
-            const [tool] = createMnemotecaTools({
-                cwd: getCwd(),
-                exec: denoHelperBinaryExec,
-                boundCollection: this.collection,
-            });
-            result = (await tool.execute(
-                input.requestId,
-                { ...input.args, action: input.action },
-                this.abort.signal,
-                () => {},
-                {} as ExtensionToolContext,
-            )) as MemoryResult;
-            if (result.content.some((item) => item.text === MISSING_BINARY_MSG)) throw new Error(MISSING_BINARY_MSG);
-        }
+        const result = await executeLaptopMemory(
+            { cwd: getCwd(), boundCollection: this.collection },
+            { ...input.args, action: input.action },
+            this.abort.signal,
+        );
         return { requestId: input.requestId, result };
     }
 }

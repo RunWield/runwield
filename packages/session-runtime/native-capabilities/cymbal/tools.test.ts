@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert, match as assertMatch } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { toolRegistry } from "@runwield/tools";
 import { createCymbalTools, type CymbalToolHost } from "./tools.ts";
@@ -124,7 +124,10 @@ test("code_batch limits a large first result without hiding later results", asyn
     }));
 
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "big" }, { op: "outline", file: "small.ts" }],
+        operations: [
+            { op: "show", target: "big" },
+            { op: "outline", file: "small.ts" },
+        ],
     });
     const text = firstText(result);
 
@@ -150,14 +153,14 @@ test("code_batch groups interleaved reads into one native call per kind and rest
             version: "0.1",
             results: args.includes("show")
                 ? {
-                    Missing: { error: "symbol not found: Missing" },
-                    Beta: { file: "/repo/b.ts", lines: [{ line: 4, content: "export function Beta() {}" }] },
-                    Alpha: { file: "/repo/a.ts", lines: [{ line: 1, content: "export function Alpha() {}" }] },
-                }
+                      Missing: { error: "symbol not found: Missing" },
+                      Beta: { file: "/repo/b.ts", lines: [{ line: 4, content: "export function Beta() {}" }] },
+                      Alpha: { file: "/repo/a.ts", lines: [{ line: 1, content: "export function Alpha() {}" }] },
+                  }
                 : {
-                    "b.ts": null,
-                    "a.ts": [{ name: "Alpha", kind: "function", start_line: 1, end_line: 3, depth: 0 }],
-                },
+                      "b.ts": null,
+                      "a.ts": [{ name: "Alpha", kind: "function", start_line: 1, end_line: 3, depth: 0 }],
+                  },
         }),
         stderr: "",
     }));
@@ -171,10 +174,13 @@ test("code_batch groups interleaved reads into one native call per kind and rest
         ],
     });
 
-    assertEquals(calls.map((call) => call.args), [
-        ["--no-federate", "--json", "show", "--", "Alpha", "Beta", "Missing"],
-        ["--no-federate", "--json", "outline", "--", "a.ts", "b.ts"],
-    ]);
+    assertEquals(
+        calls.map((call) => call.args),
+        [
+            ["--no-federate", "--json", "show", "--", "Alpha", "Beta", "Missing"],
+            ["--no-federate", "--json", "outline", "--", "a.ts", "b.ts"],
+        ],
+    );
     const sections = firstText(result).split("\n\n---\n\n");
     assertEquals(sections.length, 5);
     assertMatch(sections[0], /## 1\. show Alpha\nStatus: success\n\nfile: \/repo\/a.ts\n1: export function Alpha/);
@@ -199,9 +205,15 @@ test("code_batch groups interleaved reads into one native call per kind and rest
 test("code_batch reads duplicate targets once while retaining every requested section", async () => {
     const { calls, getTool } = setup(() => ({ code: 0, stdout: "function Alpha() {}", stderr: "" }));
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "Alpha" }, { op: "show", target: "Alpha" }],
+        operations: [
+            { op: "show", target: "Alpha" },
+            { op: "show", target: "Alpha" },
+        ],
     });
-    assertEquals(calls.map((call) => call.args), [["--no-federate", "show", "Alpha"]]);
+    assertEquals(
+        calls.map((call) => call.args),
+        [["--no-federate", "show", "Alpha"]],
+    );
     assertMatch(firstText(result), /## 1\. show Alpha/);
     assertMatch(firstText(result), /## 2\. show Alpha/);
     assertEquals(result.details, {
@@ -223,14 +235,16 @@ test("code_batch keeps ambiguous symbol alternatives visible", async () => {
                     file: "/repo/a.ts",
                     lines: [{ line: 1, content: "function Alpha() {}" }],
                     match_count: 2,
-                    also: [{
-                        name: "Alpha",
-                        kind: "function",
-                        file: "/repo/b.ts",
-                        rel_path: "b.ts",
-                        start_line: 5,
-                        end_line: 7,
-                    }],
+                    also: [
+                        {
+                            name: "Alpha",
+                            kind: "function",
+                            file: "/repo/b.ts",
+                            rel_path: "b.ts",
+                            start_line: 5,
+                            end_line: 7,
+                        },
+                    ],
                 },
                 Beta: { error: "symbol not found: Beta" },
             },
@@ -238,7 +252,10 @@ test("code_batch keeps ambiguous symbol alternatives visible", async () => {
         stderr: "",
     }));
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "Alpha" }, { op: "show", target: "Beta" }],
+        operations: [
+            { op: "show", target: "Alpha" },
+            { op: "show", target: "Beta" },
+        ],
     });
     assertMatch(firstText(result), /2 matching definitions/);
     assertMatch(firstText(result), /Also: b.ts:5/);
@@ -256,7 +273,11 @@ test("code_batch isolates invalid and missing result entries", async () => {
         stderr: "",
     }));
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "Bad" }, { op: "show", target: "Absent" }, { op: "show", target: "Good" }],
+        operations: [
+            { op: "show", target: "Bad" },
+            { op: "show", target: "Absent" },
+            { op: "show", target: "Good" },
+        ],
     });
     const sections = firstText(result).split("\n\n---\n\n");
     assertMatch(sections[0], /invalid result for this target/);
@@ -265,16 +286,17 @@ test("code_batch isolates invalid and missing result entries", async () => {
 });
 
 test("code_batch reports invalid JSON or command failures without per-target retries", async () => {
-    for (
-        const response of [
-            { code: 0, stdout: "not JSON", stderr: "" },
-            { code: 0, stdout: "null", stderr: "" },
-            { code: 2, stdout: "", stderr: "index unavailable\nUsage: cymbal show" },
-        ]
-    ) {
+    for (const response of [
+        { code: 0, stdout: "not JSON", stderr: "" },
+        { code: 0, stdout: "null", stderr: "" },
+        { code: 2, stdout: "", stderr: "index unavailable\nUsage: cymbal show" },
+    ]) {
         const { calls, getTool } = setup(() => response);
         const result = await executeTool(getTool("code_batch"), {
-            operations: [{ op: "show", target: "Alpha" }, { op: "show", target: "Beta" }],
+            operations: [
+                { op: "show", target: "Alpha" },
+                { op: "show", target: "Beta" },
+            ],
         });
         assertEquals(calls.length, 1);
         assertEquals(toolFailed(result), true);
@@ -298,7 +320,11 @@ test("code_batch bounds every result including large errors and preserves the fi
         stderr: "",
     }));
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "Large" }, { op: "show", target: "Bad" }, { op: "show", target: "Last" }],
+        operations: [
+            { op: "show", target: "Large" },
+            { op: "show", target: "Bad" },
+            { op: "show", target: "Last" },
+        ],
     });
     const text = firstText(result);
     assert(text.length <= maxOutputChars);
@@ -317,7 +343,10 @@ test("code_batch marks all native target failures as a failed tool call", async 
         stderr: "",
     }));
     const result = await executeTool(getTool("code_batch"), {
-        operations: [{ op: "show", target: "A" }, { op: "show", target: "B" }],
+        operations: [
+            { op: "show", target: "A" },
+            { op: "show", target: "B" },
+        ],
     });
     assertEquals(toolFailed(result), true);
     assertEquals(firstText(result).match(/Status: error/g)?.length, 2);
@@ -358,7 +387,10 @@ test("code_batch stops before the next group after cancellation", async () => {
             getTool("code_batch").execute(
                 "call",
                 {
-                    operations: [{ op: "show", target: "Alpha" }, { op: "outline", file: "a.ts" }],
+                    operations: [
+                        { op: "show", target: "Alpha" },
+                        { op: "outline", file: "a.ts" },
+                    ],
                 },
                 controller.signal,
                 () => undefined,

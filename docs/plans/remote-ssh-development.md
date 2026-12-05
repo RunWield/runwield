@@ -446,7 +446,7 @@ platform scope, trust, persistence ownership, or dependency strategy returns for
 - `src/shared/session/root-session.ts`, `file-session-*.ts`, `session-runtime.js`, `segment-rollover.ts`,
   `live/resume-list.ts`, and `image-attachments.ts` — explicit remote identity, mounted Pi files, local
   locks/commits, settlement, rollover, attachments, offline history and resume.
-- `src/extensions/mnemoteca/`, `src/cmd/sleep/`, and Work Record indexing — one explicit personal Memory mapping and
+- `packages/session-runtime/native-memory.ts`, `src/cmd/sleep/`, and Work Record indexing — one explicit personal Memory mapping and
   remote canonical records. Other extensions retain the correct execution location.
 - `src/shared/mcp/`, `packages/resources/foreground-process.ts`, and runtime child-process creation — origin-aware custom
   integrations, connection-owned processes, cancellation outside blocked Agent execution.

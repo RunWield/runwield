@@ -47,9 +47,10 @@ import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
 import { basename } from "node:path";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
-import cymbalExtension from "../../extensions/cymbal/index.ts";
-import ketchExtension from "../../extensions/ketch/index.ts";
+import {
+    createClaudeCliCapabilityTools,
+    createPiCapabilityExtensions,
+} from "@runwield/session-runtime/host/native-capability-tools";
 import snipExtension from "../../extensions/snip/index.ts";
 import reAnchorExtension from "../../extensions/re-anchor/index.ts";
 import { ensureCymbalBinary, ensureMnemotecaBinary, hasSnipBinary } from "../runtime-preflight.ts";
@@ -731,9 +732,7 @@ export async function buildAgentSession({
     const packageExtensionResources = await resolveInstalledWldExtensionResources({ cwd: sessionCwd }).catch(() => []);
     const extensionFactories = [
         createRunWieldCodemodeExtension(effectiveSessionManager),
-        mnemotecaExtension,
-        cymbalExtension,
-        ketchExtension,
+        ...createPiCapabilityExtensions(),
         // Pi persists prompt deltas across Agent switches. Replace the provider's
         // leading instructions each run so a previous Agent's role cannot remain
         // authoritative. Pi keeps the durable history and current tools intact.
@@ -943,11 +942,8 @@ export async function composeClaudeCliBridgedTools({
         finalCustomTools.push(createImageTool({ cwd, sessionManager }));
     }
 
-    const { createClaudeCliCapabilityTools, CLAUDE_CLI_CAPABILITY_TOOL_NAMES } =
-        await import("./backends/claude-cli/capability-tools.ts");
-    const capabilityNameSet = new Set<string>(CLAUDE_CLI_CAPABILITY_TOOL_NAMES);
     for (const tool of createClaudeCliCapabilityTools({ cwd })) {
-        if (declared.has(tool.name) && capabilityNameSet.has(tool.name) && !hasTool(tool.name)) {
+        if (declared.has(tool.name) && !hasTool(tool.name)) {
             finalCustomTools.push(tool);
         }
     }

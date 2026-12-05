@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { kill, platform } from "node:process";
-import { assertEquals, assertRejects, assertThrows } from "../testing/assertions.ts";
-import { getCwd } from "../constants.ts";
-import { denoHelperBinaryExec } from "./helper-binary-exec.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../test-support/assertions.ts";
+import { getCwd } from "@runwield/resources/home";
+import { runHelperBinary } from "./helper-binary-exec.ts";
 
 test(
     "helper execution preserves literal arguments, both output streams and exit status",
@@ -13,7 +13,7 @@ test(
         skip: platform === "win32",
     },
     async () => {
-        const result = await denoHelperBinaryExec(
+        const result = await runHelperBinary(
             "sh",
             ["-c", 'printf "%s" "$1"; printf error >&2; exit 7', "fixture", "$(touch BAD); literal"],
             { cwd: getCwd() },
@@ -24,7 +24,7 @@ test(
 
 test("missing helper executable returns the established command-not-found result", async () => {
     const command = `missing-helper-${crypto.randomUUID()}`;
-    assertEquals(await denoHelperBinaryExec(command, [], { cwd: getCwd() }), {
+    assertEquals(await runHelperBinary(command, [], { cwd: getCwd() }), {
         code: 127,
         stdout: "",
         stderr: `${command}: command not found`,
@@ -35,7 +35,7 @@ test("helper cancellation rejects after the running process is stopped", { skip:
     const cwd = await mkdtemp(join(tmpdir(), "helper-cancel-"));
     const abort = new AbortController();
     const started = join(cwd, "started");
-    const pending = denoHelperBinaryExec("/bin/sh", ["-c", "echo $$ > started; exec sleep 30"], {
+    const pending = runHelperBinary("/bin/sh", ["-c", "echo $$ > started; exec sleep 30"], {
         cwd,
         signal: abort.signal,
     });
@@ -67,7 +67,7 @@ test("helper cancellation rejects after the running process is stopped", { skip:
         const gone = assertThrows(() => kill(pid, 0), Error);
         assertEquals("code" in gone ? gone.code : "missing-code", "ESRCH");
         assertEquals("error" in result ? result.error.name : "resolved", "AbortError");
-        await assertRejects(() => denoHelperBinaryExec("sh", ["-c", "exit 0"], { cwd, signal: abort.signal }), Error);
+        await assertRejects(() => runHelperBinary("sh", ["-c", "exit 0"], { cwd, signal: abort.signal }), Error);
     } finally {
         if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
         abort.abort();

@@ -11,8 +11,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
-import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
+import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import { installMemoryProcessFixture } from "./memory-process-fixture.ts";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import {
@@ -27,27 +26,15 @@ test("remote Memory stores on the laptop and shares local core memories without 
         const bin = await installMemoryProcessFixture(f.homeDir);
         process.env["PATH"] = `${bin}:${previous}`;
         try {
-            const [local] = createMnemotecaTools({ cwd: f.projectRoot, exec: denoHelperBinaryExec });
-            await local.execute(
-                "local-core",
-                { action: "store", content: "Shared local core guidance", core: true },
-                undefined,
-                undefined,
-                {} as Parameters<typeof local.execute>[4],
-            );
+            const local = openNativeMemory({ cwd: f.projectRoot });
+            await local.execute({ action: "store", content: "Shared local core guidance", core: true });
             const child = await f.start();
             await child.read();
             await child.send({ kind: "memory", memory: { action: "recall", query: "guidance" } });
             assertStringIncludes(JSON.stringify(await child.read()), "Shared local core guidance");
             await child.send({ kind: "memory", memory: { action: "store", content: "Remote durable guidance" } });
             assertEquals((await child.read()).ok, true);
-            const recalled = await local.execute(
-                "local-recall",
-                { action: "recall", query: "guidance" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof local.execute>[4],
-            );
+            const recalled = await local.execute({ action: "recall", query: "guidance" });
             assertStringIncludes(JSON.stringify(recalled), "Remote durable guidance");
             await child.send({ kind: "core-prompt" });
             const prompt = await child.read();
@@ -65,13 +52,7 @@ test("remote Memory stores on the laptop and shares local core memories without 
             await child.send({ kind: "turn", text: "Start without a server Memory binary." });
             const turn = await child.read();
             assertEquals(turn.ok, true, turn.error);
-            const agentMemory = await local.execute(
-                "agent-memory",
-                { action: "recall", query: "memory" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof local.execute>[4],
-            );
+            const agentMemory = await local.execute({ action: "recall", query: "memory" });
             assertStringIncludes(JSON.stringify(agentMemory), "Agent-written memory");
             await assertRejects(() => stat(join(f.remoteHome, "memory.db")), Error, "ENOENT");
             await assertRejects(() => stat(join(f.remoteHome, "bin", "mnemoteca")), Error, "ENOENT");
@@ -139,18 +120,11 @@ test("remote Memory cannot delete another collection through ids in bound memory
         const bin = await installMemoryProcessFixture(f.homeDir);
         process.env["PATH"] = `${bin}:${previous}`;
         try {
-            const [other] = createMnemotecaTools({
+            const other = openNativeMemory({
                 cwd: f.projectRoot,
                 boundCollection: "another-project",
-                exec: denoHelperBinaryExec,
             });
-            await other.execute(
-                "other-store",
-                { action: "store", content: "Protected memory" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof other.execute>[4],
-            );
+            await other.execute({ action: "store", content: "Protected memory" });
             const send = (action: MemoryRequest["action"], args: MemoryRequest["args"]) =>
                 fetch(`http://127.0.0.1:${f.connection.port}/memory`, {
                     method: "POST",
@@ -167,13 +141,7 @@ test("remote Memory cannot delete another collection through ids in bound memory
             await stored.text();
             const deleted = await send("delete", { id: 1, scope: "project" });
             assertStringIncludes(await deleted.text(), "id 1 was not found in project memory");
-            const recalled = await other.execute(
-                "other-recall",
-                { action: "recall", query: "Protected" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof other.execute>[4],
-            );
+            const recalled = await other.execute({ action: "recall", query: "Protected" });
             assertStringIncludes(JSON.stringify(recalled), "Protected memory");
         } finally {
             process.env["PATH"] = previous;
@@ -285,18 +253,11 @@ test("default remote Memory stays unavailable until the laptop independently ver
                     identity: { cwd: root, ownerIdentity: getHomeDir() },
                 });
             }
-            const [local] = createMnemotecaTools({
+            const local = openNativeMemory({
                 cwd: temporary,
-                exec: denoHelperBinaryExec,
                 boundCollection: projectId,
             });
-            const recalled = await local.execute(
-                "local-recall",
-                { action: "recall", query: "memory" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof local.execute>[4],
-            );
+            const recalled = await local.execute({ action: "recall", query: "memory" });
             assertStringIncludes(JSON.stringify(recalled), "Verified remote Project memory");
             const forged = await send(
                 "memory",
