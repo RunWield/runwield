@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { plans } from "@runwield/plans";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
@@ -32,9 +33,9 @@ import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { create, read, packageFixture, tree } from "../testing/plan-package-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
+import { capturePlanFixtureInput } from "../testing/plan-state-fixture.ts";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
@@ -81,7 +82,11 @@ test("explicit package admission reads home bytes despite a poisoned repository 
             "---\nplanId: counterfeit\nstatus: verified\n---\nWrong source\n",
         );
         const selection = { identity: f.identity, planId: p.metadata.planId, expectedRevision: p.metadata.revision };
-        const result = await preparePlanWorkflow(f.root, "one", retainLocalPlanAccess(selection));
+        const result = await checkoutWorkflowPreparation.prepareWorkflow(
+            f.root,
+            "one",
+            retainLocalPlanAccess(selection),
+        );
         equal(result.plan?.path, join(p.path, "context.md"));
         equal(result.plan?.attrs.planId, p.metadata.planId);
         equal(result.plan?.attrs.status, "draft");
@@ -163,7 +168,7 @@ test("a stale explicit package selection cannot fall back to checkout authority"
     try {
         await create(f.identity);
         await rejects(
-            preparePlanWorkflow(
+            checkoutWorkflowPreparation.prepareWorkflow(
                 f.root,
                 "one",
                 retainLocalPlanAccess({ identity: f.identity, planId: "plan-one", expectedRevision: 9 }),
@@ -171,7 +176,7 @@ test("a stale explicit package selection cannot fall back to checkout authority"
             /changed/,
         );
         await rejects(
-            preparePlanWorkflow(
+            checkoutWorkflowPreparation.prepareWorkflow(
                 f.root,
                 "one",
                 retainLocalPlanAccess({ identity: f.identity, planId: "missing", expectedRevision: 1 }),
@@ -524,7 +529,10 @@ test("internal load/actions and ordinary body save keep selected package authori
         const p = await create(f.identity);
         await create(f.identity, { planId: "second", name: "second" });
         const selection = { identity: f.identity, planId: p.metadata.planId, expectedRevision: 1 };
-        await rejects(preparePlanWorkflow(f.root, "second", retainLocalPlanAccess(selection)), /does not match/);
+        await rejects(
+            checkoutWorkflowPreparation.prepareWorkflow(f.root, "second", retainLocalPlanAccess(selection)),
+            /does not match/,
+        );
         equal(
             (await resolvePlanWithPrimaryRecovery(f.root, "one", await checkoutPlanAccess.select(f.root, "one"))).plan
                 .path,
@@ -706,7 +714,7 @@ test("replacing a parent review receipt invalidates every displayed Sequence mem
             f.root,
             { identity: f.identity, planId: parent.metadata.planId, expectedRevision: parent.metadata.revision },
             async () => {
-                const retainedReview = await capturePackageWorkflowInput("sequence");
+                const retainedReview = await capturePlanFixtureInput("sequence");
                 const current = await read(f.identity, "sequence");
                 const { status: _status, ...definition } = current.metadata.definition;
                 const oldReviewDigest = createHash("sha256")
@@ -732,7 +740,7 @@ test("replacing a parent review receipt invalidates every displayed Sequence mem
                 const displayedVersion = await prepareSequenceReviewVersion(f.root, "sequence", documents);
                 const revision = planReviewDocumentRevision(displayedVersion);
 
-                const equivalentReview = await capturePackageWorkflowInput("sequence");
+                const equivalentReview = await capturePlanFixtureInput("sequence");
                 const bookkeeping = await read(f.identity, "sequence");
                 await updatePlanPackageMetadata(f.identity, "sequence", bookkeeping.metadata.revision, {
                     workflow: { ...bookkeeping.metadata.workflow, review: equivalentReview },
@@ -743,7 +751,7 @@ test("replacing a parent review receipt invalidates every displayed Sequence mem
                 await updatePlanPackageMetadata(f.identity, "sequence", revisedDefinition.metadata.revision, {
                     definition: { ...current.metadata.definition, title: "A different reviewed definition" },
                 });
-                const changedReview = await capturePackageWorkflowInput("sequence");
+                const changedReview = await capturePlanFixtureInput("sequence");
                 const before = await read(f.identity, "sequence");
                 await updatePlanPackageMetadata(f.identity, "sequence", before.metadata.revision, {
                     definition: current.metadata.definition,

@@ -1,5 +1,3 @@
-import { ensurePlanIdentity as ensureSavedPlanIdentity } from "@runwield/plans/checkout-plan-identity";
-
 export async function savePlanBodyById(
     ...args: Parameters<typeof import("../plan-store.ts").savePlanBodyById>
 ): ReturnType<typeof import("../plan-store.ts").savePlanBodyById> {
@@ -20,12 +18,4 @@ export async function deleteArchivedPlanUnit(
     ...args: Parameters<typeof import("../plan-store.ts").deleteArchivedPlanUnit>
 ): ReturnType<typeof import("../plan-store.ts").deleteArchivedPlanUnit> {
     return await (await import("../plan-store.ts")).deleteArchivedPlanUnit(...args);
-}
-
-export async function ensurePlanIdentity(
-    cwd: string,
-    name: string,
-    options: Parameters<typeof ensureSavedPlanIdentity>[2] = {},
-) {
-    return await ensureSavedPlanIdentity(cwd, name, options);
 }

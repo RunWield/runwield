@@ -29,15 +29,6 @@ export {
 } from "./epic-context.ts";
 
 export {
-    preparePlanController,
-    preparePlanWorkflow,
-    preparePlanPublication,
-    preparePlanDependencies,
-} from "./preparation.ts";
-
-export { reservePlanExecution, readFrozenPlanExecutionDocuments } from "./workflows.ts";
-
-export {
     stageValidationPassedInExecutionWorktree,
     PlanLifecycleTransitionError,
     type StageValidationRequest,
@@ -46,7 +37,6 @@ export {
 
 export { assertAuthorizedPlanPath, assertReadablePlanResource, readPlanReviewPresentation } from "./resources.ts";
 
-export { withPlanExecutionAdmission, preparePlanValidationInput } from "./workflows.ts";
 export { prepareEditedSiblingPlans } from "./sibling-scopes.ts";
 export {
     resolvePlanWithPrimaryRecovery,
@@ -147,8 +137,6 @@ export {
     type UnsharePlanOptions,
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
-
-export { ensurePlanIdentity } from "./checkout-mutations.ts";
 
 export {
     selectArchivedPlansForPrune,

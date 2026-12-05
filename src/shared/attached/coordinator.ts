@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -69,7 +70,7 @@ import {
     resolvePlanExecutionPolicy,
     assertNotReservedEpicArtifactPlanName,
 } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
+
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { runWieldGitignoreNeedsUpdate } from "@runwield/project-runtime/owned-paths";
 import { VERSION } from "../version.js";

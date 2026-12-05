@@ -1,7 +1,8 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { preparePlanWorkflow } from "./index.ts";
+
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
 /** Child completion combines current definitions with already-published branch history. */
@@ -55,6 +56,6 @@ export async function prepareCompletionSiblings(cwd: string, parentPlan: string)
         (await checkoutPlanDocuments.open(primaryRoot).children(parentPlan)).map((child) => [child.name, primaryRoot]),
     );
     for (const child of await checkoutPlanDocuments.open(cwd).children(parentPlan)) definitions.set(child.name, cwd);
-    for (const [name, root] of definitions) await preparePlanWorkflow(root, name);
+    for (const [name, root] of definitions) await checkoutWorkflowPreparation.prepareWorkflow(root, name);
     return await findCompletionSiblings(cwd, parentPlan);
 }

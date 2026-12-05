@@ -1,10 +1,10 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 

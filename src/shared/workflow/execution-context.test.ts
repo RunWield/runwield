@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
@@ -17,7 +18,6 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { addEntry, findById, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { resolveValidationExecutionContext } from "./execution-context.ts";

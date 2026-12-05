@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { samePlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { StalePlanWriteError } from "@runwield/plans/store";
@@ -17,7 +18,7 @@ import {
     type PlanActionRequest,
     type PlanActionResult,
 } from "@runwield/workflow/plan-actions";
-import { preparePlanWorkflow } from "./preparation.ts";
+
 import { applyObservedPlanEvent } from "./project-lifecycle.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
@@ -48,7 +49,7 @@ export async function executePlanAction(projectRoot: string, request: PlanAction
                 entryIds: [request.expectedWorktree.id, ...(registry.live ? [registry.live.id] : [])],
             };
         }
-        await preparePlanWorkflow(projectRoot, source.plan.planName);
+        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, source.plan.planName);
     } catch (error) {
         let registry;
         try {

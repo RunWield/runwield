@@ -567,6 +567,7 @@ request on the replacement connection.
 complete context/validation generation succeeds and the other receives a stale-input result. Protected lifecycle fields
 cannot be changed by a prose or definition save. Resolving an execution target and reserving the reviewed input happen
 under one owner transaction; dispatch uses that reserved input even if editable documents later change.
+[Deliberate workflow preparation](../plans/runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
 
 **Acceptance: Empty store and explicit upgrade.** Given a checkout containing old Plans but no imported packages,
 passive catalog/read/help shows an empty store without writes or an import question. Importing one selected file makes

@@ -1,10 +1,11 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { REVIEW_DIFF_FORMAT_ARGS } from "@runwield/project-runtime/git-snapshot";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
@@ -373,12 +374,12 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
                 reconcileEpicDelivery(projectRoot, epicPlanName),
             );
     }
-    const prepared = await preparePlanWorkflow(projectRoot, epicPlanName);
+    const prepared = await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, epicPlanName);
     const branch = epicBranchOf(prepared.plan?.attrs);
     if (!checkoutPlanAccess.hasCanonicalAccess() && branch && (await isGitRepository(projectRoot))) {
         await prepareTargetBranchPlansByParent(projectRoot, branch, epicPlanName);
         for (const child of await checkoutPlanDocuments.open(prepared.documentRoot).children(epicPlanName)) {
-            await preparePlanWorkflow(projectRoot, child.name);
+            await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, child.name);
         }
     }
     const state = await readEpicDeliveryState(projectRoot, epicPlanName);

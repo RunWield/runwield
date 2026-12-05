@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
@@ -15,7 +16,7 @@ import type { ReviewLedger } from "@runwield/plans/controller-state";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { approvePlanForExecution } from "../../shared/testing/ready-plan-fixture.ts";
-import { reservePlanExecution, savePlanProse } from "../../plan-store/index.ts";
+import { savePlanProse } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -176,7 +177,7 @@ async function hostedSession(
         );
         await approvePlanForExecution(projectRoot, active.planName);
         const execution = await checkoutPlanAccess.withWorkflow(projectRoot, active.planName, async () => {
-            await reservePlanExecution(active.planName, { executionMode: "non_git_in_place" });
+            await checkoutWorkflowPreparation.reserveExecution(active.planName, { executionMode: "non_git_in_place" });
             return await checkoutPlanAccess.captureExecutionContext(active.planName);
         });
         session.setActiveExecutionWorkflow({

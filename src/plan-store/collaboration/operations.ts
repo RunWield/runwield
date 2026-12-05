@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { CollaborationIntent } from "@runwield/plans/collaboration-operation-receipts";
@@ -50,7 +51,7 @@ export async function prepareCollaborationPlan(cwd: string, name: string, planId
         return;
     }
     const selection = planId ? await selectLocalPlanAccess(cwd, planId, true) : undefined;
-    await (await import("../preparation.ts")).preparePlanWorkflow(cwd, name, selection);
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, name, selection);
 }
 export async function collaborationPlanLocation(cwd: string, name: string, options: { readOnly?: boolean } = {}) {
     if (projects.home.current()) return { documentRoot: cwd, plan: await checkoutPlanDocuments.open(cwd).load(name) };

@@ -232,7 +232,7 @@ test("plan_written returns a conversation outcome and the reply-or-revise rule w
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
         });
-        const { ensurePlanIdentity } = await import("../plan-store/index.ts");
+        const { ensurePlanIdentity } = await import("@runwield/plans/checkout-plan-identity");
         const before = await ensurePlanIdentity(projectRoot, "target");
         const session = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
         try {

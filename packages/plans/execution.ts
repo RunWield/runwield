@@ -119,6 +119,7 @@ export interface PlanWorkflowAttempt {
     deliveredInput?: PackagePublicationReference;
 }
 
+/** The host's requested execution target, proposed attempt, and reviewed revision. */
 export interface PlanExecutionReservation {
     targetBranch?: string;
     suggestedAttemptId?: string;
@@ -126,7 +127,10 @@ export interface PlanExecutionReservation {
     expectedRevision?: string;
 }
 
+/** The immutable documents reserved for dispatch with a package execution attempt. */
 export interface FrozenPlanExecutionDocuments {
+    /** The combined documents from the reserved input, including required Plan family members. */
     planBody: string;
+    /** The selected Plan's approved context Markdown. */
     approvedMarkdown: string;
 }

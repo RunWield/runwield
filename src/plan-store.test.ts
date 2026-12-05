@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -47,7 +48,6 @@ import {
 import {
     clearPlanCollaborationMetadata,
     createPulledCollaborationPlan,
-    ensurePlanIdentity,
     onboardExternalPlan,
     operatePlanFile,
     saveChildFeaturePlans,

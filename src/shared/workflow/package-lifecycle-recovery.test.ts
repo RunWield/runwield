@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -44,7 +45,6 @@ import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lif
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
@@ -477,7 +477,11 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
         equal((await importPlanPackages(f.identity, source)).kind, "committed");
         const p = await read(f.identity, "legacy-id");
         const selection = { identity: f.identity, planId: "legacy-id", expectedRevision: p.metadata.revision };
-        const prepared = await preparePlanWorkflow(f.root, "legacy", retainLocalPlanAccess(selection));
+        const prepared = await checkoutWorkflowPreparation.prepareWorkflow(
+            f.root,
+            "legacy",
+            retainLocalPlanAccess(selection),
+        );
         equal(prepared.registryRoot, f.root);
         equal(prepared.plan?.attrs.worktreeId, "legacy-attempt");
         equal(prepared.plan?.path, join(path, "docs/plans/legacy.md"));
@@ -495,7 +499,11 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
         equal(await fs.readFile(join(path, "dirty-code.txt"), "utf8"), "unfinished work\n");
         equal((await read(f.identity, "legacy-id")).metadata.workflow?.attempt, undefined);
         await fs.writeFile(join(path, "docs/plans/legacy.md"), markdown + "Changed retained authority\n");
-        const continued = await preparePlanWorkflow(f.root, "legacy", retainLocalPlanAccess(selection));
+        const continued = await checkoutWorkflowPreparation.prepareWorkflow(
+            f.root,
+            "legacy",
+            retainLocalPlanAccess(selection),
+        );
         equal(continued.plan?.path, join(path, "docs/plans/legacy.md"));
         ok(continued.plan?.markdown.includes("Changed retained authority"));
         const beforePassiveRead = await fs.readFile(

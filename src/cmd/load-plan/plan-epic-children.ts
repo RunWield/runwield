@@ -1,5 +1,6 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { preparePlanDependencies } from "../../plan-store/index.ts";
+
 /**
  * @module cmd/load-plan/plan-epic-children
  * Reading an Epic's child Plans: counting, labelling, and gating on them.
@@ -266,7 +267,7 @@ export async function confirmChildFeatureDependencies(
     const dependencies = Array.isArray(plan.attrs.dependencies) ? plan.attrs.dependencies : [];
     if (dependencies.length === 0) return true;
 
-    await preparePlanDependencies(projectRoot, plan.attrs.parentPlan);
+    await checkoutWorkflowPreparation.prepareDependencies(projectRoot, plan.attrs.parentPlan);
     const dependencyStates = await checkoutPlanDocuments
         .open(projectRoot)
         .siblingDependencies(plan.attrs.parentPlan, dependencies);

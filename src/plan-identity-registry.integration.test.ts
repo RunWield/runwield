@@ -1,14 +1,15 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "./shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "./shared/testing/retained-plan-fixture.ts";
-import { preparePlanWorkflow } from "./plan-store/index.ts";
+
 import { test } from "node:test";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals, assertRejects } from "./testing/assertions.ts";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "./plan-store/index.ts";
 
 import { defineCommittedGitFixture, git } from "./shared/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
@@ -121,7 +122,7 @@ for (const status of ["completed", "planning"] as const) {
                 assertEquals(opened.plan?.body, "# Authoritative child\n\nImplemented body.\n");
                 if (status === "completed") {
                     assertEquals((await loadPlanActionEvidence(f.root, planId)).kind, "invalid_action");
-                    await preparePlanWorkflow(f.root, planName);
+                    await checkoutWorkflowPreparation.prepareWorkflow(f.root, planName);
                     const evidence = await loadPlanActionEvidence(f.root, planId);
                     assertEquals(evidence.kind, "success");
                     if (evidence.kind === "success") assertEquals(evidence.evidence.status, "implemented");

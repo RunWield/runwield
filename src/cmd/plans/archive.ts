@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
@@ -5,7 +6,7 @@ import type { ArchivedPlanEntry, PlanListEntry as PlanEntry } from "@runwield/pl
 
 import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
 import { discoverPlanDocumentRoot } from "../../plan-store/index.ts";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 /**
  * @module cmd/plans/archive
  * Archive, list, and restore saved Plans.
@@ -37,7 +38,7 @@ async function confirmArchivePlanRoot(cwd: string, name: string): Promise<void> 
         : await confirmProjectDirectory(target.path);
     if (!confirmed) throw new DirectoryStartupCanceled("Project startup canceled");
     if (!(await admitProjectWithIdentityChoice(cwd))) throw new DirectoryStartupCanceled("Project startup canceled");
-    await preparePlanWorkflow(cwd, name);
+    await checkoutWorkflowPreparation.prepareWorkflow(cwd, name);
 }
 
 type PlanStatus = PlanEntry["attrs"]["status"];
@@ -155,7 +156,8 @@ async function archivePlansByStatusTransactionally(
     status: PlanStatus,
     archiveOptions: ArchiveOptions,
 ): Promise<BulkArchiveResult> {
-    for (const plan of await checkoutPlanDocuments.open(cwd).list()) await preparePlanWorkflow(cwd, plan.name);
+    for (const plan of await checkoutPlanDocuments.open(cwd).list())
+        await checkoutWorkflowPreparation.prepareWorkflow(cwd, plan.name);
     const plans = await checkoutPlanDocuments.open(cwd).list();
     const childrenByParent = new Map<string, PlanEntry[]>();
     for (const plan of plans) {

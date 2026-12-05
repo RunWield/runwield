@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import {
     acknowledgeTaskCompletion,
@@ -11,7 +12,7 @@ import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
-import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
@@ -697,7 +698,10 @@ export async function executeSingleEngineerPlan({
             error: `Prepared execution Plan is missing: ${planName}`,
         };
     }
-    const frozenDocuments = await readFrozenPlanExecutionDocuments(planName, executionContext.packageInput);
+    const frozenDocuments = await checkoutWorkflowPreparation.readFrozenExecutionDocuments(
+        planName,
+        executionContext.packageInput,
+    );
     if (approvalEvidence?.reviewOperationId && executionContext.nonGitInPlace && !frozenDocuments) {
         if (!retainedApprovedExecutionStillCurrent(preparedPlan, approvalEvidence.reviewOperationId))
             return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };

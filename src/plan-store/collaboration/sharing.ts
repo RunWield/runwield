@@ -10,7 +10,7 @@ import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { ensurePlanIdentity } from "../checkout-mutations.ts";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
 import { assertOwnedPlanPullResult, bindPlanPull, type OwnedPlanPullResult } from "./pull.ts";
 import { assertOwnedPlanPushResult, bindPlanPush } from "./push.ts";

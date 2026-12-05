@@ -1,4 +1,4 @@
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
+import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 /**
  * Real-store fixture setup for legacy and interrupted states that authoring cannot create.
@@ -56,14 +56,14 @@ export async function holdPlanFixtureCatalogLock<T>(cwd: string, action: () => P
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import { capturePackageWorkflowInput } from "../../plan-store/workflows.ts";
+import { projectPlanFiles, type PackagePlanTarget } from "@runwield/plans/project-plan-files";
 import { updatePlanPackageMetadata, type FrozenExecutionPublicationPolicy } from "@runwield/plans/package-storage";
 /** Arrange an already delivered attempt for read-only catalog/progress scenarios. */
 export async function seedPlanAttemptReference(cwd: string, name: string, attemptId: string): Promise<void> {
     await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         const identity = currentPackageProject()!;
         const plan = await selectedPackage(name);
-        const input = await capturePackageWorkflowInput(name);
+        const input = await capturePlanFixtureInput(name);
         await updatePlanPackageMetadata(identity, plan.metadata.planId, plan.metadata.revision, {
             workflow: {
                 attempt: {
@@ -94,7 +94,6 @@ export async function seedPlanPublicationPolicy(
 }
 
 import { inspectControllerView } from "@runwield/plans/workflow-controller";
-import { assertPackageWorkflowInput } from "../../plan-store/workflows.ts";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
@@ -121,9 +120,14 @@ export async function openPlanFixturePackageLocks(cwd: string, name: string) {
 export async function inspectPlanFixtureView(...args: Parameters<typeof inspectControllerView>) {
     return await inspectControllerView(...args);
 }
-/** Assert retained review evidence without advancing the review or execution. */
-export async function assertPlanFixtureInput(...args: Parameters<typeof assertPackageWorkflowInput>) {
-    return await assertPackageWorkflowInput(...args);
+/** Capture or assert real retained review inputs while arranging compatibility fixtures. */
+export async function capturePlanFixtureInput(target: PackagePlanTarget): Promise<PackageWorkflowInput> {
+    const selection = currentPackageSelection()!;
+    return await projectPlanFiles.forOwner(selection.identity).captureReviewInput(target, selection);
+}
+export async function assertPlanFixtureInput(target: PackagePlanTarget, input: PackageWorkflowInput): Promise<void> {
+    const selection = currentPackageSelection()!;
+    await projectPlanFiles.forOwner(selection.identity).assertReviewInput(target, selection, input);
 }
 /** Locate evidence for deliberate corruption and filesystem-observation qualification. */
 export function planFixtureEvidenceDirectory(identity: ProjectStoreIdentity) {

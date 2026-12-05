@@ -1,8 +1,9 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { legacyPlanFixturePath } from "../../shared/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { fileURLToPath } from "node:url";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "../../constants.ts";
@@ -58,7 +59,7 @@ async function makePlanFile(root?: string, body = "Do the thing."): Promise<Plan
         summary: "Do the thing",
         affectedPaths: [],
     });
-    await preparePlanWorkflow(dir, "plan");
+    await checkoutWorkflowPreparation.prepareWorkflow(dir, "plan");
     return { dir, planPath: (await checkoutPlanDocuments.open(dir).load("plan"))!.path };
 }
 

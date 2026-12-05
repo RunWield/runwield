@@ -1,7 +1,8 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
@@ -11,8 +12,9 @@ import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
 /** Prepare the authoritative Plan document immediately before a workflow session starts. */
 export async function prepareSessionPlanningWorktree(projectRoot: string, planName: string, expectedRevision?: string) {
-    if (checkoutPlanAccess.hasCanonicalAccess()) return await preparePlanWorkflow(projectRoot, planName);
-    await preparePlanWorkflow(projectRoot, planName);
+    if (checkoutPlanAccess.hasCanonicalAccess())
+        return await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     await checkoutPlanLocations.recoverMissingExecutionCheckoutForPlanning(projectRoot, planName);
     const location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const staleApproval = () =>

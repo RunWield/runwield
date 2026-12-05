@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -23,7 +24,6 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";

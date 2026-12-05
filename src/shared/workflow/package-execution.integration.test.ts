@@ -1,3 +1,7 @@
+import {
+    type PackageExecutionContinuation,
+    checkoutWorkflowPreparation,
+} from "@runwield/plans/checkout-workflow-preparation";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
@@ -13,7 +17,7 @@ import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-data
 import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
-import { executePlanAction, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { executePlanAction } from "../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
@@ -31,7 +35,6 @@ import { join } from "node:path";
 import { create, read, packageFixture, startDriver } from "../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
-import type { PackageExecutionContinuation } from "../../plan-store/workflows.ts";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
@@ -474,7 +477,7 @@ test("two linked clones racing execution retain one package attempt and one code
         equal(location.plan?.attrs.worktreeId, entries[0].id);
         equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), false);
         const current = await read(f.identity);
-        const prepared = await preparePlanWorkflow(
+        const prepared = await checkoutWorkflowPreparation.prepareWorkflow(
             otherIdentity.checkoutRoot,
             "one",
             retainLocalPlanAccess({
@@ -505,7 +508,7 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
         const admitted = await projects.checkout.admit(projectRoot);
         ok(admitted.kind === "existing");
         const identity = admitted.identity;
-        await create(identity, {
+        const parent = await create(identity, {
             planId: "parent",
             name: "parent",
             documents: { "context.md": "# Required parent context\n", "validation.md": "Parent verification\n" },
@@ -572,8 +575,29 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                     );
                     await rejects(fs.access(join(result.executionContext!.executionCwd!, "docs/plans/one.md")));
                     const input = current.metadata.workflow!.attempt!.input;
-                    await fs.writeFile(join(p.path, "context.md"), "# Later editor change\n");
+                    await fs.writeFile(join(p.path, "context.md"), "# Later child edit\n");
+                    await fs.writeFile(join(parent.path, "context.md"), "# Later parent edit\n");
                     deepEqual((await read(identity)).metadata.workflow!.attempt!.input, input);
+                    const execution = result.executionContext!;
+                    await checkoutPlanAccess.resumeAttempt(
+                        projectRoot,
+                        execution.packageSelection!,
+                        execution.packageAttemptId,
+                        async () => {
+                            const frozen = await checkoutWorkflowPreparation.readFrozenExecutionDocuments(
+                                "one",
+                                execution.packageInput,
+                            );
+                            ok(frozen);
+                            ok(frozen.planBody.includes("# A Plan"));
+                            ok(frozen.planBody.includes("Run checks."));
+                            ok(frozen.planBody.includes("# Required parent context"));
+                            ok(frozen.planBody.includes("Parent verification"));
+                            ok(!frozen.planBody.includes("# Later child edit"));
+                            ok(!frozen.planBody.includes("# Later parent edit"));
+                        },
+                        "one",
+                    );
                     await rejects(
                         (
                             await (
@@ -670,7 +694,10 @@ test("attempt authority rejects owner, repository and Plan substitution while a 
                 await rejects(loadPackageWorkflowPlan("one"), /different Plan/);
                 await fs.writeFile(registryPath, registry);
                 await git(f.root, ["worktree", "remove", "--force", workflow.executionCwd!]);
-                equal((await preparePlanWorkflow(f.root, "one")).plan?.path, join(p.path, "context.md"));
+                equal(
+                    (await checkoutWorkflowPreparation.prepareWorkflow(f.root, "one")).plan?.path,
+                    join(p.path, "context.md"),
+                );
                 equal((await read(f.identity)).metadata.definition.status, "in_progress");
                 equal((await inspectWorktreeRegistry(f.root)).entries.length, 1);
             },

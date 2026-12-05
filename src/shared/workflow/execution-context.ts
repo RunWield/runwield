@@ -1,3 +1,5 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import {
@@ -10,7 +12,7 @@ import {
 } from "@runwield/project-runtime/retained-worktrees";
 import { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "../../plan-store/index.ts";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { preparePlanController } from "../../plan-store/index.ts";
+
 import { resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
@@ -21,7 +23,6 @@ import { resolveReviewTarget, type ReviewTarget } from "@runwield/workflow/revie
 
 import { isPlannedChangeClassification, normalizeExecutionMode, parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 import { describeRegistryAmbiguity } from "@runwield/project-runtime/retained-registry";
 import { restoreRetainedCheckout, type RetainedWorktreeReference } from "@runwield/project-runtime/retained-recovery";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
@@ -272,7 +273,7 @@ export async function resolveValidationExecutionContext(
         if (ambiguity) return blocked("worktree_registry_ambiguous", ambiguity);
         throw error;
     }
-    const documentRoot = await preparePlanController(options.projectRoot, options.planName);
+    const documentRoot = await checkoutWorkflowPreparation.prepareController(options.projectRoot, options.planName);
     const document = await checkoutPlanDocuments.open(documentRoot).load(options.planName);
     if (document && !document.attrs.planId) await ensurePlanIdentity(documentRoot, options.planName);
     return await withProjectRuntimeReadScope(() => resolveValidationExecutionContextInScope(options));
@@ -763,7 +764,7 @@ async function resolveValidationExecutionContextInScope({
     }
 
     await enterProjectRuntime(canonicalWorktreePath);
-    await preparePlanController(canonicalWorktreePath, planName);
+    await checkoutWorkflowPreparation.prepareController(canonicalWorktreePath, planName);
     const bindingRepair = await reconcilePlanExecutionBinding(canonicalWorktreePath, planName, worktreeId);
     if (bindingRepair.identityRepaired) selfHealNotices.push({ kind: "execution_plan_fixed", planName });
     const persistedLegacyExecutionMode = bindingRepair.legacyExecutionMode;

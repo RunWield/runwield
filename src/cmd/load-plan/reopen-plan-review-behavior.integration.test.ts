@@ -1,3 +1,4 @@
+import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
@@ -11,7 +12,6 @@ import {
     getCurrentSystemPrompt,
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { ensurePlanIdentity } from "../../plan-store/index.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";

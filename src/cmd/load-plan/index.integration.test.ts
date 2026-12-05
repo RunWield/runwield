@@ -1,3 +1,4 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { create as createPlanPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 import {
@@ -7,7 +8,7 @@ import {
     seedPlanController,
 } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { preparePlanWorkflow } from "../../plan-store/index.ts";
+
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { bashFixtureExecutable } from "../../../scripts/bash-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -2275,7 +2276,7 @@ test("load-plan recovery rejects replaced worktree registry evidence before muta
                     createdAt: "2026-01-01T00:00:00.000Z",
                     updatedAt: "2026-01-01T00:00:00.000Z",
                 });
-                await preparePlanWorkflow(projectRoot, "failed-worktree");
+                await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, "failed-worktree");
                 const evidence = await loadPlanActionEvidence(projectRoot, "plan-failed-worktree");
                 if (evidence.kind !== "success") throw new Error(evidence.message);
                 // Replace the actual attempt, not a retired Plan front-matter pointer.

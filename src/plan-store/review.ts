@@ -1,10 +1,10 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@runwield/plans/individual-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
-import { preparePlanWorkflow } from "./index.ts";
 
 import { recordPlanEvent } from "./events.ts";
 import { recordReviewTransitionOutcome } from "./transitions.ts";
@@ -18,7 +18,7 @@ export interface SharedPlanReviewActionOptions extends IndividualReviewDecisionO
 
 const checkoutReviewObservation = {
     async admitCheckout(cwd: string, planName: string) {
-        await preparePlanWorkflow(cwd, planName);
+        await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
         const location = await checkoutPlanLocations.resolve(cwd, planName);
         return { documentRoot: location.documentRoot, planPath: location.plan?.path };
     },

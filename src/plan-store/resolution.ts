@@ -1,13 +1,13 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type ResolvedCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess, type PlanAccess, type PlanDocumentTarget } from "@runwield/plans/checkout-access";
 import { importLocalPlanReference } from "./access.ts";
-import { LegacyPackageContinuation } from "./workflows.ts";
 
 import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
-import { preparePlanWorkflow } from "./index.ts";
+
 import { realpath as fsRealpath } from "node:fs/promises";
 import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
@@ -136,21 +136,15 @@ export async function resolvePlanWithPrimaryRecovery(
         const local = await importLocalPlanReference(projectRoot, planArg);
         if (local) return await resolvePlanWithPrimaryRecovery(projectRoot, local.name, local.access);
     }
-    if (packageSelection) {
-        try {
-            return await checkoutPlanAccess.withAccess(
-                projectRoot,
-                packageSelection,
-                () => resolvePlanWithPrimaryRecovery(projectRoot, planArg),
-                planArg,
-            );
-        } catch (error) {
-            if (!(error instanceof LegacyPackageContinuation)) throw error;
-            return await resolvePlanWithPrimaryRecovery(error.repositoryRoot, error.planName);
-        }
-    }
+    if (packageSelection)
+        return await checkoutPlanAccess.withAccess(
+            projectRoot,
+            packageSelection,
+            () => resolvePlanWithPrimaryRecovery(projectRoot, planArg),
+            planArg,
+        );
     if (currentPackageSelection()) {
-        const location = await preparePlanWorkflow(projectRoot, planArg);
+        const location = await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planArg);
         if (!location.plan) throw new Error("Canonical package Plan is unavailable.");
         return { plan: { ...location.plan, planName: planArg } };
     }
@@ -158,7 +152,7 @@ export async function resolvePlanWithPrimaryRecovery(
     if (isPlanIdArgument(planArg)) {
         const selected = await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg);
         if (!selected) throw new Error("Plan not found.");
-        await preparePlanWorkflow(projectRoot, selected.planName);
+        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, selected.planName);
         return {
             plan: await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg),
         };
@@ -170,7 +164,7 @@ export async function resolvePlanWithPrimaryRecovery(
     } catch {
         return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(planArg) };
     }
-    await preparePlanWorkflow(projectRoot, name);
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, name);
     const location = await checkoutPlanLocations.inspect(projectRoot, name, { loadFromTarget: true });
     if (location.archived) {
         throw new Error(`This Plan is archived. Run wld plans archive restore ${name} before continuing it.`);
