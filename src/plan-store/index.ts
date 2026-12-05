@@ -58,12 +58,6 @@ export { runPlansDoctor } from "./doctor.ts";
 // Named effect coordination derives its lock resources internally; callers perform external Git effects.
 export { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "./transitions.ts";
 
-export {
-    hasRetainedPublicationReceipt,
-    retainPublicationCompletion,
-    recordPublicationObservation,
-    type RetainedPublicationCompletion,
-} from "./publication-observations.ts";
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
 export { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "./execution-recovery.ts";
 export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";

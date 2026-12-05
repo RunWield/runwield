@@ -4319,8 +4319,11 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 
 - Given one Plan with a failed validation, a repair round, and confirmed publication, the journal records separate
   validation and repair identities and one confirmed-delivery attempt, including after restart.
-- Given either full cleanup or an attempt already at `cleanup_complete`, when cleanup repeats, its stable publication
-  identity produces no second journal row. Keeping user files does not remove the confirmed-publication observation.
+- Given a canonical Plan package with a confirmed delivery, full cleanup and cleanup resumed at `cleanup_complete`
+  use the sealed Plan classification and delivery attempt identity. Repeated cleanup produces no second journal row.
+  Stalled coverage writes leave Work Record settlement and attempt pruning available. An older observation cannot
+  replace the coverage or delivery evidence for a newer attempt.
+- Given cleanup that keeps user files, the confirmed-publication observation remains available.
 - Given disabled collection or an unwritable journal, publication still completes and prunes. Where controller evidence
   can be retained, coverage is incomplete with a content-free reason. A process death before recording leaves
   incomplete coverage and no invented outcome; restart does not backfill the missed measurement. A death after recording

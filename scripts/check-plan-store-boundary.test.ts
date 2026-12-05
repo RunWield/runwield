@@ -928,6 +928,20 @@ test("checkout Plan publication has one owner entry point", async () => {
         `import { sealPackagePublication } from "${entry}";`,
     ])
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    equal(
+        inspectPlanStoreImports(
+            "packages/workflow/publication-machine.ts",
+            'import { readControllerRecord } from "@runwield/plans/workflow-controller";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/workflow/publication-machine.ts",
+            'import { openRetainedPublicationCompletion } from "../plans/retained-publication-completion.ts";',
+        ).length,
+        1,
+    );
     const { checkoutPlanPublication } = await import("@runwield/plans/checkout-publication");
     deepEqual(Object.keys(checkoutPlanPublication), [
         "withScope",
@@ -945,6 +959,7 @@ test("checkout Plan publication has one owner entry point", async () => {
         "prepareRecording",
         "prepareInPlace",
         "settleInPlace",
+        "retainedCompletion",
     ]);
 });
 

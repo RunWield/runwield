@@ -16,12 +16,6 @@ import {
     retainedPublicationCopiesForCheckout,
     samePackagePublicationReference,
 } from "@runwield/plans/publication-copies";
-import {
-    hasRetainedPublicationReceipt,
-    recordPublicationObservation,
-    retainPublicationCompletion,
-    type RetainedPublicationCompletion,
-} from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
@@ -40,8 +34,7 @@ import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-wo
 
 import { preparePublishedDeliveryEvidence } from "./delivery-evidence.ts";
 import { assertHostValidationLive, type VerifiedHostValidationResult } from "./host-contract.ts";
-import type { JournalResult } from "./metrics.ts";
-import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
+import { workflowMetrics, type JournalResult } from "./metrics.ts";
 
 import {
     advancePublicationAttempt,
@@ -367,7 +360,7 @@ export async function readPublicationForResume(
             // Reopening a pruned attempt requires the owner's settled receipt.
             await readPublishedDeliverySources(projectRoot, snapshot);
             await checkoutPlanPublication.assertOwner(snapshot);
-        } else if (!(await hasRetainedPublicationReceipt(projectRoot, snapshot))) {
+        } else if (!(await checkoutPlanPublication.retainedCompletion.hasReceipt(projectRoot, snapshot))) {
             throw new Error("Publication has no retained receipt in this project.");
         }
         return { record: snapshot, registered: false };
@@ -693,33 +686,53 @@ async function settlePublicationIndex(
     }
 }
 
+async function retainPublicationCompletion(projectRoot: string, attempt: PublicationAttempt, deadline?: number) {
+    const completion = await checkoutPlanPublication.retainedCompletion.open(projectRoot, attempt);
+    if (!completion) return null;
+    let { historyEpoch } = completion;
+    if (!historyEpoch) {
+        try {
+            historyEpoch = workflowMetrics.journal.resolveEpoch(
+                workflowMetrics.projects.capturePath(projectRoot),
+            ).historyEpoch;
+        } catch {
+            historyEpoch = "unavailable";
+        }
+    }
+    return await completion.retain(
+        { eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId), historyEpoch },
+        deadline,
+    );
+}
+
+type RetainedPublicationCompletion = Awaited<ReturnType<typeof retainPublicationCompletion>>;
+
 /** Recording and coverage retention cannot hold confirmed delivery open. */
 async function observeConfirmedPublication(
     projectRoot: string,
     attempt: PublicationAttempt,
-    completion: RetainedPublicationCompletion | null,
     planKind: string | undefined,
+    retain: (deadline: number) => RetainedPublicationCompletion | Promise<RetainedPublicationCompletion>,
 ): Promise<void> {
     // Retained coverage is an observation receipt, not a retry queue. In
     // particular, legacy unverified observations are not historical measurements.
-    if (!completion?.shouldObserve) return;
-    const observed = completion.observation;
     const deadline = Date.now() + 5000;
     const pending = async () => {
-        // The index owner already parsed the exact retained delivery bytes, and
-        // retention already resolved the epoch. No Git classification or runtime
-        // reread belongs ahead of the bounded (~1s lock) journal append.
+        const retained = await retain(deadline);
+        if (!retained?.shouldObserve || Date.now() >= deadline) return;
+        const { historyEpoch } = retained;
+        // Classification came from the sealed package or retained Git delivery.
+        // The append uses that classification and the retained history epoch.
         let result: JournalResult;
         try {
-            result = await recordWorkflowOutcome(projectRoot, {
+            result = await workflowMetrics.outcomes.record(projectRoot, {
                 event: "publication_confirmed",
                 planId: attempt.planId,
                 planKind,
-                historyEpoch: observed?.historyEpoch,
+                historyEpoch,
                 category: "recovery",
                 operationId: attempt.attemptId,
                 attemptId: attempt.attemptId,
-                planName: attempt.planName,
                 outcome: "succeeded",
                 ts: attempt.verifiedAt,
                 persistenceDeadline: deadline,
@@ -727,7 +740,20 @@ async function observeConfirmedPublication(
         } catch {
             result = { persisted: false, reason: "recording_failed" };
         }
-        await recordPublicationObservation(projectRoot, attempt, result, deadline, observed?.historyEpoch);
+        const observation = {
+            eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
+            historyEpoch: result.historyEpoch || historyEpoch,
+            coverage: result.persisted ? ("complete" as const) : ("incomplete" as const),
+            ...(result.persisted ? {} : { reason: result.reason || "recording_failed" }),
+        };
+        if (retained.settle) await retained.settle(observation, deadline);
+        else
+            await checkoutPlanPublication.retainedCompletion.settleObservation(
+                projectRoot,
+                attempt,
+                observation,
+                deadline,
+            );
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -819,11 +845,16 @@ async function finishPublicationCleanup(
     // Reconciliation validates before inspecting Git or changing any receipt.
     let attempt = await reconcileStoredPublication(projectRoot, initial);
     let preservedFiles = registered ? await existingPublicationSavedFiles(attempt.executionCwd) : undefined;
-    let completion: RetainedPublicationCompletion | null = null;
+    let completion: RetainedPublicationCompletion = null;
     if (attempt.packageInput && ["publication_verified", "cleanup_complete"].includes(attempt.phase)) {
         if (!(await publishedEvidence(projectRoot, attempt)))
             throw new Error("Package delivery cannot be confirmed on its target.");
-        await checkoutPlanPublication.settle(projectRoot, attempt);
+        const planKind = await checkoutPlanPublication.settle(projectRoot, attempt);
+        if (registered && planKind) {
+            await observeConfirmedPublication(projectRoot, attempt, planKind, (deadline) =>
+                retainPublicationCompletion(projectRoot, attempt, deadline),
+            );
+        }
         const warning = await checkoutWorkRecords.settlePublished(projectRoot, attempt, workRecordMnemotecaPort);
         if (warning)
             return {
@@ -857,7 +888,8 @@ async function finishPublicationCleanup(
         }
     }
     if (attempt.phase === "cleanup_complete") {
-        await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
+        if (completion?.shouldObserve)
+            await observeConfirmedPublication(projectRoot, attempt, planKinds.get(attempt.planId), () => completion);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
     if (attempt.phase !== "publication_verified") {
@@ -879,7 +911,8 @@ async function finishPublicationCleanup(
             details: [`Could not confirm that ${attempt.targetBranch} still contains the published commits.`],
         };
     }
-    await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
+    if (completion?.shouldObserve)
+        await observeConfirmedPublication(projectRoot, attempt, planKinds.get(attempt.planId), () => completion);
     const details: string[] = [];
     const worktrees = await openHostCheckoutWorktrees(projectRoot);
     const cleaned = await worktrees.forAttempt(attempt.attemptId).cleanup({

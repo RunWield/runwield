@@ -121,6 +121,45 @@ configuration and journal locks. Cursor and ledger files store positions and del
 a process lost during delivery without treating the in-flight attempt as eligible for another send. The journal's clear
 operation can report an attempt protected by live send ownership without blocking on that owner.
 
+### Workflow outcomes
+
+`workflowMetrics.outcomes.record(cwd, observation: WorkflowOutcome)` takes the checkout, event, category, operation
+identity, outcome, and optional counts, phase, resolved linkage, observation time, history epoch, and persistence
+deadline. It returns `JournalResult` with the persistence status and any failure reason or captured history epoch.
+The recorder defaults the time at capture, derives the event and recorder IDs from the stable operation identity,
+and uses the same sanitized v2 path as other metrics.
+`workflowMetrics.outcomes.eventId(event, operationId)` returns the same ID for controller coverage records. A retry
+with the same event and operation reuses the journal identity. Missing or expired recording leaves delivery authority
+with its original owner. [Outcome recorder](../../../packages/workflow/metrics-outcomes.ts)
+
+Native outcome capture accepts an optional Plan name and managed Session locator. An explicit Plan ID takes
+precedence. Otherwise, a Session segment can supply a Plan ID only from its committed association for that name and
+instant. Missing Session evidence leaves the Plan unassigned. Without a Session segment, capture can use the attempt
+registry when the attempt was already recorded at the observation time and the name matches if provided. The Plan
+name stays in the lookup. Outcome and model usage capture share Session Runtime's
+`readCommittedSessionPlanIdAtTime(runwieldSessionId, { segmentId, ts, planName }, projectId?)`. It uses the latest
+committed association in that segment at the observation time. The association must be unambiguous, its Plan name
+must match, and the observation must precede any segment seal. The optional Project ID uses the existing Session
+Project locator.
+[Native capture](../../../src/shared/workflow/outcome-observations.ts) · [Session persistence](../../../packages/session-runtime/persistence.ts)
+
+Publication already holds the confirmed Plan ID, verification instant and retained history epoch. It calls the outcome
+recorder directly with those facts and its deadline. Workflow opens the attempt's retained completion through
+`checkoutPlanPublication.retainedCompletion`. Plans saves the delivery receipt and pending coverage before the
+append. Concurrent opens preserve existing coverage and only the first retention requests an append. A delayed
+retention cannot replace the receipt for a newer attempt. Legacy checkout coverage is guarded by the current
+attempt and controller revision. Canonical Plan packages supply classification from the sealed publication manifest
+and store coverage separately under the confirmed receipt. Exclusive directory creation claims the observation.
+The claimant flushes the claim before appending and writes a separate terminal record. An incomplete or malformed
+claim prevents replay. No lock is shared with delivery, the Plan or the catalog. Plans checks the deadline
+immediately before starting each filesystem commit. A commit already handed to the filesystem can finish after
+the deadline. Plans exposes the last known status through
+`checkoutPlanPublication.retainedCompletion.readPackageCoverage(owner, receipt)`. Implementation
+checkpoint still calls native capture from Workflow for committed Session evidence and the checkout fallback.
+[Publication machine](../../../packages/workflow/publication-machine.ts) ·
+[Publication receipts and coverage](../../../packages/plans/retained-publication-completion.ts) ·
+[Implementation checkpoint](../../../packages/workflow/implementation-checkpoint.ts)
+
 ## Driver scope and evidence
 
 Langfuse owns protocol mapping, transport, and readback. It sends content-free, fixed-name spans and correlates them with

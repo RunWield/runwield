@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { create, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
@@ -12,11 +12,64 @@ import { addEntry, findById, pruneEntry } from "@runwield/project-runtime/test-f
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { setTimeout as sleep } from "node:timers/promises";
+import { workflowMetrics } from "@runwield/workflow/metrics";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+
+interface PublicationMeasurement {
+    event: string;
+    eventId: string;
+    attemptId: string;
+    planId: string;
+    planKind: string;
+}
+
+async function publicationMeasurements(root: string): Promise<PublicationMeasurement[]> {
+    const path = workflowMetrics.projects.journalPath(root);
+    try {
+        const journal = await fs.readFile(path, "utf8");
+        return journal
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line): PublicationMeasurement => JSON.parse(line))
+            .filter(({ event }) => event === "publication_confirmed");
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+        throw error;
+    }
+}
+
+async function assertMeasuredPackagePublication(
+    fixture: Awaited<ReturnType<typeof import("./testing/package-publication-fixture.ts").publicationFixture>>,
+) {
+    const plan = await read(fixture.identity);
+    const delivery = plan.metadata.workflow?.delivery;
+    ok(delivery);
+    const { attemptId } = delivery.source;
+    const eventId = workflowMetrics.outcomes.eventId("publication_confirmed", attemptId);
+    const metrics = await publicationMeasurements(fixture.root);
+    equal(metrics.length, 1);
+    const [metric] = metrics;
+    equal(metric.eventId, eventId);
+    equal(metric.attemptId, attemptId);
+    equal(metric.planId, plan.metadata.planId);
+    equal(metric.planKind, "PLANNED_CHANGE");
+    const observation = await checkoutPlanPublication.retainedCompletion.readPackageCoverage(
+        fixture.identity,
+        delivery,
+    );
+    equal(observation?.eventId, eventId);
+    equal(observation?.coverage, "complete");
+    equal(observation?.attemptId, attemptId);
+}
 
 test("a saved host attempt exports sealed evidence after shutdown during proved publication cleanup", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
     const fixture = await publicationFixture(true);
     try {
+        setExactProjectCustomSetting("workflowMetrics", true, fixture.root);
         const currentPlanPath = join(fixture.p.path, "context.md");
         const approvedPlan = await fs.readFile(currentPlanPath, "utf8");
         const stopped = await fixture.drive("package_settlement");
@@ -43,6 +96,7 @@ test("a saved host attempt exports sealed evidence after shutdown during proved 
         equal(interrupted.code, 0, interrupted.text);
         const cleaned = await findById(fixture.root, attemptId);
         equal(cleaned?.publication?.phase, "cleanup_complete");
+        await assertMeasuredPackagePublication(fixture);
         const publicationPath = join(evidenceDirectory, "publication.md");
         await rejects(fs.access(publicationPath));
 
@@ -80,8 +134,199 @@ test("a saved host attempt exports sealed evidence after shutdown during proved 
         equal(await fs.readFile(planPath, "utf8"), approvedPlan);
         equal(await fs.readFile(currentPlanPath, "utf8"), editedPlan);
         deepEqual((await read(fixture.identity)).metadata.workflow?.delivery, sealed);
+        await assertMeasuredPackagePublication(fixture);
         equal(await git(fixture.remote, ["rev-parse", "main"]), sealed.publishedCommit);
     } finally {
+        await fixture.cleanup();
+    }
+});
+
+for (const { recording, resume } of [
+    { recording: true, resume: false },
+    { recording: true, resume: true },
+    { recording: false, resume: false },
+]) {
+    test(`canonical publication cleanup retains ${recording ? "complete" : "disabled"} observation coverage (resumed: ${resume})`, async () => {
+        const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
+        const fixture = await publicationFixture();
+        try {
+            setExactProjectCustomSetting("workflowMetrics", recording, fixture.root);
+            if (resume) {
+                const stopped = await fixture.drive("cleanup_receipt");
+                equal(stopped.code, 86, stopped.text);
+                const entry = await findById(fixture.root, fixture.config.attemptId);
+                equal(entry?.publication?.phase, "cleanup_complete");
+                deepEqual(await publicationMeasurements(fixture.root), []);
+            }
+            const result = await fixture.drive();
+            equal(result.code, 0, result.text);
+            equal(await findById(fixture.root, fixture.config.attemptId), null);
+            if (recording) {
+                await assertMeasuredPackagePublication(fixture);
+            } else {
+                const { metadata } = await read(fixture.identity);
+                equal(metadata.definition.status, "verified");
+                const delivery = metadata.workflow?.delivery;
+                ok(delivery);
+                const observation = await checkoutPlanPublication.retainedCompletion.readPackageCoverage(
+                    fixture.identity,
+                    delivery,
+                );
+                equal(observation?.attemptId, fixture.config.attemptId);
+                equal(observation?.coverage, "incomplete");
+                equal(observation?.reason, "disabled");
+                deepEqual(await publicationMeasurements(fixture.root), []);
+            }
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+}
+
+test("canonical coverage contends once and malformed evidence cannot create or replay an observation", async () => {
+    const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
+    const { openPublication } = await import("@runwield/workflow/publication-runtime");
+    const fixture = await publicationFixture();
+    try {
+        setExactProjectCustomSetting("workflowMetrics", true, fixture.root);
+        const stopped = await fixture.drive("package_settlement");
+        equal(stopped.code, 86, stopped.text);
+        const registered = (await findById(fixture.root, fixture.config.attemptId))?.publication;
+        ok(registered);
+        const attempt = await fixture.scope(async () => {
+            const verified = await openPublication(fixture.root).resume(registered).verify();
+            await checkoutPlanPublication.settle(fixture.root, verified);
+            return verified;
+        });
+        const plan = await read(fixture.identity);
+        const delivery = plan.metadata.workflow?.delivery;
+        ok(delivery);
+
+        const store = checkoutPlanPublication.retainedCompletion;
+        const pending = {
+            eventId: workflowMetrics.outcomes.eventId("publication_confirmed", attempt.attemptId),
+            historyEpoch: "initial",
+        };
+        const settle = await fixture.scope(async () => {
+            const contenders = await Promise.all([
+                store.open(fixture.root, attempt),
+                store.open(fixture.root, attempt),
+            ]);
+            const deadline = Date.now() + 5000;
+            const results = await Promise.all(contenders.map((contender) => contender?.retain(pending, deadline)));
+            const winners = results.filter((result) => result?.shouldObserve);
+            equal(winners.length, 1);
+            const settle = winners[0]?.settle;
+            ok(settle);
+            return settle;
+        });
+
+        const directory = join(dirname(dirname(plan.path)), "internal", "plan-packages", "publication-coverage");
+        const files = await fs.readdir(directory);
+        equal(files.length, 1);
+        const receiptDirectory = join(directory, files[0]);
+        deepEqual(await fs.readdir(receiptDirectory), ["pending.json"]);
+        const claim = join(receiptDirectory, "pending.json");
+        const terminal = join(receiptDirectory, "terminal.json");
+        const incomplete = await store.readPackageCoverage(fixture.identity, delivery);
+        equal(incomplete?.reason, "recording_unconfirmed");
+        const deadline = Date.now() + 5000;
+        await Promise.all([
+            settle({ ...pending, coverage: "complete" }, deadline),
+            settle({ ...pending, coverage: "incomplete", reason: "recording_failed" }, deadline),
+        ]);
+        const complete = await store.readPackageCoverage(fixture.identity, delivery);
+        equal(complete?.coverage, "complete");
+        await settle({ ...pending, coverage: "incomplete", reason: "disabled" }, deadline);
+        deepEqual(await store.readPackageCoverage(fixture.identity, delivery), complete);
+
+        await fs.writeFile(
+            terminal,
+            JSON.stringify({
+                ...pending,
+                attemptId: attempt.attemptId,
+                coverage: "complete",
+                reason: "private filesystem path",
+            }),
+        );
+        deepEqual(await store.readPackageCoverage(fixture.identity, delivery), incomplete);
+
+        await fs.writeFile(claim, JSON.stringify({ attemptId: attempt.attemptId, coverage: "invented" }));
+        const resumed = await fixture.drive();
+        equal(resumed.code, 0, resumed.text);
+        equal(await findById(fixture.root, attempt.attemptId), null);
+        deepEqual(await publicationMeasurements(fixture.root), []);
+        deepEqual(await store.readPackageCoverage(fixture.identity, delivery), {
+            attemptId: attempt.attemptId,
+            eventId: pending.eventId,
+            coverage: "incomplete",
+            reason: "recording_unconfirmed",
+        });
+        const settled = (await read(fixture.identity)).metadata;
+        equal(settled.definition.status, "verified");
+        deepEqual(settled.workflow?.delivery, delivery);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("canonical coverage stalled after flush cannot delay prune or replace a newer delivery", async () => {
+    const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
+    const fixture = await publicationFixture();
+    const marker = join(fixture.root, ".wld", "coverage-fixture");
+    const waitForMarker = async (suffix: string) => {
+        const deadline = Date.now() + 60_000;
+        while (Date.now() < deadline) {
+            if (
+                await fs.stat(`${marker}.${suffix}`).then(
+                    () => true,
+                    () => false,
+                )
+            )
+                return;
+            await sleep(25);
+        }
+        throw new Error(`Publication did not reach ${suffix} with the observation flush blocked`);
+    };
+    const readCoverage = checkoutPlanPublication.retainedCompletion.readPackageCoverage;
+    const firstAttempt = fixture.config.attemptId;
+    setExactProjectCustomSetting("workflowMetrics", true, fixture.root);
+    const stalled = fixture.drive("stall_coverage_flush");
+    try {
+        await waitForMarker("flushed");
+        await waitForMarker("pruned");
+        equal(await findById(fixture.root, firstAttempt), null);
+        const first = (await read(fixture.identity)).metadata.workflow;
+        ok(first?.delivery);
+        deepEqual(first.recordingSource, first.delivery.source);
+        const incomplete = await readCoverage(fixture.identity, first.delivery);
+        equal(incomplete?.coverage, "incomplete");
+        equal(incomplete?.reason, "recording_unconfirmed");
+
+        await fixture.implementNext("# Replacement delivery\n");
+        const next = await fixture.drive();
+        equal(next.code, 0, next.text);
+        const replacement = await read(fixture.identity);
+        const current = replacement.metadata.workflow?.delivery;
+        ok(current);
+        equal(current.source.attemptId, fixture.config.attemptId);
+        ok(current.source.attemptId !== firstAttempt);
+        const complete = await readCoverage(fixture.identity, current);
+        equal(complete?.coverage, "complete");
+
+        await fs.writeFile(`${marker}.release`, "");
+        const resumed = await stalled;
+        equal(resumed.code, 0, resumed.text);
+        deepEqual((await read(fixture.identity)).metadata, replacement.metadata);
+        deepEqual(await readCoverage(fixture.identity, current), complete);
+        deepEqual(await readCoverage(fixture.identity, first.delivery), incomplete);
+        deepEqual(
+            (await publicationMeasurements(fixture.root)).map((metric) => metric.attemptId),
+            [firstAttempt, current.source.attemptId],
+        );
+    } finally {
+        await fs.writeFile(`${marker}.release`, "");
+        await stalled;
         await fixture.cleanup();
     }
 });

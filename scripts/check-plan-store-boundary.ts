@@ -544,6 +544,8 @@ const privateMembers = new Set([
     "packages/plans/lifecycle-metadata.ts",
     "packages/plans/transition-journal.ts",
     "packages/plans/workflow-controller.ts",
+    "packages/plans/retained-publication-completion.ts",
+    "packages/plans/package-publication-coverage.ts",
     projectStoreSurface,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
