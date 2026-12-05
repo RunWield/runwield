@@ -27,8 +27,6 @@ import {
     recordedProjectContextPaths,
 } from "@runwield/project-runtime/worktree-project-context";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { requestHostedSessionInteraction, emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 
 interface SetupLifecyclePlan {
@@ -43,8 +41,31 @@ interface SetupSettingsWrite {
     primaryAfter: string;
 }
 
+/** Whether the selected checkout recorded a setup attempt and how far it reached. */
+export type ExecutionSetupStatus = "pending" | "ready" | "prepared";
+
+/** A setup command the user must approve or correct. Empty text approves skipping setup. */
+export interface ExecutionSetupCommandRequest {
+    prompt: string;
+    defaultValue?: string;
+}
+
+/** Optional user interaction. Workflow keeps ownership of the setup operation and its files. */
+export interface ExecutionSetupInteraction {
+    /** Return the approved text, or null if the user did not answer. */
+    requestCommand(request: ExecutionSetupCommandRequest): Promise<string | null>;
+    emitStatus(message: string): void;
+    /** Register user cancellation until the prompt, process, and output have settled. */
+    trackCancellation(controller: AbortController): () => void;
+}
+
+export interface ExecutionSetupOptions {
+    materializedPlanPaths?: string[];
+    interaction?: ExecutionSetupInteraction;
+}
+
 interface SetupReceipt {
-    state: "pending" | "ready" | "prepared";
+    state: ExecutionSetupStatus;
     command: string;
     commitToken: string;
     head: string;
@@ -61,7 +82,7 @@ function receiptPath(cwd: string): string {
     return join(resolveProjectRuntimeLayout(cwd).selected.internalRoot, "execution-setup.json");
 }
 
-export async function readExecutionSetup(cwd: string): Promise<SetupReceipt | null> {
+async function readReceipt(cwd: string): Promise<SetupReceipt | null> {
     try {
         const receipt: SetupReceipt = JSON.parse(await readFile(receiptPath(cwd), "utf8"));
         if (
@@ -116,25 +137,21 @@ interface SetupSelection {
     confirmed: boolean;
 }
 
-async function selectSetupCommand(session: HostedSession | undefined, cwd: string): Promise<SetupSelection | null> {
+async function selectSetupCommand(
+    cwd: string,
+    interaction?: ExecutionSetupInteraction,
+): Promise<SetupSelection | null> {
     const exact = getExactProjectCustomSetting("worktree_setup_command", cwd);
     const configured = typeof exact === "string" ? exact : getCustomSetting("worktree_setup_command", "project", cwd);
     if (typeof configured === "string") return { command: configured.trim(), confirmed: false };
     if (!(await hasCommitHooks(cwd))) return null;
-    if (!session)
+    if (!interaction)
         throw new Error("Git hooks require an approved worktree_setup_command in project settings before execution.");
-    const response = await requestHostedSessionInteraction(
-        session,
-        {
-            type: RuntimeInteractionTypes.TEXT,
-            prompt: `This worktree has Git commit hooks. Enter the project's approved setup command to prepare their dependencies in ${cwd}, or leave empty if this project needs no setup in fresh worktrees. Your answer will be saved in .wld/settings.json for future worktrees. Cancel to pause execution. RunWield will not choose an installer automatically.`,
-            allowEmpty: true,
-        },
-        undefined,
-        session.getManagedOperationCapability?.() || null,
-    );
-    if (response.outcome !== "text") throw new Error("Worktree setup was not confirmed; no Agent work began.");
-    return { command: String(response.value || "").trim(), confirmed: true };
+    const command = await interaction.requestCommand({
+        prompt: `This worktree has Git commit hooks. Enter the project's approved setup command to prepare their dependencies in ${cwd}, or leave empty if this project needs no setup in fresh worktrees. Your answer will be saved in .wld/settings.json for future worktrees. Cancel to pause execution. RunWield will not choose an installer automatically.`,
+    });
+    if (command === null) throw new Error("Worktree setup was not confirmed; no Agent work began.");
+    return { command: command.trim(), confirmed: true };
 }
 
 async function snapshot(cwd: string, materializedPlanPaths?: string[]) {
@@ -247,43 +264,33 @@ async function captureSettingsWrite(cwd: string, command: string): Promise<Setup
     };
 }
 
-/** Run only explicit project configuration or an interactive answer, before lifecycle writes or Git hooks. */
-export async function prepareExecutionSetup(
-    session: HostedSession | undefined,
+async function prepare(
     cwd: string,
-    materializedPlanPaths: string[] = [],
+    { materializedPlanPaths = [], interaction }: ExecutionSetupOptions = {},
 ): Promise<void> {
     await enterProjectRuntime(cwd);
-    const saved = await readExecutionSetup(cwd);
+    const saved = await readReceipt(cwd);
     const previous = saved ? await finishSettingsWrite(cwd, saved) : null;
     if (previous?.state === "prepared") return;
-    const interactionId = `execution-setup:${crypto.randomUUID()}`;
     const controller = new AbortController();
-    session?.addActiveInteraction(interactionId, { abortController: controller });
+    const stopTracking = interaction?.trackCancellation(controller);
     try {
         if (previous) await assertSetupFilesUnchanged(cwd, previous);
         let selection: SetupSelection | null;
         if (previous) {
-            if (!session)
+            if (!interaction)
                 throw new Error("Worktree setup retry needs confirmation in a Core Session; execution remains paused.");
             // Retry is also the repair path for a mistyped or obsolete command.
-            const response = await requestHostedSessionInteraction(
-                session,
-                {
-                    type: RuntimeInteractionTypes.TEXT,
-                    prompt: `Worktree setup did not complete in ${cwd}. Confirm or correct the setup command to retry and save it in .wld/settings.json. Empty means no setup is required for fresh worktrees. Cancel to keep execution paused.`,
-                    defaultValue: previous.command,
-                    allowEmpty: true,
-                },
-                undefined,
-                session.getManagedOperationCapability?.() || null,
-            );
-            if (response.outcome !== "text") {
+            const command = await interaction.requestCommand({
+                prompt: `Worktree setup did not complete in ${cwd}. Confirm or correct the setup command to retry and save it in .wld/settings.json. Empty means no setup is required for fresh worktrees. Cancel to keep execution paused.`,
+                defaultValue: previous.command,
+            });
+            if (command === null) {
                 throw new Error("Worktree setup retry was not confirmed; execution remains paused.");
             }
-            selection = { command: String(response.value || "").trim(), confirmed: true };
+            selection = { command: command.trim(), confirmed: true };
         } else {
-            selection = await selectSetupCommand(session, cwd);
+            selection = await selectSetupCommand(cwd, interaction);
         }
         if (controller.signal.aborted) throw new Error("Worktree setup canceled; no Agent work began.");
         if (selection === null) return;
@@ -306,7 +313,7 @@ export async function prepareExecutionSetup(
             if (controller.signal.aborted) throw new Error("Worktree setup canceled; no Agent work began.");
             return;
         }
-        if (session) emitSystemStatus(session, `Preparing worktree dependencies: ${command}`);
+        interaction?.emitStatus(`Preparing worktree dependencies: ${command}`);
         const process = spawnForegroundShell({ command, cwd, signal: controller.signal });
         const [outcome, stdout, stderr] = await Promise.all([
             process.done,
@@ -314,7 +321,7 @@ export async function prepareExecutionSetup(
             processOutput.captureTail(process.stderr, PROCESS_STREAM_OUTPUT_LIMIT_BYTES),
         ]);
         const output = processOutput.formatTails(stdout, stderr).trim();
-        if (output && session) emitSystemStatus(session, output);
+        if (output) interaction?.emitStatus(output);
         if (controller.signal.aborted || outcome.terminatedBy !== null || outcome.exitCode !== 0) {
             throw new Error(
                 `Worktree setup ${outcome.terminatedBy !== null || controller.signal.aborted ? "canceled" : `failed (exit ${outcome.exitCode})`}. ` +
@@ -325,19 +332,18 @@ export async function prepareExecutionSetup(
         await writeReceipt(cwd, { ...receipt, state: "ready" });
         if (controller.signal.aborted) throw new Error("Worktree setup canceled; no Agent work began.");
     } finally {
-        session?.removeActiveInteraction(interactionId);
+        stopTracking?.();
     }
 }
 
-export async function completeExecutionSetup(cwd: string): Promise<void> {
-    const receipt = await readExecutionSetup(cwd);
+async function complete(cwd: string): Promise<void> {
+    const receipt = await readReceipt(cwd);
     if (receipt) await writeReceipt(cwd, { ...receipt, state: "prepared" });
 }
 
-/** Check before Plan reconciliation can normalize changes left by a failed hook. */
-export async function assertExecutionSetupRetrySafe(cwd: string): Promise<void> {
-    const saved = await readExecutionSetup(cwd);
-    if (!saved || saved.state === "prepared") return;
+async function reconcileRetry(cwd: string): Promise<ExecutionSetupStatus | null> {
+    const saved = await readReceipt(cwd);
+    if (!saved || saved.state === "prepared") return saved?.state ?? null;
     const receipt = await finishSettingsWrite(cwd, saved);
     // The unique token is written before Git invokes hooks and included in the
     // commit. Hooks may format those files, so prove the owned commit and path
@@ -359,18 +365,15 @@ export async function assertExecutionSetupRetrySafe(cwd: string): Promise<void> 
             committedPaths.every((path) => expectedPaths.has(path))
         ) {
             await writeReceipt(cwd, { ...receipt, state: "prepared" });
-            return;
+            return "prepared";
         }
     }
     await assertSetupFilesUnchanged(cwd, receipt);
+    return receipt.state;
 }
 
-/** Only the host's known Plan/lifecycle edits may extend the setup baseline before hooks run. */
-export async function recordExecutionSetupCheckpoint(
-    cwd: string,
-    materializedPlanPaths: string[],
-): Promise<string | undefined> {
-    const receipt = await readExecutionSetup(cwd);
+async function recordCheckpoint(cwd: string, materializedPlanPaths: readonly string[]): Promise<string | undefined> {
+    const receipt = await readReceipt(cwd);
     if (!receipt) return undefined;
     if (receipt.state === "prepared") return receipt.commitToken;
     const forcedPaths = [...materializedPlanPaths];
@@ -381,14 +384,27 @@ export async function recordExecutionSetupCheckpoint(
     return receipt.commitToken;
 }
 
-/** Persist the exact host-owned lifecycle intent before its document write. */
-export async function recordExecutionSetupLifecycle(
-    cwd: string,
-    path: string,
-    updates: Partial<PlanFrontMatter>,
-): Promise<void> {
-    const receipt = await readExecutionSetup(cwd);
+async function recordLifecycle(cwd: string, path: string, updates: Partial<PlanFrontMatter>): Promise<void> {
+    const receipt = await readReceipt(cwd);
     if (!receipt) return;
     const expected = await checkoutExecutionDocuments.prepareSetupLifecycleEvidence(cwd, path, updates);
     await writeReceipt(cwd, { ...receipt, lifecyclePlan: { path, expected } });
 }
+
+/** Prepare the selected execution checkout and use its saved receipt to recover interrupted work. */
+export const workflowExecutionSetup = {
+    /** Read setup progress without changing the checkout or receipt. */
+    async readStatus(cwd: string): Promise<ExecutionSetupStatus | null> {
+        return (await readReceipt(cwd))?.state ?? null;
+    },
+    /** Verify a retry before Plan materialization can normalize changes left by setup or a failed hook. */
+    reconcileRetry,
+    /** Run the configured or approved setup command before the lifecycle write and Git commit hooks. */
+    prepare,
+    /** Save the exact lifecycle write before applying it to the materialized Plan. */
+    recordLifecycle,
+    /** Save the preparation tree and return the token to include in the preparation commit. */
+    recordCheckpoint,
+    /** Mark an existing receipt prepared once the execution preparation transition commits. */
+    complete,
+};

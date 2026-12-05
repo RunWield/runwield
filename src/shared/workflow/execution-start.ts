@@ -15,14 +15,8 @@ import { type PlanAccess } from "@runwield/plans/checkout-access";
 
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
-import {
-    prepareExecutionSetup,
-    readExecutionSetup,
-    completeExecutionSetup,
-    assertExecutionSetupRetrySafe,
-    recordExecutionSetupCheckpoint,
-    recordExecutionSetupLifecycle,
-} from "./execution-setup.ts";
+import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
+import { sessionExecutionSetupInteraction } from "@runwield/session-runtime/execution-setup";
 import { isMissingExecutableError, captureForegroundProcess } from "@runwield/resources/process";
 import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";
 import { CLI_BIN } from "../../constants.ts";
@@ -501,7 +495,7 @@ async function startActiveExecutionWorkflowInScope({
                 },
                 projectRoot,
             );
-            await completeExecutionSetup(activeWorkflow.executionCwd);
+            await workflowExecutionSetup.complete(activeWorkflow.executionCwd);
             hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
             return activeWorkflow;
         }
@@ -616,7 +610,7 @@ async function startActiveExecutionWorkflowInScope({
             throw new Error(transition.message || `Non-Git execution preparation did not commit for ${planName}.`);
         }
         const activeWorkflow = transition.value;
-        await completeExecutionSetup(activeWorkflow.executionCwd);
+        await workflowExecutionSetup.complete(activeWorkflow.executionCwd);
         hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
         return activeWorkflow;
     }
@@ -740,9 +734,8 @@ async function startActiveExecutionWorkflowInScope({
             worktreePath: reusable.path,
             baseRef: reusableBaseRef,
         }));
-    if (reusable) await assertExecutionSetupRetrySafe(reusable.path);
-    const setupReceipt = reusable ? await readExecutionSetup(reusable.path) : null;
-    const unfinishedSetup = Boolean(setupReceipt && setupReceipt.state !== "prepared");
+    const setupStatus = reusable ? await workflowExecutionSetup.reconcileRetry(reusable.path) : null;
+    const unfinishedSetup = setupStatus !== null && setupStatus !== "prepared";
     const continuingReusableWorktree =
         !unfinishedSetup &&
         Boolean(reusable) &&
@@ -866,7 +859,7 @@ async function startActiveExecutionWorkflowInScope({
                     const created = await attempt.read();
                     if (!created) return;
                     // Setup commands can leave valuable output even on failure.
-                    if (await readExecutionSetup(created.path)) {
+                    if (await workflowExecutionSetup.readStatus(created.path)) {
                         await attempt.recordOutcome({ planId: worktreePlanId, status: "execution_failed" });
                         return;
                     }
@@ -956,8 +949,12 @@ async function startActiveExecutionWorkflowInScope({
                 );
             }
             const materializedPlanPaths = [planFile.relativePath, ...relatedPlanPaths];
-            if (needsPreparationCheckpoint)
-                await prepareExecutionSetup(hostedSession, worktree.path, materializedPlanPaths);
+            if (needsPreparationCheckpoint) {
+                await workflowExecutionSetup.prepare(worktree.path, {
+                    materializedPlanPaths,
+                    interaction: hostedSession ? sessionExecutionSetupInteraction(hostedSession) : undefined,
+                });
+            }
             const executionPlan = await checkoutPlanDocuments.open(worktree.path).load(planName);
             if (!executionPlan) throw new Error(`Plan not found in its execution worktree: ${planName}`);
             // The registry pins the baseline before preparation invokes any Git hook.
@@ -1060,7 +1057,7 @@ async function startActiveExecutionWorkflowInScope({
             if (needsExecutionStartedEvent) {
                 emitUpdatingPlanStatusToInProgress(hostedSession);
                 if (!checkoutPlanAccess.hasCanonicalAccess())
-                    await recordExecutionSetupLifecycle(
+                    await workflowExecutionSetup.recordLifecycle(
                         worktree.path,
                         planFile.relativePath,
                         buildPlanEventUpdates("execution_started", authorityStatus, {
@@ -1104,7 +1101,10 @@ async function startActiveExecutionWorkflowInScope({
                           ? []
                           : await prepareEditedSiblingPlans(worktree.path, planName, planFile.relativePath)),
                 ];
-                const preparationToken = await recordExecutionSetupCheckpoint(worktree.path, materializedPlanPaths);
+                const preparationToken = await workflowExecutionSetup.recordCheckpoint(
+                    worktree.path,
+                    materializedPlanPaths,
+                );
                 const preparation = await attempt.checkpoint({
                     phase: "preparation",
                     planId: worktreePlanId,
@@ -1224,7 +1224,7 @@ async function startActiveExecutionWorkflowInScope({
         throw new Error(transition.message || `Execution preparation did not commit for ${planName}.`);
     }
     const activeWorkflow = transition.value;
-    await completeExecutionSetup(activeWorkflow.executionCwd);
+    await workflowExecutionSetup.complete(activeWorkflow.executionCwd);
     hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
     return activeWorkflow;
 }

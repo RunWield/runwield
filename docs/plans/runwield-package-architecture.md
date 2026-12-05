@@ -504,7 +504,7 @@ Plans owns [checkout Epic branch preparation and child delivery routing](runwiel
 
 Plans owns checkout-bound document reads, editor and review evidence, linked documents, and Session artifact
 resolution for native, managed and retained sources. `checkoutPlanUpdates` owns checked document and definition
-edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
+edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also checks the exact Plan document for setup recovery and handles formatting-only recovery of an attached publication copy. Workflow owns the setup receipt and its recovery rules, along with publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
 Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
 It matches the observed Plan generation to the accepted approval and the Project Runtime registry. Plans commits
@@ -925,6 +925,35 @@ uses the verified delivery and remains available when automatic generation was d
 preference remains readable and writable. Confirmed publication still settles its recorded checkout cleanup and preserves leftover files.
 Plans owns archive retention and the Plan import’s one-time choice. Workflow commits that answer with its delivery setting in the same Project file, so an interrupted import can recover the choice. Review and validation command
 settings retain their existing owners. [Workflow execution preferences](../../packages/workflow/execution-preferences.ts)
+
+### Worktree setup
+
+Workflow owns command selection and approval, setup effects, and the receipt for the selected execution checkout.
+The native execution coordinator calls `workflowExecutionSetup` through `@runwield/workflow/execution-setup`.
+It supplies the checkout and the paths of the materialized Plans. A host with a live Session can bind
+`sessionExecutionSetupInteraction(session)` through `@runwield/session-runtime/execution-setup`. The adapter
+presents the text prompt and command status through the existing Session events and registers the operation with Stop.
+A host without a Session can run configured setup. An unconfigured hook prerequisite or an uncompleted attempt
+that still needs confirmation pauses execution.
+
+| Operation | When the execution coordinator calls it | Result |
+| --- | --- | --- |
+| `readStatus(cwd)` | When checking whether a failed start left setup work in a newly created checkout | `pending`, `ready`, `prepared`, or `null` when there is no receipt |
+| `reconcileRetry(cwd)` | Before reconciling or writing a retained checkout's Plan | Finishes the recorded settings write if interrupted, checks checkout and commit evidence, and returns the resulting setup status |
+| `prepare(cwd, options)` | After materializing the Plan and before lifecycle changes or Git commit hooks | Runs the configured or approved command and records successful setup |
+| `recordLifecycle(cwd, path, updates)` | Before applying the native checkout Plan's lifecycle update | Saves the expected Plan bytes using Plans' document evidence operation |
+| `recordCheckpoint(cwd, materializedPlanPaths)` | Before asking Project Runtime to commit preparation | Saves the tree and returns the preparation token to include in the commit when setup has a receipt |
+| `complete(cwd)` | After the execution preparation transition commits | Marks the existing receipt prepared |
+
+The private `execution-setup.json` receipt stays in the selected checkout's internal runtime storage and retains its
+existing fields. Workflow records settings intent before updating the primary and execution checkout settings. It
+checks saved working tree, Plan, index, and HEAD evidence before retrying setup. A preparation commit can settle an
+interrupted receipt when the saved token, parent, and changed paths establish ownership. Git hooks may format the
+owned paths. Project Runtime commits preparation and records its worktree evidence. Resources runs the existing
+foreground shell and captures bounded output. The import check follows Workflow setup through its dependencies
+and rejects references into root application code or Session Runtime. Both setup entries are restricted to native hosts.
+[Workflow setup](../../packages/workflow/execution-setup.ts) · [Session interaction](../../packages/session-runtime/execution-setup.ts)
+· [Execution start and recovery tests](../../src/shared/workflow/execution-setup.test.ts)
 
 ### Validation contract
 
