@@ -11,6 +11,7 @@
         "./format": "./format.ts",
         "./store": "./store.ts",
         "./checkout-plan-store": "./checkout-plan-store.ts",
+        "./checkout-plan-submission": "./checkout-plan-submission.ts",
         "./store-errors": "./store-errors.ts",
         "./project-plan-catalog": "./project-plan-catalog.ts",
         "./authoring": "./authoring.ts",

@@ -10,10 +10,9 @@ For project-scoped commands, call `openProjectPlanStore(projectId)` from `@runwi
 [`ProjectPlanStore`](../../packages/plans/store.ts) reads Plans by ID and requires the observed revision for changes.
 Workspace uses its active registration for the Board, sidebar, attention dashboard, search, documents, and review routes.
 The TUI picker carries the selected Project and Plan IDs into the load operation. Hosted and attached
-`plan_written` use `withPlanSubmission` to verify any bound Project and Plan, author through the canonical owner,
-and enter the selected workflow for review or submission. The selected workflow can submit definition changes
-and reopen review in its verified retained checkout. A request already admitted to that checkout requires
-the canonical owner to author prose. Core workflows read richer execution documents through
+`plan_written` use `withPlanSubmission` from `@runwield/plans/checkout-plan-submission` for bound authoring,
+definition changes, and review reopening. [Checkout submission contract](../../docs/plans/runwield-package-architecture.md#checkout-plan-submission).
+Core workflows read richer execution documents through
 `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
 Checkout hosts use `checkoutPlanStore` from `@runwield/plans/checkout-plan-store` for passive opening, deliberate
 Project admission and checkout command operations. [Checkout store contract](../../docs/plans/runwield-package-architecture.md#project-bound-plan-store).

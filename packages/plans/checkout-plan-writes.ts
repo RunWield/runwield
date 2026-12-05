@@ -40,12 +40,20 @@ import {
     mergeFrontMatterText,
     parsePlanFrontMatter,
     planDocumentMarkdown,
+    PLAN_DEFINITION_FIELDS,
+    type PlanDefinitionChanges,
 } from "./format.ts";
 import { settleRetainedReviewExecutionWrite } from "./individual-review.ts";
-import { loadPackageWorkflowPlan, packageWorkflowLocks, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
+import {
+    commitPackageWorkflowVersion,
+    loadPackageWorkflowPlan,
+    packageWorkflowLocks,
+    updatePackageWorkflowMetadata,
+} from "./lifecycle-metadata.ts";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "./local-plan-owner.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
+import { requireRetainedCheckout, type RetainedCheckoutWriteSource } from "./retained-checkout.ts";
 import { StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type { PlanBodyResource } from "./checkout-plan-documents.ts";
 import { findPlanById, readLocalArchivedPlan } from "./project-plan-catalog.ts";
@@ -113,8 +121,22 @@ export async function assertReviewedAnonymousPlanDocument(
     if (current.kind !== "read" || current.markdown !== document.markdown) throw new Error(identityChanged);
 }
 
-export async function prepareStoredPlan(cwd: string, planName: string, expectedAnonymousRevision?: string) {
+export interface PlanIdentityPrecondition {
+    expectedPlanId?: string;
+    expectedRevision?: string;
+    expectedAnonymousRevision?: string;
+}
+
+export async function prepareStoredPlan(
+    cwd: string,
+    planName: string,
+    { expectedPlanId, expectedRevision, expectedAnonymousRevision }: PlanIdentityPrecondition = {},
+) {
     const plan = await loadPlan(cwd, planName);
+    if (expectedPlanId !== undefined && plan?.attrs.planId !== expectedPlanId)
+        throw new Error("The bound Plan identity changed.");
+    if (expectedRevision !== undefined && plan?.revision !== expectedRevision)
+        throw new StalePlanWriteError(expectedRevision, plan?.revision ?? "missing");
     if (expectedAnonymousRevision !== undefined)
         await assertReviewedAnonymousPlanDocument(plan, plan?.revision, expectedAnonymousRevision);
     if (!plan) return null;
@@ -283,15 +305,52 @@ export async function updatePlanFrontMatter(
     return (await updateRetainedPlanFrontMatter(cwd, planName, updates, recoveryAttrs, options)).attrs;
 }
 
-/** The retained checkout event needs the revision written under its Plan lock. */
+export function assertDefinitionChanges(changes: PlanDefinitionChanges) {
+    for (const field of Object.keys(changes))
+        if (!PLAN_DEFINITION_FIELDS.some((allowed) => allowed === field))
+            throw new Error(`Plan definition cannot change protected field: ${field}`);
+}
+
+/** Commit checked definition fields and return their saved version from its owner. */
+export async function saveCheckoutSubmissionDefinition(
+    cwd: string,
+    name: string,
+    changes: PlanDefinitionChanges,
+    expectedRevision: string,
+    expectedPlanId: string | undefined,
+    retainedWrite: RetainedCheckoutWriteSource | undefined,
+) {
+    assertDefinitionChanges(changes);
+    if (!retainedWrite) {
+        if (!currentPackageProject()) throw new Error("Plan submission requires its admitted Project owner.");
+        const target = expectedPlanId === undefined ? name : { planId: expectedPlanId, expectedName: name };
+        return await commitPackageWorkflowVersion(target, changes, expectedRevision);
+    }
+    const { attrs, revision, controllerRevision } = await updateRetainedPlanFrontMatter(
+        cwd,
+        name,
+        changes,
+        {},
+        {
+            expectedRevision,
+            expectedPlanId,
+        },
+        retainedWrite,
+    );
+    return { planId: attrs.planId, revision, controllerRevision };
+}
+
+/** Retained checkout operations can use the revision written under the Plan lock. */
 export async function updateRetainedPlanFrontMatter(
     cwd: string,
     planName: string,
     updates: Partial<PlanFrontMatter>,
     recoveryAttrs: Partial<PlanFrontMatter>,
     options: CheckoutPlanMetadataWriteOptions,
+    retainedWrite?: RetainedCheckoutWriteSource,
 ) {
-    return await withPlanLock(cwd, planName, async () => {
+    const update = async () => {
+        if (retainedWrite) requireRetainedCheckout(retainedWrite.originPath, retainedWrite.origin);
         const source = await inspectWritableCheckoutPlan(storedCheckoutPlanPath(cwd, planName), options);
         if (source.kind === "not_found") throw new Error(`Plan not found: ${planName}`);
         if (source.kind === "malformed") throw source.error;
@@ -351,6 +410,7 @@ export async function updateRetainedPlanFrontMatter(
             controllerRevision: result.controllerRevision + 1,
         };
         let revision: string;
+        let controllerRevision: number;
         if (retainedReviewExecution) {
             revision = await settleRetainedReviewExecutionWrite(cwd, planName, result.revision, {
                 markdown: withFm,
@@ -360,8 +420,9 @@ export async function updateRetainedPlanFrontMatter(
                     retainedReviewExecution,
                 }),
             });
+            controllerRevision = retainedReviewExecution.controllerRevision;
         } else {
-            await writeControllerState(
+            const controller = await writeControllerState(
                 cwd,
                 { planName, planId: result.attrs.planId },
                 pickControllerState({ ...updates, updatedAt: attrs.updatedAt }),
@@ -370,6 +431,7 @@ export async function updateRetainedPlanFrontMatter(
                     ...(updates.worktreeId === null ? { recovery: null } : {}),
                 },
             );
+            controllerRevision = controller.revision;
             revision =
                 withFm === result.markdown
                     ? result.revision
@@ -379,8 +441,9 @@ export async function updateRetainedPlanFrontMatter(
             result.path,
             parsePlanFrontMatter(withFm).attrs,
         );
-        return { attrs: committedAttrs, revision };
-    });
+        return { attrs: committedAttrs, revision, controllerRevision };
+    };
+    return await withPlanLock(cwd, planName, update, retainedWrite?.document);
 }
 
 interface CheckoutPlanSaveOptions extends CollaborationWriteOptions {

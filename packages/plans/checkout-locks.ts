@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pid, platform } from "node:process";
-import { enterProjectRuntime, type ProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { enter, enterProjectRuntime, type ProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import type { ProjectIdentity } from "@runwield/projects";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import {
     getLockHostname,
@@ -12,6 +13,7 @@ import {
 } from "@runwield/resources/locks";
 import { withControllerWriteTracking } from "./controller-write-tracking.ts";
 import { currentPackageProject, packageWorkflowLocks } from "./project-workflow-scope.ts";
+import { requireRetainedCheckout, retainedCheckoutIdentity } from "./retained-checkout.ts";
 import { PlanLockTimeoutError } from "./store-errors.ts";
 
 /** @param {string} value */
@@ -149,9 +151,20 @@ async function withProcessAwarePlanLock<T>(key: string, lockPath: string, fn: ()
  * @param {() => Promise<T>} fn
  * @returns {Promise<T>}
  */
-export async function withPlanLock<T>(cwd: string, planName: string, fn: () => Promise<T>): Promise<T> {
-    if (currentPackageProject() && !planName.startsWith("__")) return await packageWorkflowLocks([planName], fn);
-    return await withCheckoutPlanLock(await enterProjectRuntime(cwd), planName, fn);
+export async function withPlanLock<T>(
+    cwd: string,
+    planName: string,
+    fn: () => Promise<T>,
+    retainedCheckout?: ProjectIdentity,
+): Promise<T> {
+    if (!retainedCheckout && currentPackageProject() && !planName.startsWith("__"))
+        return await packageWorkflowLocks([planName], fn);
+    return await withCheckoutRuntimeLock(
+        cwd,
+        retainedCheckout,
+        (layout, run) => withCheckoutPlanLock(layout, planName, run),
+        fn,
+    );
 }
 
 export function withCheckoutPlanLock<T>(layout: ProjectRuntimeLayout, planName: string, fn: () => Promise<T>) {
@@ -165,9 +178,27 @@ export function withCheckoutPlanLock<T>(layout: ProjectRuntimeLayout, planName: 
  * @param {() => Promise<T>} fn
  * @returns {Promise<T>}
  */
-export async function withPlanCatalogLock<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
-    if (currentPackageProject()) return await packageWorkflowLocks([], fn);
-    return await withCheckoutCatalogLock(await enterProjectRuntime(cwd), fn);
+export async function withPlanCatalogLock<T>(
+    cwd: string,
+    fn: () => Promise<T>,
+    retainedCheckout?: ProjectIdentity,
+): Promise<T> {
+    if (!retainedCheckout && currentPackageProject()) return await packageWorkflowLocks([], fn);
+    return await withCheckoutRuntimeLock(cwd, retainedCheckout, withCheckoutCatalogLock, fn);
+}
+
+async function withCheckoutRuntimeLock<T>(
+    cwd: string,
+    expected: ProjectIdentity | undefined,
+    lock: (layout: ProjectRuntimeLayout, run: () => Promise<T>) => Promise<T>,
+    run: () => Promise<T>,
+): Promise<T> {
+    const retained = expected ? requireRetainedCheckout(cwd, expected) : retainedCheckoutIdentity(cwd);
+    if (!retained) return await lock(await enterProjectRuntime(cwd), run);
+    return await lock(await enter(retained), async () => {
+        requireRetainedCheckout(cwd, retained);
+        return await run();
+    });
 }
 
 export function withCheckoutCatalogLock<T>(layout: ProjectRuntimeLayout, fn: () => Promise<T>) {

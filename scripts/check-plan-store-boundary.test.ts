@@ -611,7 +611,7 @@ test("the public Project Plan store excludes driver values", async () => {
 test("only named checkout hosts can import the grouped checkout Plan store", async () => {
     const entry = "@runwield/plans/checkout-plan-store";
     const source = `import { checkoutPlanStore } from "${entry}";`;
-    const host = "src/plan-store/authoring.ts";
+    const host = "src/plan-store/checkout-presentation.ts";
     equal(inspectPlanStoreImports(host, source).length, 0);
     equal(inspectPlanStoreImports("src/cmd/plans/history.ts", source).length, 0);
     equal(inspectPlanStoreImports("src/ui/workspace/example.ts", source).length, 1);
@@ -623,6 +623,42 @@ test("only named checkout hosts can import the grouped checkout Plan store", asy
     equal(inspectPlanStoreImports(host, source.replace("import", "export")).length, 1);
     equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1);
     deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-store")), ["checkoutPlanStore"]);
+});
+
+test("only named submission hosts can import the scoped checkout Plan submission entry", async () => {
+    const entry = "@runwield/plans/checkout-plan-submission";
+    const source = `import { withPlanSubmission, type PlanSubmissionDocument } from "${entry}";`;
+    for (const host of [
+        "src/tools/plan-written.ts",
+        "src/shared/attached/coordinator.ts",
+        "src/plan-store/checkout-plan-store.test.ts",
+    ]) {
+        equal(inspectPlanStoreImports(host, source).length, 0, host);
+        equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1, host);
+    }
+    for (const location of [
+        "../../packages/plans/checkout-plan-submission.ts",
+        "../plan-store/authoring.ts",
+        "../plan-store/index.ts",
+    ]) {
+        equal(
+            inspectPlanStoreImports("src/tools/plan-written.ts", source.replace(entry, location)).length,
+            1,
+            location,
+        );
+    }
+    for (const file of ["src/plan-store/index.ts", "packages/plans/index.ts"]) {
+        equal(inspectPlanStoreImports(file, `export { withPlanSubmission } from "${entry}";`).length, 1, file);
+    }
+    equal(inspectPlanStoreImports("packages/workflow/checkout.ts", source).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            "src/tools/plan-written.ts",
+            'import { saveCheckoutSubmissionDefinition } from "@runwield/plans/checkout-plan-writes";',
+        ).length,
+        1,
+    );
+    deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-submission")), ["withPlanSubmission"]);
 });
 
 test("only the Plan store can bind a Project's Plan owner", async () => {

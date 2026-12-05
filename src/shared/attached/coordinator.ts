@@ -1,4 +1,3 @@
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -25,7 +24,12 @@ import {
     finishAcceptedIndividualPlanReadiness,
 } from "../workflow/accepted-plan-review.ts";
 
-import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../../plan-store/index.ts";
+import {
+    withPlanSubmission,
+    type PlanSubmissionDocument,
+    type PlanSubmissionOptions,
+    type SubmittedPlanVersion,
+} from "@runwield/plans/checkout-plan-submission";
 
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
@@ -1173,7 +1177,7 @@ export async function startPlanning(envelope: StartPlanningEnvelope): Promise<At
 }
 
 type PlanSubmission =
-    | { ok: true; plan: AttachedPlanReference; revision: string; controllerRevision: number }
+    | ({ ok: true; plan: AttachedPlanReference } & Pick<SubmittedPlanVersion, "revision" | "controllerRevision">)
     | { ok: false; message: string };
 
 /**
@@ -1224,11 +1228,7 @@ async function submitPlanDocument(
                           };
                       },
         };
-        const submit = async ({
-            documentRoot,
-            plan,
-            saveDefinition,
-        }: PlanSubmissionDocument): Promise<PlanSubmission> => {
+        const submit = async ({ plan, submitDefinition }: PlanSubmissionDocument): Promise<PlanSubmission> => {
             const updates: Partial<PlanFrontMatter> = {
                 classification: triage.classification,
                 complexity: triage.complexity,
@@ -1247,14 +1247,10 @@ async function submitPlanDocument(
                 };
             }
 
-            await saveDefinition(updates);
-            const planId = plan.attrs.planId ?? (await ensurePlanIdentity(documentRoot, planName)).planId;
-            const submittedPlan = await checkoutPlanDocuments.open(documentRoot).load(planName);
-            if (!submittedPlan || submittedPlan.attrs.planId !== planId)
-                throw new Error(`Plan identity changed: ${planName}`);
+            const submittedPlan = await submitDefinition(updates);
             return {
                 ok: true,
-                plan: { planId, planName },
+                plan: { planId: submittedPlan.planId, planName },
                 revision: submittedPlan.revision,
                 controllerRevision: submittedPlan.controllerRevision,
             };

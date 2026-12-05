@@ -1,7 +1,12 @@
 import { checkoutPlanAccess } from "./checkout-access.ts";
+import type { ProjectIdentity } from "@runwield/projects";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { withPlanCatalogLock, withPlanLock } from "./checkout-locks.ts";
-import { prepareStoredPlan, writePlanMarkdownWithRevision } from "./checkout-plan-writes.ts";
+import {
+    prepareStoredPlan,
+    writePlanMarkdownWithRevision,
+    type PlanIdentityPrecondition,
+} from "./checkout-plan-writes.ts";
 import { assertSharedPlanWriteAllowed } from "./collaboration-lock.ts";
 import {
     canonicalizeStoredPlanName,
@@ -28,30 +33,40 @@ import {
     listControllerDocumentWorktrees,
 } from "./workflow-controller.ts";
 
-type EnsurePlanIdentityLockedOptions = {
+interface EnsurePlanIdentityLockedOptions extends PlanIdentityPrecondition {
     idGenerator?: () => string;
-    expectedAnonymousRevision?: string;
     reservedPlanIds?: Set<string>;
     collaborationLockBypass?: symbol;
     onboardExternal?: boolean;
-};
+    retainedCheckout?: ProjectIdentity;
+}
 
-/**
- * Ensure a single saved Plan has a durable planId.
- *
- * @param {string} cwd
- * @param {string} planName
- * @param {{ idGenerator?: () => string, reservedPlanIds?: Set<string>, collaborationLockBypass?: symbol, onboardExternal?: boolean }} [options]
- * @returns {Promise<PlanResource>}
- */
+interface RetainedIdentityVersion extends PlanResource {
+    controllerRevision: number;
+}
+
+/** Ensure a single saved Plan has a durable planId. */
 export async function ensurePlanIdentityLocked(
     cwd: string,
     planName: string,
     options: EnsurePlanIdentityLockedOptions = {},
 ): Promise<PlanResource> {
+    const { controllerRevision: _revision, ...resource } = await ensureRetainedIdentityVersionLocked(
+        cwd,
+        planName,
+        options,
+    );
+    return resource;
+}
+
+async function ensureRetainedIdentityVersionLocked(
+    cwd: string,
+    planName: string,
+    options: EnsurePlanIdentityLockedOptions,
+): Promise<RetainedIdentityVersion> {
     const { name } = canonicalizeStoredPlanName(planName);
-    return await withPlanLock(cwd, name, async () => {
-        const plan = await prepareStoredPlan(cwd, name, options.expectedAnonymousRevision);
+    const assign = async () => {
+        const plan = await prepareStoredPlan(cwd, name, options);
         if (!plan) throw new Error(`Plan not found: ${planName}`);
         if (isHiddenPlanName(name)) {
             throw new Error(`Plan is archived or hidden and cannot be assigned a planId: ${name}`);
@@ -100,6 +115,7 @@ export async function ensurePlanIdentityLocked(
         const idGenerator = options.idGenerator || (() => crypto.randomUUID());
         let markdown = plan.markdown;
         let attrs = { ...plan.attrs, planId };
+        let controllerRevision = plan.controllerRevision;
 
         // A file with no Front Matter has not been onboarded, and a listing is not
         // consent to onboard it. Backfilling here would let opening a Plan Board or
@@ -117,6 +133,7 @@ export async function ensurePlanIdentityLocked(
                 body: plan.body,
                 markdown: plan.markdown,
                 revision: plan.revision,
+                controllerRevision,
             };
         }
 
@@ -129,7 +146,8 @@ export async function ensurePlanIdentityLocked(
             }
             assertSharedPlanWriteAllowed(plan.attrs, options);
             attrs = { ...plan.attrs, planId };
-            await bindControllerPlanIdentity(cwd, { planName: name, planId });
+            const controller = await bindControllerPlanIdentity(cwd, { planName: name, planId });
+            controllerRevision = controller?.revision ?? 0;
             markdown = planDocumentMarkdown(mergeFrontMatterText(plan.markdown, { planId }));
             await writePlanMarkdownWithRevision(plan.path, markdown, plan.revision);
         }
@@ -146,18 +164,27 @@ export async function ensurePlanIdentityLocked(
             body: parsePlanFrontMatter(markdown).body,
             markdown,
             revision: await getPlanRevisionForText(markdown),
+            controllerRevision,
         };
-    });
+    };
+    return await withPlanLock(cwd, name, assign, options.retainedCheckout);
 }
 
-/**
- * Ensure a single saved Plan has a durable planId under the shared catalog/Plan lock boundary.
- *
- * @param {string} cwd
- * @param {string} planName
- * @param {{ idGenerator?: () => string, reservedPlanIds?: Set<string>, collaborationLockBypass?: symbol, onboardExternal?: boolean }} [options]
- * @returns {Promise<PlanResource>}
- */
+/** Assign the identity for the exact anonymous definition write and carry its committed version. */
+export async function assignRetainedSubmissionIdentity(
+    cwd: string,
+    planName: string,
+    expectedAnonymousRevision: string,
+    retainedCheckout: ProjectIdentity,
+) {
+    return await withPlanCatalogLock(
+        cwd,
+        () => ensureRetainedIdentityVersionLocked(cwd, planName, { expectedAnonymousRevision, retainedCheckout }),
+        retainedCheckout,
+    );
+}
+
+/** Ensure a single saved Plan has a durable planId under the shared catalog and Plan locks. */
 export async function ensurePlanIdentity(
     cwd: string,
     planName: string,
@@ -169,8 +196,19 @@ export async function ensurePlanIdentity(
     )
         throw new Error("The reviewed anonymous Plan is no longer owned by its retained checkout.");
     if (checkoutPlanAccess.requiresWorkflow(cwd))
-        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => ensurePlanIdentity(cwd, planName, options));
-    if (currentPackageProject())
-        return await checkoutPlanDocuments.open(cwd).evidenceById((await selectedPackage(planName)).metadata.planId);
-    return await withPlanCatalogLock(cwd, async () => await ensurePlanIdentityLocked(cwd, planName, options));
+        return await checkoutPlanAccess.withWorkflow(
+            cwd,
+            planName,
+            () => ensurePlanIdentity(cwd, planName, options),
+            options.expectedPlanId,
+        );
+    if (currentPackageProject()) {
+        const target = options.expectedPlanId ? { planId: options.expectedPlanId, expectedName: planName } : planName;
+        return await checkoutPlanDocuments.open(cwd).evidenceById((await selectedPackage(target)).metadata.planId);
+    }
+    return await withPlanCatalogLock(
+        cwd,
+        () => ensurePlanIdentityLocked(cwd, planName, options),
+        options.retainedCheckout,
+    );
 }

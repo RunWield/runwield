@@ -225,15 +225,23 @@ async function retainedChildNames(cwd: string, parent: string) {
     return (await checkoutPlanDocuments.open(cwd).children(parent)).map(({ name }) => name);
 }
 
-/** Freeze retained checkout documents while the catalog and every current member are locked. */
-export async function snapshotRetainedSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
+/** Hold the retained catalog and every current member while preparing or capturing the Sequence. */
+export async function withRetainedSequenceMembers<Result>(
+    cwd: string,
+    planName: string,
+    run: (lockedNames: string[]) => Promise<Result>,
+): Promise<Result> {
     const { name } = canonicalizeStoredPlanName(planName);
     return await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], async () => {
         const names = [name, ...(await retainedChildNames(cwd, name))];
-        return await withOrderedTransitionResources(cwd, retainedSequenceResources(names), () =>
-            captureRetainedSequenceReview(cwd, name, names),
-        );
+        return await withOrderedTransitionResources(cwd, retainedSequenceResources(names), () => run(names));
     });
+}
+
+/** Freeze retained checkout documents while the catalog and every current member are locked. */
+export async function snapshotRetainedSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
+    const { name } = canonicalizeStoredPlanName(planName);
+    return await withRetainedSequenceMembers(cwd, name, (names) => captureRetainedSequenceReview(cwd, name, names));
 }
 
 async function captureRetainedSequenceReview(

@@ -38,6 +38,7 @@ import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { projects } from "@runwield/projects";
 
 type PlanRevision = Partial<Pick<LoadedPlan, "revision">>;
 
@@ -203,6 +204,15 @@ test("failed transitions leave populated journals in the linked checkout that ow
             await git(root, ["add", "docs"]);
             await git(root, ["commit", "-m", "add Plan"]);
             await git(root, ["worktree", "add", "-b", "worktree/transition-journal", selected, "HEAD"]);
+            // RunWield admits a linked checkout before handing it to a Plan transition.
+            const primary = projects.checkout.inspect(root);
+            assert(primary.kind === "existing");
+            const checkout = await projects.checkout.admitRegisteredGitCheckout(
+                fsRealpathSync(selected),
+                primary.identity,
+            );
+            assert(checkout.kind === "existing", JSON.stringify(checkout));
+            assertEquals(checkout.identity.checkoutId === primary.identity.checkoutId, false);
             const failure = await runValidationOutcomeTransition({
                 projectRoot: selected,
                 planName: "demo",

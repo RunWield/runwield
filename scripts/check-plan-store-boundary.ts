@@ -11,13 +11,27 @@ const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.s
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
 const checkoutPlanStore = "packages/plans/checkout-plan-store.ts";
+const checkoutPlanSubmission = "packages/plans/checkout-plan-submission.ts";
+const checkoutPlanSubmissionMembers = [
+    "withPlanSubmission",
+    "DefinitionSnapshot",
+    "PlanSubmissionDocument",
+    "PlanSubmissionOptions",
+    "ReviewSnapshot",
+    "SubmittedPlanVersion",
+];
+const movedCheckoutPlanSubmissionMembers = new Set(checkoutPlanSubmissionMembers);
+const checkoutPlanSubmissionHosts = new Set([
+    "src/tools/plan-written.ts",
+    "src/shared/attached/coordinator.ts",
+    "src/plan-store/checkout-plan-store.test.ts",
+]);
 const checkoutPlanStoreHosts = new Set([
     "src/cmd/load-plan/index.integration.test.ts",
     "src/cmd/load-plan/index.ts",
     "src/cmd/plans/history.ts",
     "src/plan-store-passive-reads.test.ts",
     "src/plan-store/artifacts.test.ts",
-    "src/plan-store/authoring.ts",
     "src/plan-store/checkout-plan-store.test.ts",
     "src/plan-store/checkout-presentation.ts",
     "src/plan-store/project-lifecycle.ts",
@@ -315,7 +329,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [checkoutPlanWrites]: {
         [recordingBacklink]: ["updateArchivedPlanFrontMatter", "updatePlanFrontMatter"],
-        [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision"],
+        [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision", "PlanIdentityPrecondition"],
+        [reviewDisplay]: ["PlanIdentityPrecondition"],
+        [sequenceReviewDisplay]: ["PlanIdentityPrecondition"],
         "src/plan-store.ts": [
             "inspectWritableCheckoutPlan",
             "saveRestoredPlan",
@@ -346,7 +362,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
         "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
-        [checkoutPlanUpdates]: ["savePlanProse", "updatePlanFrontMatter"],
+        [checkoutPlanUpdates]: ["assertDefinitionChanges", "savePlanProse", "updatePlanFrontMatter"],
+        [checkoutPlanSubmission]: ["saveCheckoutSubmissionDefinition"],
         [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         "packages/plans/checkout-lifecycle-events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
@@ -652,6 +669,7 @@ const privateMembers = new Set([
     "packages/plans/package-publication-coverage.ts",
     projectStoreSurface,
     checkoutPlanStore,
+    checkoutPlanSubmission,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
     "packages/plans/retained-plan-review.ts",
@@ -1524,15 +1542,38 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (target === checkoutPlanStore) {
+            const submissionUsesOwner =
+                file === checkoutPlanSubmission &&
+                specifier === "./checkout-plan-store.ts" &&
+                isAllowedNamedImport(node, ["checkoutPlanStore"]);
             if (
-                !checkoutPlanStoreHosts.has(file) ||
-                specifier !== "@runwield/plans/checkout-plan-store" ||
-                !isAllowedNamedImport(node, ["checkoutPlanStore", "CheckoutPlanStore"])
+                !submissionUsesOwner &&
+                (!checkoutPlanStoreHosts.has(file) ||
+                    specifier !== "@runwield/plans/checkout-plan-store" ||
+                    !isAllowedNamedImport(node, ["checkoutPlanStore", "CheckoutPlanStore"]))
             )
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Only named checkout hosts can import the checkout Plan store.",
+                });
+            return;
+        }
+        if (
+            target === checkoutPlanSubmission ||
+            target === "src/plan-store/authoring.ts" ||
+            (target === publicSurface && importsNamedMember(node, movedCheckoutPlanSubmissionMembers))
+        ) {
+            if (
+                target !== checkoutPlanSubmission ||
+                !checkoutPlanSubmissionHosts.has(file) ||
+                specifier !== "@runwield/plans/checkout-plan-submission" ||
+                !isAllowedNamedImport(node, checkoutPlanSubmissionMembers)
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout Plan submission directly from the Plans entry point in named hosts.",
                 });
             return;
         }
