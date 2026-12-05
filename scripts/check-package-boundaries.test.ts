@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createPackageBoundaryLint, PACKAGE_SOURCE_PATTERN } from "./check-package-boundaries.ts";
@@ -1725,4 +1725,78 @@ test("built-in Pi hooks stay in the native Session host", async (context) => {
     );
     assert(diagnostics.some(({ message }) => message.includes(`${helper} -> src/plan.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${worker} -> ${entry}`)));
+});
+
+test("file and Bash tool bindings stay in the native Session host", async (context) => {
+    const runtime = "packages/session-runtime";
+    const specifier = "@runwield/session-runtime/host/native-file-shell-tools";
+    const entry = `${runtime}/native-file-shell-tools.ts`;
+    const helper = `${runtime}/native-file-shell-tools/read.ts`;
+    const policy = "@runwield/parsing/bash-command-policy";
+    const policyFile = "packages/parsing/bash-command-policy.ts";
+    const discovery = "@runwield/resources/windows-bash";
+    const discoveryFile = "packages/resources/windows-bash.ts";
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/native-tools.ts";
+    const browserHelper = "src/ui/workspace/shared/indirect-tools.ts";
+    const host = "src/agent-host.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-file-shell-tools": "./native-file-shell-tools.ts" },
+        }),
+        "packages/parsing/package.json": JSON.stringify({
+            name: "@runwield/parsing",
+            exports: { "./bash-command-policy": "./bash-command-policy.ts" },
+        }),
+        "packages/resources/package.json": JSON.stringify({
+            name: "@runwield/resources",
+            exports: { "./windows-bash": "./windows-bash.ts" },
+        }),
+        [entry]: 'import "./native-file-shell-tools/read.ts"; export interface NativeTools {}',
+        [helper]: 'import type { Settings } from "../../../src/settings.ts";',
+        [policyFile]: "export {};",
+        [discoveryFile]: "export {};",
+        [worker]: 'import "../native-file-shell-tools/read.ts";',
+        "src/settings.ts": "export type Settings = string;",
+        [browser]: `import type { NativeTools } from "${specifier}";\nimport "../shared/indirect-tools.ts";`,
+        [browserHelper]: `import "${specifier}";`,
+        [host]: [
+            `import "${specifier}"; import "${policy}"; import "${discovery}";`,
+            'import "./tools/read.ts"; import "./shared/bash-command-policy.ts"; import "./shared/windows-bash.ts";',
+            `import "../${entry}"; import "../${policyFile}"; import "../${discoveryFile}";`,
+            `import "../${helper}";`,
+        ].join("\n"),
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser || file === browserHelper),
+        [
+            {
+                file: browserHelper,
+                line: 1,
+                message: "File and Bash tool bindings are available only to native Session hosts.",
+            },
+        ],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line, message }) => [line, message]),
+        [
+            [2, `Import from ${specifier}.`],
+            [2, `Import from ${policy}.`],
+            [2, `Import from ${discovery}.`],
+            [3, `Import from ${specifier}.`],
+            [3, `Import from ${policy}.`],
+            [3, `Import from ${discovery}.`],
+            [
+                4,
+                `Private import "../${helper}" from @runwield/session-runtime. Use an entry point declared in ${join(runtime, "package.json")}.`,
+            ],
+        ],
+    );
+    assert(
+        diagnostics.some(({ message }) => message.includes(`${normalize(helper)} -> ${join("src", "settings.ts")}`)),
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(helper)}`)));
 });

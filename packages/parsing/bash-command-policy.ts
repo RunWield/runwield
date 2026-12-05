@@ -1,6 +1,6 @@
 /* Best-effort filtering of RunWield-owned shell starts. This is not a sandbox. */
-import { commandWords, type BashAllowedCommands } from "@runwield/parsing/shell-selectors";
-export { normalizeBashAllowedCommands, type BashAllowedCommands } from "@runwield/parsing/shell-selectors";
+import { commandWords, type BashAllowedCommands } from "./shell-selectors.ts";
+export { normalizeBashAllowedCommands, type BashAllowedCommands } from "./shell-selectors.ts";
 
 export function intersectBashAllowedCommands(
     parent: BashAllowedCommands,

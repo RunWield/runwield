@@ -16,6 +16,7 @@
         "./process": "./process.ts",
         "./runtime-recovery-files": "./runtime-recovery-files.ts",
         "./sqlite": "./sqlite.ts",
+        "./windows-bash": "./windows-bash.ts",
         "./workspace-search-refresh": "./workspace-search-refresh.ts"
     }
 }

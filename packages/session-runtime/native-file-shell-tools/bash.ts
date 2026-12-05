@@ -1,10 +1,13 @@
 import { platform } from "node:process";
 import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
-import { checkBashCommand, describeBashAllowedCommands } from "../shared/bash-command-policy.ts";
-import type { BashAllowedCommands } from "../shared/bash-command-policy.ts";
-import { findWindowsBashPath } from "../shared/windows-bash.ts";
+import {
+    checkBashCommand,
+    describeBashAllowedCommands,
+    type BashAllowedCommands,
+} from "@runwield/parsing/bash-command-policy";
+import { findWindowsBashPath } from "@runwield/resources/windows-bash";
 
-interface BashShellOptions {
+export interface BashShellOptions {
     shellPath?: string;
     commandPrefix?: string;
 }

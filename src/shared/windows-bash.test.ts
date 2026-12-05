@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
-import { findWindowsBashPath } from "./windows-bash.ts";
+import { findWindowsBashPath } from "@runwield/resources/windows-bash";
 
 test("Windows Bash discovery finds per-user and custom Git installs without Bash on PATH", async () => {
     await withProcessGlobalTestLock(async () => {

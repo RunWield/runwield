@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { createRunWieldBashToolDefinition } from "../bash.ts";
+import { createRunWieldBashToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 test("custom bash retains configured shell path and command prefix when unrestricted", async () => {

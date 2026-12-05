@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createBackgroundTaskTool } from "./background-task.ts";
-import { createRunWieldReadToolDefinition } from "./read.ts";
+import { createRunWieldReadToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
 
 test("background_task starts real shell work and exposes long output through the returned log path", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));

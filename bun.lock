@@ -228,6 +228,7 @@
         "@earendil-works/pi-codemode": "1.6.0",
         "@earendil-works/pi-coding-agent": "1.6.0",
         "@earendil-works/pi-mcp": "1.6.0",
+        "@earendil-works/pi-tui": "1.6.0",
         "@modelcontextprotocol/sdk": "1.32.2",
         "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
@@ -240,6 +241,7 @@
         "@runwield/session-files": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "typebox": "1.4.7",
       },
     },
     "packages/tools": {

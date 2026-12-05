@@ -17,7 +17,7 @@ import {
 } from "@runwield/session-runtime/host";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import type { ToolDefinition, AgentSession, ContextEditableContent } from "@earendil-works/pi-coding-agent";
-import type { BashAllowedCommands } from "../bash-command-policy.ts";
+import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
@@ -33,13 +33,16 @@ import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
-import { createSingleEditToolDefinition } from "../../tools/edit.ts";
-import { createEditDocsToolDefinition, createWriteDocsToolDefinition } from "../../tools/docs-file-tools.ts";
-import { createRunWieldGrepToolDefinition } from "../../tools/grep.ts";
-import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
-import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
-import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
+import { intersectBashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import { basename } from "node:path";
+import {
+    createEditDocsToolDefinition,
+    createRunWieldBashToolDefinition,
+    createRunWieldGrepToolDefinition,
+    createRunWieldReadToolDefinition,
+    createSingleEditToolDefinition,
+    createWriteDocsToolDefinition,
+} from "@runwield/session-runtime/host/native-file-shell-tools";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
 import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
