@@ -25,7 +25,8 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { resetHeldPlanToDraft } from "./plan-hold.ts";
 import { resetRecoveryPlan } from "./plan-recovery-reset.ts";
-import { resolveRecoveryWorktree, persistRecoveredWorktreeMetadata } from "./plan-recovery-worktree.ts";
+import { persistRecoveredWorktreeMetadata } from "./plan-recovery-worktree.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import {
     handlePlanRecovery,
     type HandlePlanRecoveryOptions,

@@ -37,13 +37,13 @@ structural contract so a copied installation can load independently of the host 
   and revision in private `~/.wld/metrics-export/credentials.json`. The browser receives declared field descriptors and
   configuration status. The worker gets that destination's credential values for the current request. Replacing or
   clearing keys changes the credential revision. Code approval, consent, and credential storage serve separate controls.
-  [Credential storage](../../../packages/workflow/metrics-export-storage.ts) ·
+  [Credential storage](../../../packages/workflow/metrics-journal/metrics-export-storage.ts) ·
   [Workspace settings](../../../src/ui/workspace/server/owner-usage-settings.ts)
 - Workflow owns journal eligibility, pseudonymous references, positions, the delivery ledger, and recovery after a
   process loses its send lock. Journal conversion keeps overlapping alternative measurements local. The host authorizes
   and dispatches each worker request and determines the next action from the driver's response. The scheduler and Workspace
   report pending, accepted, confirmed, unconfirmed, or rejected deliveries, with recent codes and the last attempt time.
-  The personal usage report reads the journal. [Observation builder](../../../packages/workflow/metrics-export-record.ts) ·
+  The personal usage report reads the journal. [Observation builder](../../../packages/workflow/metrics-journal/metrics-export-record.ts) ·
   [Scheduler](../../../src/shared/workflow/metrics-export-scheduler.ts) ·
   [Workspace requirements](../../prd/runwield-workspace-prd.md#personal-usage-and-outcomes)
 
@@ -63,7 +63,7 @@ The recorder resolves the admitted primary Project from the checkout, reads effe
 capture epochs and deadlines when supplied. It applies legacy redaction or v2 event and field allowlists. It sends
 sanitized rows through a single process write queue to the Project journal. The journal rechecks consent and history
 before append. Capture adapters attach observations to their sessions, commands, attempts, or Plans. The export host
-authorizes destinations and dispatches delivery. [Recorder](../../../packages/workflow/metrics-recording.ts)
+authorizes destinations and dispatches delivery. [Recorder](../../../packages/workflow/metrics-journal/metrics-recording.ts)
 
 | Recording operation | Input and result |
 | --- | --- |
@@ -131,7 +131,7 @@ The recorder defaults the time at capture, derives the event and recorder IDs fr
 and uses the same sanitized v2 path as other metrics.
 `workflowMetrics.outcomes.eventId(event, operationId)` returns the same ID for controller coverage records. A retry
 with the same event and operation reuses the journal identity. Missing or expired recording leaves delivery authority
-with its original owner. [Outcome recorder](../../../packages/workflow/metrics-outcomes.ts)
+with its original owner. [Outcome recorder](../../../packages/workflow/metrics-journal/metrics-outcomes.ts)
 
 Native outcome capture accepts an optional Plan name and managed Session locator. An explicit Plan ID takes
 precedence. Otherwise, a Session segment can supply a Plan ID only from its committed association for that name and

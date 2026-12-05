@@ -8,7 +8,7 @@ import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow
 
 import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
 import { agentRegistry } from "@runwield/agents";
-import { recordPlanHumanReview } from "../../plan-store/index.ts";
+import { recordPlanHumanReview } from "@runwield/plans/checkout-transitions";
 import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwield/workflow/host-contract";
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";

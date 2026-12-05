@@ -21,7 +21,7 @@ import {
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
-import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
 
@@ -327,5 +327,5 @@ async function preparePlanningWorktreeForPlanEntered(
     if (transition.status !== "committed") {
         throw new Error(transition.message || `Planning worktree preparation did not commit for ${planName}.`);
     }
-    return transition.value as PlanningWorktreeResult;
+    return transition.value;
 }

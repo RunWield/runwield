@@ -80,6 +80,7 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/session-files",
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
+    "@runwield/workflow-metrics-journal",
     "@runwield/workflow-publication-format",
     "@runwield/langfuse-exporter",
 ]);
@@ -99,6 +100,7 @@ const EXTRACTED_DOMAIN_PACKAGES = new Set([
     "@runwield/plan-storage-format",
     "@runwield/session-runtime",
     "@runwield/workflow",
+    "@runwield/workflow-metrics-journal",
     "@runwield/workflow-publication-format",
 ]);
 
@@ -627,6 +629,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
     const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
+    const workflowJournal = byName.get("@runwield/workflow-metrics-journal");
+    const checkoutTransitionMetric = workflowJournal && join(workflowJournal.directory, "checkout-transition.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
     const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
@@ -745,6 +749,37 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
             const applicationReexport = reexport && contains(rootSource, importer);
+            if (
+                workflowJournal &&
+                owner !== workflowJournal &&
+                (target === workflowJournal || named === workflowJournal)
+            ) {
+                const allowed =
+                    owner?.name === "@runwield/workflow"
+                        ? specifier === "@runwield/workflow-metrics-journal/workflow"
+                        : owner?.name === "@runwield/plans" &&
+                          specifier === "@runwield/workflow-metrics-journal/checkout-transition";
+                if (!allowed)
+                    diagnostics.push({
+                        file,
+                        line,
+                        message: "Workflow journal internals are private to Workflow and the Plans checkout recorder.",
+                    });
+            }
+            if (
+                workflowJournal &&
+                owner === workflowJournal &&
+                [plans, session, workflow].some(
+                    (ownerPackage) => ownerPackage && (target === ownerPackage || named === ownerPackage),
+                )
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Workflow journal recording cannot depend on Plans, Workflow, or Session Runtime.",
+                });
+            }
+
             if (importer === workflowSegmentHandoff && (target === session || named === session) && session) {
                 diagnostics.push({
                     file,
@@ -925,7 +960,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Workflow validation execution context is available only to native hosts.",
                     });
                 }
-                if (destinations.some((destination) => destination === workflowMetrics)) {
+                if (
+                    destinations.some(
+                        (destination) => destination === workflowMetrics || destination === checkoutTransitionMetric,
+                    )
+                ) {
                     nativeImports.push({
                         file,
                         line,

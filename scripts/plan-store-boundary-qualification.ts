@@ -84,7 +84,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/cmd/plans/doctor.test.ts": {
         reason: "Arrange a real transition interrupted after its registry effect; assert public doctor reconciles the journal without changing the attempt.",
-        modules: ["src/plan-store/transitions.ts"],
+        modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
     "src/plan-package-concurrency.test.ts": {
         reason: "Qualify catalog consistency and cross-process package generations under real native locks.",
@@ -124,11 +124,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store-locks.test.ts": {
         reason: "Qualify real catalog and Plan lock contention, stale holders and reentrancy.",
-        modules: ["packages/plans/checkout-locks.ts", "src/plan-store.ts"],
+        modules: ["packages/plans/checkout-lock-access.ts", "src/plan-store.ts"],
     },
     "src/plan-store-passive-reads.test.ts": {
         reason: "Qualify private controller diagnostics and retained reads without preparation or filesystem mutation.",
-        modules: ["packages/plans/checkout-plan-read.ts", "packages/plans/workflow-controller.ts"],
+        modules: ["packages/plans/checkout-plan-read.ts", "packages/plans/workflow-controller-access.ts"],
     },
     "src/plan-store/artifacts.test.ts": {
         reason: "Verify archived and restored retained checkout artifacts at the filesystem driver.",
@@ -136,11 +136,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store/operations.test.ts": {
         reason: "Verify live-owner review contention and inspect its real transition journal.",
-        modules: [
-            "packages/plans/transition-journal.ts",
-            "packages/plans/package-storage.ts",
-            "src/plan-store/transitions.ts",
-        ],
+        modules: ["packages/plans/testing/checkout-transitions.ts", "packages/plans/package-storage.ts"],
     },
     "src/plan-store/project-work-records.test.ts": {
         reason: "Arrange an ambient canonical owner while the explicit retained reader selects checkout Work Records.",
@@ -156,15 +152,15 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store/testing/review-contention.ts": {
         reason: "Exercise the native review transition from another process while the Plan owner holds the lock.",
-        modules: ["packages/plans/transition-journal.ts", "src/plan-store/transitions.ts"],
+        modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
     "src/plan-store.test.ts": {
         reason: "Legacy owner unit qualification for parsing, journaled writes, identity, locks and archive persistence.",
         modules: [
-            "packages/plans/checkout-locks.ts",
+            "packages/plans/checkout-lock-access.ts",
             "packages/plans/collaboration-lock.ts",
             "src/plan-store.ts",
-            "packages/plans/workflow-controller.ts",
+            "packages/plans/workflow-controller-access.ts",
         ],
     },
     "src/shared/attached/document-host-fixture.ts": {
@@ -181,7 +177,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/project-runtime-read-denial.test.ts": {
         reason: "Select the retained checkout owner in subprocesses that qualify passive reads under write denial and lock contention.",
-        modules: ["packages/plans/checkout-locks.ts", "packages/plans/retained-checkout.ts"],
+        modules: ["packages/plans/checkout-lock-access.ts", "packages/plans/retained-checkout.ts"],
     },
     "src/shared/testing/plan-controller-fixture.ts": {
         reason: "Arrange historical controller facts separately from prose for canonical versus retained fixture states.",
@@ -220,15 +216,14 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Arrange historical/interrupted states and observe controllers/journals for consumer tests; never production API.",
         modules: [
             "packages/plans/checkout-plan-read.ts",
-            "packages/plans/checkout-locks.ts",
+            "packages/plans/checkout-lock-access.ts",
             "packages/plans/lifecycle-metadata.ts",
-            "packages/plans/transition-journal.ts",
+            "packages/plans/testing/checkout-transitions.ts",
             "src/plan-store.ts",
-            "packages/plans/workflow-controller.ts",
-            "src/plan-store/events.ts",
+            "packages/plans/workflow-controller-access.ts",
+            "packages/plans/checkout-lifecycle-events.ts",
             "packages/plans/package-storage.ts",
             "packages/plans/project-plan-files.ts",
-            "src/plan-store/transitions.ts",
             "packages/plans/project-workflow-scope.ts",
         ],
     },
@@ -238,7 +233,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/controller-registry.integration.test.ts": {
         reason: "Owner qualification for controller/registry authority, interrupted migration and execution document binding.",
-        modules: ["src/plan-store.ts", "packages/plans/workflow-controller.ts", "src/plan-store/transitions.ts"],
+        modules: [
+            "src/plan-store.ts",
+            "packages/plans/workflow-controller-access.ts",
+            "packages/plans/testing/checkout-transitions.ts",
+        ],
     },
     "src/shared/workflow/epic-branch-planning.integration.test.ts": {
         reason: "Arrange a shared child Plan to verify planning honors the owner's write lock.",
@@ -319,15 +318,14 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/plan-lifecycle.test.ts": {
         reason: "Exercise the owner event writer, including its checkpoint and lock errors for retained Plans.",
-        modules: ["packages/plans/collaboration-lock.ts", "src/plan-store/events.ts"],
+        modules: ["packages/plans/collaboration-lock.ts", "packages/plans/checkout-lifecycle-events.ts"],
     },
     "src/shared/workflow/state-transition.test.ts": {
         reason: "Owner unit qualification for transition lock sets, revisions, compensation and interrupted effects.",
         modules: [
-            "packages/plans/checkout-locks.ts",
-            "packages/plans/transition-journal.ts",
+            "packages/plans/checkout-lock-access.ts",
             "src/plan-store.ts",
-            "src/plan-store/transitions.ts",
+            "packages/plans/testing/checkout-transitions.ts",
         ],
     },
     "src/shared/workflow/testing/package-publication-boundaries.ts": {
@@ -372,11 +370,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/workflow-transition-attribution.test.ts": {
         reason: "Owner unit qualification proves each named semantic transition attributes journal writes to its operation.",
-        modules: ["src/plan-store/review.ts", "src/plan-store/transitions.ts"],
+        modules: ["src/plan-store/review.ts", "packages/plans/testing/checkout-transitions.ts"],
     },
     "src/testing/usage-export-journey-workflows.ts": {
         reason: "Golden usage fixture prepares a real lifecycle transition before the public workflow journey.",
-        modules: ["src/plan-store/transitions.ts"],
+        modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
     "src/ui/tui/testing/published-plan-fixture.ts": {
         reason: "Golden fixture selects retained versus canonical historical delivery evidence before public presentation.",

@@ -1,14 +1,14 @@
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutWorkflowPreparation } from "./checkout-workflow-preparation.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { projects } from "@runwield/projects";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
 /** Child completion combines current definitions with already-published branch history. */
 import { join } from "node:path";
 
-import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
+import { listControllerDocumentWorktrees } from "./workflow-controller.ts";
 
 export async function findCompletionSiblings(cwd: string, parentPlan: string) {
     if (checkoutPlanAccess.hasCanonicalAccess()) return await checkoutPlanDocuments.open(cwd).children(parentPlan);

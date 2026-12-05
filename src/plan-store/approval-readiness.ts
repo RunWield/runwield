@@ -21,7 +21,7 @@ import { readRetainedApprovalControllerEvidence, sameReviewControllerEvidence } 
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
-import { recordProjectPlanEvent } from "./events.ts";
+import { recordProjectPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
 import type { InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import {

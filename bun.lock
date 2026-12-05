@@ -175,6 +175,7 @@
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
         "@runwield/tools": "workspace:*",
+        "@runwield/workflow-metrics-journal": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
         "quikdown": "1.2.23",
       },
@@ -257,6 +258,18 @@
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
         "@runwield/tools": "workspace:*",
+        "@runwield/workflow-metrics-journal": "workspace:*",
+        "@runwield/workflow-publication-format": "workspace:*",
+      },
+    },
+    "packages/workflow/metrics-journal": {
+      "name": "@runwield/workflow-metrics-journal",
+      "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/project-runtime": "workspace:*",
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
         "proper-lockfile": "4.1.2",
       },
@@ -881,6 +894,8 @@
     "@runwield/tools": ["@runwield/tools@workspace:packages/tools"],
 
     "@runwield/workflow": ["@runwield/workflow@workspace:packages/workflow"],
+
+    "@runwield/workflow-metrics-journal": ["@runwield/workflow-metrics-journal@workspace:packages/workflow/metrics-journal"],
 
     "@runwield/workflow-publication-format": ["@runwield/workflow-publication-format@workspace:packages/workflow/publication-format"],
 

@@ -1,15 +1,19 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
 import { projects } from "@runwield/projects";
-import { type PlanFrontMatter } from "@runwield/plans";
-import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
-import { getStoredPlanPath } from "../plan-store.ts";
-import { withPlanLock } from "@runwield/plans/checkout-locks";
-import { buildPlanEventUpdates, type PlanStatus } from "@runwield/plans/lifecycle";
-import { writeControllerState } from "@runwield/plans/workflow-controller";
-import { recoveryPlanSnapshot, runPlanFrontMatterTransition, runReviewReopenTransition } from "./transitions.ts";
+import { type PlanFrontMatter } from "./index.ts";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "./checkout-plan-writes.ts";
+import { storedCheckoutPlanPath } from "./checkout-plan-read.ts";
+import { withPlanLock } from "./checkout-locks.ts";
+import { buildPlanEventUpdates, type PlanStatus } from "./lifecycle.ts";
+import { writeControllerState } from "./workflow-controller.ts";
+import {
+    recoveryPlanSnapshot,
+    runPlanFrontMatterTransition,
+    runReviewReopenTransition,
+} from "./checkout-transitions.ts";
 import {
     openHostCheckoutWorktrees,
     readCheckoutWorktree,
@@ -86,7 +90,7 @@ export async function refreshPlanExecutionReference(
             ? entry.planName !== name || entry.planId !== plan.attrs.planId
             : (
                   await (
-                      await import("./recovery-source.ts")
+                      await import("./checkout-recovery-source.ts")
                   ).resolveRecoveryWorktree(cwd, { planName: name, attrs: plan.attrs })
               )?.id !== attemptId
     )
@@ -100,7 +104,7 @@ export async function refreshPlanExecutionReference(
     });
     if (result.status !== "committed")
         throw new Error(result.message || `Recovery metadata transition failed for ${name}.`);
-    return result.value as PlanFrontMatter;
+    return result.value;
 }
 
 export async function reopenPlanReview(
@@ -177,7 +181,7 @@ export async function retainUserVerifiedPlan(
     expectedRevision: string,
     attemptId?: string,
 ): Promise<void> {
-    const { runRecoveryTransition } = await import("./transitions.ts");
+    const { runRecoveryTransition } = await import("./checkout-transitions.ts");
 
     const root = projects.checkout.primaryRoot(cwd);
     const location = projects.home.current()
@@ -196,7 +200,7 @@ export async function retainUserVerifiedPlan(
                 if (primary && primary.attrs.planId !== accepted.attrs.planId)
                     throw new Error("The primary checkout contains a different Plan. Nothing was overwritten.");
                 await writePlanMarkdownWithRevision(
-                    primary?.path || getStoredPlanPath(root, name),
+                    primary?.path || storedCheckoutPlanPath(root, name),
                     accepted.markdown,
                     primary?.revision,
                 );
@@ -243,7 +247,7 @@ export async function retainUserVerifiedPlan(
                 },
             );
             await markEffect("user_verified_primary_selected", {
-                path: currentPackageProject() ? accepted.path : getStoredPlanPath(root, name),
+                path: currentPackageProject() ? accepted.path : storedCheckoutPlanPath(root, name),
             });
         },
     });

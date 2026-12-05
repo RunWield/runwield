@@ -53,7 +53,6 @@ import {
 } from "./controller-state.ts";
 
 export { controllerStatesEqual } from "./controller-state.ts";
-export { withControllerWriteTracking } from "./controller-write-tracking.ts";
 
 export async function restoreOwnControllerWrite(
     cwd: string,

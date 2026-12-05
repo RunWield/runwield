@@ -41,7 +41,7 @@ Sources: [Checkout Workflow Plan locations](plans/runwield-package-architecture/
 [controller storage](../packages/plans/workflow-controller.ts),
 [event storage](../packages/workflow/events.ts),
 [task completion receipts](../packages/workflow/completion-outbox.ts),
-[mutation boundary](../src/plan-store/transitions.ts).
+[mutation boundary](../packages/plans/checkout-transitions.ts).
 
 Plans owns [transition recovery](../packages/plans/transition-recovery.ts). The internal `transitionRecovery` interface
 lists interrupted journals, reconciles each journal against current Plan and Project Runtime evidence, and archives a

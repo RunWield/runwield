@@ -1,16 +1,17 @@
-import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { WorktreeCleanupResult } from "@runwield/project-runtime/worktrees";
+import type { RecoveryWorktreeContext } from "./checkout-recovery-source.ts";
+import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
+import type { PlanFrontMatter } from "./document.ts";
+import type { PlanHumanReviewMetadata } from "./lifecycle.ts";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import type { LoadedPlan } from "./project-plan-catalog.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 
-import { readLocalArchivedPlan as loadArchivedPlan } from "@runwield/plans/project-plan-catalog";
-import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { restoreOwnPlanWrite } from "@runwield/plans/checkout-rollback";
-import {
-    transitionResourceKey,
-    withOrderedTransitionResources,
-    type TransitionResource,
-} from "@runwield/plans/checkout-locks";
+import { readLocalArchivedPlan as loadArchivedPlan } from "./project-plan-catalog.ts";
+import { transitionRecovery } from "./transition-recovery.ts";
+import { restoreOwnPlanWrite } from "./checkout-rollback.ts";
+import { transitionResourceKey, withOrderedTransitionResources, type TransitionResource } from "./checkout-locks.ts";
 import {
     activeTransitionIds,
     managedRecreatePending,
@@ -22,70 +23,75 @@ import {
     planAction,
     planEffectsAreSettled,
     compensateSequenceMetadata,
+    compactError,
+    transitionError,
     runSequenceReviewTransition as runPackageSequenceReviewTransition,
     removeJournal,
     retireCommittedTransition,
     withPackageTransitionJournal,
     writeJournal,
     type TransitionJournalEffect,
+    type TransitionJournalBeforeFacts,
     type TransitionJournalRecord,
-} from "@runwield/plans/transition-journal";
-import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { currentPackageSelection, currentPackageProject } from "@runwield/plans/project-workflow-scope";
+} from "./transition-journal.ts";
+import { inspectLocalHomeStore, withLocalProjectAction } from "./local-plan-owner.ts";
+import { currentPackageSelection, currentPackageProject } from "./project-workflow-scope.ts";
 
 /**
- * @module shared/workflow/state-transition
  * Transaction boundary helpers for Plan Lifecycle mutations.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import {
-    pickControllerState,
-    type WorkflowControllerState,
-    WORKTREE_CONTEXT_FIELDS,
-} from "@runwield/plans/controller-state";
-import { withControllerWriteTracking, writeControllerState } from "@runwield/plans/workflow-controller";
-import { getKnownFrontMatterRevision } from "@runwield/plans/store-format";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-writes";
-import { withPlanLock } from "@runwield/plans/checkout-locks";
-import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
+import { pickControllerState, type WorkflowControllerState, WORKTREE_CONTEXT_FIELDS } from "./controller-state.ts";
+import { withControllerWriteTracking } from "./controller-write-tracking.ts";
+import { writeControllerState } from "./workflow-controller.ts";
+import { getKnownFrontMatterRevision } from "./store-format.ts";
+import { getPlanDocumentRoot } from "./checkout-plan-read.ts";
+import { updatePlanFrontMatter, writePlanMarkdownWithRevision } from "./checkout-plan-writes.ts";
+import { withPlanLock } from "./checkout-locks.ts";
+import { SharedPlanLockError } from "./collaboration-lock.ts";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
+import { recordCommittedCheckoutTransition } from "@runwield/workflow-metrics-journal/checkout-transition";
 
-export interface TransitionResult {
-    status: "committed" | "rolled_back" | "needs_recovery" | "blocked";
+interface TransitionIdentity {
     transitionId: string;
     operation: string;
-    value?: unknown;
-    message?: string;
-    recoveryActions?: TransitionRecoveryAction[];
-    /**
-     * The error that ended the transition, unchanged.
-     *
-     * Turning a failure into a result must not flatten it to a string. Callers
-     * classify typed failures — a merge conflict carries the worktree to repair in
-     * and the kind of conflict it was — and reducing that to `message` silently
-     * downgrades their recovery to a generic one. Present only on `rolled_back` and
-     * `needs_recovery`, where something actually threw.
-     */
-    cause?: unknown;
 }
 
-/**
- * A resource as it appears when read back from a journal file, where nothing is
- * yet proven to match {@link TransitionResource}.
- */
-interface JournaledResource {
-    kind?: unknown;
-    id?: unknown;
+interface TransitionFailureDetails extends TransitionIdentity {
+    message: string;
+    recoveryActions: TransitionRecoveryAction[];
 }
 
-/** Canonical Plan snapshot handed to transition callbacks. */
+/** A refused or interrupted transaction carries its recovery options. */
+export type TransitionFailure = TransitionFailureDetails &
+    ({ status: "blocked"; cause?: never } | { status: "rolled_back" | "needs_recovery"; cause: Error });
+
+/** Only committed transactions expose the operation's typed return value. */
+export type TransitionResult<T> = (TransitionIdentity & { status: "committed"; value: T }) | TransitionFailure;
+
 type PlanSnapshot = LoadedPlan | null;
+
+type RecoveryDiscardEvidence = RecoveryWorktreeContext & WorktreeCleanupResult;
+type EffectProofDraft = Partial<JsonRecord> | RecoveryDiscardEvidence;
+
 /** Record a durably-completed external effect in the transition journal. */
-type MarkEffect = (effect: string, proof?: Record<string, unknown>) => Promise<void>;
+type MarkEffect<Effect extends string, Proof extends EffectProofDraft> = (
+    effect: Effect,
+    proof?: Proof,
+) => Promise<void>;
+
+function journalEffectProof(proof: EffectProofDraft): JsonRecord {
+    const saved: JsonValue = JSON.parse(JSON.stringify(proof));
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+        throw new Error("A transition effect must record a JSON record.");
+    }
+    return saved;
+}
+
+function journalResources(record: TransitionJournalRecord): NonNullable<TransitionJournalRecord["resources"]> {
+    return Array.isArray(record.resources) ? record.resources : [];
+}
 
 /** Register a compensating action run only if the transition rolls back. */
 type RegisterRollback = (label: string, run: () => Promise<void>) => void;
@@ -97,12 +103,18 @@ interface BaseTransitionContext {
 }
 
 /** Context for callbacks that perform journaled external effects. */
-interface EffectTransitionContext extends BaseTransitionContext {
-    markEffect: MarkEffect;
+interface EffectTransitionContext<
+    Effect extends string = string,
+    Proof extends EffectProofDraft = EffectProofDraft,
+> extends BaseTransitionContext {
+    markEffect: MarkEffect<Effect, Proof>;
 }
 
 /** Context for callbacks that may also register compensating rollbacks. */
-interface RollbackTransitionContext extends EffectTransitionContext {
+interface RollbackTransitionContext<
+    Effect extends string = string,
+    Proof extends EffectProofDraft = EffectProofDraft,
+> extends EffectTransitionContext<Effect, Proof> {
     registerRollback: RegisterRollback;
 }
 
@@ -127,10 +139,6 @@ export function recoveryPlanSnapshot(planName: string): PlanSnapshot {
     if (!source || source.planName !== planName)
         throw new Error("Plan recreation requires its admitted recovery transaction.");
     return source.snapshot;
-}
-
-function compactError(value: unknown): string {
-    return value instanceof Error ? value.message : String(value);
 }
 
 /**
@@ -195,13 +203,6 @@ interface RollbackResult {
     error?: string;
 }
 
-/** A durable effect the transition marked as completed before it failed. */
-interface CompletedEffect {
-    effect: string;
-    proof?: Record<string, unknown>;
-    completedAt: string;
-}
-
 /**
  * Decide whether a failed transition provably left nothing behind.
  *
@@ -223,7 +224,7 @@ function classifyTransitionFailure({
     irreversibleEffects,
 }: {
     planSettled: boolean;
-    completedEffects: CompletedEffect[];
+    completedEffects: TransitionJournalEffect[];
     rollbackResults: RollbackResult[];
     irreversibleEffects: string[];
 }): { provablyClean: boolean; reason?: string } {
@@ -247,6 +248,30 @@ function classifyTransitionFailure({
     return { provablyClean: true };
 }
 
+interface CommittedPlanFacts {
+    plan:
+        | {
+              path: string;
+              revision: string;
+              status: PlanFrontMatter["status"];
+          }
+        | { missing: true };
+}
+
+type CheckoutJournalPhase<T> =
+    | { state: "prepared"; preparedAt: string; beforeFacts: TransitionJournalBeforeFacts }
+    | { state: "applying" }
+    | { state: "verifying"; proof: T }
+    | { state: "committed"; committedAt: string; proof: T; afterFacts: CommittedPlanFacts }
+    | {
+          state: "needs_recovery";
+          error: string;
+          currentPlanRevision?: string;
+          uncertainty?: string;
+          rollbackResults?: RollbackResult[];
+          recoveryActions: TransitionRecoveryAction[];
+      };
+
 /**
  * Run a semantic lifecycle transition across ordered resources with a durable
  * recovery journal. This is the boundary for operations that include Plan,
@@ -261,9 +286,7 @@ async function runSemanticTransition<T>({
     apply,
     expectedRevision,
     recoveryActions,
-    postconditions = {},
     expectedEffects = [],
-    verify,
     irreversibleEffects = [],
     supersedesUnresolved = false,
     supersedesOperations = [],
@@ -272,7 +295,6 @@ async function runSemanticTransition<T>({
     resources: TransitionResource[];
     apply: (ctx: RollbackTransitionContext & { expectedRevision?: string }) => Promise<T>;
     recoveryActions?: TransitionRecoveryAction[];
-    postconditions?: Record<string, unknown>;
     /**
      * Effects the transition refuses to commit without.
      *
@@ -281,7 +303,6 @@ async function runSemanticTransition<T>({
      * postcondition — it reads like proof while guaranteeing nothing.
      */
     expectedEffects?: string[];
-    verify?: (value: T) => Promise<Record<string, unknown> | void>;
     /**
      * Effects that cannot be compensated once marked (a moved target ref).
      * Marking one forces `needs_recovery` even if every rollback succeeded.
@@ -296,20 +317,19 @@ async function runSemanticTransition<T>({
     supersedesUnresolved?: boolean;
     /** Resume only named operations; unrelated uncertainty still blocks. */
     supersedesOperations?: string[];
-}): Promise<TransitionResult> {
+}): Promise<TransitionResult<T>> {
     const transitionId = crypto.randomUUID();
-    const completedEffects: Array<{ effect: string; proof?: Record<string, unknown>; completedAt: string }> = [];
+    const completedEffects: TransitionJournalEffect[] = [];
     const rollbackActions: Array<{ label: string; run: () => Promise<void> }> = [];
     // Before-facts are recorded once, at prepare, and every later state carries them.
     // Each write replaces the whole record, so a state change used to erase them — and a
     // record with no before-revision can never be proven settled, which permanently
     // strands its Plan. That is exactly what a cancelled execution start produced: state
     // "applying", no effects, nothing to compare, no way back.
-    let journaledBeforeFacts: Record<string, unknown> | undefined;
-    const writeState = async (state: string, extra: Record<string, unknown> = {}) => {
-        if (extra.beforeFacts && typeof extra.beforeFacts === "object") {
-            journaledBeforeFacts = extra.beforeFacts as Record<string, unknown>;
-        }
+    let journaledBeforeFacts: TransitionJournalBeforeFacts | undefined;
+    const writeState = async (phase: CheckoutJournalPhase<T>) => {
+        if (phase.state === "prepared") journaledBeforeFacts = phase.beforeFacts;
+        const { state, ...extra } = phase;
         await writeJournal(projectRoot, transitionId, {
             version: 1,
             transitionId,
@@ -317,16 +337,20 @@ async function runSemanticTransition<T>({
             planName,
             resources,
             state,
-            intendedPostconditions: postconditions,
+            intendedPostconditions: {},
             completedEffects,
             ...(journaledBeforeFacts ? { beforeFacts: journaledBeforeFacts } : {}),
             updatedAt: new Date().toISOString(),
             ...extra,
         });
     };
-    const markEffect: MarkEffect = async (effect, proof) => {
-        completedEffects.push({ effect, ...(proof ? { proof } : {}), completedAt: new Date().toISOString() });
-        await writeState("applying");
+    const markEffect: MarkEffect<string, EffectProofDraft> = async (effect, proof) => {
+        completedEffects.push({
+            effect,
+            ...(proof ? { proof: journalEffectProof(proof) } : {}),
+            completedAt: new Date().toISOString(),
+        });
+        await writeState({ state: "applying" });
     };
     const registerRollback: RegisterRollback = (label, run) => {
         rollbackActions.push({ label, run });
@@ -382,12 +406,9 @@ async function runSemanticTransition<T>({
                     )
                         return false;
                     if (record.planName === planName) return true;
-                    if (!Array.isArray(record.resources)) return false;
-                    return record.resources.some((resource: unknown) => {
-                        if (!resource || typeof resource !== "object") return false;
-                        const { kind, id } = resource as JournaledResource;
-                        if (typeof kind !== "string") return false;
-                        const key = `${kind}:${typeof id === "string" ? id : ""}`;
+                    return journalResources(record).some((resource) => {
+                        if (typeof resource?.kind !== "string") return false;
+                        const key = `${resource.kind}:${typeof resource.id === "string" ? resource.id : ""}`;
                         return isOwnershipResourceKey(key) && resourceKeys.has(key);
                     });
                 };
@@ -452,7 +473,8 @@ async function runSemanticTransition<T>({
                             };
                         }),
                 );
-                await writeState("prepared", {
+                await writeState({
+                    state: "prepared",
                     preparedAt: new Date().toISOString(),
                     beforeFacts: {
                         plan: beforePlan
@@ -473,7 +495,7 @@ async function runSemanticTransition<T>({
                     },
                 });
                 try {
-                    await writeState("applying");
+                    await writeState({ state: "applying" });
                     const value = await withPackageTransitionJournal(projectRoot, transitionId, () =>
                         apply({
                             transitionId,
@@ -483,7 +505,7 @@ async function runSemanticTransition<T>({
                             registerRollback,
                         }),
                     );
-                    await writeState("verifying", { proof: value });
+                    await writeState({ state: "verifying", proof: value });
                     for (const expectedEffect of expectedEffects) {
                         if (!completedEffects.some((effect) => effect.effect === expectedEffect)) {
                             throw new Error(
@@ -492,8 +514,8 @@ async function runSemanticTransition<T>({
                         }
                     }
                     const afterPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
-                    const verificationProof = verify ? await verify(value) : undefined;
-                    await writeState("committed", {
+                    await writeState({
+                        state: "committed",
                         committedAt: new Date().toISOString(),
                         proof: value,
                         afterFacts: afterPlan
@@ -505,25 +527,18 @@ async function runSemanticTransition<T>({
                                   },
                               }
                             : { plan: { missing: true } },
-                        ...(verificationProof ? { verificationProof } : {}),
                     });
-                    await recordWorkflowOutcome(projectRoot, {
-                        category: "recovery",
-                        event: "workflow_transition_committed",
+                    await recordCommittedCheckoutTransition(projectRoot, {
                         operation,
                         planId: afterPlan?.attrs.planId || beforePlan?.attrs.planId,
-                        operationId: transitionId,
                         transitionId,
                         planName,
                         attemptId: worktreeId,
-                        outcome: "succeeded",
-                    }).catch(() => {});
+                    });
                     await retireCommittedTransition(
                         projectRoot,
                         transitionId,
-                        operation.startsWith("sequence_review_")
-                            ? (completedEffects as TransitionJournalEffect[])
-                            : undefined,
+                        operation.startsWith("sequence_review_") ? completedEffects : undefined,
                         supersededRecords.map((record) => String(record.transitionId || "")).filter(Boolean),
                     );
 
@@ -605,10 +620,11 @@ async function runSemanticTransition<T>({
                             operation,
                             message,
                             recoveryActions: actions,
-                            cause: error,
+                            cause: transitionError(error),
                         };
                     }
-                    await writeState("needs_recovery", {
+                    await writeState({
+                        state: "needs_recovery",
                         error: message,
                         currentPlanRevision,
                         uncertainty: outcome.reason,
@@ -621,11 +637,47 @@ async function runSemanticTransition<T>({
                         operation,
                         message,
                         recoveryActions: actions,
-                        cause: error,
+                        cause: transitionError(error),
                     };
                 }
             }),
     );
+}
+
+type ExecutionPreparationEffect =
+    | "git_worktree_created"
+    | "git_worktree_reused"
+    | "worktree_registry_settled"
+    | "worktree_registry_updated"
+    | "execution_preparation_checkpoint_settled"
+    | "planning_preparation_checkpoint_settled"
+    | "planning_refresh_prepared"
+    | "planning_target_refreshed"
+    | "controller_document_worktree_recorded"
+    | "plan_event_recorded";
+
+type ExecutionPreparationEvidence = {
+    planName: string;
+    executionMode?: "non_git_in_place";
+    projectRoot?: string;
+    worktreeId?: string;
+    worktreeBranch?: string;
+    worktreeBaseBranch?: string;
+    baselineTree?: string;
+    planRevision?: string;
+    status?: WorktreeRegistryEntry["status"];
+    documentWorktreeId?: string;
+};
+
+interface ExecutionPreparationRequest<T> extends TransitionOptionsBase {
+    expectedPlanEvent?: boolean;
+    /** Original source authority proved this first preparation is safe to resume. */
+    resumeInterrupted?: boolean;
+    prepare: (ctx: RollbackTransitionContext<ExecutionPreparationEffect, Partial<JsonRecord>>) => Promise<T>;
+    verifyPreparation?: (
+        value: T,
+        ctx: BaseTransitionContext,
+    ) => Promise<ExecutionPreparationEvidence> | ExecutionPreparationEvidence;
 }
 
 /**
@@ -645,13 +697,7 @@ export async function runExecutionPreparationTransition<T>({
     resumeInterrupted = false,
     prepare,
     verifyPreparation,
-}: TransitionOptionsBase & {
-    expectedPlanEvent?: boolean;
-    /** Original source authority proved this first preparation is safe to resume. */
-    resumeInterrupted?: boolean;
-    prepare: (ctx: RollbackTransitionContext) => Promise<T>;
-    verifyPreparation?: (value: T, ctx: BaseTransitionContext) => Promise<unknown> | unknown;
-}): Promise<TransitionResult> {
+}: ExecutionPreparationRequest<T>): Promise<TransitionResult<T>> {
     const resources: TransitionResource[] = [{ kind: "plan", id: planName }];
     if (worktreeId) resources.push({ kind: "attempt", id: worktreeId });
     if (targetRef) resources.push({ kind: "target_ref", id: targetRef });
@@ -667,7 +713,7 @@ export async function runExecutionPreparationTransition<T>({
         apply: async (ctx) => {
             const value = await prepare(ctx);
             const preparationProof = verifyPreparation ? await verifyPreparation(value, ctx) : { planName };
-            await ctx.markEffect("execution_prepared", (preparationProof || { planName }) as Record<string, unknown>);
+            await ctx.markEffect("execution_prepared", preparationProof ?? { planName });
             return value;
         },
         recoveryActions: [
@@ -696,7 +742,7 @@ async function runPlanTransition<T>({
 }: TransitionOptionsBase & {
     operation: string;
     apply: (ctx: BaseTransitionContext) => Promise<T>;
-}): Promise<TransitionResult> {
+}): Promise<TransitionResult<T>> {
     const transitionId = crypto.randomUUID();
     return await withTrackedPlanLock(projectRoot, planName, async () => {
         const strictBefore = await checkoutPlanDocuments.open(projectRoot).strict(planName);
@@ -738,12 +784,7 @@ async function runPlanTransition<T>({
                 return false;
             }
             if (record.planName === planName) return true;
-            if (!Array.isArray(record.resources)) return false;
-            return record.resources.some((resource: unknown) => {
-                if (!resource || typeof resource !== "object") return false;
-                const { kind, id } = resource as JournaledResource;
-                return kind === "plan" && id === planName;
-            });
+            return journalResources(record).some((resource) => resource?.kind === "plan" && resource.id === planName);
         });
         if (conflictingRecoveryRecord) {
             const message = unresolvedTransitionMessage(conflictingRecoveryRecord, operation, planName);
@@ -811,17 +852,13 @@ async function runPlanTransition<T>({
                 state: "committed",
                 committedAt: new Date().toISOString(),
             });
-            await recordWorkflowOutcome(projectRoot, {
-                category: "recovery",
-                event: "workflow_transition_committed",
+            await recordCommittedCheckoutTransition(projectRoot, {
                 operation,
                 planId: beforePlan?.attrs.planId,
-                operationId: transitionId,
                 transitionId,
                 planName,
                 attemptId: worktreeId,
-                outcome: "succeeded",
-            }).catch(() => {});
+            });
             await retireCommittedTransition(projectRoot, transitionId);
 
             return { status: "committed", transitionId, operation, value };
@@ -868,7 +905,7 @@ async function runPlanTransition<T>({
                     operation,
                     message,
                     recoveryActions: planAction(planName),
-                    cause: error,
+                    cause: transitionError(error),
                 };
             }
             await writeJournal(projectRoot, transitionId, {
@@ -892,7 +929,7 @@ async function runPlanTransition<T>({
                 operation,
                 message,
                 recoveryActions: planAction(planName),
-                cause: error,
+                cause: transitionError(error),
             };
         }
     });
@@ -907,7 +944,7 @@ export async function runPlanLifecycleEventTransition<T>(
         resources?: TransitionResource[];
         record: (ctx: BaseTransitionContext) => Promise<T>;
     },
-): Promise<TransitionResult> {
+): Promise<TransitionResult<T>> {
     if (opts.resources && opts.resources.length > 0) {
         const plan =
             opts.event === "validation_passed"
@@ -953,14 +990,25 @@ interface SequenceReviewTransitionOptions<T> extends TransitionOptionsBase {
 
 export async function runSequenceReviewTransition<T>(
     opts: SequenceReviewTransitionOptions<T>,
-): Promise<TransitionResult> {
+): Promise<TransitionResult<T>> {
     if (currentPackageSelection()) {
         const result = await runPackageSequenceReviewTransition({
             ...opts,
-            decide: (context) => opts.decide({ ...context, markEffect: context.markEffect as MarkEffect }),
+            decide: (context) =>
+                opts.decide({
+                    ...context,
+                    markEffect: (effect, proof) =>
+                        context.markEffect(effect, proof ? journalEffectProof(proof) : undefined),
+                }),
         });
         if (result.status === "committed")
-            await recordReviewTransitionOutcome(opts.projectRoot, opts.planName, result, opts.worktreeId);
+            await recordCommittedCheckoutTransition(opts.projectRoot, {
+                planName: opts.planName,
+                transitionId: result.transitionId,
+                operation: result.operation,
+                planId: result.planId,
+                attemptId: opts.worktreeId,
+            });
         return result;
     }
     return await runSemanticTransition({
@@ -974,33 +1022,12 @@ export async function runSequenceReviewTransition<T>(
     });
 }
 
-export async function recordReviewTransitionOutcome(
-    projectRoot: string,
-    planName: string,
-    commit: { transitionId: string; operation: string; planId?: string },
-    attemptId?: string,
-) {
-    await recordWorkflowOutcome(projectRoot, {
-        category: "recovery",
-        event: "workflow_transition_committed",
-        operation: commit.operation,
-        planId: commit.planId,
-        operationId: commit.transitionId,
-        transitionId: commit.transitionId,
-        planName,
-        attemptId,
-        outcome: "succeeded",
-    }).catch(() => {});
-}
-
-export const recordSequenceReviewTransitionOutcome = recordReviewTransitionOutcome;
-
 /**
  * Semantic boundary for reopening review while retaining its execution attempt.
  */
 export async function runReviewReopenTransition<T>(
     opts: TransitionOptionsBase & { worktreeId: string; reopen: (ctx: EffectTransitionContext) => Promise<T> },
-): Promise<TransitionResult> {
+): Promise<TransitionResult<T>> {
     return await runSemanticTransition({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
@@ -1034,8 +1061,8 @@ export async function runPlanFrontMatterTransition({
     projectRoot: string;
     planName: string;
     operation: string;
-    updates: Record<string, unknown>;
-    recoveryAttrs?: Record<string, unknown>;
+    updates: Partial<PlanFrontMatter>;
+    recoveryAttrs?: Partial<PlanFrontMatter>;
     expectedRevision?: string;
 }) {
     return await runPlanTransition({
@@ -1050,12 +1077,13 @@ export async function runPlanFrontMatterTransition({
             });
             const after = await checkoutPlanDocuments.open(projectRoot).load(planName);
             if (!after) throw new Error(`Plan disappeared during ${operation}: ${planName}`);
-            for (const [key, value] of Object.entries(updates)) {
+            for (const key of Object.keys(updates) as (keyof PlanFrontMatter)[]) {
+                const value = updates[key];
                 if (value === undefined) continue;
                 // These fields are now read-only registry projections, not Plan writes.
                 // The worktree operation verifies its own registry mutation.
                 if (WORKTREE_CONTEXT_FIELDS.some((field) => field === key)) continue;
-                const actual = (after.attrs as unknown as Record<string, unknown>)[key];
+                const actual = after.attrs[key];
                 if (JSON.stringify(actual ?? null) !== JSON.stringify(value ?? null)) {
                     throw new Error(`Plan transition ${operation} did not persist ${key}.`);
                 }
@@ -1117,30 +1145,12 @@ export async function writePlanDocumentAndController(opts: PlanDocumentUpdate) {
     }
 }
 
-export async function applyReviewedPlanMarkdown({
-    projectRoot,
-    planName,
-    reviewedMarkdown,
-    expectedRevision,
-}: {
-    projectRoot: string;
-    planName: string;
-    reviewedMarkdown: string;
-    expectedRevision?: string;
-}) {
-    return await runPlanTransition({
-        projectRoot,
-        planName,
-        operation: "plan_review_write",
-        apply: async ({ beforePlan }) => {
-            if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
-            if (expectedRevision && beforePlan.revision !== expectedRevision) {
-                throw new Error("Plan changed after review opened; reload the review before applying this decision.");
-            }
-            await writePlanMarkdownWithRevision(beforePlan.path, reviewedMarkdown, beforePlan.revision);
-            return parsePlanFrontMatter(reviewedMarkdown).attrs;
-        },
-    });
+type ImplementationCheckpointEvidence = { implementationCommit?: string };
+
+interface ImplementationTransitionReceipt<T> {
+    checkpointProof: ImplementationCheckpointEvidence;
+    postconditions: { planEvent: "implementation_finished"; registryStatus: "completed" };
+    value: T;
 }
 
 /**
@@ -1150,14 +1160,14 @@ export async function applyReviewedPlanMarkdown({
  */
 export async function runImplementationCheckpointTransition<T>(
     opts: TransitionOptionsBase & {
-        checkpointProof?: Record<string, unknown>;
+        checkpointProof?: ImplementationCheckpointEvidence;
         resumeInterrupted?: boolean;
         checkpoint: (ctx: EffectTransitionContext) => Promise<T>;
     },
-): Promise<TransitionResult> {
+): Promise<TransitionResult<ImplementationTransitionReceipt<T>>> {
     const resources: TransitionResource[] = [{ kind: "plan", id: opts.planName }];
     if (opts.worktreeId) resources.push({ kind: "attempt", id: opts.worktreeId });
-    return await runSemanticTransition({
+    return await runSemanticTransition<ImplementationTransitionReceipt<T>>({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
         worktreeId: opts.worktreeId,
@@ -1177,20 +1187,30 @@ export async function runImplementationCheckpointTransition<T>(
     });
 }
 
+type ValidationOutcome = "passed" | "failed" | "retry" | "merge_failed";
+
+type ValidationTransitionEvidence = { reason?: string };
+
+interface ValidationTransitionReceipt<T> {
+    proof: ValidationTransitionEvidence;
+    postconditions: { outcome: ValidationOutcome };
+    value: T;
+}
+
 /**
  * Semantic boundary for validation pass/fail/retry outcomes.
  */
 export async function runValidationOutcomeTransition<T>(
     opts: TransitionOptionsBase & {
-        outcome: "passed" | "failed" | "retry" | "merge_failed";
-        proof?: Record<string, unknown>;
+        outcome: ValidationOutcome;
+        proof?: ValidationTransitionEvidence;
         settle: (ctx: EffectTransitionContext) => Promise<T>;
     },
-): Promise<TransitionResult> {
+): Promise<TransitionResult<ValidationTransitionReceipt<T>>> {
     const resources: TransitionResource[] = [{ kind: "catalog" }, { kind: "plan", id: opts.planName }];
     if (opts.worktreeId) resources.push({ kind: "attempt", id: opts.worktreeId });
     if (opts.targetRef) resources.push({ kind: "target_ref", id: opts.targetRef });
-    return await runSemanticTransition({
+    return await runSemanticTransition<ValidationTransitionReceipt<T>>({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
         worktreeId: opts.worktreeId,
@@ -1209,24 +1229,35 @@ export async function runValidationOutcomeTransition<T>(
     });
 }
 
+interface EpicDecompositionEvidence {
+    childNames?: string[];
+    alreadyReady?: boolean;
+}
+
+interface EpicDecompositionFinalizeRequest<T> extends TransitionOptionsBase {
+    childPlanNames: readonly string[];
+    finalize: () => Promise<T & EpicDecompositionEvidence>;
+}
+
 /**
  * Semantic boundary for Epic decomposition finalization.
  */
 export async function runEpicDecompositionFinalizeTransition<T>(
-    opts: TransitionOptionsBase & {
-        resources: TransitionResource[];
-        finalize: (ctx: EffectTransitionContext) => Promise<T & { childNames?: string[]; alreadyReady?: boolean }>;
-    },
-): Promise<TransitionResult> {
+    opts: EpicDecompositionFinalizeRequest<T>,
+): Promise<TransitionResult<T & EpicDecompositionEvidence>> {
     return await runSemanticTransition({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
         worktreeId: opts.worktreeId,
         operation: "epic_decomposition_finalize",
-        resources: opts.resources,
+        resources: [
+            { kind: "catalog" },
+            { kind: "plan", id: opts.planName },
+            ...opts.childPlanNames.map((id) => ({ kind: "plan" as const, id })),
+        ],
         expectedRevision: opts.expectedRevision,
         apply: async (ctx) => {
-            const value = await opts.finalize(ctx);
+            const value = await opts.finalize();
             await ctx.markEffect("decomposition_finalized", {
                 children: Array.isArray(value?.childNames) ? value.childNames : [],
                 alreadyReady: Boolean(value?.alreadyReady),
@@ -1236,18 +1267,36 @@ export async function runEpicDecompositionFinalizeTransition<T>(
     });
 }
 
+type CheckoutRecoveryEffect =
+    | "recovery_discard_complete"
+    | "recovery_discard_retained"
+    | "recovery_discard_registry_settled"
+    | "recovery_recreate_registry_settled"
+    | "user_verified_cleanup_complete"
+    | "user_verified_cleanup_retained"
+    | "user_verified_primary_selected";
+
+type CheckoutRecoveryAction = "recover" | "reset" | "recreate" | "abandon";
+
+interface ActionTransitionReceipt<T, Action extends CheckoutRecoveryAction | "archive" | "restore"> {
+    postconditions: { action: Action };
+    value: T;
+}
+
+interface CheckoutRecoveryRequest<T> extends TransitionOptionsBase {
+    action: CheckoutRecoveryAction;
+    recover: (ctx: RollbackTransitionContext<CheckoutRecoveryEffect>) => Promise<T>;
+}
+
 /**
  * Semantic boundary for recovery/reset/recreate/abandon actions.
  */
 export async function runRecoveryTransition<T>(
-    opts: TransitionOptionsBase & {
-        action: "recover" | "reset" | "recreate" | "abandon";
-        recover: (ctx: RollbackTransitionContext) => Promise<T>;
-    },
-): Promise<TransitionResult> {
+    opts: CheckoutRecoveryRequest<T>,
+): Promise<TransitionResult<ActionTransitionReceipt<T, CheckoutRecoveryAction>>> {
     const resources: TransitionResource[] = [{ kind: "plan", id: opts.planName }];
     if (opts.worktreeId) resources.push({ kind: "attempt", id: opts.worktreeId });
-    return await runSemanticTransition({
+    return await runSemanticTransition<ActionTransitionReceipt<T, CheckoutRecoveryAction>>({
         projectRoot: opts.projectRoot,
         planName: opts.planName,
         worktreeId: opts.worktreeId,
@@ -1266,12 +1315,17 @@ export async function runRecoveryTransition<T>(
     });
 }
 
+interface CheckoutArchiveRequest<T> extends TransitionOptionsBase {
+    action: "archive" | "restore";
+    move: (ctx: BaseTransitionContext) => Promise<T>;
+}
+
 /**
  * Semantic boundary for archive/restore file movement.
  */
 export async function runArchiveTransition<T>(
-    opts: TransitionOptionsBase & { action: "archive" | "restore"; move: (ctx: BaseTransitionContext) => Promise<T> },
-): Promise<TransitionResult> {
+    opts: CheckoutArchiveRequest<T>,
+): Promise<TransitionResult<ActionTransitionReceipt<T, "archive" | "restore">>> {
     if (!currentPackageProject() && inspectLocalHomeStore(opts.projectRoot).kind === "local")
         return await withLocalProjectAction(opts.projectRoot, () => runArchiveTransition(opts));
     const source =
@@ -1279,7 +1333,7 @@ export async function runArchiveTransition<T>(
             ? (await checkoutPlanLocations.inspect(opts.projectRoot, opts.planName)).plan
             : await loadArchivedPlan(opts.projectRoot, opts.planName);
     const projectRoot = source ? getPlanDocumentRoot(source.path) : opts.projectRoot;
-    return await runSemanticTransition({
+    return await runSemanticTransition<ActionTransitionReceipt<T, "archive" | "restore">>({
         projectRoot,
         planName: opts.planName,
         worktreeId: opts.worktreeId,

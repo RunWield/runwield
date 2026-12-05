@@ -31,7 +31,7 @@ import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
-import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 
 type PlanFixtureAttribute = string | number | boolean | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;

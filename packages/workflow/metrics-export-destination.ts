@@ -14,9 +14,10 @@ import {
     readMetricsExportLedger,
     recoverMetricsExportLedger,
     type MetricsDeliveryItem,
-} from "./metrics-export-ledger.ts";
-import { tryMetricsExportSendLock } from "./metrics-export-storage.ts";
-import { resolveCollectionEpoch, withWorkflowMetricJournalLock } from "./metrics-journal.ts";
+    tryMetricsExportSendLock,
+    resolveCollectionEpoch,
+    withWorkflowMetricJournalLock,
+} from "@runwield/workflow-metrics-journal/workflow";
 
 /** Journal and consent boundary from which to discover one Project's candidates. */
 export interface MetricsExportProjectSource extends MetricsExportCursorStart {

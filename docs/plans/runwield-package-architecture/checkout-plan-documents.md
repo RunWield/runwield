@@ -88,7 +88,14 @@ access stay with the host.
 
 `checkoutExecutionDocuments` inspects, materializes, prepares, and restores a Plan in its selected execution checkout. A missing execution document can be restored from the pinned Git baseline. The owner checks the baseline document's Plan ID before restoring it and preserves existing files. A legacy ready Plan without an ID requires proof from the original attempt's registry. A missing-file restore can use matching body bytes to accept a completion report issued against a different document revision only while the full document still matches the bytes the restore wrote. A concurrent creation or edit remains untouched. Checked reads preserve a UTF-8 BOM and refuse malformed encoding, including when verifying a concurrent writer’s file. Creation stages complete Plan bytes in the selected checkout’s home runtime when it is on the destination volume. A separate volume or unadmitted checkout uses Git’s reserved `.git` directory inside a private operation directory. Staging leaves adopted checkout runtime paths absent. A process interruption leaves candidate capture free of the abandoned staging files, and retry still preserves a concurrent destination.
 
-`checkoutImplementation.withAttempt` reopens the saved Plan and its original execution, holds the Plan and attempt locks in order, verifies its retained input, and supplies the checked document and registry evidence to Workflow. A revision change blocks the report unless its body still matches the accepted input and the original implementation was already settled or its missing file still matches the exact restored revision. Workflow decides whether to accept or replay the report. The application still dispatches lifecycle and transition events and records their observations. [Execution documents](../../../packages/plans/checkout-execution-documents.ts) · [Implementation scope](../../../packages/plans/checkout-implementation.ts)
+`checkoutImplementation.settle` reopens the saved Plan and its original execution under the ordered Plan and
+attempt locks. Plans verifies the retained input, settles or replays the implementation checkpoint, and commits
+the required Plan Events and registry changes. A revision change blocks the report unless its body still matches
+the accepted input and the original implementation was already settled or its missing file still matches the
+exact restored revision. Workflow records the Session-attributed completion from the committed transition and
+attempt IDs before Plans releases the lock.
+[Execution documents](../../../packages/plans/checkout-execution-documents.ts) ·
+[Implementation settlement](../../../packages/plans/checkout-implementation.ts)
 
 ### Retained setup and publication evidence
 
@@ -149,11 +156,10 @@ retained document can be confirmed without an ID. That confirmation binds to the
 revision in the retained checkout, and the writer checks that the document still has no ID. Canonical Plans require the confirmed ID, even when another Plan has the same name and revision.
 [Checked checkout updates](../../../packages/plans/checkout-plan-updates.ts)
 
-Code Review outcomes use `recordPlanHumanReview` through the application's `runPlanFrontMatterTransition`.
-This runner owns native journaling and compensation and calls `recordWorkflowOutcome` for telemetry. Its exact fields are
-`humanReviewMode`, `humanReviewDecision` and `humanReviewedAt`. Moving native Code Review settlement requires moving the transition runner's
-journal lifecycle and Workflow observation dependency together.
-[Transition runner](../../../src/plan-store/transitions.ts) · [Workflow outcomes](../../../src/shared/workflow/outcome-observations.ts)
+Plans records Code Review outcomes through `recordPlanHumanReview`. The transaction checks and verifies the
+three review fields `humanReviewMode`, `humanReviewDecision`, and `humanReviewedAt` using the same
+checkout journal, revision checks, and compensation as other Plan changes.
+[Plan checkout transactions](checkout-plan-transactions.md)
 
 The named updates share the internal checkout write driver with other trusted adapters.
 

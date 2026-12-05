@@ -1,3 +1,7 @@
+import {
+    recordCommittedCheckoutTransition,
+    type CommittedCheckoutTransition,
+} from "@runwield/workflow-metrics-journal/checkout-transition";
 import { resolve } from "node:path";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { withOrderedTransitionResources, type TransitionResource } from "./checkout-locks.ts";
@@ -74,6 +78,14 @@ import { controllerStatesEqual, readControllerRecord, writeControllerState } fro
 export interface IndividualReviewDecisionOptions extends IndividualReviewSource {
     operationId?: string;
     decision: SharedPlanReviewDecision;
+}
+
+/** Describes how a retained individual review can resume a pending write. */
+export interface RetainedReviewReplayEvidence {
+    /** Require an existing pending write for this decision to proceed. */
+    required: boolean;
+    /** The caller refreshed the displayed source, so replay can accept a changed checkout path. */
+    refreshed: boolean;
 }
 
 type ApprovedExecutionPolicy = Pick<PlanExecutionPolicy, "executionAgent" | "collaborationRecommendation">;
@@ -161,7 +173,8 @@ interface RetainedCheckoutLocation {
     planPath?: string;
 }
 
-interface RetainedReviewObservation {
+/** Checkout admission and evidence reads needed to apply or replay an individual review. */
+export interface RetainedReviewObservation {
     admitCheckout(cwd: string, planName: string): Promise<RetainedCheckoutLocation>;
     readCheckoutLocation(cwd: string, planName: string): Promise<RetainedCheckoutLocation>;
     observeActionEvidence(cwd: string, planId: string): Promise<ObservedReviewEvidence>;
@@ -831,12 +844,8 @@ async function resumeRetainedIndividualReview(
     );
 }
 
-interface RetainedReviewTransitionCommit {
+interface RetainedReviewTransitionCommit extends Omit<CommittedCheckoutTransition, "planName"> {
     projectRoot: string;
-    operation: string;
-    transitionId: string;
-    planId?: string;
-    attemptId?: string;
 }
 
 interface IndividualReviewOutcome {
@@ -991,7 +1000,7 @@ async function runRetainedReviewTransition(
 async function applyRetainedCheckoutReview(
     displayed: IndividualReviewDecisionOptions,
     observation: RetainedReviewObservation,
-    replay?: { required: boolean; refreshed: boolean },
+    replay?: RetainedReviewReplayEvidence,
 ): Promise<IndividualReviewOutcome> {
     if (replay) {
         const resumed = await resumeRetainedIndividualReview(displayed.cwd, displayed, replay.refreshed, observation);
@@ -1069,10 +1078,10 @@ function reviewTransitionRejected(
 }
 
 /** Verify the displayed individual decision and commit it through the admitted storage owner. */
-export async function applyIndividualReview(
+async function commitIndividualReview(
     options: IndividualReviewDecisionOptions,
     observation: RetainedReviewObservation,
-    replay?: { required: boolean; refreshed: boolean },
+    replay?: RetainedReviewReplayEvidence,
 ): Promise<IndividualReviewOutcome> {
     if (!currentPackageSelection()) return await applyRetainedCheckoutReview(options, observation, replay);
     const { cwd, planName } = options;
@@ -1108,4 +1117,29 @@ export async function applyIndividualReview(
             planId: transition.planId,
         },
     };
+}
+
+/**
+ * Apply the displayed review and record a new commit before returning its handoff.
+ *
+ * @param options - The displayed Plan and review decision.
+ * @param observation - Checkout admission and evidence reads for the review.
+ * @param replay - Evidence for resuming a pending retained review write.
+ * @returns The review result and any handoff or recovery details.
+ */
+export async function applyIndividualReview(
+    options: IndividualReviewDecisionOptions,
+    observation: RetainedReviewObservation,
+    replay?: RetainedReviewReplayEvidence,
+): Promise<SharedPlanReviewActionResult> {
+    const { result, commit } = await commitIndividualReview(options, observation, replay);
+    if (commit)
+        await recordCommittedCheckoutTransition(commit.projectRoot, {
+            planName: options.planName,
+            operation: commit.operation,
+            transitionId: commit.transitionId,
+            planId: commit.planId,
+            attemptId: commit.attemptId,
+        });
+    return result;
 }

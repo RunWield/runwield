@@ -27,13 +27,6 @@ export {
     type EpicReviewContext,
 } from "./epic-context.ts";
 
-export {
-    stageValidationPassedInExecutionWorktree,
-    PlanLifecycleTransitionError,
-    type StageValidationRequest,
-    type ValidationPassedStagingResult,
-} from "./events.ts";
-
 export { prepareEditedSiblingPlans } from "./sibling-scopes.ts";
 export {
     resolvePlanWithPrimaryRecovery,
@@ -43,13 +36,7 @@ export {
     type PublicationCleanupNotice,
 } from "./resolution.ts";
 
-export type { TransitionResult } from "./transitions.ts";
-
-// Named effect coordination derives its lock resources internally; callers perform external Git effects.
-export { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "./transitions.ts";
-
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
-export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";
 
 export {
     archiveObservedPlan,
@@ -64,21 +51,6 @@ export {
     materializePlanChildren,
     type MaterializePlanChildrenOptions,
 } from "./decomposition.ts";
-
-export { recordPlanHumanReview } from "./transitions.ts";
-
-export {
-    detachPlanExecution,
-    resetPlanExecutionMetadata,
-    refreshPlanExecutionReference,
-    reopenPlanReview,
-    restoreRecreatedPlanExecution,
-} from "./recovery.ts";
-export { runRecoveryTransition as runPlanRecoveryEffects } from "./transitions.ts";
-
-export { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "./recovery.ts";
-
-export { resolveRecoveryWorktree, type RecoveryWorktreeContext, type PlanRecoveryIdentity } from "./recovery-source.ts";
 
 export {
     withPlanningPlanIdentity,

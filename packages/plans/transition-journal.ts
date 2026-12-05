@@ -9,6 +9,7 @@ import {
     inspectProjectRuntimeReadAccess,
     resolveProjectRuntimeLayout,
 } from "@runwield/project-runtime/layout";
+import type { PlanFrontMatter } from "./document.ts";
 import type { ReviewAnswerReference } from "./lifecycle.ts";
 import type { ProjectStoreBinding } from "./operation-receipts.ts";
 import { plans } from "./index.ts";
@@ -70,13 +71,15 @@ interface JournalResource {
 }
 
 interface BeforePlanFacts {
+    path?: string;
+    status?: PlanFrontMatter["status"];
     planId?: string;
     revision?: string;
     missing?: boolean;
     controllerState?: WorkflowControllerState;
 }
 
-interface BeforeFacts extends BeforePlanFacts {
+export interface TransitionJournalBeforeFacts extends BeforePlanFacts {
     plan?: BeforePlanFacts;
     supersededTransitionIds?: string[];
     worktreeRegistry?: Array<{ id: string; entry: Partial<WorktreeRegistryEntry> | null }>;
@@ -106,8 +109,8 @@ export interface TransitionJournalRecord {
     error?: string;
     resources?: JournalResource[];
     completedEffects?: TransitionJournalEffect[];
-    before?: BeforeFacts;
-    beforeFacts?: BeforeFacts;
+    before?: TransitionJournalBeforeFacts;
+    beforeFacts?: TransitionJournalBeforeFacts;
     packageSource?: PackageTransitionSource;
     packageWrites?: PackageMetadataWrite[];
 }
@@ -119,6 +122,11 @@ export function managedRecreatePending(record: Pick<TransitionJournalRecord, "op
 
 export function compactError<T>(value: T): string {
     return value instanceof Error ? value.message : String(value);
+}
+
+/** Retain an Error subclass exactly so callers can use its recovery details. */
+export function transitionError<T>(value: T): Error {
+    return value instanceof Error ? value : new Error(compactError(value), { cause: value });
 }
 
 function packageMetadataHash(metadata: PlanPackageMetadata): string {
@@ -1065,7 +1073,7 @@ export async function runSequenceReviewTransition<T>({
                             operation,
                             message,
                             recoveryActions,
-                            cause: error,
+                            cause: transitionError(error),
                         };
                     }
                     const current = await files.readActiveWorkflowByName(planName).catch(() => null);
@@ -1082,7 +1090,7 @@ export async function runSequenceReviewTransition<T>({
                         operation,
                         message,
                         recoveryActions,
-                        cause: error,
+                        cause: transitionError(error),
                     };
                 }
             }),

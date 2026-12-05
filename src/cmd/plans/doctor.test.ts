@@ -25,10 +25,10 @@ import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwi
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { injectFrontMatter } from "@runwield/plans/format";
-import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 
 import { addEntry, findById, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
-import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
+import { runValidationOutcomeTransition } from "@runwield/plans/testing/checkout-transitions";
 import { planDoctor } from "@runwield/plans/maintenance";
 import { runPlansDoctorCommand } from "./doctor.ts";
 import { runPlansCommand } from "./index.ts";

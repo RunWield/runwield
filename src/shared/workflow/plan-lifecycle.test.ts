@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent } from "../../plan-store/events.ts";
+import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
 import { seedPlanState, seedPlan as savePlanDocument } from "../testing/plan-state-fixture.ts";
 import { pickControllerState } from "@runwield/plans/controller-state";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -24,7 +24,7 @@ import {
     type PlanFrontMatterInput,
     COLLABORATION_STATE_REMOTE_CANONICAL,
 } from "@runwield/plans/format";
-import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
+import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 
 import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 

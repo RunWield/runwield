@@ -1,4 +1,4 @@
-import { drainWorkflowMetrics, recordWorkflowMetric } from "./metrics-recording.ts";
+import { drainWorkflowMetrics, recordWorkflowMetric } from "@runwield/workflow-metrics-journal/workflow";
 
 export type SlashCommandOutcome = "succeeded" | "failed" | "canceled" | "rejected";
 

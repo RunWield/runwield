@@ -1,5 +1,5 @@
 import type { PlanningWorktreeResult } from "./planning-worktree.ts";
-import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 
@@ -38,5 +38,5 @@ export async function refreshPlanningWorktree(
     if (transition.status !== "committed") {
         throw new Error(transition.message || `Cannot refresh planning for ${entry.planName}.`);
     }
-    return transition.value as PlanningWorktreeResult["entry"];
+    return transition.value;
 }

@@ -113,4 +113,3 @@ export interface PlanSessionSurface {
  * Every field is optional because recovery's whole job is handling Plans whose
  * recorded metadata is partial or stale.
  */
-export type { RecoveryWorktreeContext } from "../../plan-store/index.ts";

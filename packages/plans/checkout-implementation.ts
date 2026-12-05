@@ -1,4 +1,12 @@
-import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { isInValidation } from "./lifecycle.ts";
+import { recordPlanEvent } from "./checkout-lifecycle-events.ts";
+import { transitionRecovery } from "./transition-recovery.ts";
+import { runImplementationCheckpointTransition } from "./checkout-transitions.ts";
+import {
+    openHostCheckoutWorktrees,
+    readCheckoutWorktree,
+    requireWorktreePlanId,
+} from "@runwield/project-runtime/retained-worktrees";
 import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
@@ -9,6 +17,7 @@ import { projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageSelection, withPackageExecutionJournal } from "./project-workflow-scope.ts";
 import type { PackageWorkflowInput } from "./store.ts";
 
+/** Identifies the saved execution and its admitted Plan access. */
 export interface CheckoutImplementationExecution {
     planName: string;
     triageMeta: Partial<PlanFrontMatter>;
@@ -17,6 +26,8 @@ export interface CheckoutImplementationExecution {
     executionMode?: "worktree" | "non_git_in_place";
     worktreeId?: string;
     worktreeBranch?: string;
+    worktreeBaseBranch?: string;
+    nonGitInPlace?: boolean;
     packageAttemptId?: string;
     inPlaceAttemptId?: string;
     packageSelection?: PlanAccess;
@@ -24,7 +35,8 @@ export interface CheckoutImplementationExecution {
     baselineTree?: string;
 }
 
-interface CheckoutImplementationRequest {
+/** Supplies the saved execution, implementation report, and Plan revisions to check during settlement. */
+export interface CheckoutImplementationRequest {
     projectRoot: string;
     planName: string;
     triageMeta?: Partial<PlanFrontMatter>;
@@ -32,9 +44,10 @@ interface CheckoutImplementationRequest {
     expectedPlanId?: string;
     expectedPlanRevision?: string;
     expectedPlanBodyRevision?: string;
+    executionReport?: string;
 }
 
-export type CheckoutImplementationSource = Awaited<ReturnType<typeof observeImplementationAttempt>>;
+type CheckoutImplementationSource = Awaited<ReturnType<typeof observeImplementationAttempt>>;
 
 /** Check the saved Plan, retained input and original checkout under its ordered write locks. */
 async function withImplementationAttempt<T>(
@@ -208,6 +221,163 @@ async function observeImplementationAttempt({
     return { currentPlan, planStatus, planId, planCwd, registry };
 }
 
+/** Reports the implementation commit and the transition committed during settlement, when available. */
+export interface CheckoutImplementationSettlement {
+    implementationCommit?: string;
+    transitionId?: string;
+}
+
+/** Identifies a newly committed checkpoint and its worktree attempt, when present. */
+export interface CommittedImplementationCheckpoint {
+    transitionId: string;
+    attemptId?: string;
+}
+
+/**
+ * Finish the original execution checkpoint before the host observes its committed outcome.
+ *
+ * @param options - The execution and Plan evidence to settle.
+ * @param observeCommit - Called under the attempt locks after a new transition commits.
+ * @returns The recorded commit and the newly committed transition ID, when present.
+ */
+async function settleImplementation(
+    options: CheckoutImplementationRequest,
+    observeCommit: (commit: CommittedImplementationCheckpoint) => Promise<void>,
+): Promise<CheckoutImplementationSettlement> {
+    return await withImplementationAttempt(options, async (source) => {
+        const settlement = await settleLockedImplementation(options, source);
+        if (settlement.transitionId)
+            await observeCommit({
+                transitionId: settlement.transitionId,
+                attemptId: options.executionContext?.worktreeId,
+            });
+        return settlement;
+    });
+}
+
+async function settleLockedImplementation(
+    {
+        projectRoot,
+        planName,
+        triageMeta = {},
+        executionContext,
+        executionReport = undefined,
+    }: CheckoutImplementationRequest,
+    { currentPlan, planStatus, planId, planCwd, registry }: CheckoutImplementationSource,
+): Promise<CheckoutImplementationSettlement> {
+    if (!executionContext) throw new Error(`Cannot complete ${planName}: durable execution context is missing.`);
+    const completed =
+        planStatus === "implemented" &&
+        (registry?.status === "completed" ||
+            executionContext.executionMode === "non_git_in_place" ||
+            executionContext.nonGitInPlace);
+    const savedReceipt = registry?.implementationCommit ? { implementationCommit: registry.implementationCommit } : {};
+    // The registry/document already settled the report. Only continue a journal whose final write was interrupted.
+    const journalPending =
+        completed &&
+        (await transitionRecovery.list(planCwd)).some(
+            (record) => record.operation === "implementation_checkpoint" && record.planName === planName,
+        );
+    if (
+        (completed && !journalPending) ||
+        (planStatus !== "implemented" &&
+            (isInValidation(planStatus) || planStatus === "verified" || planStatus === "user_verified"))
+    ) {
+        return savedReceipt;
+    }
+    if (planStatus && !["in_progress", "ready_for_work", "implemented"].includes(planStatus)) {
+        throw new Error(
+            `Cannot complete ${planName}: Plan status is "${planStatus}", expected "in_progress" or "ready_for_work".`,
+        );
+    }
+    const transition = await runImplementationCheckpointTransition({
+        projectRoot: planCwd,
+        planName,
+        planId,
+        worktreeId: executionContext.worktreeId,
+        expectedRevision: currentPlan?.revision,
+        resumeInterrupted: planStatus === "implemented",
+        checkpoint: async ({ markEffect }) => {
+            if (completed) return savedReceipt;
+            let implementationCommit: string | undefined;
+            if (
+                executionContext.executionMode !== "worktree" &&
+                executionContext.executionMode !== "non_git_in_place" &&
+                executionContext.nonGitInPlace !== true
+            ) {
+                throw new Error(`Cannot complete ${planName}: execution mode is missing or unknown.`);
+            }
+            if (planStatus === "ready_for_work") {
+                await recordPlanEvent({
+                    cwd: planCwd,
+                    planName,
+                    event: "execution_started",
+                    currentStatus: "ready_for_work",
+                    details: {
+                        triageMeta,
+                        nonGitInPlace: executionContext.nonGitInPlace === true,
+                        executionMode: executionContext.executionMode,
+                        executionBaselineTree: executionContext.baselineTree,
+                        worktreeId: executionContext.worktreeId,
+                        worktreePath: executionContext.executionCwd,
+                        worktreeBranch: executionContext.worktreeBranch,
+                        worktreeBaseBranch: executionContext.worktreeBaseBranch,
+                        worktreeStatus: executionContext.executionMode === "worktree" ? "active" : undefined,
+                    },
+                });
+            }
+            if (planStatus !== "implemented") {
+                await recordPlanEvent({
+                    cwd: planCwd,
+                    planName,
+                    event: "implementation_finished",
+                    currentStatus: "in_progress",
+                    details: {
+                        triageMeta,
+                        nonGitInPlace: executionContext.nonGitInPlace === true,
+                        executionMode: executionContext.executionMode,
+                        executionBaselineTree: executionContext.baselineTree,
+                        worktreeId: executionContext.worktreeId,
+                        worktreePath: executionContext.executionCwd,
+                        worktreeBranch: executionContext.worktreeBranch,
+                        worktreeBaseBranch: executionContext.worktreeBaseBranch,
+                        executionReport,
+                    },
+                });
+            }
+            if (executionContext.executionMode === "worktree") {
+                if (!executionContext.executionCwd || !executionContext.worktreeBranch || !registry) {
+                    throw new Error(
+                        `Cannot complete ${planName}: worktree execution context is missing its path or branch.`,
+                    );
+                }
+                const checkout = await openHostCheckoutWorktrees(executionContext.projectRoot || projectRoot);
+                const attempt = checkout.forAttempt(registry.id);
+                const stablePlanId = requireWorktreePlanId(planId ?? registry.planId ?? currentPlan.attrs.planId);
+                if (!registry.planId) await attempt.recover();
+                const checkpoint = await attempt.checkpoint({
+                    phase: "implementation",
+                    planId: stablePlanId,
+                    planDescription: typeof triageMeta.summary === "string" ? triageMeta.summary : undefined,
+                });
+                implementationCommit = checkpoint.commit;
+                await attempt.recordOutcome({ planId: stablePlanId, status: "completed", implementationCommit });
+                await markEffect("implementation_checkpoint_settled", {
+                    implementationCommit,
+                    worktreeId: executionContext.worktreeId,
+                    worktreeBranch: executionContext.worktreeBranch,
+                });
+            }
+            return implementationCommit ? { implementationCommit } : {};
+        },
+    });
+    if (transition.status !== "committed") {
+        throw new Error(transition.message || `Implementation checkpoint did not commit for ${planName}.`);
+    }
+    const { implementationCommit } = transition.value.value;
+    return { implementationCommit, transitionId: transition.transitionId };
+}
+
 export const checkoutImplementation = {
-    withAttempt: withImplementationAttempt,
+    settle: settleImplementation,
 };

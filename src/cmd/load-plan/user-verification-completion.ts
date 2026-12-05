@@ -1,12 +1,13 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "../../plan-store/index.ts";
+import { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "@runwield/plans/checkout-recovery";
 
 import { cleanupConfirmedCheckoutWorktree } from "./plan-recovery-discard.ts";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
-import { hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
+import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
+import { hasWorktreeContext } from "./plan-recovery-worktree.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import type { HoldablePlan } from "./plan-hold.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 import type { UiAPI } from "../../ui/tui/api.ts";

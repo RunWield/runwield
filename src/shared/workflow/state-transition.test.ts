@@ -1,7 +1,6 @@
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
@@ -19,24 +18,26 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState as updatePlanFrontMatter } from "../testing/plan-state-fixture.ts";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
-import { getTransitionJournalPath, type TransitionJournalEffect } from "@runwield/plans/transition-journal";
 import {
     runArchiveTransition,
-    runPlanFrontMatterTransition,
+    runExecutionPreparationTransition,
     runRecoveryTransition,
+} from "@runwield/plans/checkout-transitions";
+import {
+    getTransitionJournalPath,
+    type TransitionJournalEffect,
+    runImplementationCheckpointTransition,
+    runPlanFrontMatterTransition,
     runValidationOutcomeTransition,
-} from "../../plan-store/transitions.ts";
+} from "@runwield/plans/testing/checkout-transitions";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
-import { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "../../plan-store/index.ts";
 
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-
-import type { TransitionResult } from "../../plan-store/index.ts";
 
 type PlanRevision = Partial<Pick<LoadedPlan, "revision">>;
 
@@ -54,7 +55,7 @@ interface ReconciliationFixtureRecord {
 interface SemanticTransitionCase {
     name: string;
     operation: string;
-    run: (cwd: string) => Promise<TransitionResult>;
+    run: (cwd: string) => Promise<{ status: string }>;
     expectedResources: string[];
     expectedEffect: string;
 }
@@ -85,6 +86,85 @@ async function pathExists(path: string) {
         .then(() => true)
         .catch(() => false);
 }
+
+test("checkout results narrow to the committed value or the original Error", async () => {
+    const cwd = await makeProject();
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            await savePlan(cwd, "demo", "# Demo", { status: "ready_for_work", classification: "PLANNED_CHANGE" });
+            const base = { projectRoot: cwd, planName: "demo", expectedPlanEvent: false };
+            const committed = await runExecutionPreparationTransition({
+                ...base,
+                prepare: () => Promise.resolve({ attemptNumber: 7 }),
+            });
+            assert(committed.status === "committed");
+            assertEquals(committed.value.attemptNumber, 7);
+            class FailedCheckout extends Error {
+                constructor(readonly checkout: string) {
+                    super("Checkout creation failed.");
+                }
+            }
+            const failure = new FailedCheckout("worktree/demo");
+            const failed = await runExecutionPreparationTransition({
+                ...base,
+                prepare: () => Promise.reject(failure),
+            });
+            assert(failed.status === "rolled_back");
+            assert(failed.cause instanceof FailedCheckout);
+            assert(failed.cause === failure);
+            assertEquals(failed.cause.checkout, "worktree/demo");
+        } finally {
+            await fsRm(cwd, { recursive: true }).catch(() => {});
+        }
+    });
+});
+
+test("a legacy journal blocks its claimed attempt and recovers from its before revision", async () => {
+    const cwd = await makeProject();
+    await withRetainedPlanFixture(cwd, async () => {
+        try {
+            await savePlan(cwd, "original", "# Original", { status: "ready_for_work" });
+            await savePlan(cwd, "demo", "# Demo", { status: "ready_for_work" });
+            const original = await checkoutPlanDocuments.open(cwd).load("original");
+            assert(original);
+            const journal = selectedJournalPath(cwd, "legacy-checkout");
+            await fsMkdir(dirname(journal), { recursive: true });
+            await fsWriteFile(
+                journal,
+                JSON.stringify({
+                    version: 1,
+                    transitionId: "legacy-checkout",
+                    planName: "original",
+                    operation: "execution_preparation",
+                    state: "prepared",
+                    resources: [null, { kind: "catalog" }, { kind: "attempt", id: "wt-original" }],
+                    before: { revision: original.revision },
+                }),
+            );
+            const prepare = () =>
+                runExecutionPreparationTransition({
+                    projectRoot: cwd,
+                    planName: "demo",
+                    worktreeId: "wt-original",
+                    expectedPlanEvent: false,
+                    prepare: () => Promise.resolve("settled"),
+                });
+            const blocked = await prepare();
+            assert(blocked.status === "blocked");
+            assertEquals(blocked.cause, undefined);
+            const recovery = await transitionRecovery.reconcile(cwd);
+            assertEquals(
+                recovery.closed.map(({ transitionId }) => transitionId),
+                ["legacy-checkout"],
+            );
+            const committed = await prepare();
+            assert(committed.status === "committed");
+            assertEquals(committed.value, "settled");
+        } finally {
+            await fsRm(cwd, { recursive: true }).catch(() => {});
+        }
+    });
+});
 
 test("ordered transition resources use each selected checkout root", async () => {
     const operationRoot = await makeProject();
@@ -286,7 +366,7 @@ test("Plan front matter transition preserves malformed bytes and stays retryable
                 operation: "test_malformed",
                 updates: { status: "approved" },
             });
-            assertEquals(result.status, "blocked");
+            assert(result.status === "blocked");
             assertEquals(await fsReadFile(path, "utf8"), malformed, "malformed bytes are evidence and must survive");
             // Unreadable Plan bytes are a precondition, not partial work. Journaling it
             // would leave a record carrying no before-revision — nothing could ever prove
@@ -935,7 +1015,7 @@ test("a stranded Plan does not block lifecycle work on unrelated Plans", async (
                 outcome: "failed",
                 settle: () => Promise.resolve("settled"),
             });
-            assertEquals(blocked.status, "blocked", "the stranded Plan itself is still protected");
+            assert(blocked.status === "blocked", "the stranded Plan itself is still protected");
             assert(
                 blocked.recoveryActions?.some((action) => action.command?.includes("plans doctor --repair")),
                 "a block on RunWield's own bookkeeping has to name the command that clears it",

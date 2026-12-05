@@ -21,14 +21,18 @@ import { packageWorkflowRevision } from "@runwield/plans/package-storage";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { isRecoverableWorktreeStatus } from "@runwield/plans/format";
 import { PlanNotFoundError } from "@runwield/plans/store";
-import { runArchiveTransition } from "./transitions.ts";
+import { runArchiveTransition } from "@runwield/plans/checkout-transitions";
 import { archiveProjectCatalogPlan, committedArchive } from "./archiving.ts";
 import {
     bindCheckoutPlanLifecycle,
     bindProjectPlanStore,
     planStorePreconditions,
 } from "@runwield/plans/project-store-binding";
-import { recordPlanEvent, recordProjectPlanEvent, type RecordPlanEventRequest } from "./events.ts";
+import {
+    recordPlanEvent,
+    recordProjectPlanEvent,
+    type RecordPlanEventRequest,
+} from "@runwield/plans/checkout-lifecycle-events";
 import {
     applyProjectPlanReviewEvent,
     applyRetainedPlanReviewConversation,

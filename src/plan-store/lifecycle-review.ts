@@ -48,6 +48,7 @@ import {
 import {
     recoverRetainedIndividualReviewReceipt,
     StaleRetainedReviewWriteError,
+    type RetainedReviewReplayEvidence,
 } from "@runwield/plans/individual-review";
 import { applyPlanReviewForExecution, applySharedPlanReviewDecision } from "./review.ts";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
@@ -322,7 +323,7 @@ async function applyRetainedReview(
     version: SerializedPlanReviewVersion,
     decision: SharedPlanReviewDecision & SequenceReviewDecision,
     disposition?: "prepare_execution",
-    retainedReplay?: { required: boolean; refreshed: boolean },
+    retainedReplay?: RetainedReviewReplayEvidence,
 ) {
     const { source, cwd } = version;
     const result = await inReviewCheckout<InternalProjectPlanReviewEventResult>(version, async () => {
@@ -364,17 +365,13 @@ function localReviewReceiptBinding(owner: NonNullable<ReturnType<typeof checkout
     };
 }
 
-interface RetainedReviewReplay {
-    refreshed: boolean;
-}
-
 /** Scope package writes to the same operation receipt for every restoration of the displayed review. */
 async function applyReceiptedReview(
     version: SerializedPlanReviewVersion,
     decision: ReviewDecision,
     digest: string,
     disposition?: "prepare_execution",
-    replay?: RetainedReviewReplay,
+    replay?: Pick<RetainedReviewReplayEvidence, "refreshed">,
     submission?: ReviewAnswerReference,
 ): Promise<InternalProjectPlanReviewEventResult> {
     const location = disposition ? undefined : reviewReceiptLocation(version);
