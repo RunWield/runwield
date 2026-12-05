@@ -1,16 +1,9 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } from "@runwield/plans/format";
 
-import {
-    executionWorktreePathExists,
-    readLegacyActiveCheckoutWorktree,
-} from "@runwield/project-runtime/retained-worktrees";
-import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
-import { isPublicationCleanupPending } from "@runwield/workflow/publication";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 import { ensureEpicBranch } from "./epic-branch.ts";
@@ -20,15 +13,7 @@ import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 export async function prepareSessionPlanningWorktree(projectRoot: string, planName: string, expectedRevision?: string) {
     if (checkoutPlanAccess.hasCanonicalAccess()) return await preparePlanWorkflow(projectRoot, planName);
     await preparePlanWorkflow(projectRoot, planName);
-    const registryRoot = projects.checkout.primaryRoot(projectRoot);
-    const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);
-    if (
-        attempt &&
-        !isPublicationCleanupPending(attempt.publication) &&
-        !(await executionWorktreePathExists(attempt.path))
-    ) {
-        await recoverMissingExecutionWorktree(registryRoot, attempt);
-    }
+    await checkoutPlanLocations.recoverMissingExecutionCheckoutForPlanning(projectRoot, planName);
     const location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const staleApproval = () =>
         new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");

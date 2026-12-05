@@ -1,9 +1,14 @@
 import { projects } from "@runwield/projects";
-import { equal, notEqual, rejects, throws } from "node:assert/strict";
-import { mkdir, rm } from "node:fs/promises";
+import { deepEqual, equal, notEqual, ok, rejects, throws } from "node:assert/strict";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PlanAccessMismatchError, RetainedCheckoutSourceUnavailableError } from "@runwield/plans/store-errors";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
+import { readImportedExecutionPlanSnapshot } from "./execution-git-snapshot.ts";
+import { writeControllerState } from "./workflow-controller.ts";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import {
     currentRetainedCheckoutSource,
@@ -97,5 +102,63 @@ test("retained scope verifies Project, repository and personal owner across chec
         }
     } finally {
         await Promise.all([root, foreignRoot, linkedRoot].map((path) => rm(path, { recursive: true, force: true })));
+    }
+});
+
+const snapshotFixture = defineCommittedGitFixture({
+    "docs/plans/demo.md":
+        "---\nplanId: retained-demo\nclassification: PLANNED_CHANGE\nstatus: implemented\n" +
+        "failureReason: Original failure in Git.\n---\n# Demo\n",
+});
+
+test("passive retained execution snapshots project the controller while imported evidence stays raw", async () => {
+    const root = await snapshotFixture.checkout();
+    try {
+        const identity = { planId: "retained-demo", planName: "demo" };
+        const baseBranch = await git(root, ["branch", "--show-current"]);
+        const baseCommit = await git(root, ["rev-parse", "HEAD"]);
+        const attempt = {
+            ...identity,
+            id: "retained-attempt",
+            path: join(root, "missing-execution"),
+            branch: "worktree/retained-demo",
+            baseBranch,
+            baseRef: `refs/heads/${baseBranch}`,
+            baseCommit,
+            status: "completed" as const,
+            createdAt: "2026-12-05T00:00:00.000Z",
+            updatedAt: "2026-12-05T00:00:00.000Z",
+        };
+        await git(root, ["branch", attempt.branch, baseCommit]);
+        await addEntry(root, attempt);
+        const saved = await writeControllerState(root, identity, { failureReason: "Failure saved by the controller." });
+        const { primary } = resolveProjectRuntimeLayout(root);
+        const controllerPath = join(primary.controllerPlansDir, `${identity.planId}.json`);
+        const controllerBytes = await readFile(controllerPath);
+        const registryBytes = await readFile(primary.worktreeRegistryPath);
+        const refs = await git(root, ["show-ref"]);
+        const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
+
+        const projected = await checkoutPlanLocations.readMissingExecutionPlan(root, attempt);
+        const raw = await readImportedExecutionPlanSnapshot(root, attempt);
+
+        ok(projected);
+        ok(raw);
+        equal(projected.markdown, raw.markdown);
+        equal(projected.revision, raw.revision);
+        equal(projected.controllerRevision, saved.revision);
+        equal(projected.attrs.failureReason, "Failure saved by the controller.");
+        equal(projected.attrs.worktreeId, attempt.id);
+        deepEqual(projected.readAvailability, { kind: "ready" });
+        equal(raw.controllerRevision, 0);
+        equal(raw.attrs.failureReason, "Original failure in Git.");
+        equal(raw.attrs.worktreeId, undefined);
+        deepEqual(await readFile(controllerPath), controllerBytes);
+        deepEqual(await readFile(primary.worktreeRegistryPath), registryBytes);
+        equal(await git(root, ["show-ref"]), refs);
+        equal(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
+        await rejects(lstat(attempt.path), { code: "ENOENT" });
+    } finally {
+        await rm(root, { recursive: true, force: true });
     }
 });

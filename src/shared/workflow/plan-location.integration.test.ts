@@ -38,6 +38,7 @@ import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { resolveValidationExecutionContext } from "./execution-context.ts";
 import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { executePlanAction } from "../../plan-store/index.ts";
@@ -173,72 +174,121 @@ test("Plan locks stay in the linked checkout while primary locks remain independ
     });
 });
 
-test("session start rebuilds a missing execution worktree from one rescued branch", async () => {
-    const root = await fixture.checkout({ prefix: "rw-rescued-execution-" });
-    return await withRetainedPlanFixture(root, async () => {
-        const container = await fsMkdtemp(join(tmpdir(), "rw-rescued-execution-tree-"));
-        const executionPath = `${container}/execution`;
-        try {
-            await seedPlan(root, "demo", "# Demo\n\n## Context\n\nImplement demo.\n", {
-                planId: "rescued-plan-id",
-                classification: "PLANNED_CHANGE",
-                status: "ready_for_work",
-                targetBranch: "main",
-            });
-            await git(root, ["add", "docs"]);
-            await git(root, ["commit", "-m", "add Plan"]);
-            const baseCommit = await git(root, ["rev-parse", "HEAD"]);
-            const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
-            await git(root, ["switch", "-c", "rescued/demo"]);
-            await fsWriteFile(`${root}/app.ts`, "// rescued implementation\n");
-            const plan = await checkoutPlanDocuments.open(root).load("demo");
-            assert(plan);
-            await seedPlanState(root, "demo", { status: "implemented" }, plan.attrs, {
-                expectedRevision: plan.revision,
-            });
-            await git(root, ["add", "app.ts", "docs/plans/demo.md"]);
-            await git(root, ["commit", "-m", "rescue completed implementation"]);
-            await git(root, ["switch", "main"]);
-            await fsWriteFile(`${root}/target.ts`, "// newer target work\n");
-            await git(root, ["add", "target.ts"]);
-            await git(root, ["commit", "-m", "new target work"]);
-            await git(root, ["switch", "-c", "rescued/publication"]);
-            await git(root, ["merge", "--no-ff", "rescued/demo", "-m", "manually rescue execution commits"]);
-            const rescuedCommit = await git(root, ["rev-parse", "HEAD"]);
-            await git(root, ["branch", "-D", "rescued/demo"]);
-            await git(root, ["switch", "main"]);
-            await addEntry(root, {
-                id: "missing-attempt",
-                planName: "demo",
-                planId: "rescued-plan-id",
-                baseBranch: "main",
-                baseRef: "refs/heads/main",
-                baseCommit,
-                baseTree,
-                executionBaselineTree: baseTree,
-                branch: "worktree/demo-missing",
-                path: executionPath,
-                status: "completed",
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-            });
+for (const caller of ["Session planning", "Validation"]) {
+    const primaryStatus = caller === "Session planning" ? "ready_for_work" : "implemented";
+    test(`${caller} rebuilds a missing execution worktree from one rescued branch`, async () => {
+        const root = await fixture.checkout({ prefix: "rw-rescued-execution-" });
+        return await withRetainedPlanFixture(root, async () => {
+            const container = await fsMkdtemp(join(tmpdir(), "rw-rescued-execution-tree-"));
+            const executionPath = `${container}/execution`;
+            try {
+                await seedPlan(root, "demo", "# Demo\n\n## Context\n\nImplement demo.\n", {
+                    planId: "rescued-plan-id",
+                    classification: "PLANNED_CHANGE",
+                    status: primaryStatus,
+                    targetBranch: "main",
+                });
+                await git(root, ["add", "docs"]);
+                await git(root, ["commit", "-m", "add Plan"]);
+                const baseCommit = await git(root, ["rev-parse", "HEAD"]);
+                const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
+                await git(root, ["switch", "-c", "rescued/demo"]);
+                await fsWriteFile(`${root}/app.ts`, "// rescued implementation\n");
+                const plan = await checkoutPlanDocuments.open(root).load("demo");
+                assert(plan);
+                await seedPlanState(root, "demo", { status: "implemented" }, plan.attrs, {
+                    expectedRevision: plan.revision,
+                });
+                await git(root, ["add", "app.ts", "docs/plans/demo.md"]);
+                await git(root, ["commit", "-m", "rescue completed implementation"]);
+                await git(root, ["switch", "main"]);
+                await fsWriteFile(`${root}/target.ts`, "// newer target work\n");
+                await git(root, ["add", "target.ts"]);
+                await git(root, ["commit", "-m", "new target work"]);
+                await git(root, ["switch", "-c", "rescued/publication"]);
+                await git(root, ["merge", "--no-ff", "rescued/demo", "-m", "manually rescue execution commits"]);
+                const rescuedCommit = await git(root, ["rev-parse", "HEAD"]);
+                await git(root, ["switch", "-c", "rescued/competing", "rescued/demo"]);
+                await fsWriteFile(`${root}/app.ts`, "// competing implementation\n");
+                await git(root, ["commit", "-am", "diverge from rescued implementation"]);
+                await git(root, ["branch", "-D", "rescued/demo"]);
+                await git(root, ["switch", "main"]);
+                const attempt = {
+                    id: "missing-attempt",
+                    planName: "demo",
+                    planId: "rescued-plan-id",
+                    baseBranch: "main",
+                    baseRef: "refs/heads/main",
+                    baseCommit,
+                    baseTree,
+                    executionBaselineTree: baseTree,
+                    branch: "worktree/demo-missing",
+                    path: executionPath,
+                    status: "completed" as const,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                };
+                await addEntry(root, attempt);
 
-            await assertRejects(() => checkoutPlanLocations.resolve(root, "demo"), Error, "execution Plan is missing");
-            const prepared = await prepareSessionPlanningWorktree(root, "demo");
-            assertEquals(prepared.documentRoot, executionPath);
-            const listed = await checkoutPlanDocuments.open(root).list();
+                assertEquals(await checkoutPlanLocations.readMissingExecutionPlan(root, attempt), null);
+                if (caller === "Session planning") {
+                    await assertRejects(
+                        () => prepareSessionPlanningWorktree(root, "demo"),
+                        Error,
+                        "execution Plan is missing",
+                    );
+                } else {
+                    const ambiguous = await resolveValidationExecutionContext({ projectRoot: root, planName: "demo" });
+                    assert(ambiguous.kind === "blocked");
+                    assertEquals(ambiguous.reason, "worktree_path_mismatch");
+                }
+                assertEquals(await pathExists(executionPath), false);
+                assertEquals(await git(root, ["branch", "--list", "worktree/demo-missing"]), "");
+                assertEquals((await findById(root, attempt.id))?.reattachment, undefined);
+                await git(root, ["branch", "-D", "rescued/competing"]);
 
-            assertEquals(listed.find((item) => item.name === "demo")?.attrs.status, "implemented");
-            assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, executionPath);
-            assertEquals(await git(root, ["rev-parse", "worktree/demo-missing"]), rescuedCommit);
-            assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "ready_for_work");
-        } finally {
-            await git(root, ["worktree", "remove", "--force", executionPath]).catch(() => {});
-            await fsRm(container, { recursive: true }).catch(() => {});
-            await fsRm(root, { recursive: true });
-        }
+                await assertRejects(
+                    () => checkoutPlanLocations.resolve(root, "demo"),
+                    Error,
+                    "execution Plan is missing",
+                );
+                const inspected = await checkoutPlanLocations.inspect(root, "demo");
+                assertEquals(inspected.plan?.attrs.status, "implemented");
+                assertEquals(inspected.missingExecutionCheckout, true);
+                assertEquals(await pathExists(executionPath), false);
+                assertEquals(await git(root, ["branch", "--list", "worktree/demo-missing"]), "");
+
+                if (caller === "Session planning") {
+                    const prepared = await prepareSessionPlanningWorktree(root, "demo");
+                    assertEquals(prepared.documentRoot, executionPath);
+                } else {
+                    const result = await resolveValidationExecutionContext({ projectRoot: root, planName: "demo" });
+                    assert(result.kind === "ok", result.kind === "blocked" ? result.message : "");
+                    assert(result.context.executionMode === "worktree");
+                    assertEquals(result.context.executionCwd, fsRealpathSync(executionPath));
+                    assertEquals(result.context.worktreeId, "missing-attempt");
+                    assertEquals(result.selfHealNotices, [
+                        { kind: "branch_restored", branch: "worktree/demo-missing" },
+                        { kind: "worktree_restored", branch: "worktree/demo-missing", planName: "demo" },
+                    ]);
+                }
+                const listed = await checkoutPlanDocuments.open(root).list();
+
+                assertEquals(listed.find((item) => item.name === "demo")?.attrs.status, "implemented");
+                assertEquals((await checkoutPlanLocations.resolve(root, "demo")).documentRoot, executionPath);
+                assertEquals(await git(root, ["rev-parse", "worktree/demo-missing"]), rescuedCommit);
+                assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, primaryStatus);
+                const reattached = await findById(root, "missing-attempt");
+                assertEquals(reattached?.planId, "rescued-plan-id");
+                assertEquals(reattached?.reattachment, undefined);
+            } finally {
+                await git(root, ["worktree", "remove", "--force", executionPath]).catch(() => {});
+                await fsRm(container, { recursive: true }).catch(() => {});
+                await fsRm(root, { recursive: true });
+            }
+        });
     });
-});
+}
 
 for (const surface of ["primary", "execution"]) {
     test(`review from ${surface}, restart, approve and execute keeps the document and attempt`, async () => {

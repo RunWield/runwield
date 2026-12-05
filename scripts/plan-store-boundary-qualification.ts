@@ -59,8 +59,12 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         modules: ["packages/plans/publication-files.ts"],
     },
     "packages/plans/retained-checkout.test.ts": {
-        reason: "Verify retained checkout identity and async scope independently of the application.",
-        modules: ["packages/plans/retained-checkout.ts"],
+        reason: "Verify retained checkout identity, async scope, and checked controller projection versus raw Git evidence.",
+        modules: [
+            "packages/plans/execution-git-snapshot.ts",
+            "packages/plans/retained-checkout.ts",
+            "packages/plans/workflow-controller.ts",
+        ],
     },
     "packages/plans/share-attempt-journal.test.ts": {
         reason: "Verify legacy share attempt recovery, receipt matching, and the locked callback lifetime.",

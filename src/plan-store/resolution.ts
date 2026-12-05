@@ -12,8 +12,6 @@ import { realpath as fsRealpath } from "node:fs/promises";
 import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
 
-import type { MissingExecutionWorktreeRecovery } from "../shared/workflow/execution-worktree-rescue.ts";
-
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
@@ -26,7 +24,6 @@ function isPlanIdArgument(value: string): boolean {
 
 export interface LoadPlanResolution {
     plan: ResolvedCheckoutPlan;
-    recoveredWorktree?: MissingExecutionWorktreeRecovery;
     recoveredStatus?: { from: string; to: string };
 }
 

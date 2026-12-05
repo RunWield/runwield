@@ -1,5 +1,5 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -247,7 +247,7 @@ test("partial-clone passive object reads never fetch missing promised Plan blobs
             );
             await assertRejects(
                 () =>
-                    readMissingExecutionPlan(partial, {
+                    checkoutPlanLocations.readMissingExecutionPlan(partial, {
                         planId: "child-0",
                         planName: childName(0),
                         branch: "small",
