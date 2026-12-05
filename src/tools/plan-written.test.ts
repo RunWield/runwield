@@ -152,7 +152,7 @@ test("plan_written rejects the reserved Epic Artifact name before review", async
 
 test("direct Plan retains explicit verification through skipped Init, reload, and deliberate changes", async () => {
     await withRuntimeCommandFixture("plan-command-", async ({ projectRoot }) => {
-        const { setExactProjectCustomSetting } = await import("../shared/settings.ts");
+        const { setExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
         const { getExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
         const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
         const session = new HostedSession({ id: "plan-command", cwd: projectRoot });

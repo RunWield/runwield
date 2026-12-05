@@ -16,8 +16,8 @@ import {
 
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
-import { setCustomSetting } from "../../shared/settings.ts";
 import {
+    setCustomSetting,
     getCustomSetting,
     getSettingsManager,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,

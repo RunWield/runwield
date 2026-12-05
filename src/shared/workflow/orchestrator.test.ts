@@ -21,7 +21,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";

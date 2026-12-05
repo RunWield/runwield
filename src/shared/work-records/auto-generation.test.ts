@@ -31,7 +31,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { git } from "../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import {
     deleteWorkRecord,
     listWorkRecords,

@@ -5,7 +5,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import process from "node:process";
 import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     mkdir as fsMkdir,

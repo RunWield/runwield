@@ -523,7 +523,7 @@ test("Work Record retention keeps the count floor first and every record inside 
     const f = await packageFixture();
     try {
         const { previewRecordRetention } = await import("../../plan-store/index.ts");
-        const { setCustomSetting } = await import("../settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const dir = workRecordOwnerLayout()!.records;
             await fs.mkdir(dir, { recursive: true });
@@ -565,7 +565,7 @@ test("retention prunes records exactly at and before the cutoff while preserving
     const f = await packageFixture();
     try {
         const { previewRecordRetention } = await import("../../plan-store/index.ts");
-        const { setCustomSetting } = await import("../settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const now = Date.parse("2030-06-01T12:03:04.567Z");
         const cutoff = now - 2 * 86_400_000;
         await setCustomSetting("workRecords", { retentionDays: 2, retentionKeepLast: 0 }, "project", f.root);
@@ -636,7 +636,7 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
     const f = await packageFixture();
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
-        const { setCustomSetting } = await import("../settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const reserved = {
@@ -679,7 +679,7 @@ test("retry after canonical unlink clears the old index and copy locations befor
     const f = await packageFixture();
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
-        const { setCustomSetting } = await import("../settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const { readWorkRecordLocations } = await import("@runwield/plans/work-record-store");
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
@@ -743,7 +743,7 @@ test(
         try {
             const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
                 await import("../../plan-store/index.ts");
-            const { setCustomSetting } = await import("../settings.ts");
+            const { setCustomSetting } = await import("@runwield/pi-ai/settings");
             const port = createWorkRecordMnemotecaFixture();
             await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
             await fs.mkdir(directory);
@@ -782,7 +782,7 @@ test("interrupted confirmation resumes its original set and skips unsafe, moved 
     try {
         const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
             await import("../../plan-store/index.ts");
-        const { setCustomSetting } = await import("../settings.ts");
+        const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         const { retainWorkRecordLocation, workRecordDigest } = await import("@runwield/plans/work-record-store");
         const port = createWorkRecordMnemotecaFixture();
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);

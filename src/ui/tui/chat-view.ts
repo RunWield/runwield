@@ -1,7 +1,7 @@
 import { RunWieldTui } from "./tui.ts";
 import { getCwd } from "../../constants.ts";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
-import { isMascotEnabled } from "../../shared/settings.ts";
+import { isMascotEnabled } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {

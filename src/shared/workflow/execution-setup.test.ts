@@ -19,8 +19,7 @@ import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { prepareExecutionSetup, readExecutionSetup } from "./execution-setup.ts";
 
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
-import { setExactProjectCustomSetting } from "../settings.ts";
-import { getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { setExactProjectCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,
     recordValidationSettingsWrite,

@@ -16,7 +16,7 @@ import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execu
 import { continueWorkflowValidation } from "./validation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 

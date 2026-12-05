@@ -15,8 +15,12 @@ import {
     resolveApprovedMetricsExporters,
 } from "../../shared/extensions/metrics-exporter.ts";
 import { resolveInstalledWldExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
-import { __resetSettingsForTests, setCustomSetting } from "../../shared/settings.ts";
-import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
+import {
+    __resetSettingsForTests,
+    setCustomSetting,
+    getSettingsDir,
+    getSettingsManager,
+} from "@runwield/pi-ai/settings";
 import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
 import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";

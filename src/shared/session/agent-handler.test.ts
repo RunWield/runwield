@@ -19,7 +19,7 @@ import { createAgentHandler } from "./agent-handler.ts";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "./session.ts";
 import { RuntimeEventTypes, type RuntimeQueuedMessage } from "@runwield/session-runtime/events";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowEvents } from "@runwield/workflow/events";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 

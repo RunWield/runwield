@@ -65,8 +65,7 @@ export interface LiveCodeReviewOptions {
 import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
-import { clearMascotEnabledCache, isMascotEnabled } from "../../../shared/settings.ts";
-import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
+import { getMergedCustomSetting, isMascotEnabled, refreshNativeSettings } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     applyUserAgentSelection,
@@ -970,7 +969,7 @@ export class WorkspaceSessionContinuationService {
         const builtins = commandRegistry.getSlashCommandDefinitions("workspace");
         // Options load infrequently, unlike animation renders. Refresh settings
         // edited by another surface/process before publishing visibility.
-        clearMascotEnabledCache();
+        refreshNativeSettings();
         const thinkingLevels: WorkspaceThinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
         return {
             mascot: isMascotEnabled(projectRoot),

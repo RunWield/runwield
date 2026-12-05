@@ -12,7 +12,7 @@ import { dirname } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { parseClaudeCliStream } from "../session/backends/claude-cli/stream-parser.ts";
 import { join } from "node:path";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { SlashCommandMetricsTracker } from "./command-metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "./execution-metrics.ts";
 

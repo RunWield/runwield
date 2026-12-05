@@ -22,7 +22,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 

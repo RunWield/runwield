@@ -6,7 +6,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
-import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { setCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { getCwd } from "../../constants.ts";
 import process from "node:process";
 import { join } from "node:path";
@@ -27,7 +27,6 @@ import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { __resetSettingsForTests } from "../../shared/settings.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getResumeModelSelection, runResumeCommand } from "./index.ts";
 

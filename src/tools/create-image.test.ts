@@ -33,7 +33,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
-import { __resetSettingsForTests } from "../shared/settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { createImage } from "../shared/image-generation.ts";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { buildAgentSession, composeClaudeCliBridgedTools } from "../shared/session/session.ts";

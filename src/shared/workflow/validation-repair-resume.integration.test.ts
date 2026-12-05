@@ -11,7 +11,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { type SemanticReviewPort } from "./validation-session-adapter.ts";
 import { continueWorkflowValidation } from "./validation.ts";

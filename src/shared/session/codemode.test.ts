@@ -8,7 +8,7 @@ import { SessionManager, defineTool, type AgentSession } from "@earendil-works/p
 import { Type } from "typebox";
 import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { buildAgentSession } from "./session.ts";
-import { setCustomSetting } from "../settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";
 

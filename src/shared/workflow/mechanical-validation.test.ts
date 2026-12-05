@@ -10,7 +10,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { attachRecorder, makeUi, type ValidationUiRecorder } from "./validation-test-helpers.ts";
 import { sessionMechanicalValidation, type LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { runMechanicalValidation } from "./validation.ts";
 
 interface MechanicalFixture {

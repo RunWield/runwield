@@ -9,7 +9,7 @@ import { assertEquals } from "./assertions.ts";
 
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git } from "../shared/git-test-fixture.ts";
-import { setExactProjectCustomSetting } from "../shared/settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "../shared/session/session.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";

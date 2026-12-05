@@ -4,7 +4,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getReviewerConfiguration, type ReviewerConfigurationOptions } from "./reviewer-configuration.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";

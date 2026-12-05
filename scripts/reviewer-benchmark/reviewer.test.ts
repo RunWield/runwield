@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { setExactProjectCustomSetting } from "../../src/shared/settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { loadFixture } from "./fixtures.ts";
 import { materializeFixture } from "./materialize.ts";

@@ -1,6 +1,6 @@
 import { toolRegistry } from "@runwield/tools";
 import { type AgentToolResult, defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { setCustomSetting } from "../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 const verificationTool = toolRegistry.get("init_save_verification_command");
 const { definition } = verificationTool;

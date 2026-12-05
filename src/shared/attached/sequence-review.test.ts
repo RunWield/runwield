@@ -14,7 +14,7 @@ import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { create, packageFixture, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 import { seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";

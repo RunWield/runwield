@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { publicationFixture } from "./testing/package-publication-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import { setExactProjectCustomSetting } from "../settings.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";

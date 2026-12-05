@@ -23,7 +23,7 @@ import {
 } from "../../shared/testing/plan-state-fixture.ts";
 import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { presentTutorialEvent, restoreVerifiedTutorialRecap } from "./tutorial-guidance.ts";
-import { setCustomSetting } from "../../shared/settings.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 async function withSessionViewFixture(run: (fixture: SessionViewFixture) => Promise<void>) {
     return await withSessionFixture((fixture) => withRetainedPlanFixture(fixture.projectRoot, () => run(fixture)));

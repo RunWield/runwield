@@ -5,8 +5,7 @@ import type { ProjectId } from "@runwield/projects";
 /** Owner consent for a specific approved exporter and set of Projects. */
 import { type InstalledMetricsExporter, resolveApprovedMetricsExporters } from "../extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
-import { setCustomSetting } from "../settings.ts";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 
 export type MetricsExportProjectStart = {
     projectRoot: string;
