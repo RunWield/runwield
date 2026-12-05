@@ -1071,6 +1071,8 @@ Session Runtime owns [installed root Agent state](runwield-package-architecture/
 
 Session Runtime owns [live turn control and queue delivery](runwield-package-architecture/session-turn-control.md). Interactive clients use the Runtime contract and queue events. In-process host code uses the Agent turn controls when it needs to settle an outgoing root or stop the Agents it owns.
 
+Session Runtime assembles the [built-in native Pi hooks](runwield-package-architecture/session-native-pi-hooks.md) for each Agent. This includes Codemode usage recording, Plan re-anchoring after compaction, and optional Snip command rewriting. The application supplies its MCP binding and checks for Snip before loading the factories.
+
 Native Pi hosts use a separate entry to preserve the SDK's tool-call hook and enforce request-scoped loop limits. [Native Pi request guards](runwield-package-architecture/session-turn-control.md#native-pi-request-guards)
 
 Session Runtime owns the [native Pi Session event subscription](runwield-package-architecture/session-turn-control.md#native-pi-session-events), including message and tool correlation, prompt cancellation state, and observer cleanup for root and isolated invocations.

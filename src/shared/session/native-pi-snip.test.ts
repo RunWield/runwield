@@ -6,23 +6,12 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "../../constants.ts";
 import { mkdir, mkdtemp, readdir, writeFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import snipExtension from "./index.ts";
+import { deepStrictEqual as assertEquals, ok } from "node:assert/strict";
+import { codingAgent } from "@runwield/pi-ai/coding-agent";
+import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
 
-import type { ExtensionContext, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 
-type SnipToolCall = Pick<ToolCallEvent, "toolName" | "input">;
-type SnipHandlerResult = ToolCallEventResult | void;
-type SnipHandler = (
-    event: SnipToolCall,
-    ctx: Partial<ExtensionContext>,
-) => SnipHandlerResult | Promise<SnipHandlerResult>;
-
-interface SnipRegistration {
-    on(event: "tool_call", handler: SnipHandler): void;
-}
-
-type SnipInstaller = (pi: SnipRegistration) => void;
 type DirectoryContents = Record<string, string>;
 
 interface ShellCase {
@@ -40,25 +29,54 @@ interface ShellObservation {
     files: DirectoryContents;
 }
 
-function setup() {
-    const handlers = new Map<string, SnipHandler>();
+async function loadExtensions(snipEnabled: boolean) {
+    const cwd = getCwd();
+    const resourceLoader = await codingAgent.loadResources({
+        cwd,
+        agentDir: cwd,
+        noExtensions: true,
+        noContextFiles: true,
+        noPromptTemplates: true,
+        noSkills: true,
+        extensionFactories: createNativePiExtensions({
+            sessionManager: SessionManager.inMemory(cwd),
+            agentName: "engineer",
+            mcpExtension(pi) {
+                pi.on("agent_start", () => undefined);
+            },
+            snipEnabled,
+        }),
+    });
+    const { extensions, errors } = resourceLoader.getExtensions();
+    assertEquals(errors, []);
+    return extensions;
+}
 
-    const pi: SnipRegistration = {
-        on(event, handler) {
-            handlers.set(event, handler);
-        },
-    };
+test("Pi loads built-in hooks in order and adds Snip only when enabled", async () => {
+    const names = (extensions: Awaited<ReturnType<typeof loadExtensions>>) =>
+        extensions.map(({ tools, handlers }) => tools.keys().next().value ?? handlers.keys().next().value);
+    const builtIns = [
+        "codemode",
+        "memory",
+        "code_search",
+        "web_search",
+        "before_agent_start",
+        "session_compact",
+        "agent_start",
+    ];
+    assertEquals(names(await loadExtensions(false)), builtIns);
+    assertEquals(names(await loadExtensions(true)), [...builtIns, "tool_call"]);
+});
 
-    (snipExtension as SnipInstaller)(pi);
-
-    const getHandler = (event: string) => handlers.get(event);
-    return { getHandler };
+async function snipHandler() {
+    const snip = (await loadExtensions(true)).at(-1);
+    const handler = snip?.handlers.get("tool_call")?.[0];
+    if (!handler) throw new Error("Missing Snip tool_call handler");
+    return handler;
 }
 
 test("snip extension ignores non-bash, empty, and already snip commands", async () => {
-    const noOp = setup();
-    const noOpHandler = noOp.getHandler("tool_call");
-    if (!noOpHandler) throw new Error("tool_call handler not registered");
+    const noOpHandler = await snipHandler();
 
     const readEvent = { toolName: "read", input: { command: "deno test" } };
     await noOpHandler(readEvent, {});
@@ -128,10 +146,10 @@ test("snip extension stores only filtered Deno failure diagnostics", async () =>
     try {
         assertEquals(result.code, 1);
         assertEquals(new TextDecoder().decode(result.stdout), "");
-        assertStringIncludes(stderr, "tests failed, read the failure log here:");
+        ok(stderr.includes("tests failed, read the failure log here:"));
         const failureLog = await fsReadFile(logPath, "utf8");
-        assertStringIncludes(failureLog, "failure ... FAILED");
-        assertStringIncludes(failureLog, "AssertionError: expected true");
+        ok(failureLog.includes("failure ... FAILED"));
+        ok(failureLog.includes("AssertionError: expected true"));
         assertEquals(failureLog.includes("Check sample.test.ts"), false);
         assertEquals(failureLog.includes("passing ... ok"), false);
         assertEquals(failureLog.includes("passed"), false);
@@ -263,13 +281,11 @@ for (const fixture of shellCases) {
         const rewritten = await rewriteFromHook(fixture.command);
         if (fixture.wrap) {
             if (!rewritten) throw new Error("Expected a Snip invocation");
-            assertStringIncludes(rewritten, "snip run -- ");
+            ok(rewritten.includes("snip run -- "));
         } else {
             assertEquals(rewritten, null);
         }
-        const { getHandler } = setup();
-        const handler = getHandler("tool_call");
-        if (!handler) throw new Error("Missing handler");
+        const handler = await snipHandler();
         const requested = fixture.wrap ? fixture.command : `  ${fixture.command}  `;
         const event = { toolName: "bash", input: { command: requested } };
         await handler(event, {});
@@ -357,8 +373,7 @@ test("snip Deno success respects the user's stdout redirection", async () => {
 });
 
 async function rewriteFromHook(command: string): Promise<string | null> {
-    const handler = setup().getHandler("tool_call");
-    if (!handler) throw new Error("Missing tool_call handler");
+    const handler = await snipHandler();
     const event = { toolName: "bash", input: { command } };
     await handler(event, {});
     return event.input.command === command ? null : event.input.command;

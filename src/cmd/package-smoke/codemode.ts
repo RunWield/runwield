@@ -1,5 +1,6 @@
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
-import { createCodemodeExtension, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
+import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +13,7 @@ export async function checkPackagedCodemode(): Promise<void> {
     try {
         await writeFile(join(cwd, "left.txt"), "20");
         await writeFile(join(cwd, "right.txt"), "22");
+        const sessionManager = SessionManager.inMemory(cwd);
         const loader = await codingAgent.loadResources({
             cwd,
             agentDir: cwd,
@@ -19,13 +21,13 @@ export async function checkPackagedCodemode(): Promise<void> {
             noSkills: true,
             noPromptTemplates: true,
             noContextFiles: true,
-            extensionFactories: [createCodemodeExtension()],
+            extensionFactories: createNativePiExtensions({ sessionManager, agentName: "engineer", snipEnabled: false }),
         });
         ({ session } = await codingAgent.create({
             cwd,
             agentDir: cwd,
             settingsManager: SettingsManager.inMemory(),
-            sessionManager: SessionManager.inMemory(cwd),
+            sessionManager,
             resourceLoader: loader,
             tools: ["read", "codemode"],
         }));
