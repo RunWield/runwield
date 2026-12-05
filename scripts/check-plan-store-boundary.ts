@@ -1517,7 +1517,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             const documents = target === checkoutExecutionDocuments;
             const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
             const members = documents
-                ? ["checkoutExecutionDocuments"]
+                ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult"]
                 : ["checkoutImplementation", "CheckoutImplementationSource"];
             if (
                 !file.startsWith("packages/plans/") &&

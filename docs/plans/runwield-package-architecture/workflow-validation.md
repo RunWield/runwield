@@ -2,6 +2,29 @@
 
 Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Review and delivery. Plans owns the recorded attempt, checkpoint and user decisions. The interactive host binds Workflow's operations to a live Session. Attached and worker hosts can advance the same attempt through saved requests and reports. [Core validation requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery)
 
+## Validation execution context
+
+Use `workflowValidationContext.resolve(options)` from `@runwield/workflow/validation-execution-context` before native
+validation starts or resumes. Pass the Project checkout and Plan name. The host can also supply fallback Plan metadata,
+explicit execution facts or an active workflow snapshot. Saved Plan, registry and Git evidence govern planned changes.
+When those records lack execution facts, a named explicit candidate takes priority over a named active workflow.
+Direct validation, including quick fixes, can use an explicit or active execution context without a retained attempt.
+
+The resolver can create a missing Plan ID, recover a retained worktree, restore the execution Plan, and reconcile its
+bindings and baseline against verified evidence. Project Runtime owns the checkout and registry operations. Plans owns
+the document and controller operations. Callers keep their existing workflow scope and decide when validation runs.
+
+- `kind: "ok"` carries the selected directory, execution mode and candidate source (`explicit`, `active_session` or
+  `durable_recovery`). Worktree validation can also return the attempt ID, branch, baseline and delivery target.
+  The result reports legacy-mode recovery, a restored Plan file and any repair notices.
+- `kind: "blocked"` carries a stable `ValidationContextBlockReason`, such as missing or ineligible Plan evidence,
+  unresolved execution mode, inconsistent registry or Git evidence, an unusable target or baseline, or an unusable
+  execution Plan file. The message describes the issue and includes recovery choices when available.
+
+Restoring a Plan file records an execution-context outcome through Workflow metrics. The retained attempt can supply
+the observation's Plan ID. A resumed host review or repair uses its existing context observation.
+
+[Validation context resolver](../../../packages/workflow/validation-execution-context.ts) · [Workflow outcomes](langfuse-exporter.md#workflow-outcomes)
 
 ## Checkout execution bindings
 
@@ -14,7 +37,7 @@ existing checkout workflow scope and holds the Plan lock for each repair.
 | `restoreNonGit(request)` | Takes the Project directory, Plan name and observed revision. Records non-Git execution, clears delivery evidence and the validated commit. A stale revision rejects the repair. |
 | `reconcileWorktree(request)` | Takes the execution checkout, Plan name and previously verified worktree ID. Re-reads the registry and rejects changed evidence. Repairs a diverged Plan ID and restores a missing worktree ID. At `validated`, it leaves the worktree ID alone. Reports whether the identity was repaired and whether the loaded Plan lacked worktree mode. An absent Plan returns both flags false. |
 
-[Checkout execution](../../../packages/plans/checkout-execution.ts) · [Validation context resolver](../../../src/shared/workflow/execution-context.ts)
+[Checkout execution](../../../packages/plans/checkout-execution.ts)
 
 ## Native Mechanical Validation
 

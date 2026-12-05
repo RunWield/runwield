@@ -1,4 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 /**
  * @module cmd/load-plan/plan-execution
@@ -20,8 +21,8 @@ import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-sna
 import {
     type ExecutionContextCandidate,
     type ResolvedValidationContext,
-    resolveValidationExecutionContext,
-} from "../../shared/workflow/execution-context.ts";
+    workflowValidationContext,
+} from "@runwield/workflow/validation-execution-context";
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { reportInvalidRecoveryPolicy } from "./plan-recovery-worktree.ts";
 import { buildValidationRecoveryNotice, buildValidationUserMessage } from "@runwield/workflow/decisions";
@@ -29,6 +30,9 @@ import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { PlanSessionSurface, RecoveryWorktreeContext, ReviewImage } from "./plan-session-types.ts";
 import type { WorkflowDecision } from "@runwield/workflow/decisions";
+
+type CompletedExecutionContext = ExecutionContextCandidate &
+    Pick<ActiveExecutionWorkflow, "inPlaceAttemptId" | "packageAttemptId" | "packageSelection" | "packageInput">;
 
 export type ValidationStartResult = boolean | NonNullable<Awaited<ReturnType<PlanSessionSurface["runValidation"]>>>;
 
@@ -193,7 +197,7 @@ export async function validateCompletedExecution(
         return false;
     }
     if (!(/** @type {{ executionComplete?: boolean }} */ executionResult.executionComplete)) return false;
-    const returnedExecutionContext = (executionResult as { executionContext?: ExecutionContextCandidate })
+    const returnedExecutionContext = (executionResult as { executionContext?: CompletedExecutionContext })
         .executionContext;
     const returnedExecutionCwd = returnedExecutionContext?.executionCwd;
     const authorityRoot =
@@ -315,7 +319,7 @@ export async function validateCompletedExecution(
             // Keep the pre-checkpoint content/metadata in tests or if the Plan was removed.
         }
     }
-    const resolution = await resolveValidationExecutionContext({
+    const resolution = await workflowValidationContext.resolve({
         projectRoot,
         planName,
         triageMeta: effectiveMeta,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { publicationConfirmedEventId } from "@runwield/workflow-publication-format/observation-id";
 import { recordWorkflowMetric, type WorkflowMetricV2Input } from "./metrics-recording.ts";
 import type { JournalResult } from "./metrics-journal.ts";
@@ -63,4 +64,32 @@ export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOu
         },
         cwd,
     );
+}
+
+/** Outcome facts plus the optional Plan name used to check a retained attempt. */
+export interface AttemptWorkflowOutcome extends Omit<WorkflowOutcome, "planName" | "segmentId"> {
+    /** Compare this name with the registry entry before attributing the outcome. */
+    planName?: string;
+    segmentId?: never;
+}
+
+/** Attribute an outcome with no Session segment to its retained attempt when the evidence matches. */
+export async function recordWorkflowOutcomeWithAttempt(
+    cwd: string,
+    observation: AttemptWorkflowOutcome,
+): Promise<JournalResult> {
+    const ts = observation.ts || new Date().toISOString();
+    const { planName, ...fields } = observation;
+    let planId = fields.planId;
+    if (!planId && fields.attemptId) {
+        try {
+            const entry = await readCheckoutWorktree(cwd, fields.attemptId);
+            if (entry && Date.parse(entry.createdAt) <= Date.parse(ts) && (!planName || entry.planName === planName)) {
+                planId = entry.planId;
+            }
+        } catch {
+            // Missing registry evidence leaves the observation without a Plan.
+        }
+    }
+    return await recordWorkflowOutcome(cwd, { ...fields, ts, planId });
 }

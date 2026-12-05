@@ -13,7 +13,7 @@ import { runLoadPlanCommand } from "./index.ts";
 
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../../shared/git-test-fixture.ts";
-import { resolveValidationExecutionContext } from "../../shared/workflow/execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import type { UiAPI } from "../../ui/tui/api.ts";
 
 for (const action of ["hold", "review", "validate"]) {
@@ -69,7 +69,7 @@ for (const action of ["hold", "review", "validate"]) {
                 if (action === "validate") {
                     await fsWriteFile(primaryPath, '---\nstatus: "unfinished edit\n---\n# Demo\n');
                     await fsWriteFile(join(alternateRoot, "app.ts"), "export const ready = true;\n");
-                    const context = await resolveValidationExecutionContext({ projectRoot, planName: "demo" });
+                    const context = await workflowValidationContext.resolve({ projectRoot, planName: "demo" });
                     assertEquals(context.kind, "ok");
                     if (context.kind === "ok") assertEquals(context.context.executionCwd, alternateRoot);
                 }

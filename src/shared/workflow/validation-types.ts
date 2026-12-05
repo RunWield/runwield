@@ -3,7 +3,7 @@
  * Application composition for validation, including execution context, Plan writes,
  * the interactive Code Review conversation, and publication continuation. */
 
-import type { ResolvedValidationContext } from "./execution-context.ts";
+import type { ResolvedValidationContext } from "@runwield/workflow/validation-execution-context";
 import type {
     ValidationInteractionRequestMetadata,
     ValidationPhaseInput,

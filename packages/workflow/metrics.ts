@@ -43,7 +43,7 @@ import {
 import { MetricsExportDestination, readMetricsExportDestination } from "./metrics-export-destination.ts";
 
 import { drainWorkflowMetrics, readLegacyWorkflowMetric, recordWorkflowMetric } from "./metrics-recording.ts";
-import { recordWorkflowOutcome, workflowOutcomeEventId } from "./metrics-outcomes.ts";
+import { recordWorkflowOutcome, recordWorkflowOutcomeWithAttempt, workflowOutcomeEventId } from "./metrics-outcomes.ts";
 
 /** Native owner of Project journals and local metrics export bookkeeping. */
 export const workflowMetrics = {
@@ -64,6 +64,8 @@ export const workflowMetrics = {
     outcomes: {
         /** Record outcome facts and any already resolved Plan or Session attribution. */
         record: recordWorkflowOutcome,
+        /** Without a Session segment, resolve missing Plan attribution from the recorded attempt. */
+        recordWithAttempt: recordWorkflowOutcomeWithAttempt,
         /** Derive the stable journal identity for a committed operation. */
         eventId: workflowOutcomeEventId,
     },
@@ -141,7 +143,7 @@ export const workflowMetrics = {
     },
 } as const;
 
-export type { WorkflowOutcome } from "./metrics-outcomes.ts";
+export type { AttemptWorkflowOutcome, WorkflowOutcome } from "./metrics-outcomes.ts";
 export type { MetricsDeliveryItem } from "./metrics-export-ledger.ts";
 export type {
     JournalAppendResult,

@@ -244,13 +244,13 @@ test("checkout execution reads only its two controller queries", () => {
 });
 
 test("checkout execution binding recovery has one Plans entry point", async () => {
-    const consumer = "src/shared/workflow/execution-context.ts";
+    const consumer = "packages/workflow/validation-execution-context.ts";
     const entry = "@runwield/plans/checkout-execution";
     const grouped = `import { checkoutExecutionBindings, type CheckoutExecutionBindings } from "${entry}";`;
     equal(inspectPlanStoreImports(consumer, grouped).length, 0);
     for (const source of [
         grouped.replace("import", "export"),
-        grouped.replace(entry, "../../../packages/plans/checkout-execution.ts"),
+        grouped.replace(entry, "../plans/checkout-execution.ts"),
         `import { restoreNonGit, reconcileWorktree } from "${entry}";`,
     ])
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
@@ -644,7 +644,7 @@ test("only Plan owners and exact qualifications can select the retained checkout
         equal(inspectPlanStoreImports(file, `import { readRetainedExecutionPlan } from "${entry}";`).length, 1);
         equal(inspectPlanStoreImports(file, `const driver = await import("${entry}");`).length, 1);
     }
-    const host = "src/shared/workflow/execution-context.ts";
+    const host = "packages/workflow/validation-execution-context.ts";
     equal(inspectPlanStoreImports(host, `import { findMissingExecutionSnapshot } from "${entry}";`).length, 1);
     equal(
         inspectPlanStoreImports(
@@ -960,7 +960,7 @@ test("checked checkout Plan updates expose only the named operation group", asyn
 test("retained execution document evidence has one Plans entry point", async () => {
     const consumer = "packages/workflow/publication-revalidation.ts";
     const entry = "@runwield/plans/checkout-execution-documents";
-    const grouped = `import { checkoutExecutionDocuments } from "${entry}";`;
+    const grouped = `import { checkoutExecutionDocuments, type ExecutionPlanFileResult } from "${entry}";`;
     equal(inspectPlanStoreImports(consumer, grouped).length, 0);
     for (const source of [
         grouped.replace("import", "export"),

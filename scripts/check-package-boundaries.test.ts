@@ -1223,6 +1223,45 @@ test("Workflow metrics stay independent through private storage modules and out 
     assert(diagnostics.some(({ message }) => message.includes(`${metrics} -> ${journal} -> src/settings.ts`)));
 });
 
+test("Workflow validation execution resolution stays in native hosts and independent of the application and Session Runtime", async (context) => {
+    const entry = "@runwield/workflow/validation-execution-context";
+    const resolver = "packages/workflow/validation-execution-context.ts";
+    const recovery = "packages/workflow/recovery.ts";
+    const session = "packages/session-runtime/index.ts";
+    const browser = "src/ui/workspace/browser/validation.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-execution-context": "./validation-execution-context.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: "./index.ts",
+        }),
+        [resolver]: 'export { resolve } from "./recovery.ts"; export interface CheckoutEvidence {}',
+        [recovery]: 'import "@runwield/session-runtime"; import "../../src/settings.ts"; export const resolve = 1;',
+        [session]: "export {};",
+        "src/settings.ts": "export {};",
+        "src/native.ts": `import "${entry}";`,
+        [browser]: `import type { CheckoutEvidence } from "${entry}";\nimport "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            {
+                file: browser,
+                line: 2,
+                message: "Workflow validation execution context is available only to native hosts.",
+            },
+        ],
+    );
+    const route = `${resolver} -> ${recovery}`;
+    assert(diagnostics.some(({ message }) => message.includes(`${route} -> src/settings.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`Session Runtime: ${route} -> ${session}`)));
+    assert.equal(diagnostics.filter(({ file }) => file === "src/native.ts").length, 0);
+});
+
 test("Workflow execution preferences are independent and stay in native hosts", async (context) => {
     const entry = "@runwield/workflow/execution-preferences";
     const preferences = "packages/workflow/execution-preferences.ts";

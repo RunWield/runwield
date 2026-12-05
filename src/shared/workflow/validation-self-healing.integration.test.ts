@@ -18,7 +18,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
-import { resolveValidationExecutionContext } from "./execution-context.ts";
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import { continueWorkflowValidation } from "./validation.ts";
 import { attachRecorder, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
@@ -328,7 +328,7 @@ test("durable registry recovery returns the worktree base commit", async () => {
     const testFixture = await makeReportedMismatchFixture();
     try {
         await withRetainedPlanFixture(testFixture.projectRoot, async () => {
-            const resolution = await resolveValidationExecutionContext({
+            const resolution = await workflowValidationContext.resolve({
                 projectRoot: testFixture.projectRoot,
                 planName: "demo",
                 triageMeta: { classification: "PLANNED_CHANGE", status: "implemented" },
@@ -354,7 +354,7 @@ test("a missing worktree is restored from its branch", async () => {
 
             const plan = await checkoutPlanDocuments.open(testFixture.projectRoot).load("demo");
             assertExists(plan);
-            const resolution = await resolveValidationExecutionContext({
+            const resolution = await workflowValidationContext.resolve({
                 projectRoot: testFixture.projectRoot,
                 planName: "demo",
                 triageMeta: plan.attrs,

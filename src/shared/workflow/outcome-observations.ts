@@ -1,6 +1,5 @@
 /** Resolve outcome attribution across native Session and checkout records. */
 import { readCommittedSessionPlanIdAtTime } from "@runwield/session-runtime/persistence";
-import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { workflowMetrics, type JournalResult, type WorkflowOutcome } from "@runwield/workflow/metrics";
 import type { OutcomeSession, ValidationSessionPort } from "@runwield/workflow/host-contract";
 
@@ -13,30 +12,29 @@ interface NativeWorkflowOutcome extends Omit<
 }
 
 export async function recordWorkflowOutcome(cwd: string, observation: NativeWorkflowOutcome): Promise<JournalResult> {
-    const ts = observation.ts || new Date().toISOString();
     const { session, planName, ...fields } = observation;
-    let planId = fields.planId;
-    if (!planId && session?.currentSegmentId) {
-        planId = readCommittedSessionPlanIdAtTime(session.runwieldSessionId, {
+    if (!session?.currentSegmentId) {
+        return await workflowMetrics.outcomes.recordWithAttempt(cwd, {
+            ...fields,
+            ...(session ? { managedSessionId: session.runwieldSessionId } : {}),
+            planName,
+        });
+    }
+
+    const ts = observation.ts || new Date().toISOString();
+    const planId =
+        fields.planId ||
+        readCommittedSessionPlanIdAtTime(session.runwieldSessionId, {
             segmentId: session.currentSegmentId,
             ts,
             planName,
         });
-    } else if (!planId && fields.attemptId) {
-        try {
-            const entry = await readCheckoutWorktree(cwd, fields.attemptId);
-            if (entry && Date.parse(entry.createdAt) <= Date.parse(ts) && (!planName || entry.planName === planName)) {
-                planId = entry.planId;
-            }
-        } catch {
-            // Missing registry evidence leaves the observation without a Plan.
-        }
-    }
     return await workflowMetrics.outcomes.record(cwd, {
         ...fields,
+        managedSessionId: session.runwieldSessionId,
+        segmentId: session.currentSegmentId,
         ts,
         planId,
-        ...(session ? { managedSessionId: session.runwieldSessionId, segmentId: session.currentSegmentId } : {}),
     });
 }
 
