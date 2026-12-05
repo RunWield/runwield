@@ -412,6 +412,60 @@ test("plan_written persists policy in the original checkout selected for an unfi
     }
 });
 
+test("hosted plan_written prepares the first review of a retained anonymous Sequence", async () => {
+    await withRuntimeCommandFixture("retained-anonymous-sequence-", async ({ projectRoot }) => {
+        await projects.checkout.admit(projectRoot);
+        await withRetainedPlanFixture(projectRoot, async () => {
+            const parentName = "sequence";
+            const first = "sequence/first";
+            const second = "sequence/second";
+            const secondId = crypto.randomUUID();
+            const directory = join(projectRoot, "docs/plans");
+            await fsMkdir(join(directory, parentName), { recursive: true });
+            await fsWriteFile(
+                join(directory, `${parentName}.md`),
+                "---\nclassification: PROJECT\ntype: sequence\nstatus: draft\n---\n# Sequence\n",
+            );
+            await fsWriteFile(
+                join(directory, `${first}.md`),
+                "---\nclassification: PLANNED_CHANGE\nparentPlan: sequence\norder: 1\nstatus: draft\n---\n# First\n",
+            );
+            const sibling = `---\nplanId: ${secondId}\nclassification: PLANNED_CHANGE\nparentPlan: sequence\norder: 2\nstatus: draft\n---\n# Second\n`;
+            await fsWriteFile(join(directory, `${second}.md`), sibling);
+            const documents = checkoutPlanDocuments.open(projectRoot);
+            const session = new HostedSession({ id: "retained-anonymous-sequence", cwd: projectRoot });
+            try {
+                let reviews = 0;
+                session.setInteractionAdapter({
+                    requestInteraction: (request) => {
+                        if (request.type === "plan_review") reviews++;
+                        return { outcome: "canceled" };
+                    },
+                });
+                const result = await createPlanWrittenTool({ hostedSession: session }).execute(
+                    "first-retained-review",
+                    {
+                        planName: parentName,
+                        plans: [{ planName: first, collaborationRecommendation: "pair" }, { planName: second }],
+                    },
+                    undefined,
+                    undefined,
+                    EXTENSION_CONTEXT,
+                );
+                assertEquals(reviews, 1, resultText(result));
+                const parent = await documents.load(parentName);
+                const child = await documents.load(first);
+                assertEquals(Boolean(parent?.attrs.planId && child?.attrs.planId), true);
+                assertEquals(new Set([parent?.attrs.planId, child?.attrs.planId, secondId]).size, 3);
+                assertEquals(child?.attrs.collaborationRecommendation, "pair");
+                assertEquals((await documents.load(second))?.markdown, sibling);
+            } finally {
+                session.dispose();
+            }
+        });
+    });
+});
+
 test("plan_written reopens the changed approved child during Sequence review", async () => {
     await withRuntimeCommandFixture("sequence-child-reopen-", async ({ projectRoot }) => {
         const parentName = "sequence";

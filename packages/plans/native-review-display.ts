@@ -22,6 +22,7 @@ import {
     type SerializedPlanReviewVersion,
 } from "./live-review.ts";
 import { presentSequenceMember, retainedPlanReviewVersions, reviewOwner } from "./retained-review-versions.ts";
+import type { PlanIdentityPrecondition } from "./checkout-plan-writes.ts";
 import { currentRetainedCheckoutSource, withRetainedCheckoutSource } from "./retained-checkout.ts";
 import {
     individualReviewDocumentRevision,
@@ -351,8 +352,9 @@ export async function prepareSequenceReviewPresentation(
     cwd: string,
     planName: string,
     inputs?: SequenceChildInput[],
+    parentBinding?: PlanIdentityPrecondition,
 ): Promise<SequenceReviewPresentation[]> {
-    return (await prepareSequenceReview(cwd, planName, inputs)).map(presentSequenceMember);
+    return (await prepareSequenceReview(cwd, planName, inputs, parentBinding)).map(presentSequenceMember);
 }
 
 /** Refresh the displayed tabs after the owner updates the Sequence members. */

@@ -41,9 +41,7 @@ function assertRetainedDirectoryAvailable(cwd: string): void {
     if (!directory.isDirectory()) throw new RetainedCheckoutSourceUnavailableError();
 }
 
-export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | undefined {
-    const source = currentRetainedCheckoutSource();
-    if (!source) return undefined;
+function inspectRetainedCheckout(cwd: string, source: ProjectIdentity): ProjectIdentity {
     assertRetainedDirectoryAvailable(cwd);
     const inspected = projects.checkout.inspect(cwd);
     if (inspected.kind === "invalid") {
@@ -58,7 +56,36 @@ export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | 
         inspected.identity.personalOwner.identity !== source.personalOwner.identity
     )
         throw new PlanAccessMismatchError("Retained checkout source belongs to another Project or repository.");
+    return inspected.identity;
+}
+
+export function validatedRetainedCheckoutSource(cwd: string): ProjectIdentity | undefined {
+    const source = currentRetainedCheckoutSource();
+    if (source) inspectRetainedCheckout(cwd, source);
     return source;
+}
+
+/** Read the actual checkout inside the retained owner's Project, including a selected linked checkout. */
+export function retainedCheckoutIdentity(cwd: string): ProjectIdentity | undefined {
+    const source = currentRetainedCheckoutSource();
+    return source && inspectRetainedCheckout(cwd, source);
+}
+
+/** Recheck the checkout captured by a retained operation without admitting the path. */
+export function requireRetainedCheckout(cwd: string, expected: ProjectIdentity): ProjectIdentity {
+    const current = retainedCheckoutIdentity(cwd);
+    if (
+        !current ||
+        current.checkoutId !== expected.checkoutId ||
+        current.checkoutRoot !== expected.checkoutRoot ||
+        current.projectId !== expected.projectId ||
+        current.repositoryId !== expected.repositoryId ||
+        current.executionAccountHome !== expected.executionAccountHome ||
+        current.personalOwner.kind !== expected.personalOwner.kind ||
+        current.personalOwner.identity !== expected.personalOwner.identity
+    )
+        throw new PlanAccessMismatchError("The retained Plan checkout changed after admission.");
+    return current;
 }
 export function hasRetainedCheckoutSource(cwd: string): boolean {
     return Boolean(validatedRetainedCheckoutSource(cwd));
@@ -69,6 +96,13 @@ export function withRetainedCheckoutSource<T>(
     originalDocument?: RetainedOriginalDocument,
 ): Promise<T> {
     return sources.run({ identity, originalDocument }, read);
+}
+
+/** Checkouts whose authority is required by a retained checkout definition write. */
+export interface RetainedCheckoutWriteSource {
+    originPath: string;
+    origin: ProjectIdentity;
+    document: ProjectIdentity;
 }
 
 export function withoutRetainedCheckoutSource<T>(run: () => Promise<T>): Promise<T> {

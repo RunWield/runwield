@@ -1,5 +1,11 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { mock } from "bun:test";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
+import {
+    withPlanSubmission,
+    type PlanSubmissionDocument,
+    type SubmittedPlanVersion,
+} from "@runwield/plans/checkout-plan-submission";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
 import {
@@ -13,24 +19,84 @@ import { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_SCHEMA_V1_SQL } fr
 import { DatabaseSync } from "@runwield/resources/sqlite";
 import { parseProjectId, ProjectRegistrationMissing, projects } from "@runwield/projects";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { lstat, mkdir, open, rm, unlink, writeFile } from "node:fs/promises";
+import fs, { lstat, mkdir, open, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { openPlanLifecycleForCheckout, withPlanSubmission, type PlanSubmissionDocument } from "./index.ts";
+import { openPlanLifecycleForCheckout } from "./index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { git } from "../shared/git-test-fixture.ts";
 import { create, packageFixture, tree } from "../shared/testing/plan-package-fixture.ts";
-import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
+import {
+    holdPlanFixtureLock,
+    inspectPlanFixtureController,
+    legacyPlanFixturePath,
+    recordPlanEvent,
+    seedPlan,
+} from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { openProjectPlanLifecycle } from "./index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { archiveSavedPlan, restoreSavedPlan } from "../shared/testing/plan-query-fixture.ts";
+import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
+
+async function waitForLockBoundary<Result>(event: Promise<void>, operation: Promise<Result>, description: string) {
+    await Promise.race([
+        event,
+        operation.then(() => {
+            throw new Error(`Operation finished before ${description}.`);
+        }),
+        delay(15_000, undefined, { ref: false }).then(() => {
+            throw new Error(`Timed out waiting for ${description}.`);
+        }),
+    ]);
+}
+
+async function whilePlanLockIsContended<Result>(
+    cwd: string,
+    name: string,
+    lockFile: string,
+    run: () => Promise<Result>,
+    whileBlocked: () => Promise<void>,
+): Promise<Result> {
+    return await withProcessGlobalTestLock(async () => {
+        const acquired = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const holding = holdPlanFixtureLock(cwd, name, async () => {
+            acquired.resolve();
+            await release.promise;
+        });
+        const contended = Promise.withResolvers<void>();
+        const filesystem = { ...(await import("node:fs/promises")) };
+        let operation: Promise<Result> | undefined;
+        try {
+            await waitForLockBoundary(acquired.promise, holding, "the fixture acquired the Plan lock");
+            // The holder is idle. A real stat of its lock file is the contender reading the
+            // existing lease after exclusive acquisition failed.
+            const stat = async (...args: Parameters<typeof fs.stat>) => {
+                const result = await filesystem.stat(...args);
+                if (args[0] === lockFile) contended.resolve();
+                return result;
+            };
+            mock.module("node:fs/promises", () => ({ ...filesystem, stat }));
+            operation = Promise.resolve().then(run);
+            await waitForLockBoundary(contended.promise, operation, "the operation encountered the held Plan lock");
+            await whileBlocked();
+        } finally {
+            mock.module("node:fs/promises", () => filesystem);
+            release.resolve();
+            await holding;
+            await operation?.catch(() => {});
+        }
+        return await operation;
+    });
+}
 
 function ownerDatabaseSnapshot(databasePath: string) {
     const database = new DatabaseSync(databasePath, { readOnly: true });
@@ -708,10 +774,20 @@ test("retained submission checks the Session Project and exact Plan before any w
                 fixture.root,
                 "proposal",
                 { expectedProjectId: fixture.identity.projectId, expectedPlanId: retainedId },
-                save,
+                async ({ readPlan, saveDefinition, submitDefinition }) => {
+                    const submitted = await submitDefinition({ executionAgent: "engineer" });
+                    const current = await readPlan();
+                    ok(current);
+                    equal(submitted.planId, retainedId);
+                    equal(submitted.revision, current.revision);
+                    equal(submitted.controllerRevision, current.controllerRevision);
+                    await rejects(() => saveDefinition({ collaborationRecommendation: "pair" }), StalePlanWriteError);
+                    await saveDefinition({ collaborationRecommendation: "pair" }, current);
+                },
             );
             const submitted = await checkoutPlanDocuments.open(fixture.root).load("proposal");
             equal(submitted?.attrs.executionAgent, "engineer");
+            equal(submitted?.attrs.collaborationRecommendation, "pair");
             equal(submitted?.attrs.planId, retainedId);
         });
         const after = await store.read(canonical.planId);
@@ -719,5 +795,378 @@ test("retained submission checks the Session Project and exact Plan before any w
         equal(after.body, canonical.body);
     } finally {
         await Promise.all([fixture.cleanup(), foreign.cleanup()]);
+    }
+});
+
+test("retained submission refuses same-name replacements before and after assigning an anonymous Plan identity", async () => {
+    const { root, cleanup } = await packageFixture();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            const name = "proposal";
+            const path = legacyPlanFixturePath(root, name);
+            const documents = checkoutPlanDocuments.open(root);
+            await mkdir(dirname(path), { recursive: true });
+            await writeFile(path, "---\nstatus: draft\n---\n# Original\n");
+            await withPlanSubmission(root, name, {}, async ({ identifyForReview, readPlan }) => {
+                await writeFile(path, "---\nstatus: draft\n---\n# Anonymous replacement\n");
+                const before = await documents.load(name);
+                ok(before);
+                const controller = await inspectPlanFixtureController(root, { planName: name });
+                await rejects(readPlan, StalePlanWriteError);
+                await rejects(identifyForReview, /reviewed anonymous Plan changed/);
+                equal((await documents.load(name))?.markdown, before.markdown);
+                deepEqual(await inspectPlanFixtureController(root, { planName: name }), controller);
+            });
+
+            await withPlanSubmission(
+                root,
+                name,
+                {},
+                async ({ identifyForReview, readPlan, reopenReview, saveDefinition }) => {
+                    await saveDefinition({ executionAgent: "engineer" });
+                    const chosen = await identifyForReview();
+                    ok(chosen.planId);
+                    equal((await readPlan())?.attrs.planId, chosen.planId);
+                    equal(chosen.executionAgent, "engineer");
+
+                    const replacementId = randomUUID();
+                    await writeFile(
+                        path,
+                        `---\nplanId: ${replacementId}\nstatus: approved\n---\n# Identified replacement\n`,
+                    );
+                    const before = await documents.load(name);
+                    ok(before);
+                    equal(before.attrs.status, "approved");
+                    const identity = { planName: name, planId: replacementId };
+                    const controller = await inspectPlanFixtureController(root, identity);
+                    await rejects(readPlan, /bound Plan identity changed/);
+                    await rejects(identifyForReview, /bound Plan identity changed/);
+                    await rejects(
+                        () =>
+                            reopenReview({
+                                planName: `${name}.md`,
+                                expectedPlanId: replacementId,
+                                currentStatus: before.attrs.status,
+                                expectedRevision: before.revision,
+                            }),
+                        /bound Plan identity changed/,
+                    );
+                    equal((await documents.load(name))?.markdown, before.markdown);
+                    deepEqual(await inspectPlanFixtureController(root, identity), controller);
+                },
+            );
+        });
+    } finally {
+        await cleanup();
+    }
+});
+
+test("retained submission leaves an unrelated checkout at the admitted path untouched", async () => {
+    const original = await packageFixture();
+    const foreign = await packageFixture();
+    const originalStorage = `${original.root}-original`;
+    const identified = "identified";
+    const anonymous = "anonymous";
+    const planId = randomUUID();
+    try {
+        for (const root of [original.root, foreign.root]) {
+            const path = legacyPlanFixturePath(root, identified);
+            await mkdir(dirname(path), { recursive: true });
+            await writeFile(path, `---\nplanId: ${planId}\nstatus: approved\n---\n# Identical Plan\n`);
+            await writeFile(
+                legacyPlanFixturePath(root, anonymous),
+                "---\nstatus: draft\n---\n# Identical anonymous Plan\n",
+            );
+        }
+        await withRetainedPlanFixture(original.root, () =>
+            withPlanSubmission(original.root, identified, { expectedPlanId: planId }, (known) =>
+                withPlanSubmission(original.root, anonymous, {}, async (unidentified) => {
+                    await rename(original.root, originalStorage);
+                    try {
+                        await rename(foreign.root, original.root);
+                        try {
+                            const replacement = projects.checkout.inspect(original.root);
+                            ok(replacement.kind === "existing");
+                            equal(replacement.identity.projectId, foreign.identity.projectId);
+                            equal(replacement.identity.checkoutId, foreign.identity.checkoutId);
+                            const before = await tree(original.root);
+                            const ownerChanged = /another Project or repository/;
+                            await rejects(() => known.saveDefinition({ executionAgent: "engineer" }), ownerChanged);
+                            await rejects(() => known.submitDefinition({ executionAgent: "engineer" }), ownerChanged);
+                            await rejects(
+                                () => unidentified.submitDefinition({ executionAgent: "engineer" }),
+                                ownerChanged,
+                            );
+                            await rejects(known.identifyForReview, ownerChanged);
+                            await rejects(
+                                () =>
+                                    known.reopenReview({
+                                        planName: identified,
+                                        currentStatus: known.plan.attrs.status,
+                                        expectedRevision: known.plan.revision,
+                                        expectedPlanId: planId,
+                                    }),
+                                ownerChanged,
+                            );
+                            await rejects(() => known.prepareSequenceReview(), ownerChanged);
+                            deepEqual(await tree(original.root), before);
+                        } finally {
+                            await rename(original.root, foreign.root);
+                        }
+                    } finally {
+                        await rename(originalStorage, original.root);
+                    }
+                }),
+            ),
+        );
+    } finally {
+        await Promise.all([original.cleanup(), foreign.cleanup()]);
+    }
+});
+
+test("scoped Sequence preparation refuses a replaced parent before assigning child identity or policy", async () => {
+    const { root, cleanup } = await packageFixture();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            const name = "sequence";
+            const childName = "sequence/first";
+            const path = legacyPlanFixturePath(root, name);
+            const childPath = legacyPlanFixturePath(root, childName);
+            await mkdir(dirname(childPath), { recursive: true });
+            await writeFile(
+                path,
+                `---\nplanId: ${randomUUID()}\nclassification: PROJECT\ntype: sequence\n---\n# Selected\n`,
+            );
+            await writeFile(
+                childPath,
+                "---\nclassification: PLANNED_CHANGE\nparentPlan: sequence\norder: 1\n---\n# Anonymous child\n",
+            );
+            const documents = checkoutPlanDocuments.open(root);
+            await withPlanSubmission(root, name, {}, async ({ prepareSequenceReview }) => {
+                const replacementId = randomUUID();
+                await writeFile(
+                    path,
+                    `---\nplanId: ${replacementId}\nclassification: PROJECT\ntype: sequence\n---\n# Replacement\n`,
+                );
+                const identities = [{ planName: name, planId: replacementId }, { planName: childName }];
+                const before = await Promise.all(identities.map(({ planName }) => documents.load(planName)));
+                const controllerBefore = await Promise.all(
+                    identities.map((identity) => inspectPlanFixtureController(root, identity)),
+                );
+                await rejects(
+                    () => prepareSequenceReview([{ planName: childName, collaborationRecommendation: "pair" }]),
+                    /bound Sequence Plan changed/,
+                );
+                const after = await Promise.all(identities.map(({ planName }) => documents.load(planName)));
+                deepEqual(
+                    after.map((plan) => plan?.markdown),
+                    before.map((plan) => plan?.markdown),
+                );
+                deepEqual(
+                    await Promise.all(identities.map((identity) => inspectPlanFixtureController(root, identity))),
+                    controllerBefore,
+                );
+            });
+        });
+    } finally {
+        await cleanup();
+    }
+});
+
+test("canonical and anonymous retained submissions return their saved versions", async () => {
+    const { root, identity, cleanup } = await packageFixture();
+    const name = "proposal";
+    async function checkSavedVersion() {
+        const documents = checkoutPlanDocuments.open(root);
+        const submitted = await withPlanSubmission(root, name, {}, ({ submitDefinition }) =>
+            submitDefinition({ executionAgent: "engineer" }),
+        );
+        const saved = await documents.load(name);
+        ok(saved?.attrs.planId);
+        equal(saved.attrs.executionAgent, "engineer");
+        const expected: SubmittedPlanVersion = {
+            planId: saved.attrs.planId,
+            revision: saved.revision,
+            controllerRevision: saved.controllerRevision,
+        };
+        deepEqual(submitted, expected);
+    }
+    try {
+        const store = openProjectPlanStore(identity.projectId, { admitted: identity });
+        await store.create({ planName: name, contextMarkdown: "# Package\n" });
+        await checkSavedVersion();
+        await withRetainedPlanFixture(root, async () => {
+            const path = legacyPlanFixturePath(root, name);
+            await mkdir(dirname(path), { recursive: true });
+            await writeFile(path, "---\nstatus: draft\n---\n# Anonymous retained Plan\n");
+            await checkSavedVersion();
+        });
+    } finally {
+        await cleanup();
+    }
+});
+
+test("a retained submission reports its own commit when another writer saves before it returns", async () => {
+    const { root, cleanup } = await packageFixture();
+    try {
+        await withRetainedPlanFixture(root, () =>
+            withProcessGlobalTestLock(async () => {
+                const name = "proposal";
+                const planId = randomUUID();
+                await seedPlan(root, name, "# Retained Plan\n", { planId });
+                const lockPath = join(resolveProjectRuntimeLayout(root).selected.planLocksDir, "proposal.lock");
+                const documents = checkoutPlanDocuments.open(root);
+                const unlocked = Promise.withResolvers<void>();
+                const returnFirst = Promise.withResolvers<void>();
+                const originalRemove = fs.rm;
+                let paused = false;
+                fs.rm = async (path, options) => {
+                    await originalRemove(path, options);
+                    if (path !== lockPath || paused) return;
+                    // The real lock pathname is gone. Pause only the first writer's return.
+                    paused = true;
+                    unlocked.resolve();
+                    await returnFirst.promise;
+                };
+                const first = withPlanSubmission(root, name, { expectedPlanId: planId }, ({ submitDefinition }) =>
+                    submitDefinition({ executionAgent: "engineer" }),
+                );
+                try {
+                    await waitForLockBoundary(unlocked.promise, first, "the first writer released its Plan lock");
+                    await rejects(lstat(lockPath), { code: "ENOENT" });
+                    const observedFirst = await documents.load(name);
+                    ok(observedFirst);
+                    equal(observedFirst.attrs.executionAgent, "engineer");
+                    const second = await withPlanSubmission(
+                        root,
+                        name,
+                        { expectedPlanId: planId },
+                        ({ submitDefinition }) => submitDefinition({ collaborationRecommendation: "pair" }),
+                    );
+                    ok(second);
+                    const observedSecond = await documents.load(name);
+                    equal(observedSecond?.revision, second.revision);
+                    equal(observedSecond?.attrs.collaborationRecommendation, "pair");
+                    notEqual(second.revision, observedFirst.revision);
+                    ok(second.controllerRevision > observedFirst.controllerRevision);
+                    returnFirst.resolve();
+                    deepEqual(await first, {
+                        planId,
+                        revision: observedFirst.revision,
+                        controllerRevision: observedFirst.controllerRevision,
+                    });
+                } finally {
+                    fs.rm = originalRemove;
+                    returnFirst.resolve();
+                    await first.catch(() => {});
+                }
+            }),
+        );
+    } finally {
+        await cleanup();
+    }
+});
+
+test("a retained submission rechecks the linked document checkout after waiting for its Plan lock", async () => {
+    const { root, cleanup } = await packageFixture();
+    const linked = join(root, "linked");
+    const parked = join(root, "parked");
+    const branch = "retained-attempt";
+    const name = "proposal";
+    const planId = randomUUID();
+    const markdown = `---\nplanId: ${planId}\nstatus: draft\n---\n# Identical Plan\n`;
+    try {
+        await git(root, ["worktree", "add", "-b", branch, linked]);
+        const original = await projects.checkout.admit(linked);
+        ok(original.kind === "existing");
+        await withRetainedPlanFixture(root, async () => {
+            const path = legacyPlanFixturePath(linked, name);
+            await mkdir(dirname(path), { recursive: true });
+            await writeFile(path, markdown);
+            const baseCommit = await git(root, ["rev-parse", "HEAD"]);
+            await addEntry(root, {
+                id: branch,
+                planName: name,
+                planId,
+                baseBranch: "main",
+                baseRef: "main",
+                baseCommit,
+                branch,
+                path: linked,
+                status: "active",
+                createdAt: "2026-01-01",
+                updatedAt: "2026-01-01",
+            });
+            const lockPath = join(resolveProjectRuntimeLayout(linked).selected.planLocksDir, "proposal.lock");
+            const controller = await inspectPlanFixtureController(root, { planName: name, planId });
+            await rejects(
+                whilePlanLockIsContended(
+                    linked,
+                    name,
+                    lockPath,
+                    () =>
+                        withPlanSubmission(root, name, { expectedPlanId: planId }, async (document) => {
+                            equal(document.documentRoot, linked);
+                            return await document.submitDefinition({ executionAgent: "engineer" });
+                        }),
+                    async () => {
+                        await git(root, ["worktree", "move", linked, parked]);
+                        await git(parked, ["checkout", "--detach"]);
+                        await git(root, ["worktree", "add", linked, branch]);
+                        const replacement = await projects.checkout.admit(linked);
+                        ok(replacement.kind === "existing");
+                        equal(replacement.identity.projectId, original.identity.projectId);
+                        equal(replacement.identity.repositoryId, original.identity.repositoryId);
+                        notEqual(replacement.identity.checkoutId, original.identity.checkoutId);
+                        await mkdir(dirname(path), { recursive: true });
+                        await writeFile(path, markdown);
+                    },
+                ),
+                /retained Plan checkout changed after admission/,
+            );
+            equal(await readFile(path, "utf8"), markdown);
+            equal(await readFile(legacyPlanFixturePath(parked, name), "utf8"), markdown);
+            deepEqual(await inspectPlanFixtureController(root, { planName: name, planId }), controller);
+        });
+    } finally {
+        await cleanup();
+    }
+});
+
+test("retained Sequence preparation waits for child locks before assigning any member IDs", async () => {
+    const { root, cleanup } = await packageFixture();
+    try {
+        await withRetainedPlanFixture(root, async () => {
+            const parent = "sequence";
+            const child = "sequence/first";
+            const parentPath = legacyPlanFixturePath(root, parent);
+            const childPath = legacyPlanFixturePath(root, child);
+            const parentMarkdown = "---\nclassification: PROJECT\ntype: sequence\nstatus: draft\n---\n# Sequence\n";
+            const childMarkdown = "---\nclassification: PLANNED_CHANGE\nparentPlan: sequence\norder: 1\n---\n# First\n";
+            await mkdir(dirname(childPath), { recursive: true });
+            await writeFile(parentPath, parentMarkdown);
+            await writeFile(childPath, childMarkdown);
+            const lockPath = join(resolveProjectRuntimeLayout(root).selected.planLocksDir, "sequence-first.lock");
+            const prepared = await whilePlanLockIsContended(
+                root,
+                child,
+                lockPath,
+                () => withPlanSubmission(root, parent, {}, ({ prepareSequenceReview }) => prepareSequenceReview()),
+                async () => {
+                    equal(await readFile(parentPath, "utf8"), parentMarkdown);
+                    equal(await readFile(childPath, "utf8"), childMarkdown);
+                },
+            );
+            ok(prepared);
+            deepEqual(
+                prepared.map(({ planName }) => planName),
+                [parent, child],
+            );
+            ok(prepared[0].planId);
+            ok(prepared[1].planId);
+            notEqual(prepared[0].planId, prepared[1].planId);
+        });
+    } finally {
+        await cleanup();
     }
 });

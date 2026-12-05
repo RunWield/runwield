@@ -1,6 +1,7 @@
 import { checkoutPlanUpdates } from "./checkout-plan-updates.ts";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import type { PlanIdentityPrecondition } from "./checkout-plan-writes.ts";
 import type { SequenceChildInput, SequenceReviewDecision } from "./lifecycle.ts";
 import { currentPackageSelection } from "./project-workflow-scope.ts";
 import { retainedReviewTextRevision, sequenceMemberStillMatches, type SequenceReviewDocument } from "./live-review.ts";
@@ -14,6 +15,7 @@ import {
     snapshotPackageSequenceReview,
     snapshotRetainedSequenceReview,
     validatePackageSequenceReviewDecision,
+    withRetainedSequenceMembers,
 } from "./sequence-review.ts";
 import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanAccess } from "./checkout-access.ts";
@@ -52,10 +54,42 @@ export async function prepareSequenceReview(
     cwd: string,
     planName: string,
     inputs?: SequenceChildInput[],
+    parentBinding?: PlanIdentityPrecondition,
 ): Promise<SequenceReviewDocument[]> {
     if (checkoutPlanAccess.requiresWorkflow(cwd))
-        return await checkoutPlanAccess.withWorkflow(cwd, planName, () => prepareSequenceReview(cwd, planName, inputs));
+        return await checkoutPlanAccess.withWorkflow(
+            cwd,
+            planName,
+            () => prepareSequenceReview(cwd, planName, inputs, parentBinding),
+            parentBinding?.expectedPlanId,
+        );
+    if (currentPackageSelection()) return await prepareMembers(cwd, planName, inputs, parentBinding);
+    return await withRetainedSequenceMembers(cwd, planName, (lockedNames) =>
+        prepareMembers(cwd, planName, inputs, parentBinding, lockedNames),
+    );
+}
+
+async function prepareMembers(
+    cwd: string,
+    planName: string,
+    inputs: SequenceChildInput[] | undefined,
+    parentBinding: PlanIdentityPrecondition | undefined,
+    lockedNames?: string[],
+): Promise<SequenceReviewDocument[]> {
     const members = await sequenceMembers(cwd, planName);
+    if (
+        lockedNames &&
+        (members.length !== lockedNames.length || members.some(({ name }, index) => name !== lockedNames[index]))
+    )
+        throw new Error("Sequence membership or order changed. Refresh the complete review.");
+    const [parent] = members;
+    if (
+        (parentBinding?.expectedPlanId !== undefined && parent.attrs.planId !== parentBinding.expectedPlanId) ||
+        (parentBinding?.expectedRevision !== undefined && parent.revision !== parentBinding.expectedRevision) ||
+        (parentBinding?.expectedAnonymousRevision !== undefined &&
+            (parent.attrs.planId || parent.revision !== parentBinding.expectedAnonymousRevision))
+    )
+        throw new Error("The bound Sequence Plan changed.");
     if (inputs) {
         if (inputs.length !== members.length - 1) throw new Error("Submit every child of the Sequence exactly once.");
         for (let index = 0; index < inputs.length; index++) {
@@ -68,8 +102,18 @@ export async function prepareSequenceReview(
         }
     }
     const canonical = currentPackageSelection();
+    const memberIds: Array<string | undefined> = [];
     for (const [index, member] of members.entries()) {
-        const identified = canonical ? member : await ensurePlanIdentity(cwd, member.name);
+        const planId = member.attrs.planId;
+        const identified = canonical
+            ? member
+            : await ensurePlanIdentity(cwd, member.name, {
+                  expectedPlanId: planId,
+                  expectedRevision: member.revision,
+                  expectedAnonymousRevision: planId ? undefined : member.revision,
+              });
+        const identifiedId = identified.attrs.planId;
+        memberIds.push(identifiedId);
         const input = index > 0 ? inputs?.[index - 1] : undefined;
         if (input?.executionAgent || input?.collaborationRecommendation) {
             if (canonical && !member.attrs.planId) throw new Error(`Sequence member ${member.name} has no Plan ID.`);
@@ -84,12 +128,18 @@ export async function prepareSequenceReview(
                 },
                 {
                     expectedRevision: identified.revision,
-                    ...(canonical && { expectedPlanId: member.attrs.planId }),
+                    expectedPlanId: identifiedId,
                 },
             );
         }
     }
-    return await snapshotSequenceReview(cwd, planName);
+    const documents = await snapshotSequenceReview(cwd, planName);
+    if (
+        documents.length !== members.length ||
+        documents.some(({ planName, planId }, index) => planName !== members[index].name || planId !== memberIds[index])
+    )
+        throw new Error("Sequence membership or identity changed. Refresh the complete review.");
+    return documents;
 }
 
 export async function snapshotSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {

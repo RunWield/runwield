@@ -491,6 +491,24 @@ Display keeps healthy Plans beside document diagnostics. Direct lookup requires 
 older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
 Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
 
+### Checkout Plan submission
+
+Hosted and attached `plan_written` enter through [`@runwield/plans/checkout-plan-submission`](../../packages/plans/checkout-plan-submission.ts).
+Plans admits the selected workflow and binds the document operations to its source. The hosted tool presents review
+and records the Session association. The attached coordinator validates execution policy and records the submitted
+version for a later review.
+
+| Intent | Interface | Contract |
+| --- | --- | --- |
+| Select and optionally author the Plan | `withPlanSubmission(cwd, reference, options, run)` | Canonicalize the name and check the optional `expectedProjectId` and `expectedPlanId`. With `requirePlanningStarted`, check the selected planning checkout before authoring. `prepareAuthor` supplies optional prose and the observed revision. Prose authoring requires the canonical Project owner. Invoke the host operation inside the admitted workflow or verified retained source. Return `undefined` if the active document is absent. |
+| Use the selected Plan | `document.plan`, `document.planId`, `document.cwd`, `document.documentRoot` | Provide the selected document snapshot and any durable ID, plus the directories used for workflow and review presentation. |
+| Reread before a write or review | `document.readPlan()` | Read the current document from the same source. Check its bound ID or, for an anonymous retained Plan, the exact observed or saved revision. |
+| Associate the Plan with review | `document.identifyForReview()` | Check the selected identity or exact anonymous revision before preparing controller bookkeeping under the owning lock. Bind the operation to the durable ID and return the Plan front matter. |
+| Prepare the complete Sequence | `document.prepareSequenceReview(inputs?)` | Check the admitted parent before preparing member identities and child policy. Hold the retained catalog and member locks through preparation and snapshot capture. Bind the selected Plan to the parent ID before returning the tabs. |
+| Save definition fields | `document.saveDefinition(changes, before?: DefinitionSnapshot)` | Check Plan identity and revision against the initial or supplied snapshot. Recheck the retained Project and its admitted checkouts before runtime entry and verify the selected document checkout under the write lock. |
+| Record the submitted version | `document.submitDefinition(changes): Promise<SubmittedPlanVersion>` | Save against the initial snapshot with the same owner checks and ensure the durable ID when needed. Return the Plan ID and document and controller revisions produced by the write. |
+| Reopen changed review | `document.reopenReview(snapshot: ReviewSnapshot)` | Apply the named lifecycle event using the observed status, ID, and revision. Require the bound Plan ID when reopening the selected Plan. Enter a Sequence member's workflow when reopening it from a package-backed parent. |
+
 Plans owns checkout selection, workflow admission, saved attempt continuation, and request read scope. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
 
 Plans locates Workflow Plans for checkout hosts, selects Git evidence for missing retained execution checkouts, and asks Project Runtime to reattach the verified attempt during deliberate actions. [Checkout Workflow Plan locations](runwield-package-architecture/checkout-plan-locations.md)

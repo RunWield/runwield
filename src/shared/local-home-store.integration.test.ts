@@ -180,6 +180,8 @@ test("mounted and ordinary checkouts share the same Project and Plan files acros
             import { checkoutPlanAccess } from ${JSON.stringify(import.meta.resolve("@runwield/plans/checkout-access"))};
             import { checkoutPlanDocuments } from ${JSON.stringify(import.meta.resolve("@runwield/plans/checkout-plan-documents"))};
             import { openProjectPlanStore } from ${JSON.stringify(import.meta.resolve("@runwield/plans/store"))};
+            import { HostedSession } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/host"))};
+            import { createPlanWrittenTool } from ${JSON.stringify(new URL("../tools/plan-written.ts", import.meta.url).href)};
             import * as secrets from ${JSON.stringify(new URL("./collaboration/secrets.ts", import.meta.url).href)};
             const config = ${JSON.stringify({
                 remote,
@@ -249,6 +251,30 @@ test("mounted and ordinary checkouts share the same Project and Plan files acros
                 expectedRevision: original.revision,
                 definition: { summary: "Edited remotely" },
             });
+            const session = new HostedSession({ id: "mounted-plan-submission", cwd: config.remote });
+            try {
+                let reviewed = false;
+                session.setInteractionAdapter({
+                    requestInteraction: (request) => {
+                        if (request.type === "plan_review") reviewed = true;
+                        return { outcome: "canceled" };
+                    },
+                });
+                const result = await createPlanWrittenTool({ hostedSession: session }).execute(
+                    "mounted-plan-written",
+                    { planName: "local", collaborationRecommendation: "pair" },
+                    undefined,
+                    undefined,
+                    {},
+                );
+                equal(reviewed, true, JSON.stringify(result));
+                const submitted = await store.load("local");
+                equal(submitted.attrs.planId, config.localPlanId);
+                equal(submitted.attrs.collaborationRecommendation, "pair");
+                ok(submitted.path.startsWith(config.mountPath));
+            } finally {
+                session.dispose();
+            }
             await canonical.create({
                 planName: "remote",
                 contextMarkdown: "# New remote draft\n",

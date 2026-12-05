@@ -34,6 +34,12 @@ interface PackageWorkflowMetadataWrite {
 
 type PlanWorkflowMilestone = "approved" | { delivered: PackageInputReference };
 
+interface CommittedPackageWorkflowVersion {
+    planId: string;
+    revision: string;
+    controllerRevision: number;
+}
+
 export async function updatePackageWorkflowMetadata(
     planName: PackagePlanTarget,
     updates: Partial<PlanFrontMatter>,
@@ -63,16 +69,28 @@ export async function commitPackageWorkflowMetadata(
     workflowUpdate?: PackageWorkflowEvidence,
     milestone?: PlanWorkflowMilestone,
 ): Promise<string> {
+    return (await commitPackageWorkflowVersion(planName, updates, expectedRevision, workflowUpdate, milestone))
+        .revision;
+}
+
+/** Return the exact generation saved by the package writer. */
+export async function commitPackageWorkflowVersion(
+    planName: PackagePlanTarget,
+    updates: Partial<PlanFrontMatter>,
+    expectedRevision: string,
+    workflowUpdate?: PackageWorkflowEvidence,
+    milestone?: PlanWorkflowMilestone,
+): Promise<CommittedPackageWorkflowVersion> {
     return await packageWorkflowLocks([planName], async () => {
-        const revision = await writePackageWorkflowMetadata(
+        const committed = await writePackageWorkflowMetadata(
             planName,
             updates,
             expectedRevision,
             workflowUpdate,
             milestone,
         );
-        if (!revision) throw new Error("Package workflow metadata did not commit.");
-        return revision;
+        if (!committed) throw new Error("Package workflow metadata did not commit.");
+        return committed;
     });
 }
 
@@ -182,5 +200,9 @@ async function writePackageWorkflowMetadata(
         update,
         expectedRevision,
     );
-    return packageWorkflowRevision({ ...current, metadata });
+    return {
+        planId: metadata.planId,
+        revision: packageWorkflowRevision({ ...current, metadata }),
+        controllerRevision: metadata.revision,
+    };
 }

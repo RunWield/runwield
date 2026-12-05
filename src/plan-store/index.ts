@@ -93,7 +93,6 @@ export {
     establishRetainedInPlaceAttempt,
     retainedApprovedExecutionStillCurrent,
 } from "./approval-readiness.ts";
-export { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "./authoring.ts";
 export { executePlanAction } from "./plan-actions.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";

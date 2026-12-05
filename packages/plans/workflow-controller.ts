@@ -193,17 +193,25 @@ async function atomicWrite(path: string, record: ControllerRecord, deadline?: nu
 }
 
 /** Move pre-onboarding state to its stable identity exactly once. */
-export async function bindControllerPlanIdentity(cwd: string, identity: WorkflowIdentity): Promise<void> {
-    if (!identity.planId || (await readControllerRecord(cwd, identity))) return;
+export async function bindControllerPlanIdentity(
+    cwd: string,
+    identity: WorkflowIdentity,
+): Promise<ControllerRecord | null> {
+    if (!identity.planId) return null;
+    const assigned = await readControllerRecord(cwd, identity);
+    if (assigned) return assigned;
     const temporaryIdentity = { planName: identity.planName };
-    if (!(await readControllerRecord(cwd, temporaryIdentity))) return;
+    if (!(await readControllerRecord(cwd, temporaryIdentity))) return null;
     const path = await enteredControllerRecordPath(cwd, temporaryIdentity);
     const lock = openNativeFileLock(`${path}.lock`);
     try {
         await lock.lock(true);
         const unnamed = await readControllerRecord(cwd, temporaryIdentity);
-        if (!unnamed) return;
-        await writeControllerState(cwd, identity, unnamed.state, { initializeOnly: true, recovery: unnamed.recovery });
+        if (!unnamed) return null;
+        return await writeControllerState(cwd, identity, unnamed.state, {
+            initializeOnly: true,
+            recovery: unnamed.recovery,
+        });
     } finally {
         lock.close();
     }

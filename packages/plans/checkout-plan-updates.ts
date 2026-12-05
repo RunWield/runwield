@@ -1,14 +1,9 @@
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { withPlanLock } from "./checkout-locks.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
-import { savePlanProse, updatePlanFrontMatter } from "./checkout-plan-writes.ts";
+import { assertDefinitionChanges, savePlanProse, updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import {
-    appendPlanDeviation,
-    PLAN_DEFINITION_FIELDS,
-    type PlanDefinitionChanges,
-    type PlanDeviationProposal,
-} from "./format.ts";
+import { appendPlanDeviation, type PlanDefinitionChanges, type PlanDeviationProposal } from "./format.ts";
 import type { CollaborationWriteOptions } from "./collaboration-lock.ts";
 import { projectPlanDocuments, type PlanDocumentView } from "./project-plan-documents.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
@@ -27,10 +22,7 @@ async function saveDefinition(
     changes: PlanDefinitionChanges,
     precondition: PlanWritePrecondition,
 ) {
-    for (const field of Object.keys(changes))
-        if (!PLAN_DEFINITION_FIELDS.some((allowed) => allowed === field))
-            throw new Error(`Plan definition cannot change protected field: ${field}`);
-
+    assertDefinitionChanges(changes);
     return await updatePlanFrontMatter(cwd, name, changes, {}, precondition);
 }
 

@@ -1,10 +1,13 @@
 import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
-import { withPlanSubmission, type PlanSubmissionDocument, type PlanSubmissionOptions } from "../plan-store/index.ts";
+import {
+    withPlanSubmission,
+    type PlanSubmissionDocument,
+    type PlanSubmissionOptions,
+} from "@runwield/plans/checkout-plan-submission";
 import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
 import { reviewSourceStillMatches } from "@runwield/plans/review-markdown";
 import {
@@ -16,11 +19,7 @@ import {
     canonicalizeStoredPlanName,
 } from "@runwield/plans/format";
 import { applyObservedPlanEventCommit, observeCheckoutPlan } from "../plan-store/index.ts";
-import {
-    prepareSequenceReviewPresentation,
-    snapshotSequenceReviewPresentation,
-    prepareSequenceReviewVersion,
-} from "@runwield/plans/retained-plan-review";
+import { snapshotSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { applySequencePlanReviewForWorkflow } from "../plan-store/project-lifecycle.ts";
 import { recoverAcceptedPlanReview } from "../plan-store/index.ts";
 import {
@@ -246,19 +245,14 @@ function reviewContextDetails(reviewResult: Pick<PlanReviewMeta, "feedback" | "i
  * Resolve effective triage metadata. Prefer explicit triageMeta passed at
  * factory creation; otherwise fall back to the plan's persisted front matter.
  *
- * @param {TriageMeta | undefined} triageMeta
- * @param {string} planName
- * @param {string} cwd
- * @returns {Promise<TriageMeta>}
  */
 async function resolveTriageMeta(
     triageMeta: TriageMeta | undefined,
-    planName: string,
-    cwd: string,
+    readPlan: PlanSubmissionDocument["readPlan"],
 ): Promise<TriageMeta> {
     let meta = triageMeta || {};
     try {
-        const plan = await checkoutPlanDocuments.open(cwd).load(planName);
+        const plan = await readPlan();
         if (plan?.attrs) {
             const planAttrs: TriageMeta = { ...plan.attrs };
             if (planAttrs.workKind === undefined || planAttrs.workKind === null) delete planAttrs.workKind;
@@ -357,6 +351,9 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 documentRoot: reviewCwd,
                 plan,
                 planId: boundPlanId,
+                readPlan,
+                identifyForReview,
+                prepareSequenceReview,
                 saveDefinition,
                 reopenReview,
             }: PlanSubmissionDocument) => {
@@ -402,12 +399,12 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
 
                 hostedSession.getManagedOperationCapability?.()?.assertLive();
 
-                let effectiveMeta = await resolveTriageMeta(triageMeta, planName, reviewCwd);
+                let effectiveMeta = await resolveTriageMeta(triageMeta, readPlan);
                 let sequenceDocuments: SequenceReviewPresentation[] | undefined;
                 try {
                     projectPlanType(effectiveMeta);
                     if (isSequencePlan(effectiveMeta)) {
-                        sequenceDocuments = await prepareSequenceReviewPresentation(reviewCwd, planName, params.plans);
+                        sequenceDocuments = await prepareSequenceReview(params.plans);
                         effectiveMeta = { ...effectiveMeta, ...sequenceDocuments[0].frontmatter };
                     } else if (params.plans) {
                         throw new Error("Multiple Plans require a PROJECT container with type: sequence.");
@@ -457,7 +454,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 }
 
                 if (Object.keys(policyOverrides).length > 0) {
-                    const loadedPlan = await checkoutPlanDocuments.open(reviewCwd).load(planName);
+                    const loadedPlan = await readPlan();
                     if (!loadedPlan?.revision) {
                         return textResult(
                             `plan_written: could not load docs/plans/${planName}.md for execution-policy persistence. Call plan_written again after saving the Plan.`,
@@ -473,8 +470,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 const appendPlanAssociationFailure = (text: string) =>
                     planAssociationFailure ? `${text}\n\n${planAssociationFailure}` : text;
                 try {
-                    const identified = await ensurePlanIdentity(reviewCwd, planName, { onboardExternal: true });
-                    const identifiedAttrs: TriageMeta = { ...identified.attrs };
+                    const identifiedAttrs: TriageMeta = { ...(await identifyForReview()) };
                     if (identifiedAttrs.workKind === undefined || identifiedAttrs.workKind === null) {
                         delete identifiedAttrs.workKind;
                     }
@@ -541,14 +537,13 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 let sequenceReopened = false;
                 for (const document of sequenceDocuments ?? [undefined]) {
                     const name = document?.planName ?? planName;
-                    const documents = checkoutPlanDocuments.open(reviewCwd);
                     const current = document
                         ? {
                               attrs: document.frontmatter,
                               body: document.body,
                               revision: document.revision,
                           }
-                        : await documents.load(name);
+                        : await readPlan();
                     const planId = document?.planId ?? current?.attrs.planId;
                     const base = planId ? hostedSession.planReviewConversations.getReviewBase(planId) : undefined;
                     if (
@@ -564,7 +559,10 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                             currentStatus: current.attrs.status,
                             expectedRevision: current.revision,
                         });
-                        const updated = await documents.load(name);
+                        const updated =
+                            name === planName
+                                ? await readPlan()
+                                : await checkoutPlanDocuments.open(reviewCwd).load(name);
                         if (updated?.attrs.planId !== planId) throw new Error(`Plan identity changed: ${name}`);
                         if (name === planName) effectiveMeta = updated.attrs;
                         if (document) sequenceReopened = true;
@@ -580,7 +578,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                 );
                 const canonicalReviewEvidence =
                     initialReviewEvidence.kind === "success" ? initialReviewEvidence.evidence : null;
-                const currentReviewPlan = (await checkoutPlanDocuments.open(reviewCwd).load(planName))?.markdown;
+                const currentReviewPlan = (await readPlan())?.markdown;
                 if (currentReviewPlan === undefined) throw new Error(`Plan not found: ${planName}`);
                 const planVersions = reviewPlanVersions.get(planName) ?? [];
                 if (planVersions.at(-1)?.plan !== currentReviewPlan) {
