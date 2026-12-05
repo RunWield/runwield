@@ -15,7 +15,7 @@ import { packageFixture } from "../shared/testing/plan-package-fixture.ts";
 
 import { seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { applySharedPlanReviewDecision } from "./review.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 
 for (const change of [
     "original review source",

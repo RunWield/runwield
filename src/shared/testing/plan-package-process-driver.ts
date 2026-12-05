@@ -424,8 +424,7 @@ try {
             case "recover-accepted-review-execution": {
                 const input = request.acceptedIndividualReview;
                 if (!input) throw new Error("Missing the accepted individual review.");
-                const { acceptPlanReview, recoverAcceptedPlanReview } =
-                    await import("../../plan-store/lifecycle-review.ts");
+                const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                 const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
                 const cwd = request.identity.checkoutRoot;
                 const name = current?.kind === "loaded" ? current.metadata.name : "one";
@@ -433,7 +432,12 @@ try {
                     if (request.command === "accept-individual-review") {
                         const displayed = restorePlanReviewVersion(input.version, input.sessionId);
                         if (!displayed) throw new Error("Missing the displayed individual review.");
-                        const accepted = await acceptPlanReview(cwd, displayed, input.decision, input.submission);
+                        const accepted = await checkoutPlanReview.accept(
+                            cwd,
+                            displayed,
+                            input.decision,
+                            input.submission,
+                        );
                         if (!accepted.approved) throw new Error(accepted.feedback);
                         exit("accepted-before-ack");
                         return accepted;
@@ -466,10 +470,10 @@ try {
                             provider.unregister();
                         }
                     }
-                    const accepted = await recoverAcceptedPlanReview(cwd, input.submission, name);
+                    const accepted = await checkoutPlanReview.recoverAccepted(cwd, input.submission, name);
                     if (!accepted) throw new Error("Missing the accepted individual approval.");
-                    const { finishAcceptedIndividualPlanReadiness } = await import("../../plan-store/index.ts");
-                    return await finishAcceptedIndividualPlanReadiness(
+                    const { checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
+                    return await checkoutPlanApproval.finishReadiness(
                         cwd,
                         name,
                         accepted,
@@ -493,15 +497,10 @@ try {
                 if (request.command === "sequence" && request.localSequenceReview) {
                     const { version, decision, sessionId } = request.localSequenceReview;
                     const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
-                    const { applySequencePlanReviewForWorkflow } =
-                        await import("../../plan-store/project-lifecycle.ts");
+                    const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                     const displayed = restorePlanReviewVersion(version, sessionId);
                     if (!displayed) throw new Error("Missing retained local Sequence review.");
-                    result = await applySequencePlanReviewForWorkflow(
-                        request.identity.checkoutRoot,
-                        displayed,
-                        decision,
-                    );
+                    result = await checkoutPlanReview.applySequence(request.identity.checkoutRoot, displayed, decision);
                     break;
                 }
                 const { plans } = await import("@runwield/plans");
@@ -533,7 +532,8 @@ try {
                         }
                         if (request.command === "review-race" || request.command === "review") {
                             const { capturePlanFixtureInput } = await import("./plan-state-fixture.ts");
-                            const { applySharedPlanReviewDecision } = await import("./plan-query-fixture.ts");
+                            const { applySharedPlanReviewDecision } =
+                                await import("@runwield/plans/testing/retained-review");
                             const plan = await loadPackageWorkflowPlan(current.metadata.name);
                             const input = await capturePlanFixtureInput(current.metadata.name);
                             return await applySharedPlanReviewDecision({
@@ -585,7 +585,11 @@ try {
                                 admitted: request.identity,
                             })
                                 .forPlan(savedPlanId)
-                                .startOrResume({ executionCheckout: request.identity.checkoutRoot });
+                                .startOrResume({
+                                    executionCheckout: request.identity.checkoutRoot,
+                                    reviewOperationId: request.sequenceStart?.operationId,
+                                    sequenceReview: request.sequenceStart,
+                                });
                             const workflow = attempt.state;
                             if (request.command === "finalize") {
                                 fs.writeFileSync(request.executionContextPath!, JSON.stringify(workflow));

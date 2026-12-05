@@ -1,16 +1,13 @@
 import type { PlanFrontMatter } from "@runwield/plans";
 import {
     getPlanLifecycleActionMetadata,
-    samePlanWorktreeExpectation,
     type BasicPlanEvent,
     type PlanEventDetails,
     type PlanStatus,
     type PlanWorktreeExpectation,
-    type ProjectPlanLifecycleResult,
 } from "@runwield/plans/lifecycle";
 import {
     planActionStatus,
-    loadPlanActionEvidence,
     type PlanActionEvidence,
     type PlanActionRecovery,
 } from "@runwield/plans/workflow-observations";
@@ -44,43 +41,6 @@ export type PlanActionResult =
     | { kind: "activation_unavailable"; message: string };
 
 const SETTLED_WORKTREE_STATUSES = new Set(["abandoned", "none"]);
-
-export const SAVED_APPROVAL_CHANGED =
-    "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue.";
-
-type ExpectedPlanActionEvidence = Pick<PlanActionEvidence, "planId" | "planName" | "revision" | "status"> &
-    Partial<Pick<PlanActionEvidence, "worktree" | "controllerEvidence">>;
-
-export type PlanActionEvidenceMismatch = "identity" | "revision" | "status" | "worktree" | "controller";
-
-/** Compare a fresh observation to accepted evidence. Older approvals can omit optional guards. */
-export function planActionEvidenceMismatch(
-    current: PlanActionEvidence,
-    expected: ExpectedPlanActionEvidence,
-): PlanActionEvidenceMismatch | undefined {
-    if (current.planId !== expected.planId || current.planName !== expected.planName) return "identity";
-    if (current.revision !== expected.revision) return "revision";
-    if (current.status !== expected.status) return "status";
-    if (expected.worktree && !samePlanWorktreeExpectation(current.worktree, expected.worktree)) return "worktree";
-    if (expected.controllerEvidence && current.controllerEvidence !== expected.controllerEvidence) return "controller";
-}
-
-/** Return only the still-current execution generation of an accepted approval. */
-export async function readApprovedExecutionEvidence(
-    cwd: string,
-    planName: string,
-    approved: ProjectPlanLifecycleResult &
-        Partial<Pick<PlanActionEvidence, "reviewOperationId" | "worktree" | "controllerEvidence">>,
-): Promise<PlanActionEvidence | undefined> {
-    const result = await loadPlanActionEvidence(cwd, approved.planId);
-    if (result.kind !== "success") return;
-    const expected = { ...approved, planName, status: "ready_for_work" };
-    if (!planActionEvidenceMismatch(result.evidence, expected))
-        return {
-            ...result.evidence,
-            ...(approved.reviewOperationId && { reviewOperationId: approved.reviewOperationId }),
-        };
-}
 
 export function validatePlanActionRequest(request: PlanActionRequest): string | null {
     if (!request.planId || !request.expectedRevision || !request.expectedStatus) {

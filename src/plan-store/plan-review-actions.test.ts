@@ -21,7 +21,7 @@ import {
     findById as findRegistryEntryById,
 } from "@runwield/project-runtime/test-fixtures";
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";
-import { applySharedPlanReviewDecision } from "./review.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shared/workflow/execution-start.ts";
 

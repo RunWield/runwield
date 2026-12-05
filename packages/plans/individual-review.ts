@@ -2,6 +2,12 @@ import {
     recordCommittedCheckoutTransition,
     type CommittedCheckoutTransition,
 } from "@runwield/workflow-metrics-journal/checkout-transition";
+import { checkoutWorkflowPreparation } from "./checkout-workflow-preparation.ts";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
+import { recordPlanEvent } from "./checkout-lifecycle-events.ts";
+import { loadPlanActionEvidence } from "./workflow-action-observations.ts";
 import { resolve } from "node:path";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { withOrderedTransitionResources, type TransitionResource } from "./checkout-locks.ts";
@@ -166,18 +172,6 @@ function reviewEvidenceIssue(
 interface ReviewLocation {
     documentRoot: string;
     plan: LoadedPlan | null;
-}
-
-interface RetainedCheckoutLocation {
-    documentRoot: string;
-    planPath?: string;
-}
-
-/** Checkout admission and evidence reads needed to apply or replay an individual review. */
-export interface RetainedReviewObservation {
-    admitCheckout(cwd: string, planName: string): Promise<RetainedCheckoutLocation>;
-    readCheckoutLocation(cwd: string, planName: string): Promise<RetainedCheckoutLocation>;
-    observeActionEvidence(cwd: string, planId: string): Promise<ObservedReviewEvidence>;
 }
 
 /** Rebind an earlier primary display to the admitted source only if its reviewed meaning still matches. */
@@ -801,18 +795,14 @@ async function finishRetainedReviewWrite(
     cwd: string,
     proof: RetainedReviewCommit,
     evidence: SharedPlanReviewEvidence | undefined,
-    observation: RetainedReviewObservation,
 ) {
-    const { documentRoot, planPath } = await observation.readCheckoutLocation(cwd, proof.planName);
+    const { documentRoot, plan } = await checkoutPlanLocations.inspect(cwd, proof.planName);
+    const planPath = plan?.path;
     const checked = planPath ? await readCheckoutPlanFile(planPath) : null;
     const current = checked?.kind === "loaded" ? checked : null;
     assertRetainedReviewSource(proof, current);
     if (current.revision === proof.beforeRevision && evidence) {
-        const issue = reviewEvidenceIssue(
-            proof.planName,
-            evidence,
-            await observation.observeActionEvidence(cwd, evidence.planId),
-        );
+        const issue = reviewEvidenceIssue(proof.planName, evidence, await loadPlanActionEvidence(cwd, evidence.planId));
         if (issue) throw new StaleRetainedReviewWriteError(issue.feedback);
     }
     await writeRetainedReviewProof(documentRoot, proof, current);
@@ -823,7 +813,6 @@ async function resumeRetainedIndividualReview(
     cwd: string,
     source: IndividualReviewSource,
     refreshed: boolean,
-    observation: RetainedReviewObservation,
 ): Promise<SharedPlanReviewActionResult | undefined> {
     const pending = readPendingRetainedReview();
     const proof = pending?.retained;
@@ -838,7 +827,7 @@ async function resumeRetainedIndividualReview(
         cwd,
         reviewLockResources(proof.planName, proof.worktreeId),
         async () => {
-            await finishRetainedReviewWrite(cwd, proof, proof.reviewEvidence ?? source.reviewEvidence, observation);
+            await finishRetainedReviewWrite(cwd, proof, proof.reviewEvidence ?? source.reviewEvidence);
             return pending.result;
         },
     );
@@ -999,11 +988,10 @@ async function runRetainedReviewTransition(
 /** Apply a fresh retained review under the same concrete locks as its receipt replay. */
 async function applyRetainedCheckoutReview(
     displayed: IndividualReviewDecisionOptions,
-    observation: RetainedReviewObservation,
     replay?: RetainedReviewReplayEvidence,
 ): Promise<IndividualReviewOutcome> {
     if (replay) {
-        const resumed = await resumeRetainedIndividualReview(displayed.cwd, displayed, replay.refreshed, observation);
+        const resumed = await resumeRetainedIndividualReview(displayed.cwd, displayed, replay.refreshed);
         if (resumed) return { result: resumed };
         if (replay.required)
             return {
@@ -1012,7 +1000,10 @@ async function applyRetainedCheckoutReview(
                 ),
             };
     }
-    const { documentRoot, planPath: admittedPath } = await observation.admitCheckout(displayed.cwd, displayed.planName);
+    await checkoutWorkflowPreparation.prepareWorkflow(displayed.cwd, displayed.planName);
+    const admittedLocation = await checkoutPlanLocations.resolve(displayed.cwd, displayed.planName);
+    const { documentRoot } = admittedLocation;
+    const admittedPath = admittedLocation.plan?.path;
     const admitted = admittedPath ? await readCheckoutPlanFile(admittedPath) : null;
     const location: ReviewLocation = { documentRoot, plan: admitted?.kind === "loaded" ? admitted : null };
     const selected = selectIndividualReviewSource(displayed, location, false);
@@ -1027,7 +1018,7 @@ async function applyRetainedCheckoutReview(
         const issue = reviewEvidenceIssue(
             planName,
             reviewEvidence,
-            await observation.observeActionEvidence(cwd, reviewEvidence.planId),
+            await loadPlanActionEvidence(cwd, reviewEvidence.planId),
         );
         if (issue) return { result: issue };
     }
@@ -1057,7 +1048,7 @@ async function applyRetainedCheckoutReview(
                 prepared,
                 review,
             );
-            if (proof) await finishRetainedReviewWrite(cwd, proof, reviewEvidence, observation);
+            if (proof) await finishRetainedReviewWrite(cwd, proof, reviewEvidence);
             return { result };
         },
     );
@@ -1080,10 +1071,9 @@ function reviewTransitionRejected(
 /** Verify the displayed individual decision and commit it through the admitted storage owner. */
 async function commitIndividualReview(
     options: IndividualReviewDecisionOptions,
-    observation: RetainedReviewObservation,
     replay?: RetainedReviewReplayEvidence,
 ): Promise<IndividualReviewOutcome> {
-    if (!currentPackageSelection()) return await applyRetainedCheckoutReview(options, observation, replay);
+    if (!currentPackageSelection()) return await applyRetainedCheckoutReview(options, replay);
     const { cwd, planName } = options;
     const plan = await loadPackageWorkflowPlan(planName);
     const selected = selectIndividualReviewSource(options, { documentRoot: cwd, plan }, true);
@@ -1096,7 +1086,7 @@ async function commitIndividualReview(
         const issue = reviewEvidenceIssue(
             planName,
             reviewEvidence,
-            await observation.observeActionEvidence(cwd, reviewEvidence.planId),
+            await loadPlanActionEvidence(cwd, reviewEvidence.planId),
         );
         if (issue) return { result: issue };
     }
@@ -1123,16 +1113,14 @@ async function commitIndividualReview(
  * Apply the displayed review and record a new commit before returning its handoff.
  *
  * @param options - The displayed Plan and review decision.
- * @param observation - Checkout admission and evidence reads for the review.
  * @param replay - Evidence for resuming a pending retained review write.
  * @returns The review result and any handoff or recovery details.
  */
-export async function applyIndividualReview(
+async function applyIndividualReview(
     options: IndividualReviewDecisionOptions,
-    observation: RetainedReviewObservation,
     replay?: RetainedReviewReplayEvidence,
 ): Promise<SharedPlanReviewActionResult> {
-    const { result, commit } = await commitIndividualReview(options, observation, replay);
+    const { result, commit } = await commitIndividualReview(options, replay);
     if (commit)
         await recordCommittedCheckoutTransition(commit.projectRoot, {
             planName: options.planName,
@@ -1142,4 +1130,49 @@ export async function applyIndividualReview(
             attemptId: commit.attemptId,
         });
     return result;
+}
+
+interface SharedPlanReviewActionOptions extends IndividualReviewDecisionOptions {
+    packageSelection?: PlanAccess;
+    retainedReplay?: RetainedReviewReplayEvidence;
+}
+
+export async function applySharedPlanReviewDecision(
+    options: SharedPlanReviewActionOptions,
+): Promise<SharedPlanReviewActionResult> {
+    if (!options.packageSelection && !currentPackageSelection()) {
+        const selection = await checkoutPlanAccess.select(options.cwd, options.planName);
+        if (selection) return await applySharedPlanReviewDecision({ ...options, packageSelection: selection });
+    }
+    if (options.packageSelection)
+        return await checkoutPlanAccess.withAccess(
+            options.cwd,
+            options.packageSelection,
+            () => applyIndividualReview(options, options.retainedReplay),
+            options.planName,
+        );
+    return await applyIndividualReview(options, options.retainedReplay);
+}
+/** Bind approval, readiness and the returned revision under the same owner locks. */
+export async function applyPlanReviewForExecution(options: SharedPlanReviewActionOptions) {
+    return await withOrderedTransitionResources(
+        options.cwd,
+        [{ kind: "catalog" }, { kind: "plan", id: options.planName }],
+        async () => {
+            const applied = await applySharedPlanReviewDecision(options);
+            if (applied.cancellationReason || applied.recoveryRequired)
+                throw new Error(applied.feedback || "The Plan changed. Reload this review.");
+            if (!applied.approved) return { ...applied, approvalControllerRevision: undefined };
+            await recordPlanEvent({
+                cwd: options.cwd,
+                planName: options.planName,
+                event: "readiness_passed",
+                currentStatus: "approved",
+                expectedRevision: applied.revision,
+            });
+            const ready = await checkoutPlanDocuments.open(options.cwd).load(options.planName);
+            if (!ready) throw new Error(`Plan not found: ${options.planName}`);
+            return { ...applied, approvalControllerRevision: ready.controllerRevision };
+        },
+    );
 }

@@ -35,6 +35,8 @@ const checkoutPlanStoreHosts = new Set([
     "src/plan-store/checkout-plan-store.test.ts",
     "src/plan-store/checkout-presentation.ts",
     "src/plan-store/project-lifecycle.ts",
+    "src/plan-store/sequence-review-handoff.test.ts",
+    "src/plan-store/sequence-review-start.test.ts",
     "src/plan-store/sequence-review.test.ts",
     "src/shared/testing/plan-query-fixture.ts",
     "src/shared/workflow/package-generated-artifact.test.ts",
@@ -156,6 +158,44 @@ const retiredPlanningPreparation = new Set([
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
+const checkoutPlanReview = "packages/plans/checkout-plan-review.ts";
+const reviewContractTypes = ["PlanReviewOperationReference", "ReviewDecision"];
+const checkoutPlanReviewTypes = [
+    ...reviewContractTypes,
+    "AcceptedPlanReview",
+    "AcceptedPlanReadiness",
+    "AcceptedSequenceApproval",
+    "ApprovedExecutionReceipt",
+    "LivePlanReviewReplay",
+    "NativeSequenceHandoff",
+    "ReadySequenceMember",
+    "RetainedApprovedExecutionPlan",
+    "RetainedReviewExecutionOperation",
+    "SequenceApprovalHandoff",
+    "SequenceApprovalMember",
+];
+const checkoutPlanReviewExports = [
+    "checkoutPlanReview",
+    "checkoutPlanApproval",
+    "AcceptedPlanReviewSupersededError",
+    "RetainedPlanReviewWriteInterruptedError",
+    "SAVED_APPROVAL_CHANGED",
+];
+const reviewObservationContracts = new Map([
+    ["packages/plans/workflow-observations.ts", "ExpectedPlanActionEvidence"],
+    ["packages/plans/review-markdown.ts", "ReviewDocumentSource"],
+]);
+const retiredCheckoutReviewModules = new Set([
+    "src/plan-store/approval-readiness.ts",
+    "src/plan-store/lifecycle-review.ts",
+    "src/plan-store/review.ts",
+    "src/plan-store/sequence-review.ts",
+    "src/shared/workflow/accepted-plan-review.ts",
+]);
+const individualReview = "packages/plans/individual-review.ts";
+const sequenceReview = "packages/plans/sequence-review.ts";
+const approvalReadiness = "packages/plans/approval-readiness.ts";
+const checkoutReviewDrivers = [individualReview, sequenceReview, approvalReadiness];
 const reviewDisplay = "packages/plans/native-review-display.ts";
 const reviewSnapshots = "packages/plans/review-snapshots.ts";
 const reviewVersions = "packages/plans/retained-review-versions.ts";
@@ -216,6 +256,7 @@ const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
     [reviewDisplay]: ["currentPackageSelection"],
     [reviewSnapshots]: ["currentPackageSelection"],
     [sequenceReviewDisplay]: ["currentPackageSelection"],
+    [sequenceReview]: ["currentPackageSelection", "samePackageWorkflowOwner"],
     [checkoutPlanIdentity]: ["currentPackageProject"],
     [checkoutPublication]: ["currentPackageProject", "currentPackageSelection", "samePackageWorkflowOwner"],
     [projectWorkflowAccess]: ["preparePackageWorkflow", "PackageWorkflowSelection"],
@@ -374,7 +415,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "inspectWritableCheckoutPlan",
             "writePlanMarkdownWithRevisionLocked",
         ],
-        "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
+        [approvalReadiness]: ["updateRetainedPlanFrontMatter"],
         "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
         [checkoutPlanUpdates]: ["assertDefinitionChanges", "savePlanProse", "updatePlanFrontMatter"],
         [checkoutPlanSubmission]: ["saveCheckoutSubmissionDefinition"],
@@ -603,7 +644,6 @@ const checkoutTransitionQualification = "packages/plans/testing/checkout-transit
 const transitionJournalAccess = "packages/plans/transition-journal-access.ts";
 const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/doctor.ts": ["getTransitionJournalDir"],
-    "src/plan-store/lifecycle-review.ts": ["recoverAcceptedSequenceReview", "recoverOwnerReviewAnswer"],
 };
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
@@ -678,8 +718,8 @@ const privateMembers = new Set([
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
     "packages/plans/checkout-lock-access.ts",
-    "packages/plans/individual-review.ts",
-    "packages/plans/sequence-review.ts",
+    checkoutPlanReview,
+    ...checkoutReviewDrivers,
     "packages/plans/lifecycle-metadata.ts",
     "packages/plans/transition-journal.ts",
     "packages/plans/workflow-controller.ts",
@@ -878,9 +918,6 @@ const lifecycleDrivers = new Set([
     "packages/plans/checkout-lifecycle-events.ts",
     checkoutArchiveOperations,
     "src/plan-store/project-lifecycle.ts",
-    "src/plan-store/lifecycle-review.ts",
-    "src/plan-store/review.ts",
-    "src/plan-store/sequence-review.ts",
     "packages/plans/catalog-lifecycle.ts",
 ]);
 const privateLifecycleMembers = new Set([
@@ -981,25 +1018,6 @@ function isWorkflowLifecycleImport(file: string, specifier: ts.Node): boolean {
 
 const attachedPlanLifecycle = "src/plan-store/project-lifecycle.ts";
 
-function isPrivateReviewHandoffImport(file: string, specifier: ts.Node): boolean {
-    const expected =
-        file === "src/shared/attached/coordinator.ts"
-            ? "applyAttachedPlanReview"
-            : file === "src/cmd/load-plan/plan-review-flow.ts" ||
-                file === "src/tools/plan-written.ts" ||
-                file === "src/plan-store/lifecycle-review.test.ts"
-              ? "applySequencePlanReviewForWorkflow"
-              : undefined;
-    if (!expected) return false;
-    const statement = specifier.parent;
-    if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || bindings.elements.length !== 1) return false;
-    const [binding] = bindings.elements;
-    return (binding.propertyName ?? binding.name).text === expected;
-}
-
-const liveReviewTransport = "src/plan-store/lifecycle-review.ts";
 const liveReviewEvidence = "packages/plans/live-review.ts";
 const retainedPlanReview = "packages/plans/retained-plan-review.ts";
 const liveSessionConnection = "packages/session-runtime/live/connection.ts";
@@ -1010,7 +1028,7 @@ const retainedReviewWireOperations = [
 ];
 const retainedReviewTestImports: Record<string, string[]> = {
     "src/plan-store/lifecycle-review.test.ts": retainedReviewWireOperations,
-    "src/plan-store/sequence-review.test.ts": ["serializePlanReviewVersion"],
+    "src/plan-store/sequence-review-persistence.test.ts": ["serializePlanReviewVersion"],
     "src/shared/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
     "src/shared/workflow/package-lifecycle-recovery.test.ts": [
         "restorePlanReviewVersion",
@@ -1036,8 +1054,27 @@ const reviewDisplayOperations = [
     "validatePlanReviewSequence",
 ];
 
-function isAllowedReviewImport(specifier: ts.Node, allowed: readonly string[]): boolean {
-    if (isAllowedNamedImport(specifier, allowed)) return true;
+function isAllowedReviewImport(
+    specifier: ts.Node,
+    allowed: readonly string[],
+    typeOnly: readonly string[] = [],
+): boolean {
+    if (isAllowedNamedImport(specifier, [...allowed, ...typeOnly])) {
+        const statement = specifier.parent;
+        if (!ts.isImportDeclaration(statement)) return false;
+        const clause = statement.importClause;
+        const bindings = clause?.namedBindings;
+        return (
+            !!bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.every(
+                (member) =>
+                    !typeOnly.includes((member.propertyName ?? member.name).text) ||
+                    clause.isTypeOnly ||
+                    member.isTypeOnly,
+            )
+        );
+    }
     const call = specifier.parent;
     if (!ts.isCallExpression(call) || !ts.isAwaitExpression(call.parent)) return false;
     const declaration = call.parent.parent;
@@ -1053,79 +1090,23 @@ function isAllowedReviewImport(specifier: ts.Node, allowed: readonly string[]): 
 function isRetainedPlanReviewImport(file: string, specifier: ts.Node): boolean {
     const allowed = [...reviewDisplayOperations];
     if (file === liveSessionConnection) allowed.push(...retainedReviewWireOperations, "projectSequenceReviewDocument");
-    if (file === "src/plan-store/lifecycle-review.ts")
-        allowed.push(
-            "checkedVersion",
-            "inReviewCheckout",
-            "planReviewOperationForDisplay",
-            "reviewOwner",
-            "staleReview",
-            "InternalProjectPlanReviewEventResult",
-            "PlanReviewOperationReference",
-            "ReviewDecision",
-        );
-    if (file === "src/plan-store/project-lifecycle.ts" || file === "src/plan-store/approval-readiness.ts")
-        allowed.push("InternalProjectPlanReviewEventResult");
     if (retainedReviewRestoreFixtures.has(file)) allowed.push("restorePlanReviewVersion");
     if (isTestCaller(file)) allowed.push("getPlanReviewOperationReference");
     allowed.push(...(retainedReviewTestImports[file] ?? []));
-    return isAllowedReviewImport(specifier, allowed);
+    return isAllowedReviewImport(specifier, allowed, reviewContractTypes);
 }
 
 const liveReviewTransportTypes = new Set(["LegacyPlanReviewMetadata", "SerializedPlanReviewVersion"]);
-const workspaceReviewReceiptMembers = new Set([
-    "hasCommittedPlanReviewAnswer",
-    "recoverPlanReviewResult",
-    "recoverSubmittedPlanReview",
-]);
-
-function isLiveReviewTransportImport(file: string, target: string, specifier: ts.Node): boolean {
-    if (
-        target === liveReviewEvidence &&
-        ["src/shared/attached/coordinator.ts", "src/shared/workflow/execution-start.ts"].includes(file)
-    )
-        return isAllowedNamedImport(specifier, ["readRetainedApprovalControllerEvidence"]);
-    if (target === liveReviewEvidence && file === "packages/session-runtime/hosted-session.ts")
+function isLiveReviewTransportImport(file: string, specifier: ts.Node): boolean {
+    if (file === "packages/session-runtime/hosted-session.ts")
         return isAllowedNamedImport(specifier, ["PlanReviewSubmissionSource"]);
-    if (target === liveReviewEvidence && file === "packages/session-runtime/interaction-broker.ts")
+    if (file === "packages/session-runtime/interaction-broker.ts")
         return isAllowedNamedImport(specifier, [
             "PlanReviewSubmissionSource",
             "planReviewSubmissionMatchesInteraction",
         ]);
-    const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
-    const isWorkspaceReceiptFixture = file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
-    if (file !== liveSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
-    const statement = specifier.parent;
-    if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || !bindings.elements.length) return false;
-    if (isWorkspaceReceiptFixture)
-        return (
-            target === liveReviewTransport &&
-            bindings.elements.every((member) => {
-                const name = (member.propertyName ?? member.name).text;
-                return (
-                    name === "getPlanReviewOperationReference" ||
-                    (file === "src/ui/workspace/workspace-plan-review.integration.test.ts" &&
-                        name === "recoverPlanReviewResult")
-                );
-            })
-        );
-    if (isWorkspaceReceipt)
-        return (
-            target === liveReviewTransport &&
-            bindings.elements.every((member) =>
-                workspaceReviewReceiptMembers.has((member.propertyName ?? member.name).text),
-            )
-        );
-    return (
-        target === liveReviewEvidence &&
-        bindings.elements.every(
-            (member) =>
-                (statement.importClause?.isTypeOnly || member.isTypeOnly) &&
-                liveReviewTransportTypes.has((member.propertyName ?? member.name).text),
-        )
-    );
+    if (file !== liveSessionConnection) return false;
+    return isAllowedNamedTypeImport(specifier, [...liveReviewTransportTypes]);
 }
 
 function isCollaborationLockImport(file: string, specifier: ts.Node): boolean {
@@ -1393,7 +1374,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                    message: "Plan journals expose only the named diagnostic and review recovery operations.",
+                    message: "Plan journals expose only the named diagnostic operation.",
                 });
             }
             return;
@@ -1456,12 +1437,78 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
             return;
         }
+        if (retiredCheckoutReviewModules.has(target)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Import checkout Plan review decisions from their Plans entry point.",
+            });
+            return;
+        }
+        const reviewContract = reviewObservationContracts.get(target);
+        if (
+            reviewContract &&
+            !file.startsWith("packages/plans/") &&
+            importsNamedMember(node, new Set([reviewContract]))
+        ) {
+            const declaration = node.parent;
+            const contractImport = ts.isImportDeclaration(declaration) && declaration.importClause;
+            const bindings = contractImport && contractImport.namedBindings;
+            const direct = specifier === target.replace("packages/", "@runwield/").replace(/\.ts$/, "");
+            if (
+                !direct ||
+                !bindings ||
+                !ts.isNamedImports(bindings) ||
+                bindings.elements.some(
+                    (member) =>
+                        (member.propertyName ?? member.name).text === reviewContract &&
+                        !contractImport.isTypeOnly &&
+                        !member.isTypeOnly,
+                )
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import review contracts as types from their Plans entry point.",
+                });
+            return;
+        }
+        if (target === checkoutPlanReview) {
+            if (
+                file === publicSurface ||
+                file === plansSurface ||
+                (!file.startsWith("packages/plans/") &&
+                    (specifier !== "@runwield/plans/checkout-plan-review" ||
+                        !isAllowedReviewImport(node, checkoutPlanReviewExports, checkoutPlanReviewTypes)))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout Plan review decisions directly from their Plans entry point.",
+                });
+            return;
+        }
+        if (checkoutReviewDrivers.includes(target) && (!file.startsWith("packages/plans/") || file === plansSurface)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Raw checkout review decisions are private to Plans.",
+            });
+            return;
+        }
         if (
             file.startsWith("packages/plans/") &&
             (target.startsWith("src/") || /^@runwield\/workflow(?:\/|$)/.test(specifier)) &&
-            [reviewDisplay, reviewSnapshots, reviewVersions, sequenceReviewDisplay, planActionObservations].includes(
-                file,
-            )
+            [
+                checkoutPlanReview,
+                ...checkoutReviewDrivers,
+                reviewFixture,
+                reviewDisplay,
+                reviewSnapshots,
+                reviewVersions,
+                sequenceReviewDisplay,
+                planActionObservations,
+            ].includes(file)
         ) {
             violations.push({
                 file,
@@ -1475,10 +1522,17 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 specifier !== "@runwield/plans/testing/retained-review" ||
                 !isTestCaller(file) ||
                 !isAllowedReviewImport(node, [
+                    "applySharedPlanReviewDecision",
+                    "commitSequenceReview",
+                    "SequenceReviewCommit",
                     "capturePlanReviewInput",
                     "prepareSequenceReview",
                     "snapshotSequenceReview",
                     "validateSequenceReviewDecision",
+                    "withUnavailableSequenceApprovalAuthority",
+                    "withMissingSequenceOperationRecords",
+                    "withLegacySequenceApproval",
+                    "listPlanReviewInputBundles",
                 ])
             )
                 violations.push({
@@ -2039,14 +2093,8 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             ownerMember(target) &&
             !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&
             !isWorkflowSnapshotImport(file, target, node) &&
-            !(
-                target === attachedPlanLifecycle &&
-                (isPrivateReviewHandoffImport(file, node) || isWorkflowLifecycleImport(file, node))
-            ) &&
-            !(
-                (target === liveReviewTransport || target === liveReviewEvidence) &&
-                isLiveReviewTransportImport(file, target, node)
-            ) &&
+            !(target === attachedPlanLifecycle && isWorkflowLifecycleImport(file, node)) &&
+            !(target === liveReviewEvidence && isLiveReviewTransportImport(file, node)) &&
             !allowedOwnerType &&
             !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target)
         )

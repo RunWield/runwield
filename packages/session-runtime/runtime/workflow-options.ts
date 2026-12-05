@@ -41,6 +41,9 @@ export type RuntimeTriageInput =
     | RuntimePersistedTriageInput
     | import("@runwield/workflow/state").TriageMeta
     | import("@runwield/plans").PlanFrontMatter;
+/** The action requested of a Planner or Architect. Only resume can consume a saved Sequence Run. */
+export type PlanningRequestIntent = "plan" | "review" | "resume";
+
 /** Inputs for a Planner or Architect turn in an existing Session. */
 export interface RuntimePlanningOptions {
     agentName?: string;
@@ -49,6 +52,8 @@ export interface RuntimePlanningOptions {
     images?: Pick<ImageAttachment, "base64" | "mimeType">[];
     /** The Plan already known to a resume, re-review, or Epic child continuation. */
     planName?: string;
+    /** Plan and review start a planning turn. Resume may recover a Run for the named Plan. */
+    intent?: PlanningRequestIntent;
     associationPurpose?: AssociationPurpose;
     cwd?: string;
     signal?: AbortSignal;

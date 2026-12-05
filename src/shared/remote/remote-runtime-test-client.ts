@@ -253,7 +253,7 @@ function attachReviewInput(approval?: "later" | "decompose", images?: PlanReview
             if (request.type !== "plan_review") throw new Error("Unexpected interaction");
             reviewCount++;
             if (approval) {
-                const { acceptPlanReview } = await import("../../plan-store/index.ts");
+                const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                 const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
                 const displayed = request._meta?.displayedVersion;
                 if (!displayed || !request.id) throw new Error("No displayed Plan review.");
@@ -264,7 +264,7 @@ function attachReviewInput(approval?: "later" | "decompose", images?: PlanReview
                     !(await runtime.recordPlanReviewSubmission(sessionId, request.id, submission, "record", images))
                 )
                     throw new Error("Could not retain the original review answer.");
-                const accepted = await acceptPlanReview(input.cwd, displayed, decision, submission);
+                const accepted = await checkoutPlanReview.accept(input.cwd, displayed, decision, submission);
                 if (!accepted.approved) throw new Error(accepted.feedback);
             }
             return { outcome: "canceled" };

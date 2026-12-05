@@ -1,6 +1,7 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
 import { switchActiveAgent } from "../session/agent-switching.ts";
 import { runRootTurnUntilRootWorkflowEvent } from "../session/root-workflow-turn.ts";
+import { recoverSequencePlanningOutcome } from "./sequence-review-handoff.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
@@ -38,7 +39,8 @@ export async function runPlanningAgent({
     hostedSession,
     images,
     planName,
-    associationPurpose = "planning",
+    intent = "plan",
+    associationPurpose = intent === "review" ? "review" : "planning",
     cwd,
     signal,
 }: RunPlanningAgentOptions): Promise<PlanOutcomeResult> {
@@ -54,6 +56,16 @@ export async function runPlanningAgent({
         hostedSession.recordPlanAssociation({ planId, planName, purpose: associationPurpose });
     }
 
+    signal?.throwIfAborted();
+    if (planName && intent === "resume" && associationPurpose !== "review") {
+        const recovered = await recoverSequencePlanningOutcome(
+            hostedSession,
+            planName,
+            cwd ?? hostedSession.cwd,
+            agentName,
+        );
+        if (recovered) return recovered;
+    }
     const turnId = hostedSession.getActiveTurnId?.() || undefined;
     signal?.throwIfAborted();
     await switchActiveAgent(hostedSession, {

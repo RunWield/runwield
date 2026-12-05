@@ -1,3 +1,4 @@
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { liveSession } from "@runwield/session-runtime/live/host";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
@@ -9,7 +10,7 @@ import { createServer as createSocketServer } from "node:net";
 import { dirname, join } from "node:path";
 import { platform } from "node:process";
 import { getHomeDir } from "../constants.ts";
-import { applySequencePlanReviewForWorkflow } from "./project-lifecycle.ts";
+
 import { create, packageFixture } from "../shared/testing/plan-package-fixture.ts";
 import {
     reorderPlanFixtureDefinition,
@@ -60,6 +61,43 @@ test("a retained checkout review reports stale after a body edit and preserves t
             equal(result.cancellationReason, "stale_plan_review");
             match(result.feedback ?? "", /changed after review opened/);
             deepEqual(await documents.load("review"), edited);
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a prepared Attached approval returns the controller revision committed with readiness", async () => {
+    const fixture = await packageFixture();
+    try {
+        await withRetainedPlanFixture(fixture.root, async () => {
+            await seedPlan(fixture.root, "review", "# Approved prose\n", {
+                planId: "prepared-review",
+                classification: "PLANNED_CHANGE",
+                status: "draft",
+            });
+            const documents = checkoutPlanDocuments.open(fixture.root);
+            const original = await documents.load("review");
+            ok(original);
+            const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "review", original.path);
+            const request = {
+                event: "review_approved",
+                approvalAction: "run",
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+                displayedVersion,
+            } as const;
+            const accepted = await checkoutPlanReview.prepareAttached(fixture.root, displayedVersion.planId, request);
+            const prepared = await documents.load("review");
+            ok(prepared);
+            equal(accepted.approved, true);
+            equal(prepared.attrs.status, "ready_for_work");
+            equal(accepted.approvalControllerRevision, prepared.controllerRevision);
+            deepEqual(
+                await checkoutPlanReview.prepareAttached(fixture.root, displayedVersion.planId, request),
+                accepted,
+            );
+            deepEqual(await documents.load("review"), prepared);
         });
     } finally {
         await fixture.cleanup();
@@ -297,10 +335,10 @@ test("a Sequence review survives member timestamps and JSON bookkeeping and keep
                 plan: planId === child.planId ? `${plan}\nReviewer's edit.\n` : plan,
             })),
         };
-        const result = await applySequencePlanReviewForWorkflow(fixture.root, restored, decision, documentRevision);
+        const result = await checkoutPlanReview.applySequence(fixture.root, restored, decision, documentRevision);
         ok(result.approved, result.feedback ?? "Sequence approval was rejected");
         equal((await store.read(child.planId)).body, "# Child\n\nReviewer's edit.\n");
-        deepEqual(await applySequencePlanReviewForWorkflow(fixture.root, restored, decision, documentRevision), result);
+        deepEqual(await checkoutPlanReview.applySequence(fixture.root, restored, decision, documentRevision), result);
     } finally {
         await fixture.cleanup();
     }
@@ -341,13 +379,13 @@ test("a Sequence review only applies entered edits after refreshing changed work
                 plan: planId === child.planId ? `${plan}\nReviewer's edit.\n` : plan,
             })),
         };
-        const stale = await applySequencePlanReviewForWorkflow(fixture.root, version, decision, oldRevision);
+        const stale = await checkoutPlanReview.applySequence(fixture.root, version, decision, oldRevision);
         equal(stale.cancellationReason, "stale_plan_review");
         equal((await store.read(child.planId)).body, child.body);
         equal((await store.read(parent.planId)).attrs.status, "draft");
         const refreshed = await refreshPlanReviewVersion(fixture.root, version);
         ok(refreshed.documentRevision !== oldRevision);
-        const saved = await applySequencePlanReviewForWorkflow(
+        const saved = await checkoutPlanReview.applySequence(
             fixture.root,
             version,
             decision,
@@ -794,7 +832,7 @@ test("a replayed Sequence handoff uses the child attributes from the committed d
             approvalAction: "run" as const,
             documents: documents.map(({ plan, planId }) => ({ plan, planId })),
         };
-        const committed = await applySequencePlanReviewForWorkflow(fixture.root, displayedVersion, decision);
+        const committed = await checkoutPlanReview.applySequence(fixture.root, displayedVersion, decision);
         ok(committed.approved, committed.feedback || "Sequence was not approved");
         equal(committed.sequence?.planAttrs?.executionAgent, "engineer");
         equal(committed.sequence?.planAttrs?.collaborationRecommendation, "autonomous");
@@ -817,7 +855,7 @@ test("a replayed Sequence handoff uses the child attributes from the committed d
         ok(retained);
         const restored = restorePlanReviewVersion(retained, sessionId);
         ok(restored);
-        const replay = await applySequencePlanReviewForWorkflow(fixture.root, restored, decision);
+        const replay = await checkoutPlanReview.applySequence(fixture.root, restored, decision);
         deepEqual(replay, committed);
         const projected = await lifecycle.applyEvent(parent.planId, {
             ...decision,

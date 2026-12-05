@@ -1,16 +1,21 @@
+import {
+    AcceptedPlanReviewSupersededError,
+    checkoutPlanApproval,
+    checkoutPlanReview,
+    type AcceptedPlanReadiness,
+    type AcceptedPlanReview,
+    type PlanReviewOperationReference,
+    type ReadySequenceMember,
+} from "@runwield/plans/checkout-plan-review";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
+
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
-import {
-    acceptPlanReview,
-    acceptedSequenceApprovalIsCurrent,
-    recoverAcceptedPlanReview,
-} from "../../plan-store/index.ts";
+
 import {
     createPlanReviewSubmission,
     planReviewDocumentRevision,
@@ -19,10 +24,6 @@ import {
     prepareSequenceReviewVersion,
 } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import {
-    AcceptedPlanReviewSupersededError,
-    finishAcceptedIndividualPlanReadiness,
-} from "../workflow/accepted-plan-review.ts";
 
 import {
     withPlanSubmission,
@@ -61,7 +62,7 @@ import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwiel
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
-import { type PlanFrontMatter } from "@runwield/plans";
+import { plans, type PlanFrontMatter } from "@runwield/plans";
 import {
     canonicalizeStoredPlanName,
     compareChildPlansByOrder,
@@ -569,14 +570,27 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     if (status === "approved" || status === "ready_for_work" || status === "ready_for_decomposition") {
         // A later Core approval must not inherit an earlier Attached Approve & Run.
         // This is only a projection; status never changes the saved round or Plan.
+        const parentId = plans.identity.parse(record.sequence?.parent.planId);
+        const approvalOperationId = record.review?.approvalOperationId;
+        const sequenceAuthority =
+            parentId && approvalOperationId
+                ? await readAttachedSequenceApproval(currentAttachedProjectRoot(record), {
+                      planId: parentId,
+                      operationId: approvalOperationId,
+                  })
+                : undefined;
         if (
             record.review &&
-            ((record.review.approvalControllerEvidence
-                ? !plan ||
-                  record.review.approvalControllerEvidence !== readRetainedApprovalControllerEvidence(plan.attrs)
-                : record.review.approvalControllerRevision !== undefined &&
-                  record.review.approvalControllerRevision !== plan?.controllerRevision) ||
-                (record.review.approvalRevision !== undefined && record.review.approvalRevision !== plan?.revision)) &&
+            (parentId && approvalOperationId
+                ? sequenceAuthority?.evidence.planId !== record.plan.planId
+                : (record.review.approvalControllerEvidence
+                      ? !plan ||
+                        record.review.approvalControllerEvidence !==
+                            checkoutPlanApproval.controllerEvidenceFor(plan.attrs)
+                      : record.review.approvalControllerRevision !== undefined &&
+                        record.review.approvalControllerRevision !== plan?.controllerRevision) ||
+                  (record.review.approvalRevision !== undefined &&
+                      record.review.approvalRevision !== plan?.revision)) &&
             !(await hasSequenceExecutionReservation(record, plan?.attrs))
         ) {
             record = {
@@ -1456,18 +1470,31 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 )
                     throw new Error("The Sequence child no longer matches this review's execution authority.");
                 // A current attempt may resume after execution was committed and the host lost its receipt.
+                const parentId = plans.identity.parse(current.sequence?.parent.planId);
+                const sequenceReview =
+                    source.admission === "ready" && !sequenceReservation && parentId && runApproval?.approvalOperationId
+                        ? { planId: parentId, operationId: runApproval.approvalOperationId }
+                        : undefined;
+                const authorized = sequenceReview
+                    ? await readAttachedSequenceApproval(location.projectRoot, sequenceReview)
+                    : undefined;
                 const expectedRevision =
-                    source.admission === "ready" && !sequenceReservation ? runApproval?.approvalRevision : undefined;
-                if (expectedRevision) {
+                    source.admission === "ready" && !sequenceReservation
+                        ? (authorized?.evidence.revision ?? runApproval?.approvalRevision)
+                        : undefined;
+                if (expectedRevision || sequenceReview) {
                     const { plan } = await checkoutPlanLocations.inspect(location.projectRoot, current.plan.planName);
                     if (
-                        plan?.revision !== expectedRevision ||
-                        (runApproval?.approvalControllerEvidence &&
-                            runApproval.approvalControllerEvidence !==
-                                readRetainedApprovalControllerEvidence(plan.attrs)) ||
-                        (current.sequence &&
-                            !runApproval?.approvalControllerEvidence &&
-                            runApproval?.approvalControllerRevision !== plan.controllerRevision)
+                        (sequenceReview && authorized?.evidence.planId !== current.plan.planId) ||
+                        (!sequenceReview &&
+                            (!plan ||
+                                plan.revision !== expectedRevision ||
+                                (runApproval?.approvalControllerEvidence &&
+                                    runApproval.approvalControllerEvidence !==
+                                        checkoutPlanApproval.controllerEvidenceFor(plan.attrs)) ||
+                                (current.sequence &&
+                                    !runApproval?.approvalControllerEvidence &&
+                                    runApproval?.approvalControllerRevision !== plan.controllerRevision)))
                     ) {
                         const next = {
                             ...current,
@@ -1522,6 +1549,7 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     ).startOrResume({
                         executionCheckout: location.projectRoot,
                         expectedRevision,
+                        sequenceReview,
                         reviewOperationId:
                             current.sequence && source.admission === "ready"
                                 ? runApproval?.approvalOperationId
@@ -1555,10 +1583,16 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                     },
                 });
             } catch (error) {
+                if (error instanceof AttachedSequenceApprovalPendingError) throw error;
                 return {
                     result: await rejected(
                         "start_execution",
-                        rejection("invalid_outcome", error instanceof Error ? error.message : String(error)),
+                        rejection(
+                            error instanceof AcceptedPlanReviewSupersededError
+                                ? "action_superseded"
+                                : "invalid_outcome",
+                            error instanceof Error ? error.message : String(error),
+                        ),
                         current,
                     ),
                 };
@@ -1799,10 +1833,20 @@ class AttachedSequenceApprovalPendingError extends Error {
     }
 }
 
+/** Preserve the accepted Attached action while its Plan owner verifies the saved execution authority. */
+async function readAttachedSequenceApproval(cwd: string, reference: PlanReviewOperationReference) {
+    try {
+        return await checkoutPlanApproval.readSequenceApprovalByReference(cwd, reference);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new AttachedSequenceApprovalPendingError(error);
+    }
+}
+
 function settleAttachedReview(
     current: AttachedWorkflowRecord,
     outcome: AttachedReviewOutcome,
-    readiness?: Awaited<ReturnType<typeof finishAcceptedIndividualPlanReadiness>>,
+    readiness?: AcceptedPlanReadiness,
 ): AttachedWorkflowRecord {
     const pendingAction =
         outcome.kind === "approved"
@@ -1868,7 +1912,7 @@ async function finishAttachedSequenceReview(
     outcome: AttachedReviewOutcome,
     documentRoot: string,
     submission: AttachedReviewSubmission,
-    applied: Awaited<ReturnType<typeof acceptPlanReview>>,
+    applied: AcceptedPlanReview,
 ): Promise<AttachedWorkflowRecord> {
     const next = settleAttachedSequenceReview(current, outcome);
     if (outcome.approvalAction !== "run") return next;
@@ -1876,7 +1920,7 @@ async function finishAttachedSequenceReview(
     // A connected owner can acknowledge the review before this workflow reads its private handoff.
     const result = applied.sequence
         ? applied
-        : await recoverAcceptedPlanReview(documentRoot, submission, current.plan?.planName);
+        : await checkoutPlanReview.recoverAccepted(documentRoot, submission, current.plan?.planName);
     const sequence = result?.sequence;
     const approval = sequence?.approval;
     if (
@@ -1889,10 +1933,16 @@ async function finishAttachedSequenceReview(
     const { plan, archived, registryRoot } = await checkoutPlanLocations.inspect(documentRoot, sequence.planName);
     if (archived) return next;
     if (!plan || plan.readAvailability?.kind === "pending") throw new AttachedSequenceApprovalPendingError();
-    if (!acceptedSequenceApprovalIsCurrent(sequence, plan)) return next;
     const registry = await readPlanActionWorktreeEvidence(registryRoot, approval.planId);
     if (registry.kind !== "ok") throw new AttachedSequenceApprovalPendingError();
     if (registry.live) return next;
+    const observed: ReadySequenceMember = plan;
+    const handoff =
+        sequence.approvalReference && current.plan
+            ? await checkoutPlanApproval.readSequenceHandoff(documentRoot, current.plan.planName, sequence)
+            : undefined;
+    if (sequence.approvalReference ? !handoff : !checkoutPlanApproval.isSequenceApprovalCurrent(sequence, observed))
+        return next;
 
     return {
         ...next,
@@ -1900,8 +1950,9 @@ async function finishAttachedSequenceReview(
         review: {
             ...next.review!,
             approvalControllerRevision: plan.controllerRevision,
-            approvalRevision: approval.revision,
-            approvalControllerEvidence: readRetainedApprovalControllerEvidence(plan.attrs),
+            approvalRevision: handoff?.evidence.revision ?? approval.revision,
+            approvalControllerEvidence:
+                handoff?.evidence.controllerEvidence ?? checkoutPlanApproval.controllerEvidenceFor(plan.attrs),
             approvalOperationId: submission.operationId,
         },
     };
@@ -1911,7 +1962,7 @@ async function finishAttachedReview(
     current: AttachedWorkflowRecord,
     documentRoot: string,
     submission: AttachedReviewSubmission,
-    applied: Awaited<ReturnType<typeof acceptPlanReview>>,
+    applied: AcceptedPlanReview,
 ) {
     const outcome: AttachedReviewOutcome = applied.approved
         ? { kind: "approved", ...(applied.approvalAction && { approvalAction: applied.approvalAction }) }
@@ -1919,7 +1970,7 @@ async function finishAttachedReview(
     if (current.sequence)
         return await finishAttachedSequenceReview(current, outcome, documentRoot, submission, applied);
     try {
-        const ready = await finishAcceptedIndividualPlanReadiness(
+        const ready = await checkoutPlanApproval.finishReadiness(
             documentRoot,
             current.plan!.planName,
             applied,
@@ -1947,7 +1998,7 @@ async function recoverAttachedReview(current: AttachedWorkflowRecord) {
             currentAttachedProjectRoot(current),
             current.plan.planName,
         );
-        const accepted = await recoverAcceptedPlanReview(documentRoot, submission, current.plan.planName);
+        const accepted = await checkoutPlanReview.recoverAccepted(documentRoot, submission, current.plan.planName);
         return accepted && (await finishAttachedReview(current, documentRoot, submission, accepted));
     } catch (error) {
         if (current.sequence && error instanceof Error && !(error instanceof AttachedSequenceApprovalPendingError))
@@ -2029,7 +2080,12 @@ export async function applyAttachedReviewDecision(
                 ...current,
                 review: { ...saved, submission },
             });
-            const applied = await acceptPlanReview(round.documentRoot, round.displayedVersion, decision, reference);
+            const applied = await checkoutPlanReview.accept(
+                round.documentRoot,
+                round.displayedVersion,
+                decision,
+                reference,
+            );
             if (applied.cancellationReason || applied.recoveryRequired) {
                 return {
                     result: { rejection: applied.feedback || "The Plan changed. Reload this review." },

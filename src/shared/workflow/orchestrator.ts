@@ -1,3 +1,4 @@
+import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
@@ -61,7 +62,6 @@ import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/wor
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 
 export { runMechanicalValidation } from "./validation.ts";
 
@@ -469,6 +469,7 @@ export async function dispatchPostTriage({
         const outcome = await runPlanningAgent({
             agentName,
             initialRequest: decoratedRequest,
+            intent: "plan",
             triageMeta: normalizedTriage,
             sessionManager,
             hostedSession,
@@ -549,7 +550,8 @@ export async function dispatchPostTriage({
         const decisionTriageMeta = normalizeTriageOutcome(decision.payload.triageMeta) || normalizedTriage;
         const approval = decision.payload.approval;
         const { reviewFeedback, reviewImages } = decision.payload;
-        const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+        const approvalEvidence =
+            approval && (await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval));
         checkCanceled();
         if (approval && !approvalEvidence) {
             emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });

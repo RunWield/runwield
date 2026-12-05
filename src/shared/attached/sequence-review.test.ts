@@ -1,12 +1,22 @@
+import {
+    listPlanReviewInputBundles,
+    withLegacySequenceApproval,
+    withMissingSequenceOperationRecords,
+    withUnavailableSequenceApprovalAuthority,
+} from "@runwield/plans/testing/retained-review";
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { ok as assert, deepStrictEqual as equal, rejects } from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { projects } from "@runwield/projects";
+import { plans } from "@runwield/plans";
 import { dirname, join } from "node:path";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { test } from "node:test";
-import { acceptPlanReview } from "../../plan-store/index.ts";
+
 import { createPlanReviewSubmission } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
@@ -26,8 +36,15 @@ import type { AttachedJsonObject, AttachedLifecycleOperationName, AttachedWorkfl
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 
-async function sequenceFixture() {
-    const fixture = await packageFixture();
+async function nonGitProject() {
+    const root = await mkdtemp(join(tmpdir(), "attached-sequence-consent-"));
+    const opened = await projects.checkout.admit(root);
+    assert(opened.kind === "existing");
+    return { root, identity: opened.identity, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+async function sequenceFixture(nonGit = false) {
+    const fixture = await (nonGit ? nonGitProject() : packageFixture());
     const { root, identity } = fixture;
     await create(identity, {
         planId: "family",
@@ -244,6 +261,18 @@ test("browser Approve & Run binds execution to the edited first child and leaves
 
         const record = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), ready.workflowId);
         assert(record.status === "found" && record.record.review?.approvalOperationId);
+        const planId = plans.identity.parse(ready.sequence?.parent.planId);
+        assert(planId);
+        const approval = { planId, operationId: record.record.review.approvalOperationId };
+        const originalRound = await readRecordBytes(root, ready.workflowId);
+        await withLegacySequenceApproval(identity, approval, "unsigned", async () => {
+            const status = await runOperation("status", root, { workflowId: ready.workflowId });
+            assert(!status.ok && status.rejection.code === "workflow_busy", JSON.stringify(status));
+            const started = await fixture.call("start_execution", ready);
+            assert(!started.ok && started.rejection.code === "workflow_busy", JSON.stringify(started));
+            equal(await readRecordBytes(root, ready.workflowId), originalRound);
+            equal((await read(identity, "z-first")).metadata.workflow?.attempt, undefined);
+        });
         const current = await checkoutPlanDocuments.open(root).load("z-first");
         assert(current && current.body.includes("Reviewed browser edit."));
         equal(record.record.review.approvalRevision, current.revision);
@@ -252,12 +281,31 @@ test("browser Approve & Run binds execution to the edited first child and leaves
         equal(approvedSibling.metadata.workflow?.attempt, undefined);
         equal(approvedSibling.documents, siblingBeforeReview.documents);
 
+        for (const planName of ["family", "z-first", "a-later"]) {
+            const member = await checkoutPlanDocuments.open(root).load(planName);
+            assert(member?.attrs.planId);
+            await checkoutPlanUpdates.saveDefinition(
+                root,
+                planName,
+                { summary: "Generated summary" },
+                {
+                    expectedPlanId: member.attrs.planId,
+                    expectedRevision: member.revision,
+                },
+            );
+        }
+        const refreshed = await checkoutPlanDocuments.open(root).load("z-first");
+        assert(refreshed?.revision !== current.revision);
+        const refreshedSibling = await read(identity, "a-later");
         const started = await fixture.call("start_execution", ready);
-        assert(started.ok && started.workflow.nextAction.kind === "implementation" && started.workflow.execution);
+        assert(
+            started.ok && started.workflow.nextAction.kind === "implementation" && started.workflow.execution,
+            JSON.stringify(started),
+        );
         equal(started.workflow.plan, ready.plan);
         equal(started.workflow.execution.packageAttemptId, record.record.review.approvalOperationId);
         equal(started.workflow.execution.planBodyRevision, await getPlanRevisionForText(current.body));
-        equal(await read(identity, "a-later"), approvedSibling);
+        equal(await read(identity, "a-later"), refreshedSibling);
     } finally {
         await fixture.cleanup();
     }
@@ -292,6 +340,62 @@ test("browser Approve & Run rejects execution after the authorized child changes
         equal(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
         equal((await read(identity, "z-first")).metadata.workflow?.attempt, undefined);
         equal((await read(identity, "a-later")).metadata.workflow?.attempt, undefined);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("Attached start_execution rechecks a sibling edited after the ready handoff", async () => {
+    const fixture = await sequenceFixture();
+    try {
+        const { root, identity } = fixture;
+        const ready = await approveSequenceInBrowser(fixture);
+        const sibling = await checkoutPlanDocuments.open(root).load("a-later");
+        assert(sibling);
+        await checkoutPlanAccess.withWorkflow(root, "a-later", () =>
+            checkoutPlanUpdates.savePackageDocument(
+                "a-later",
+                "context.md",
+                sibling.revision,
+                "# Later sibling edit\n",
+            ),
+        );
+        const started = await fixture.call("start_execution", ready);
+        assert(!started.ok, JSON.stringify(started));
+        equal(started.rejection.code, "action_superseded");
+        const edited = await checkoutPlanDocuments.open(root).load("a-later");
+        equal(edited?.body.trim(), "# Later sibling edit");
+        equal((await read(identity, "z-first")).metadata.workflow?.attempt, undefined);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("Attached rechecks the Sequence family when non-Git consent arrives", async () => {
+    const fixture = await sequenceFixture(true);
+    try {
+        const { root, identity } = fixture;
+        const ready = await approveSequenceInBrowser(fixture);
+        const question = await fixture.call("start_execution", ready);
+        assert(question.ok && question.workflow.nextAction.kind === "consent", JSON.stringify(question));
+        const sibling = await checkoutPlanDocuments.open(root).load("a-later");
+        assert(sibling);
+        await checkoutPlanUpdates.saveDefinition(
+            root,
+            "a-later",
+            { collaborationRecommendation: "pair" },
+            {
+                expectedPlanId: sibling.attrs.planId,
+                expectedRevision: sibling.revision,
+            },
+        );
+        const started = await fixture.call("start_execution", question.workflow, {
+            actionId: question.workflow.nextAction.actionId,
+            consent: "proceed",
+        });
+        assert(!started.ok, JSON.stringify(started));
+        equal(started.rejection.code, "action_superseded");
+        equal((await read(identity, "z-first")).metadata.workflow?.attempt, undefined);
     } finally {
         await fixture.cleanup();
     }
@@ -371,7 +475,12 @@ test("retained Sequence approval recovery distinguishes controller bookkeeping f
                     record.record.revision,
                 );
                 equal(saved.status, "written");
-                const accepted = await acceptPlanReview(root, review.basis.displayedVersion, decision, submission);
+                const accepted = await checkoutPlanReview.accept(
+                    root,
+                    review.basis.displayedVersion,
+                    decision,
+                    submission,
+                );
                 assert(
                     accepted.approved && accepted.sequence?.approval && accepted.sequence.planAttrs,
                     JSON.stringify(accepted),
@@ -429,7 +538,7 @@ test("a recovered Sequence approval delivers only the authorized child and repor
             "written",
         );
         const accepted = await checkoutPlanAccess.withWorkflow(root, "family", () =>
-            acceptPlanReview(root, basis.displayedVersion, decision, submission),
+            checkoutPlanReview.accept(root, basis.displayedVersion, decision, submission),
         );
         assert(accepted.approved, JSON.stringify(accepted));
         const before = await readRecordBytes(root, workflow.workflowId);
@@ -451,8 +560,30 @@ test("a recovered Sequence approval delivers only the authorized child and repor
             if (originalRegistry) await writeFile(registryPath, originalRegistry);
             else await rm(registryPath);
         }
+        for (const fault of ["directory", "missing"] as const) {
+            await withUnavailableSequenceApprovalAuthority(fixture.identity, submission.planId, fault, async () => {
+                const blocked = await runOperation("status", root, { workflowId: workflow.workflowId });
+                assert(!blocked.ok && blocked.rejection.code === "workflow_busy", JSON.stringify(blocked));
+                equal(await readRecordBytes(root, workflow.workflowId), before);
+                equal((await read(fixture.identity, "z-first")).metadata.workflow?.attempt, undefined);
+            });
+        }
+        for (const record of ["operations", "sequence-review-results"] as const) {
+            await withMissingSequenceOperationRecords(fixture.identity, submission.operationId, [record], async () => {
+                const status = await runOperation("status", root, { workflowId: workflow.workflowId });
+                assert(!status.ok && status.rejection.code === "workflow_busy", JSON.stringify(status));
+                equal(await readRecordBytes(root, workflow.workflowId), before);
+                equal((await read(fixture.identity, "z-first")).metadata.workflow?.attempt, undefined);
+            });
+        }
+        const bundles = await listPlanReviewInputBundles(fixture.identity);
         const { result: restored } = await spawnAttachedCli("status", root, { workflowId: workflow.workflowId });
         assert(restored.ok && restored.workflow.nextAction.kind === "plan_ready", JSON.stringify(restored));
+        for (let poll = 0; poll < 2; poll++) {
+            const status = await runOperation("status", root, { workflowId: workflow.workflowId });
+            assert(status.ok && status.workflow.nextAction.kind === "plan_ready", JSON.stringify(status));
+            equal(await listPlanReviewInputBundles(fixture.identity), bundles);
+        }
         equal(restored.workflow.plan?.planId, "z-first");
         equal((await read(fixture.identity, "z-first")).metadata.workflow?.attempt, undefined);
         const started = await fixture.call("start_execution", restored.workflow);

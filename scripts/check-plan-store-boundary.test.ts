@@ -119,21 +119,16 @@ test("checkout transaction hosts only import their named effects and qualificati
     }
 });
 
-test("Plan journals expose diagnosis and review recovery without raw writers", async () => {
+test("Plan journals expose the diagnostic location without recovery drivers", async () => {
     const entry = "@runwield/plans/transition-journal";
     equal(
         inspectPlanStoreImports("src/plan-store/doctor.ts", `import { getTransitionJournalDir } from "${entry}";`)
             .length,
         0,
     );
-    equal(
-        inspectPlanStoreImports(
-            "src/plan-store/lifecycle-review.ts",
-            `import { recoverOwnerReviewAnswer, recoverAcceptedSequenceReview } from "${entry}";`,
-        ).length,
-        0,
-    );
     for (const member of [
+        "recoverOwnerReviewAnswer",
+        "recoverAcceptedSequenceReview",
         "writeJournal",
         "removeJournal",
         "compensateSequenceMetadata",
@@ -150,7 +145,7 @@ test("Plan journals expose diagnosis and review recovery without raw writers", a
         Object.keys(await import("@runwield/plans/transition-journal"))
             .sort()
             .join(","),
-        "getTransitionJournalDir,recoverAcceptedSequenceReview,recoverOwnerReviewAnswer",
+        "getTransitionJournalDir",
     );
 });
 
@@ -283,8 +278,6 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "checkout-plan-read",
         "workflow-controller",
         "lifecycle-metadata",
-        "individual-review",
-        "sequence-review",
         "operation-receipts",
         "collaboration-operation-receipts",
     ]) {
@@ -328,8 +321,8 @@ test("native lock and controller entry points expose only the operations their a
     }
     equal(
         inspectPlanStoreImports(
-            "src/plan-store/review.ts",
-            'import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";',
+            "packages/plans/individual-review.ts",
+            'import { withOrderedTransitionResources } from "./checkout-locks.ts";',
         ).length,
         0,
     );
@@ -1156,6 +1149,10 @@ test("Plan review presentation uses the owner entry and keeps raw source private
         inspectPlanStoreImports(browserHost, `const { preparePlanReviewVersion } = await import("${entry}");`).length,
         0,
     );
+    const authorityFault =
+        'import { withUnavailableSequenceApprovalAuthority } from "@runwield/plans/testing/retained-review";';
+    equal(inspectPlanStoreImports("src/shared/attached/sequence-review.test.ts", authorityFault).length, 0);
+    equal(inspectPlanStoreImports(browserHost, authorityFault).length, 1);
     for (const source of [
         `import * as review from "${entry}";`,
         `import { getPlanReviewOperationReference, preparePlanReviewVersion } from "${entry}";`,
@@ -1286,4 +1283,95 @@ test("only the Workflow checkout entry resolves the Plan binding", () => {
     equal(inspectPlanStoreImports("packages/workflow/checkout.ts", source).length, 0);
     equal(inspectPlanStoreImports("src/cmd/load-plan/plan-execution.ts", source).length, 1);
     equal(inspectPlanStoreImports("packages/workflow/checkout.ts", `await import("${entry}");`).length, 1);
+});
+
+test("checkout Plan review exposes decisions and approval checks through one Plans entry point", async () => {
+    const consumer = "src/ui/workspace/server/session-continuation.ts";
+    const entry = "@runwield/plans/checkout-plan-review";
+    const grouped = `import { checkoutPlanReview, checkoutPlanApproval, RetainedPlanReviewWriteInterruptedError, type AcceptedPlanReview } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const surface of [entry, "@runwield/plans/retained-plan-review"]) {
+        const typeImport = `import type { PlanReviewOperationReference, ReviewDecision } from "${surface}";`;
+        equal(inspectPlanStoreImports(consumer, typeImport).length, 0, surface);
+        equal(inspectPlanStoreImports(consumer, typeImport.replace("import type", "import")).length, 1, surface);
+        equal(inspectPlanStoreImports(consumer, `const { ReviewDecision } = await import("${surface}");`).length, 1);
+    }
+    equal(
+        inspectPlanStoreImports(consumer, `import { checkoutPlanReview, type ReviewDecision } from "${entry}";`).length,
+        0,
+    );
+    for (const [surface, type] of [
+        [entry, "ReadySequenceMember"],
+        [entry, "NativeSequenceHandoff"],
+        [entry, "ApprovedExecutionReceipt"],
+        ["@runwield/plans/workflow-observations", "ExpectedPlanActionEvidence"],
+        ["@runwield/plans/review-markdown", "ReviewDocumentSource"],
+    ]) {
+        const typeImport = `import type { ${type} } from "${surface}";`;
+        equal(inspectPlanStoreImports(consumer, typeImport).length, 0, surface);
+        equal(inspectPlanStoreImports(consumer, typeImport.replace("import type", "import")).length, 1, surface);
+    }
+    for (const source of [
+        grouped.replace(entry, "../../../../packages/plans/checkout-plan-review.ts"),
+        grouped.replace("import", "export"),
+        `import { applyProjectPlanReviewEvent } from "${entry}";`,
+        'import { commitSequenceReview } from "../../../../packages/plans/sequence-review.ts";',
+        'import { applySharedPlanReviewDecision } from "../../../../packages/plans/individual-review.ts";',
+        'import { finishAcceptedIndividualPlanReadiness } from "../../../../packages/plans/approval-readiness.ts";',
+        'import { recoverPlanReviewResult } from "../../../plan-store/lifecycle-review.ts";',
+        'import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";',
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+
+    equal(
+        inspectPlanStoreImports("src/plan-store/index.ts", `export { checkoutPlanReview } from "${entry}";`).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/approval-readiness.ts",
+            'import { readApprovedExecutionEvidence } from "@runwield/workflow/plan-actions";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/testing/retained-review.ts",
+            'import { checkoutPlanAccess } from "../../../src/plan-store/index.ts";',
+        ).length,
+        1,
+    );
+    const manifest: PlansPackageManifest = JSON.parse(
+        await readFile(new URL("../packages/plans/package.json", import.meta.url), "utf8"),
+    );
+    for (const driver of ["approval-readiness", "individual-review", "sequence-review"])
+        equal(Object.hasOwn(manifest.exports, `./${driver}`), false, driver);
+
+    const { checkoutPlanReview, checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
+    deepEqual(Object.keys(checkoutPlanReview), [
+        "accept",
+        "converse",
+        "applyProject",
+        "applySequence",
+        "recoverNativeSequenceHandoff",
+        "prepareNativeSequenceHandoff",
+        "prepareAttached",
+        "parseAnswerReference",
+        "recoverAccepted",
+        "recoverSubmitted",
+        "recoverResult",
+        "hasCommittedAnswer",
+    ]);
+    deepEqual(Object.keys(checkoutPlanApproval), [
+        "finishReadiness",
+        "finishRetainedExecutionStart",
+        "establishRetainedInPlaceAttempt",
+        "isRetainedExecutionCurrent",
+        "isSequenceApprovalCurrent",
+        "readSequenceHandoff",
+        "readSequenceApprovalByReference",
+        "withSequenceExecutionApproval",
+        "readExecutionEvidence",
+        "controllerEvidenceFor",
+    ]);
 });

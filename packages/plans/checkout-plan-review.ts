@@ -1,84 +1,90 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
-import { plans, type PlanId } from "@runwield/plans";
+import {
+    inspectSequenceApproval,
+    readBoundSequenceAttemptEvidence,
+    type SequenceApprovalHandoff,
+} from "./approval-readiness.ts";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import { plans, type PlanId } from "./index.ts";
 import type {
     ApplyProjectPlanReviewEvent,
     PlanReviewDecisionInput,
     PlanReviewVersion,
     ProjectPlanReviewEventResult,
-} from "@runwield/plans/lifecycle";
-import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
-import { reviewOwner, type InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
+    ReviewAnswerReference,
+    SequenceReviewDecision,
+    SharedPlanReviewDecision,
+} from "./lifecycle.ts";
+import type { SerializedPlanReviewVersion } from "./live-review.ts";
+import { reviewOwner, type AcceptedPlanReview } from "./retained-review-versions.ts";
 import {
     checkedVersion,
     createPlanReviewSubmission,
     inReviewCheckout,
     planReviewDocumentRevision,
     planReviewOperationForDisplay,
+    refreshPlanReviewVersion,
     staleReview,
     type PlanReviewOperationReference,
     type ReviewDecision,
-} from "@runwield/plans/retained-plan-review";
-import { StalePlanWriteError } from "@runwield/plans/store";
+} from "./native-review-display.ts";
+import { StalePlanWriteError } from "./store-errors.ts";
 import { projects, type ProjectId } from "@runwield/projects";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import {
-    findSequenceReviewOperationResult,
+    readCommittedReviewOperation,
+    readSequenceApprovalAuthority,
+    readPendingSequenceSubmission,
+    retainNativeSequenceHandoff,
+    settleNativeSequenceHandoff,
     hasCommittedManagedReviewAnswer,
     hasRetainedReviewCommit,
     inspectOperationReceipt,
     OperationRequestConflictError,
-    operationDigest,
-    operationHash,
+    reviewDecisionDigest,
+    planReviewReceiptBinding,
+    parseReviewAnswerReference,
+    readCurrentSequenceApproval,
+    requireSequenceAnswerEvidence,
     planOperationReceiptDirectory,
     planReviewAnswerDigest,
     pendingReviewAnswerIntent,
-    readPlanReviewOperationResult,
     readCommittedReviewAnswer,
     runReceiptedOperation,
+    type ReviewReplayPurpose,
     type SequenceReviewResult,
-} from "@runwield/plans/operation-receipts";
-import { withPlanPackageCatalogDiscovery, withPlanPackageCatalogRead } from "@runwield/plans/package-storage";
-import { recoverAcceptedSequenceReview, recoverOwnerReviewAnswer } from "@runwield/plans/transition-journal";
-import { bindCheckoutPlanLifecycle, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
+} from "./operation-receipts.ts";
+import { withPlanPackageCatalogDiscovery, withPlanPackageCatalogRead } from "./package-storage.ts";
+import {
+    recoverAcceptedPackageSequenceForParent,
+    recoverAcceptedSequenceReview,
+    recoverOwnerReviewAnswer,
+} from "./transition-journal.ts";
+import { bindCheckoutPlanLifecycle, checkoutPlanIdentity, planStorePreconditions } from "./project-store-binding.ts";
+import { commitSequenceReview } from "./sequence-review.ts";
 import {
     recoverRetainedSequenceReviewReceipt,
+    recoverAcceptedRetainedSequenceForParent,
     retainedPlanReviewReceiptDirectory,
-} from "@runwield/plans/sequence-review";
+} from "./retained-sequence-journal.ts";
 import {
+    applyPlanReviewForExecution,
+    applySharedPlanReviewDecision,
     recoverRetainedIndividualReviewReceipt,
     StaleRetainedReviewWriteError,
     type RetainedReviewReplayEvidence,
-} from "@runwield/plans/individual-review";
-import { applyPlanReviewForExecution, applySharedPlanReviewDecision } from "./review.ts";
-import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
-import { applySequenceReviewDecision } from "./sequence-review.ts";
+} from "./individual-review.ts";
+import { validatedRetainedCheckoutSource } from "./retained-checkout.ts";
+import { withOrderedTransitionResources } from "./checkout-locks.ts";
 
+/** The stored individual decision can be recovered after an interrupted response. */
 export class RetainedPlanReviewWriteInterruptedError extends Error {}
 
-function reviewDecisionDigest(
-    { operationId, planId }: PlanReviewOperationReference,
-    decision: ReviewDecision,
-    disposition?: "prepare_execution",
-) {
-    const conversationTurn = decision.conversationTurn === true;
-    return operationDigest(
-        JSON.stringify({
-            operationId,
-            planId,
-            disposition,
-            decision: { ...decision, approved: !conversationTurn && decision.approved === true, conversationTurn },
-        }),
-    );
-}
-
 /** Accept one final answer with proof of the displayed source and the answer it received. */
-export async function acceptPlanReview(
+async function acceptPlanReview(
     cwd: string,
     displayedVersion: PlanReviewVersion,
     decision: ReviewDecision,
     submission = createPlanReviewSubmission(displayedVersion, decision),
-): Promise<InternalProjectPlanReviewEventResult> {
+): Promise<AcceptedPlanReview> {
     const expected = createPlanReviewSubmission(displayedVersion, decision);
     const binding = bindCheckoutPlanLifecycle(cwd);
     if (
@@ -101,24 +107,23 @@ export async function acceptPlanReview(
 }
 
 /** Recover a retried response only when it matches the decision originally submitted by this caller. */
-export function recoverSubmittedPlanReview(cwd: string, submission: ReviewAnswerReference, decision: ReviewDecision) {
+function recoverSubmittedPlanReview(cwd: string, submission: ReviewAnswerReference, decision: ReviewDecision) {
     if (submission.decisionDigest !== planReviewAnswerDigest(decision)) return undefined;
     return recoverAcceptedPlanReview(cwd, submission);
 }
 
 /** Recover a receipt backed by the exact submitted source and a durable Plan decision. */
-export async function recoverAcceptedPlanReview(
+async function recoverAcceptedPlanReview(
     cwd: string,
     submission: ReviewAnswerReference,
     planName?: string,
-): Promise<InternalProjectPlanReviewEventResult | undefined> {
+): Promise<AcceptedPlanReview | undefined> {
     const owner = checkoutPlanIdentity(cwd);
     const planId = plans.identity.parse(submission.planId);
     if (!owner || !planId) return undefined;
-    const binding = localReviewReceiptBinding(owner);
-    let committed = projects.home.canAccessPersonalFiles(owner)
-        ? await recoverOwnerReviewAnswer(owner, binding, submission)
-        : undefined;
+    const binding = planReviewReceiptBinding(owner);
+    const localOwner = projects.home.canAccessPersonalFiles(owner);
+    let committed = localOwner ? await recoverOwnerReviewAnswer(owner, binding, submission) : undefined;
     if (!committed) {
         const directory = retainedPlanReviewReceiptDirectory(cwd, owner);
         const intent = pendingReviewAnswerIntent(directory, binding, submission);
@@ -130,17 +135,31 @@ export async function recoverAcceptedPlanReview(
                 await recoverRetainedIndividualReviewReceipt(documentRoot, directory, intent);
             });
         }
-        committed = readCommittedReviewAnswer(directory, binding, submission);
+        const inspect = () => {
+            const answer = readCommittedReviewAnswer(directory, binding, submission);
+            if (!answer) requireSequenceAnswerEvidence(directory, submission, binding);
+            return Promise.resolve(answer);
+        };
+        committed = localOwner
+            ? await withPlanPackageCatalogRead(owner, inspect)
+            : await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], inspect);
     }
     if (!committed) return undefined;
-    return committed.kind === "individual" ? committed.result : projectSequenceResult(committed.result, planId);
+    return committed.kind === "individual"
+        ? committed.result
+        : {
+              ...projectSequenceResult(committed.result, planId, submission.operationId),
+              ...(committed.nativeSequenceSubmission && {
+                  nativeSequenceSubmission: committed.nativeSequenceSubmission,
+              }),
+          };
 }
 
-export function presentPlanReviewResult(result: InternalProjectPlanReviewEventResult): ProjectPlanReviewEventResult {
+function presentPlanReviewResult(result: AcceptedPlanReview): ProjectPlanReviewEventResult {
     const {
         sequence: _sequence,
         approvalControllerRevision: _controller,
-        managedSequenceOperationId: _operationId,
+        nativeSequenceSubmission: _submission,
         ...publicResult
     } = result;
     return publicResult;
@@ -149,6 +168,8 @@ export function presentPlanReviewResult(result: InternalProjectPlanReviewEventRe
 function projectSequenceResult(
     {
         workflowOutcome,
+        approvalMembers,
+        approvalOperationId,
         approved,
         conversationTurn,
         approvalAction,
@@ -158,9 +179,11 @@ function projectSequenceResult(
         recoveryRequired,
     }: SequenceReviewResult,
     reviewedPlanId: PlanId,
-): InternalProjectPlanReviewEventResult {
+    receiptOperationId?: string,
+): AcceptedPlanReview {
     const planName = workflowOutcome?.planName;
     const planId = workflowOutcome?.triageMeta?.planId;
+    const operationId = approvalOperationId ?? (approvalMembers && receiptOperationId);
     return {
         approved,
         ...(conversationTurn && { conversationTurn }),
@@ -175,6 +198,8 @@ function projectSequenceResult(
                     planId,
                     planName,
                     approval: workflowOutcome.approval,
+                    ...(approvalMembers && { approvalMembers }),
+                    ...(operationId && { approvalReference: { planId: reviewedPlanId, operationId } }),
                     planAttrs: workflowOutcome.triageMeta,
                     images: workflowOutcome.images,
                 },
@@ -185,28 +210,29 @@ function projectSequenceResult(
 function readCommittedReview(
     directory: string,
     reference: PlanReviewOperationReference,
-): InternalProjectPlanReviewEventResult | undefined {
-    const { operationId, planId } = reference;
-    const sequence = findSequenceReviewOperationResult(directory, operationId, planId);
-    return sequence
-        ? projectSequenceResult(sequence, planId)
-        : readPlanReviewOperationResult(directory, operationId, planId);
+    decision: ReviewDecision,
+    purpose: ReviewReplayPurpose,
+): AcceptedPlanReview | undefined {
+    const reviewed = readCommittedReviewOperation(directory, reference, decision, purpose);
+    return reviewed?.kind === "sequence"
+        ? projectSequenceResult(reviewed.result, reference.planId, reference.operationId)
+        : reviewed?.result;
 }
 
-export async function recoverPlanReviewResult(
+async function recoverPlanReviewResult(
     cwd: string,
     reference: PlanReviewOperationReference,
     decision: ReviewDecision,
     live?: LivePlanReviewReplay,
 ): Promise<ProjectPlanReviewEventResult | undefined> {
     const committed =
-        (await recoverPlanReviewOperation(cwd, reference, decision)) ??
-        (live && (await resumeLiveReview(cwd, reference, decision, live)));
+        (await recoverPlanReviewOperation(cwd, reference, decision, "decision")) ??
+        (live && (await resumeLiveReview(cwd, reference, decision, live, "decision")));
     return committed && presentPlanReviewResult(committed);
 }
 
 /** Confirm a saved managed decision on the canonical owner after the live interaction has ended. */
-export async function hasCommittedPlanReviewAnswer(
+async function hasCommittedPlanReviewAnswer(
     cwd: string,
     projectId: string,
     reference: PlanReviewOperationReference,
@@ -222,18 +248,15 @@ export async function hasCommittedPlanReviewAnswer(
         Promise.resolve(
             hasCommittedManagedReviewAnswer(
                 planOperationReceiptDirectory(owner),
-                {
-                    projectId: owner.projectId,
-                    repositoryId: owner.repositoryId,
-                    ownerId: operationHash(owner.personalOwner.identity),
-                },
+                planReviewReceiptBinding(owner),
                 answer,
             ),
         ),
     );
 }
 
-interface LivePlanReviewReplay {
+/** The authenticated live display that admitted a write before its reply was interrupted. */
+export interface LivePlanReviewReplay {
     original: PlanReviewVersion;
     documentRevision?: string;
 }
@@ -244,6 +267,7 @@ async function resumeLiveReview(
     reference: PlanReviewOperationReference,
     decision: ReviewDecision,
     { original, documentRevision }: LivePlanReviewReplay,
+    purpose: ReviewReplayPurpose,
 ) {
     const owner = reviewOwner(cwd);
     const retained = owner && checkedVersion(owner.projectId, cwd, reference.planId, original);
@@ -259,7 +283,7 @@ async function resumeLiveReview(
     if (!location) return undefined;
     const digest = reviewDecisionDigest(reference, decision);
     const receipt = inspectOperationReceipt(location.directory, replay.operationId, replay.planId, digest);
-    if (receipt.status === "completed") return readCommittedReview(location.directory, reference);
+    if (receipt.status === "completed") return readCommittedReview(location.directory, reference, decision, purpose);
     if (version.source.kind === "sequence") {
         if (receipt.status !== "pending") return undefined;
         return await inReviewCheckout(replay, async () => {
@@ -270,7 +294,7 @@ async function resumeLiveReview(
                     : location.localOwner
                       ? await recoverAcceptedSequenceReview(location.owner, intent)
                       : undefined;
-                return result && projectSequenceResult(result, reference.planId);
+                return result && readCommittedReview(location.directory, reference, decision, purpose);
             };
             return location.localOwner
                 ? await withPlanPackageCatalogDiscovery(location.owner, recover)
@@ -286,17 +310,17 @@ async function resumeLiveReview(
     return await applyReceiptedReview(replay, decision, digest, undefined, { refreshed });
 }
 
-export async function recoverRefreshedSequenceReview(
+async function recoverRefreshedSequenceReview(
     cwd: string,
     original: PlanReviewVersion,
     documentRevision: string,
     decision: SequenceReviewDecision,
-): Promise<InternalProjectPlanReviewEventResult | undefined> {
+): Promise<AcceptedPlanReview | undefined> {
     const reference = planReviewOperationForDisplay(original, documentRevision);
     if (!reference) return undefined;
     return (
-        (await recoverPlanReviewOperation(cwd, reference, decision)) ??
-        (await resumeLiveReview(cwd, reference, decision, { original, documentRevision }))
+        (await recoverPlanReviewOperation(cwd, reference, decision, "workflow")) ??
+        (await resumeLiveReview(cwd, reference, decision, { original, documentRevision }, "workflow"))
     );
 }
 
@@ -304,19 +328,14 @@ async function recoverPlanReviewOperation(
     cwd: string,
     reference: PlanReviewOperationReference,
     decision: ReviewDecision,
+    purpose: ReviewReplayPurpose,
 ) {
     const owner = checkoutPlanIdentity(cwd);
     if (!owner || !projects.home.canAccessPersonalFiles(owner)) return undefined;
     const directory = planOperationReceiptDirectory(owner);
-    return await withPlanPackageCatalogRead(owner, () => {
-        const receipt = inspectOperationReceipt(
-            directory,
-            reference.operationId,
-            reference.planId,
-            reviewDecisionDigest(reference, decision),
-        );
-        return Promise.resolve(receipt.status === "completed" ? readCommittedReview(directory, reference) : undefined);
-    });
+    return await withPlanPackageCatalogRead(owner, () =>
+        Promise.resolve(readCommittedReview(directory, reference, decision, purpose)),
+    );
 }
 
 async function applyRetainedReview(
@@ -326,11 +345,11 @@ async function applyRetainedReview(
     retainedReplay?: RetainedReviewReplayEvidence,
 ) {
     const { source, cwd } = version;
-    const result = await inReviewCheckout<InternalProjectPlanReviewEventResult>(version, async () => {
+    const result = await inReviewCheckout<AcceptedPlanReview>(version, async () => {
         if (source.kind === "sequence") {
-            const options = { cwd, documents: source.documents, decision, operationId: version.operationId };
+            const options = { cwd, documents: source.documents, decision };
 
-            return projectSequenceResult(await applySequenceReviewDecision(options), version.planId);
+            return projectSequenceResult(await commitSequenceReview(options), version.planId);
         }
         if (decision.documents) return staleReview();
         const apply = disposition === "prepare_execution" ? applyPlanReviewForExecution : applySharedPlanReviewDecision;
@@ -357,14 +376,6 @@ function reviewReceiptLocation(version: SerializedPlanReviewVersion) {
     return { owner, localOwner, directory };
 }
 
-function localReviewReceiptBinding(owner: NonNullable<ReturnType<typeof checkoutPlanIdentity>>) {
-    return {
-        projectId: owner.projectId,
-        repositoryId: owner.repositoryId,
-        ownerId: operationHash(owner.personalOwner.identity),
-    };
-}
-
 /** Scope package writes to the same operation receipt for every restoration of the displayed review. */
 async function applyReceiptedReview(
     version: SerializedPlanReviewVersion,
@@ -373,13 +384,15 @@ async function applyReceiptedReview(
     disposition?: "prepare_execution",
     replay?: Pick<RetainedReviewReplayEvidence, "refreshed">,
     submission?: ReviewAnswerReference,
-): Promise<InternalProjectPlanReviewEventResult> {
+): Promise<AcceptedPlanReview> {
     const location = disposition ? undefined : reviewReceiptLocation(version);
     if (!location) return replay ? staleReview() : await applyRetainedReview(version, decision, disposition);
     const { owner, localOwner, directory } = location;
     const { operationId, planId } = version;
+    const nativeSequenceHandoff =
+        version.source.kind === "sequence" && decision.approved === true && decision.approvalAction === "run";
     const apply = async () => {
-        let rejected: InternalProjectPlanReviewEventResult | undefined;
+        let rejected: AcceptedPlanReview | undefined;
         const stopped = new Error("Plan review did not commit.");
         try {
             const receipt = await runReceiptedOperation(
@@ -408,12 +421,22 @@ async function applyReceiptedReview(
                     return { revision: result.revision };
                 },
                 version.source.kind === "sequence",
-                submission && { binding: localReviewReceiptBinding(owner), reference: submission },
+                submission && {
+                    binding: planReviewReceiptBinding(owner),
+                    reference: submission,
+                    ...(nativeSequenceHandoff && { nativeSequenceHandoff: true }),
+                },
             );
-            const committed = readCommittedReview(directory, version);
+            const committed = readCommittedReview(directory, version, decision, "workflow");
             if (!committed || receipt.status !== "completed")
                 throw new Error("Plan review receipt did not retain its committed outcome.");
-            return committed;
+            const answer =
+                nativeSequenceHandoff &&
+                submission &&
+                readCommittedReviewAnswer(directory, planReviewReceiptBinding(owner), submission);
+            return answer && answer.kind === "sequence" && answer.nativeSequenceSubmission
+                ? { ...committed, nativeSequenceSubmission: answer.nativeSequenceSubmission }
+                : committed;
         } catch (error) {
             if (error === stopped && rejected) return rejected;
             if (error instanceof OperationRequestConflictError) return staleReview();
@@ -443,13 +466,13 @@ async function applyReceiptedReview(
 }
 
 /** Apply one approved or feedback decision against the retained source in its bound Project. */
-export async function applyProjectPlanReviewEvent(
+async function applyProjectPlanReviewEvent(
     projectId: ProjectId,
     cwd: string,
     planId: PlanId,
     { event, displayedVersion, ...decision }: ApplyProjectPlanReviewEvent,
     disposition?: "prepare_execution",
-): Promise<InternalProjectPlanReviewEventResult> {
+): Promise<AcceptedPlanReview> {
     const retained = checkedVersion(projectId, cwd, planId, displayedVersion);
     if (!retained) return staleReview();
     return await settleReviewVersion(
@@ -488,12 +511,12 @@ async function settleReviewVersion(
 }
 
 /** Read private dispatch data only when the Sequence review continues into an Agent turn. */
-export function completeSequenceReviewForWorkflow(decision: InternalProjectPlanReviewEventResult) {
+function completeSequenceReviewForWorkflow(decision: AcceptedPlanReview) {
     return decision.approved && decision.approvalAction !== "run" ? presentPlanReviewResult(decision) : decision;
 }
 
 /** A conversation turn uses the existing edit rules with the review source as its precondition. */
-export async function applyPlanReviewConversation(
+async function applyPlanReviewConversation(
     cwd: string,
     displayedVersion: PlanReviewVersion,
     decision: PlanReviewDecisionInput,
@@ -501,14 +524,191 @@ export async function applyPlanReviewConversation(
     return presentPlanReviewResult(await applyRetainedPlanReviewConversation(cwd, displayedVersion, decision));
 }
 
-export async function applyRetainedPlanReviewConversation(
+async function applyRetainedPlanReviewConversation(
     cwd: string,
     displayedVersion: PlanReviewVersion,
     decision: PlanReviewDecisionInput,
-): Promise<InternalProjectPlanReviewEventResult> {
+): Promise<AcceptedPlanReview> {
     const owner = reviewOwner(cwd);
     if (!owner) return staleReview();
     const retained = checkedVersion(owner.projectId, cwd, displayedVersion.planId, displayedVersion);
     if (!retained) return staleReview();
     return await settleReviewVersion(retained, { ...decision, approved: false, conversationTurn: true });
 }
+
+/** Apply the bound decision and retain the controller revision needed by the current Attached round. */
+async function applyAttachedPlanReview(cwd: string, planId: PlanId, request: ApplyProjectPlanReviewEvent) {
+    const binding = bindCheckoutPlanLifecycle(cwd);
+    if (!binding) throw new Error("The review Project is no longer available.");
+    return await binding.run(
+        (root) =>
+            applyProjectPlanReviewEvent(
+                binding.projectId,
+                root,
+                planStorePreconditions.requireId(planId),
+                request,
+                "prepare_execution",
+            ),
+        "retained",
+    );
+}
+
+/** A Sequence handoff uses the Plan attributes retained with the committed group decision. */
+async function applySequencePlanReviewForWorkflow(
+    cwd: string,
+    displayedVersion: PlanReviewVersion,
+    decision: SequenceReviewDecision,
+    documentRevision?: string,
+): Promise<AcceptedPlanReview> {
+    const binding = bindCheckoutPlanLifecycle(cwd);
+    if (!binding) throw new Error("The review Project is no longer available.");
+    if (documentRevision && documentRevision !== planReviewDocumentRevision(displayedVersion)) {
+        const recovered = await recoverRefreshedSequenceReview(cwd, displayedVersion, documentRevision, decision);
+        if (recovered) return completeSequenceReviewForWorkflow(recovered);
+        const refreshed = await refreshPlanReviewVersion(cwd, displayedVersion);
+        if (documentRevision !== refreshed.documentRevision) {
+            return {
+                approved: false,
+                cancellationReason: "stale_plan_review",
+                feedback: "Plan documents changed. Refresh the review; your draft was kept.",
+            };
+        }
+        displayedVersion = refreshed.displayedVersion;
+    }
+    return await binding.run(async (root) => {
+        const retained = checkedVersion(binding.projectId, root, displayedVersion.planId, displayedVersion);
+        if (!retained) return staleReview();
+        const normalized = { ...decision, approved: !decision.conversationTurn && decision.approved === true };
+        const submission =
+            normalized.approved && normalized.approvalAction === "run"
+                ? createPlanReviewSubmission(displayedVersion, normalized)
+                : undefined;
+        const result = await settleReviewVersion(retained, normalized, undefined, submission);
+        return completeSequenceReviewForWorkflow(result);
+    }, "retained");
+}
+
+/** Submit one final decision to the already admitted Project lifecycle. */
+async function applyBoundProjectReview(
+    projectId: ProjectId,
+    cwd: string,
+    planId: PlanId,
+    request: ApplyProjectPlanReviewEvent,
+): Promise<ProjectPlanReviewEventResult> {
+    return presentPlanReviewResult(await applyProjectPlanReviewEvent(projectId, cwd, planId, request));
+}
+
+async function withSequenceReceiptOwner<Result>(
+    cwd: string,
+    use: (directory: string, owner: NonNullable<ReturnType<typeof checkoutPlanIdentity>>) => Result,
+): Promise<Result | undefined> {
+    const owner = checkoutPlanIdentity(cwd);
+    if (!owner) return;
+    const directory = retainedPlanReviewReceiptDirectory(cwd, owner);
+    return projects.home.canAccessPersonalFiles(owner)
+        ? await withPlanPackageCatalogDiscovery(owner, () => Promise.resolve(use(directory, owner)))
+        : await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], () =>
+              Promise.resolve(use(directory, owner)),
+          );
+}
+
+/** Recover the original answer, completing its accepted write if the previous host stopped before settlement. */
+async function recoverNativeSequenceHandoff(
+    cwd: string,
+    parentId: string,
+    planName?: string,
+): Promise<AcceptedPlanReview | undefined> {
+    const planId = plans.identity.parse(parentId);
+    if (!planId) return;
+    const submission = await withSequenceReceiptOwner(cwd, async (directory, owner) => {
+        if (planName) {
+            if (validatedRetainedCheckoutSource(cwd))
+                await recoverAcceptedRetainedSequenceForParent(cwd, planId, planName);
+            else if (projects.home.canAccessPersonalFiles(owner))
+                await recoverAcceptedPackageSequenceForParent(owner, planId, planName);
+        }
+        return readPendingSequenceSubmission(directory, planId, planReviewReceiptBinding(owner));
+    });
+    if (!submission) return;
+    const accepted = await recoverAcceptedPlanReview(cwd, submission, planName);
+    if (
+        accepted?.sequence?.approvalReference?.planId !== planId ||
+        accepted.sequence.approvalReference.operationId !== submission.operationId
+    )
+        throw new Error("The pending Sequence decision is unavailable.");
+    return { ...accepted, nativeSequenceSubmission: submission };
+}
+
+/** An accepted Sequence delivery stays available until its authorized start or a later change supersedes it. */
+export type NativeSequenceHandoff =
+    { kind: "ready"; handoff: SequenceApprovalHandoff } | { kind: "started" } | { kind: "superseded" };
+
+async function prepareNativeSequenceHandoff(
+    cwd: string,
+    submission: ReviewAnswerReference,
+): Promise<NativeSequenceHandoff> {
+    const { operationId } = submission;
+    const planId = plans.identity.parse(submission.planId);
+    if (!planId || !parseReviewAnswerReference(submission))
+        throw new Error("The accepted Sequence decision is unavailable.");
+    const result = await withSequenceReceiptOwner(cwd, async (directory, owner): Promise<NativeSequenceHandoff> => {
+        const binding = planReviewReceiptBinding(owner);
+        const authority = readSequenceApprovalAuthority(directory, planId, binding);
+        if (!authority) {
+            readCurrentSequenceApproval(directory, planId, operationId, binding);
+            return { kind: "superseded" };
+        }
+        if (authority.operationId !== operationId || authority.nativeHandoff === "superseded")
+            return { kind: "superseded" };
+        if (authority.nativeHandoff === "started") return { kind: "started" };
+        const committed = readCommittedReviewAnswer(directory, binding, submission);
+        if (committed?.kind !== "sequence" || !authority.run)
+            throw new Error("The accepted Sequence decision is unavailable.");
+        retainNativeSequenceHandoff(directory, submission, binding);
+        const { approval, childName } = authority.run;
+        const reservation = await readBoundSequenceAttemptEvidence(cwd, childName, approval.planId, operationId);
+        if (reservation && reservation.status !== "ready_for_work") {
+            settleNativeSequenceHandoff(directory, planId, operationId, "started", binding);
+            return { kind: "started" };
+        }
+        const handoff = await inspectSequenceApproval(cwd, { planId, operationId });
+        if (handoff) return { kind: "ready", handoff };
+        settleNativeSequenceHandoff(directory, planId, operationId, "superseded", binding);
+        return { kind: "superseded" };
+    });
+    if (!result) throw new Error("The accepted Sequence decision is unavailable.");
+    return result;
+}
+
+/** Commit or recover a decision against the Plan source that the reviewer saw. */
+export const checkoutPlanReview = {
+    accept: acceptPlanReview,
+    converse: applyPlanReviewConversation,
+    applyProject: applyBoundProjectReview,
+    applySequence: applySequencePlanReviewForWorkflow,
+    recoverNativeSequenceHandoff,
+    prepareNativeSequenceHandoff,
+    prepareAttached: applyAttachedPlanReview,
+    parseAnswerReference: parseReviewAnswerReference,
+    recoverAccepted: recoverAcceptedPlanReview,
+    recoverSubmitted: recoverSubmittedPlanReview,
+    recoverResult: recoverPlanReviewResult,
+    hasCommittedAnswer: hasCommittedPlanReviewAnswer,
+} as const;
+
+export type { SequenceApprovalMember } from "./operation-receipts.ts";
+export type { AcceptedPlanReview } from "./retained-review-versions.ts";
+export {
+    AcceptedPlanReviewSupersededError,
+    checkoutPlanApproval,
+    SAVED_APPROVAL_CHANGED,
+    type AcceptedPlanReadiness,
+    type AcceptedSequenceApproval,
+    type ApprovedExecutionReceipt,
+    type ReadySequenceMember,
+    type SequenceApprovalHandoff,
+    type RetainedApprovedExecutionPlan,
+    type RetainedReviewExecutionOperation,
+} from "./approval-readiness.ts";
+
+export type { PlanReviewOperationReference, ReviewDecision } from "./native-review-display.ts";

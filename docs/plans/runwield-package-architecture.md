@@ -418,12 +418,12 @@ owner receipts handle managed retries. If the Session ends after the owner commi
 individual or Sequence answer through a read-only lookup. Plans checks the displayed revision, answer digest, and
 saved result for that operation. Older receipts without this evidence require reopening the review.
 History, storage paths, and commit coordination belong to the owner.
-[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
+[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Checkout Plan review decisions](runwield-package-architecture/checkout-plan-review.md)
 
 Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
 decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
 the durable journal against the stored documents and controller state before completing or rolling back the operation.
-A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
+A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. Plans rechecks the admitted checkout. The host delivers the Session handoff after the commit. Plans reads the admitted
 worktree evidence through Project Runtime while capturing the Sequence.
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
 [Recovery journal](../../packages/plans/transition-journal.ts)
