@@ -7,7 +7,14 @@ import type { ControllerRecord } from "@runwield/plans/controller-state";
 export interface RetainedSequenceFaultRequest {
     cwd: string;
     boundary:
-        "first-write" | "accepted" | "editor-race" | "controller-race" | "receipted-accepted" | "receipted-committed";
+        | "first-write"
+        | "accepted"
+        | "editor-race"
+        | "controller-race"
+        | "receipted-accepted"
+        | "receipted-committed"
+        | "native-approval-authority"
+        | "before-native-approval-authority";
     serialized?: SerializedPlanReviewVersion;
     controllerMember?: "parent" | "first-child";
 }
@@ -20,7 +27,8 @@ export interface RetainedSequenceFaultObservation {
 
 async function main() {
     const { cwd, boundary, serialized, controllerMember }: RetainedSequenceFaultRequest = JSON.parse(process.argv[2]);
-    const receipted = boundary === "receipted-accepted" || boundary === "receipted-committed";
+    const native = boundary === "native-approval-authority" || boundary === "before-native-approval-authority";
+    const receipted = native || boundary === "receipted-accepted" || boundary === "receipted-committed";
     let documents: SequenceReviewDocument[] = [];
     let controllerPath: string | undefined;
     const originalRenameSync = sync.renameSync;
@@ -31,7 +39,10 @@ async function main() {
         ...sync,
         default: sync,
         renameSync(from: PathLike, to: PathLike) {
+            const authority = native && String(to).includes("/sequence-approvals/");
+            if (authority && boundary === "before-native-approval-authority") process.exit(86);
             originalRenameSync(from, to);
+            if (authority) process.exit(86);
             if (boundary === "first-write" && String(to) === documents[0]?.planPath) process.exit(86);
             if (String(to) !== documents.at(-1)?.planPath) return;
             if (boundary === "editor-race") sync.appendFileSync(documents[0].planPath, "\nConcurrent editor text.\n");
@@ -45,7 +56,7 @@ async function main() {
     }));
     fs.rename = async (from, to) => {
         const journal =
-            (boundary === "accepted" || receipted) && String(to).endsWith(".json")
+            (boundary === "accepted" || (receipted && !native)) && String(to).endsWith(".json")
                 ? await fs.readFile(from, "utf8")
                 : "";
         const stopsAfterAcceptance =
@@ -58,7 +69,7 @@ async function main() {
     const { projects } = await import("@runwield/projects");
     const { getHomeDir } = await import("../../constants.ts");
     const { withRetainedPlanFixture } = await import("./retained-plan-fixture.ts");
-    const { applySequenceReviewDecision } = await import("../../plan-store/sequence-review.ts");
+    const { applySequenceReviewDecision } = await import("./plan-query-fixture.ts");
     const { prepareSequenceReview } = await import("@runwield/plans/testing/retained-review");
 
     async function execute() {
@@ -74,15 +85,14 @@ async function main() {
                 ...(receipted && planId === documents[1].planId && { feedback: "Retained child feedback." }),
             }));
             if (receipted) {
-                const { applyProjectPlanReviewEvent } = await import("../../plan-store/lifecycle-review.ts");
+                const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                 const { restorePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
                 if (!serialized) throw new Error("The retained review version is unavailable.");
                 const displayedVersion = restorePlanReviewVersion(serialized, "retained-restart-test");
                 if (!displayedVersion) throw new Error("The retained review Session version could not be restored.");
-                const result = await applyProjectPlanReviewEvent(serialized.owner.projectId, cwd, serialized.planId, {
-                    event: "review_approved",
+                const result = await checkoutPlanReview.applySequence(cwd, displayedVersion, {
+                    approved: true,
                     approvalAction: "run",
-                    displayedVersion,
                     documents: edits,
                 });
                 throw new Error(`The retained commit did not reach its accepted checkpoint. ${JSON.stringify(result)}`);

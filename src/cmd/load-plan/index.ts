@@ -699,6 +699,7 @@ export async function runLoadPlanCommand(
             const outcome = await runPlanningAgent({
                 agentName,
                 initialRequest: buildPlanningReReviewRequest(plan.planName, agentName),
+                intent: "review",
                 triageMeta: plan.attrs,
                 planName: plan.planName,
                 cwd: planDocumentRoot,
@@ -1044,6 +1045,7 @@ export async function runLoadPlanCommand(
         const outcome = await runPlanningAgent({
             agentName,
             initialRequest: buildResumeRequest(plan.planName, plan.attrs),
+            intent: forceReview ? "review" : "resume",
             triageMeta: plan.attrs,
             planName: plan.planName,
             cwd: planDocumentRoot,

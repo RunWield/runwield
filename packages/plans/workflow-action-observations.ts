@@ -1,3 +1,4 @@
+import type { PlanReviewOperationReference } from "./native-review-display.ts";
 import { realpath } from "node:fs/promises";
 import type { PlanFrontMatter } from "./document.ts";
 import {
@@ -7,7 +8,7 @@ import {
 } from "./checkout-plan-documents.ts";
 import { getPlanRevisionForText } from "./format.ts";
 import { readRetainedApprovalControllerEvidence } from "./live-review.ts";
-import type { PlanStatus, PlanWorktreeExpectation } from "./lifecycle.ts";
+import { samePlanWorktreeExpectation, type PlanStatus, type PlanWorktreeExpectation } from "./lifecycle.ts";
 import {
     PlanNotFoundError,
     RegisteredPlanDocumentUnavailableError,
@@ -25,8 +26,26 @@ export type PlanActionEvidence = {
     status: string;
     worktree: PlanWorktreeExpectation;
     reviewOperationId?: string;
+    sequenceReview?: PlanReviewOperationReference;
     controllerEvidence?: string;
 };
+
+export type ExpectedPlanActionEvidence = Pick<PlanActionEvidence, "planId" | "planName" | "revision" | "status"> &
+    Partial<Pick<PlanActionEvidence, "worktree" | "controllerEvidence">>;
+
+export type PlanActionEvidenceMismatch = "identity" | "revision" | "status" | "worktree" | "controller";
+
+/** Compare a fresh observation to accepted evidence. Older approvals can omit optional guards. */
+export function planActionEvidenceMismatch(
+    current: PlanActionEvidence,
+    expected: ExpectedPlanActionEvidence,
+): PlanActionEvidenceMismatch | undefined {
+    if (current.planId !== expected.planId || current.planName !== expected.planName) return "identity";
+    if (current.revision !== expected.revision) return "revision";
+    if (current.status !== expected.status) return "status";
+    if (expected.worktree && !samePlanWorktreeExpectation(current.worktree, expected.worktree)) return "worktree";
+    if (expected.controllerEvidence && current.controllerEvidence !== expected.controllerEvidence) return "controller";
+}
 
 type WorktreeEntry = {
     id: string;

@@ -1,10 +1,11 @@
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { acceptPlanReview } from "../../plan-store/index.ts";
+
 import { createPlanReviewSubmission, preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
@@ -224,7 +225,7 @@ test("committed execution continuation reloads in one successor and writes one s
                     };
                     fixture.store.recordLastPlanReview(proof, review);
                     fixture.store.recordLastPlanReview(proof, { ...review, submission });
-                    const approval = await acceptPlanReview(
+                    const approval = await checkoutPlanReview.accept(
                         fixture.projectRoot,
                         displayedVersion,
                         decision,

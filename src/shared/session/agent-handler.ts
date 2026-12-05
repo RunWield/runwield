@@ -1,3 +1,4 @@
+import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
@@ -51,7 +52,7 @@ import {
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
+
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -465,7 +466,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 signal.throwIfAborted();
             }
             const approval = planningDecision.payload.approval;
-            const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+            const approvalEvidence =
+                approval && (await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval));
             if (approval && !approvalEvidence) {
                 emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
                 completeWorkflowTransition();

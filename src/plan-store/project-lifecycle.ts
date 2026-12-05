@@ -1,7 +1,7 @@
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanLocations, type CheckoutPlanObservation } from "@runwield/plans/checkout-plan-locations";
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
 import type {
     ApplyBasicProjectPlanEvent,
@@ -10,7 +10,6 @@ import type {
     ProjectPlanLifecycle,
     ProjectPlanLifecycleResult,
     ProjectPlanReviewEventResult,
-    PlanReviewVersion,
 } from "@runwield/plans/lifecycle";
 import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
 import type { ProjectId } from "@runwield/projects";
@@ -27,15 +26,6 @@ import {
     recordProjectPlanEvent,
     type RecordPlanEventRequest,
 } from "@runwield/plans/checkout-lifecycle-events";
-import {
-    applyProjectPlanReviewEvent,
-    applyRetainedPlanReviewConversation,
-    completeSequenceReviewForWorkflow,
-    presentPlanReviewResult,
-    recoverRefreshedSequenceReview,
-} from "./lifecycle-review.ts";
-import { planReviewDocumentRevision, refreshPlanReviewVersion } from "@runwield/plans/retained-plan-review";
-import { type InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 
 type ReviewEvent = ApplyProjectPlanReviewEvent["event"];
 export interface WorkflowPlanEvent extends Omit<RecordPlanEventRequest, "event" | "packageSelection"> {
@@ -180,61 +170,6 @@ async function applyCheckoutPlanEvent(
     return access ? await checkoutPlanAccess.withAccess(cwd, access, apply, observed.planName) : await apply();
 }
 
-function applyBoundReviewEvent(
-    projectId: ProjectId,
-    run: ReturnType<typeof bindProjectPlanStore>,
-    planId: PlanId,
-    request: ApplyProjectPlanReviewEvent,
-    disposition?: "prepare_execution",
-) {
-    return run(
-        (cwd) =>
-            applyProjectPlanReviewEvent(projectId, cwd, planStorePreconditions.requireId(planId), request, disposition),
-        "retained",
-    );
-}
-
-/** Apply the bound decision and retain the controller revision needed by the current Attached round. */
-export async function applyAttachedPlanReview(cwd: string, planId: PlanId, request: ApplyProjectPlanReviewEvent) {
-    const binding = bindCheckoutPlanLifecycle(cwd);
-    if (!binding) throw new Error("The review Project is no longer available.");
-    return await applyBoundReviewEvent(binding.projectId, binding.run, planId, request, "prepare_execution");
-}
-
-/** A Sequence handoff uses the Plan attributes retained with the committed group decision. */
-export async function applySequencePlanReviewForWorkflow(
-    cwd: string,
-    displayedVersion: PlanReviewVersion,
-    decision: SequenceReviewDecision,
-    documentRevision?: string,
-): Promise<InternalProjectPlanReviewEventResult> {
-    const binding = bindCheckoutPlanLifecycle(cwd);
-    if (!binding) throw new Error("The review Project is no longer available.");
-    if (documentRevision && documentRevision !== planReviewDocumentRevision(displayedVersion)) {
-        const recovered = await recoverRefreshedSequenceReview(cwd, displayedVersion, documentRevision, decision);
-        if (recovered) return completeSequenceReviewForWorkflow(recovered);
-        const refreshed = await refreshPlanReviewVersion(cwd, displayedVersion);
-        if (documentRevision !== refreshed.documentRevision) {
-            return {
-                approved: false,
-                cancellationReason: "stale_plan_review",
-                feedback: "Plan documents changed. Refresh the review; your draft was kept.",
-            };
-        }
-        displayedVersion = refreshed.displayedVersion;
-    }
-    return await binding.run(async (root) => {
-        const result = decision.conversationTurn
-            ? await applyRetainedPlanReviewConversation(root, displayedVersion, decision)
-            : await applyProjectPlanReviewEvent(binding.projectId, root, displayedVersion.planId, {
-                  ...decision,
-                  event: decision.approved === true ? "review_approved" : "review_feedback",
-                  displayedVersion,
-              });
-        return completeSequenceReviewForWorkflow(result);
-    }, "retained");
-}
-
 /** Open without admitting a new Project or changing its Plan owner. */
 export function openProjectPlanLifecycle(
     projectId: ProjectId,
@@ -251,7 +186,10 @@ function projectPlanLifecycle(
     function applyEvent(planId: PlanId, request: ApplyProjectPlanReviewEvent): Promise<ProjectPlanReviewEventResult>;
     async function applyEvent(id: PlanId, request: ApplyBasicProjectPlanEvent | ApplyProjectPlanReviewEvent) {
         if (isReviewRequest(request)) {
-            return presentPlanReviewResult(await applyBoundReviewEvent(projectId, run, id, request));
+            return await run(
+                (cwd) => checkoutPlanReview.applyProject(projectId, cwd, planStorePreconditions.requireId(id), request),
+                "retained",
+            );
         }
         const planId = planStorePreconditions.requireId(id);
         return await run(async (cwd) => {

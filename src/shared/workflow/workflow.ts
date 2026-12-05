@@ -52,6 +52,7 @@ export interface WorkflowExecutionOptions extends Omit<Partial<ExecutePlanOption
  * and re-review, Epic child continuation — pass it as `options.planName`. It is
  * recorded through `hostedSession.setWorkflowPlanName` before the turn starts so
  * a compacted planning session still has a pointer back to its draft.
+ * Only a request with resume intent can recover that Plan's saved Sequence Run.
  */
 export function runPlanningAgent(options: WorkflowPlanningOptions): Promise<PlanOutcomeResult> {
     return runPlanningAgentImpl(options as RunPlanningAgentOptions);

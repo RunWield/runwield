@@ -1,4 +1,5 @@
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -23,7 +24,6 @@ import {
     refreshPlanReviewVersion,
 } from "@runwield/plans/retained-plan-review";
 import { getPlanReviewOperationReference } from "@runwield/plans/retained-plan-review";
-import { recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
 
 import { configureFixtureIdentity, git } from "../../shared/git-test-fixture.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
@@ -1032,7 +1032,7 @@ test("Workspace preserves Plan feedback when its live Session never received the
             assert(saved);
             assertEquals(saved.submission, undefined);
             assertEquals(saved.handledOperationId, undefined);
-            const accepted = await recoverPlanReviewResult(fixture.projectRoot, acceptedSource, decision);
+            const accepted = await checkoutPlanReview.recoverResult(fixture.projectRoot, acceptedSource, decision);
             assertEquals(accepted?.feedback, decision.feedback);
         } finally {
             await restarted.close();

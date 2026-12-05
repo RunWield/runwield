@@ -13,6 +13,7 @@ import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "./checkout-plan-locations.ts";
 import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { prepareWorktreeRegistry } from "./checkout-worktree-registry.ts";
+import { isAdmittedSequenceExecutionInput } from "./sequence-review.ts";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "./execution.ts";
 import { isProjectPlan, mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import {
@@ -277,9 +278,11 @@ async function reservePackageExecution(
         }
     }
     const workflow = { ...plan.metadata.workflow };
-    const input = workflow.readiness;
-    if (!input) throw new Error("Execution requires retained package readiness input.");
-    await files.assertReviewInput(planName, selection, input);
+    const approved = workflow.readiness;
+    if (!approved) throw new Error("Execution requires retained package readiness input.");
+    const refresh = !existing && isAdmittedSequenceExecutionInput(plan.metadata.planId, attemptId);
+    const input = refresh ? await files.captureSequenceExecutionInput(planName, selection, approved) : approved;
+    if (!refresh) await files.assertReviewInput(planName, selection, input);
     const resolvedTargetBranch = plan.metadata.definition.targetBranch ? undefined : targetBranch;
     const reservedInput = resolvedTargetBranch
         ? await files.bindReviewInputTarget(plan, input, resolvedTargetBranch)
@@ -290,7 +293,7 @@ async function reservePackageExecution(
         }),
         workflow: {
             ...workflow,
-            ...(resolvedTargetBranch && { review: reservedInput, readiness: reservedInput }),
+            ...(reservedInput !== approved && { review: reservedInput, readiness: reservedInput }),
             ...(!existing && { generatedArtifact: undefined }),
             attempt: existing
                 ? { ...existing, input: reservedInput }

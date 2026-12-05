@@ -23,7 +23,7 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { SESSION_COMPLETE_GUIDANCE } from "../../shared/workflow/plan-review-recovery.ts";
 import { createPlanWrittenTool, type PlanWrittenToolResult } from "../plan-written.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
-import { applySharedPlanReviewDecision } from "../../shared/testing/plan-query-fixture.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 
 import { addEntry as addRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { join } from "node:path";

@@ -1,3 +1,4 @@
+import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -6,9 +7,7 @@ import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-rev
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { applyObservedPlanEvent, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
-import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
-import { recoverAcceptedPlanReview } from "../../plan-store/index.ts";
-import { finishAcceptedIndividualPlanReadiness } from "../../shared/workflow/accepted-plan-review.ts";
+
 /**
  * @module cmd/load-plan/plan-review-flow
  * Direct Plan Review handling for Plans loaded from disk.
@@ -25,7 +24,7 @@ import { plans, type PlanFrontMatter } from "@runwield/plans";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
+
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../../shared/workflow/plan-approval.ts";
 import {
     appendSessionCompleteGuidance,
@@ -153,7 +152,7 @@ export async function reviewLoadedPlanDirectly({
         if (!confirmed) return { keepPlanAgentActive: true };
         const approval = decision.payload.approval;
         const evidence = approval
-            ? await readApprovedExecutionEvidence(projectRoot, planName, approval)
+            ? await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval)
             : await loadPlanActionEvidence(projectRoot, location.plan.attrs.planId || "").then((result) => {
                   if (result.kind !== "success") throw new Error(result.message);
                   return result.evidence;
@@ -161,7 +160,8 @@ export async function reviewLoadedPlanDirectly({
         if (
             !evidence ||
             (approval &&
-                (location.plan.revision !== approval.revision || location.plan.attrs.planId !== approval.planId))
+                (location.plan.attrs.planId !== approval.planId ||
+                    (!approval.sequenceReview && location.plan.revision !== evidence.revision)))
         ) {
             uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
@@ -223,7 +223,8 @@ export async function reviewLoadedPlanDirectly({
         }
         const response = recovered.response;
         const submission = response.committedPlanReview;
-        const committed = submission && (await recoverAcceptedPlanReview(documentRoot, submission, plan.planName));
+        const committed =
+            submission && (await checkoutPlanReview.recoverAccepted(documentRoot, submission, plan.planName));
         if (submission && !committed) throw new Error("The accepted Sequence review is unavailable.");
         if (!response.sequenceDecision && !committed) {
             uiAPI.appendSystemMessage(
@@ -235,7 +236,7 @@ export async function reviewLoadedPlanDirectly({
         }
         const applied =
             committed ??
-            (await applySequencePlanReviewForWorkflow(
+            (await checkoutPlanReview.applySequence(
                 documentRoot,
                 displayedVersion,
                 response.sequenceDecision!,
@@ -264,7 +265,7 @@ export async function reviewLoadedPlanDirectly({
                 triageMeta: sequence.planAttrs,
                 images: sequence.images,
                 planName: plan.planName,
-                associationPurpose: "review",
+                intent: "review",
             }).catch((error: Error) => {
                 if (!applied.conversationTurn) throw error;
                 conversationError(error);
@@ -300,7 +301,7 @@ export async function reviewLoadedPlanDirectly({
             !child ||
             sequence.planId !== approval.planId ||
             child.attrs.planId !== approval.planId ||
-            child.revision !== approval.revision
+            (!sequence.approvalReference && child.revision !== approval.revision)
         ) {
             uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
@@ -312,18 +313,25 @@ export async function reviewLoadedPlanDirectly({
             uiAPI,
         });
         if (!confirmed) return { keepPlanAgentActive: false };
-        const approvalEvidence = await readApprovedExecutionEvidence(documentRoot, sequence.planName, {
-            ...approval,
-            ...(submission && { reviewOperationId: submission.operationId }),
-        });
-        if (!approvalEvidence) {
+        const answer = applied.nativeSequenceSubmission ?? submission;
+        const prepared =
+            answer && sequence.approvalReference
+                ? await checkoutPlanReview.prepareNativeSequenceHandoff(documentRoot, answer)
+                : undefined;
+        if (prepared?.kind === "started") return { keepPlanAgentActive: false };
+        const handoff = prepared
+            ? prepared.kind === "ready"
+                ? prepared.handoff
+                : undefined
+            : await checkoutPlanApproval.readSequenceHandoff(documentRoot, plan.planName, sequence);
+        if (!handoff) {
             uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
             return { keepPlanAgentActive: true };
         }
         const executionOptions = {
             planName: sequence.planName,
             triageMeta: sequence.planAttrs,
-            approvalEvidence,
+            approvalEvidence: handoff.evidence,
             reviewFeedback: applied.feedback,
             reviewImages: sequence.images,
         };
@@ -392,7 +400,7 @@ export async function reviewLoadedPlanDirectly({
     }
 
     const submission = recoverableReview.response.committedPlanReview;
-    const committed = submission && (await recoverAcceptedPlanReview(projectRoot, submission, plan.planName));
+    const committed = submission && (await checkoutPlanReview.recoverAccepted(projectRoot, submission, plan.planName));
     if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
     const reviewResult = { ...recoverableReview.response, ...committed };
 
@@ -451,7 +459,7 @@ export async function reviewLoadedPlanDirectly({
             const ready =
                 submission && committed
                     ? (
-                          await finishAcceptedIndividualPlanReadiness(
+                          await checkoutPlanApproval.finishReadiness(
                               projectRoot,
                               plan.planName,
                               committed,
@@ -495,7 +503,7 @@ export async function reviewLoadedPlanDirectly({
         if (reviewResult.revision) plan.revision = reviewResult.revision;
         const prepared =
             submission && committed
-                ? await finishAcceptedIndividualPlanReadiness(
+                ? await checkoutPlanApproval.finishReadiness(
                       projectRoot,
                       plan.planName,
                       committed,
@@ -523,7 +531,7 @@ export async function reviewLoadedPlanDirectly({
             const approvalEvidence =
                 planId &&
                 plan.revision &&
-                (await readApprovedExecutionEvidence(projectRoot, plan.planName, {
+                (await checkoutPlanApproval.readExecutionEvidence(projectRoot, plan.planName, {
                     planId,
                     revision: plan.revision,
                     ...(submission && { reviewOperationId: submission.operationId }),
@@ -583,7 +591,7 @@ export async function reviewLoadedPlanDirectly({
         triageMeta: plan.attrs,
         images: reviewResult.images,
         planName: plan.planName,
-        associationPurpose: "review",
+        intent: "review",
     }).catch((error: Error) => {
         if (!reviewResult.conversationTurn) throw error;
         conversationError(error);

@@ -31,7 +31,7 @@ Qualified tests can call the real runner and inspect its journal paths when arra
 | Operation | Inputs and result | Caller |
 | --- | --- | --- |
 | `recordPlanEvent` | `RecordPlanEventRequest` includes checkout, Plan name, event, and optional expected status, revision, Plan ID and admitted package selection. Returns the committed Plan Front Matter. | Native authoring, review, and Workflow lifecycle adapters. |
-| `recordProjectPlanEvent` | The same event request with a required admitted Plan ID. Returns the committed Project lifecycle receipt. | The Project lifecycle and approval-readiness adapters. |
+| `recordProjectPlanEvent` | The same event request with a required admitted Plan ID. Returns the committed Project lifecycle receipt. | The Project lifecycle and checkout Plan approval owner. |
 | `stageValidationPassedInExecutionWorktree` | Project root, execution checkout, Plan name and validation details. Returns committed attributes and affected paths. | Workflow publication stages the exact execution copy before publishing. |
 | `findCompletionSiblings`, `prepareCompletionSiblings` | Checkout and parent Plan name. Return eligible sibling documents. The preparation action first reconciles publication evidence. | Plans checks family completion when advancing an Epic. |
 | `checkoutImplementation.settle` | `CheckoutImplementationRequest` includes the expected execution context, Plan identity and revisions, and the implementation report. Returns the implementation commit when present. The existing attempt scope supplies the committed transition ID and attempt ID to Workflow for its Session observation before releasing the lock. | Workflow implementation completion. |

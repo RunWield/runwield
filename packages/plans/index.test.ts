@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { plans, type PlanId } from "@runwield/plans";
 import { mergeFrontMatterText, parsePlanArtifactReference, planArtifactReference } from "@runwield/plans/format";
+import { reviewDefinitionStillMatches, reviewSourceStillMatches } from "./review-markdown.ts";
 import { workRecords } from "@runwield/plans/work-records";
 
 test("logical Plan resource paths preserve imported IDs without aliasing URI escapes", () => {
@@ -35,6 +36,34 @@ test("an existing Plan keeps its identity, custom fields and body across a revie
     equal(saved.body, body);
     match(updated, /customKey: keep\r\n/);
     notEqual(await plans.documents.revision(updated), await plans.documents.revision(markdown));
+});
+
+test("reopening compares Plan meaning while exact review still checks lifecycle status", () => {
+    const { attrs, body } = plans.documents.parse(
+        plans.documents.create("# Reviewed work\n", { planId: "reviewed-plan", status: "draft" }),
+    );
+    const accepted = {
+        body,
+        attrs: {
+            ...attrs,
+            status: "ready_for_work",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+        },
+    } as const;
+    equal(reviewDefinitionStillMatches(accepted, attrs, body), true);
+    equal(reviewSourceStillMatches(accepted, attrs, body), false);
+    equal(reviewDefinitionStillMatches({ ...accepted, body: "# Changed work\n" }, attrs, body), false);
+    for (const change of [
+        { planId: "replacement-plan" },
+        { executionAgent: "frontend-engineer" },
+        { collaborationRecommendation: "pair" },
+    ] as const) {
+        equal(
+            reviewDefinitionStillMatches({ ...accepted, attrs: { ...accepted.attrs, ...change } }, attrs, body),
+            false,
+        );
+    }
 });
 
 test("document revisions cover the exact front matter and body bytes used by the store", async () => {

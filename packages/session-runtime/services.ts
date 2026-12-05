@@ -9,6 +9,7 @@ export {
 export { generateInMemoryGuide } from "./runtime/guided-review.ts";
 export type {
     DeferredPlanExecution,
+    PlanningRequestIntent,
     RuntimeExecutePlanOptions,
     RuntimePlanningOptions,
     RuntimeSlicerOptions,

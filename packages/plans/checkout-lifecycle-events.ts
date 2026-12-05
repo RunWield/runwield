@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { checkoutWorkflowPreparation } from "./checkout-workflow-preparation.ts";
 import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
@@ -303,12 +304,30 @@ async function recordPlanEventCommit(
     // The caller's project root locates the controller, not necessarily the Plan.
     // Resolve once before the transaction, then keep that document locked even
     // if the event retires its execution attempt.
-    const location = await checkoutPlanLocations.resolve(cwd, planName);
+    const reopenedReview =
+        retained && event === "review_reopened" && expectedPlanId && expectedRevision
+            ? await checkoutPlanLocations.inspect(cwd, planName)
+            : undefined;
+    // Group review can reopen a child from its registered parent's checkout.
+    const groupReopen =
+        reopenedReview?.parentDocument &&
+        reopenedReview.planningNotStarted &&
+        (await realpath(reopenedReview.documentRoot)) === (await realpath(cwd))
+            ? reopenedReview
+            : undefined;
+    const location = groupReopen ?? (await checkoutPlanLocations.resolve(cwd, planName));
     if (expectedPlanId !== undefined && location.plan?.attrs.planId !== expectedPlanId)
         throw new Error("Lifecycle event source changed Plan ID.");
     cwd = location.documentRoot;
     const applyChildEvent = async (beforePlan: LoadedPlan | null): Promise<AppliedEvent> => {
         if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
+        if (groupReopen && expectedRevision) {
+            if (beforePlan.revision !== expectedRevision)
+                throw new StalePlanWriteError(expectedRevision, beforePlan.revision);
+            const registered = await checkoutPlanLocations.inspect(cwd, planName);
+            if (!registered.parentDocument || registered.documentRoot !== groupReopen.documentRoot)
+                throw new Error("The Sequence child no longer belongs to its registered review checkout.");
+        }
         const canonicalStatus = beforePlan.attrs.status;
         if (currentStatus && currentStatus !== canonicalStatus) {
             throw new Error(buildStalePlanStatusMessage(planName, currentStatus, canonicalStatus));

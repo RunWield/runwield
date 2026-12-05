@@ -1,7 +1,10 @@
+import {
+    planActionEvidenceMismatch,
+    type ExpectedPlanActionEvidence,
+    type PlanActionEvidence,
+} from "@runwield/plans/workflow-observations";
 import { equal } from "node:assert/strict";
 import { test } from "node:test";
-import { planActionEvidenceMismatch } from "./plan-actions.ts";
-import { type PlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const worktree = {
     kind: "attempt",
@@ -24,22 +27,20 @@ const evidence: PlanActionEvidence = {
 };
 
 test("matches accepted attempt evidence independent of field order", () => {
-    equal(
-        planActionEvidenceMismatch(evidence, {
-            ...evidence,
-            worktree: {
-                baseCommit: "base-1",
-                baseRef: "refs/heads/main",
-                baseBranch: "main",
-                branch: "rw/example",
-                status: "active",
-                planId: "plan-1",
-                id: "attempt-1",
-                kind: "attempt",
-            },
-        }),
-        undefined,
-    );
+    const expected: ExpectedPlanActionEvidence = {
+        ...evidence,
+        worktree: {
+            baseCommit: "base-1",
+            baseRef: "refs/heads/main",
+            baseBranch: "main",
+            branch: "rw/example",
+            status: "active",
+            planId: "plan-1",
+            id: "attempt-1",
+            kind: "attempt",
+        },
+    };
+    equal(planActionEvidenceMismatch(evidence, expected), undefined);
 });
 
 test("rejects changes to the accepted Plan, revision, status, attempt or controller", () => {

@@ -1,3 +1,9 @@
+import {
+    AcceptedPlanReviewSupersededError,
+    SAVED_APPROVAL_CHANGED,
+    checkoutPlanApproval,
+    checkoutPlanReview,
+} from "@runwield/plans/checkout-plan-review";
 import type { EpicContinuationResolution } from "@runwield/workflow/host-contract";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -19,12 +25,7 @@ import { readPlanAssociations } from "../plan-association.ts";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { executePlanAction } from "../../../src/plan-store/index.ts";
 import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
-import {
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-    type PlanActionRequest,
-    type PlanActionResult,
-} from "@runwield/workflow/plan-actions";
+import { type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
 
 import { buildSemanticRepairCiState, isRuntimeRootSessionManager } from "./support.ts";
 import {
@@ -235,13 +236,6 @@ export class RuntimeWorkflows {
         session: import("../host.ts").HostedSession,
         submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
     ): Promise<"absent" | "handled"> {
-        const { AcceptedPlanReviewSupersededError, finishAcceptedIndividualPlanReadiness } =
-            await import("../../../src/shared/workflow/accepted-plan-review.ts");
-        const {
-            recoverAcceptedPlanReview,
-            finishAcceptedRetainedExecutionStart,
-            retainedApprovedExecutionStillCurrent,
-        } = await import("../../../src/plan-store/index.ts");
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const settled = await this.runWorkflowOperation(
             session,
@@ -260,7 +254,7 @@ export class RuntimeWorkflows {
                     currentSubmission.decisionDigest !== submission.decisionDigest
                 )
                     return undefined;
-                const result = await recoverAcceptedPlanReview(session.cwd, submission, reference.planName);
+                const result = await checkoutPlanReview.recoverAccepted(session.cwd, submission, reference.planName);
                 if (!result) return undefined;
                 if (!result.approved) return { result };
                 const sequence = result.sequence;
@@ -306,7 +300,7 @@ export class RuntimeWorkflows {
                 const reserved = admission && (await checkoutPlanAccess.readExecutionAttemptId(session.cwd, planId));
                 if (admission?.reviewAttemptId && !reserved && result.approvalAction === "run") {
                     try {
-                        await finishAcceptedRetainedExecutionStart({
+                        await checkoutPlanApproval.finishRetainedExecutionStart({
                             cwd: session.cwd,
                             planName,
                             planId,
@@ -344,7 +338,7 @@ export class RuntimeWorkflows {
                         ? admission.reviewAttemptId === observedAttempt
                         : admission.reviewAttemptId &&
                           retainedPlan?.attrs.planId === planId &&
-                          retainedApprovedExecutionStillCurrent(
+                          checkoutPlanApproval.isRetainedExecutionCurrent(
                               retainedPlan,
                               submission.operationId,
                               admission.reviewAttemptId,
@@ -358,14 +352,16 @@ export class RuntimeWorkflows {
                 ) {
                     evidence = { ...current.evidence, reviewOperationId: submission.operationId };
                 } else if (sequence?.approval) {
-                    evidence = await readApprovedExecutionEvidence(session.cwd, planName, {
-                        ...sequence.approval,
-                        reviewOperationId: submission.operationId,
-                    });
+                    const handoff = await checkoutPlanApproval.readSequenceHandoff(
+                        session.cwd,
+                        reference.planName,
+                        sequence,
+                    );
+                    if (handoff) evidence = { ...handoff.evidence, reviewOperationId: submission.operationId };
                 } else if (!sequence) {
                     try {
                         evidence = (
-                            await finishAcceptedIndividualPlanReadiness(
+                            await checkoutPlanApproval.finishReadiness(
                                 session.cwd,
                                 planName,
                                 result,
@@ -381,7 +377,9 @@ export class RuntimeWorkflows {
                 if (!evidence || (result.approvalAction !== "run" && result.approvalAction !== "decompose"))
                     return { result };
                 const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
-                if (!plan || plan.revision !== evidence.revision) return { result };
+                if (evidence.sequenceReview) {
+                    if (!plan) throw new Error("The accepted Sequence child is temporarily unavailable.");
+                } else if (!plan || plan.revision !== evidence.revision) return { result };
                 return {
                     result,
                     planName,
@@ -587,6 +585,7 @@ export class RuntimeWorkflows {
                     worktree: evidence.worktree,
                     ...(evidence.controllerEvidence && { controllerEvidence: evidence.controllerEvidence }),
                     ...(evidence.reviewOperationId && { reviewOperationId: evidence.reviewOperationId }),
+                    ...(evidence.sequenceReview && { sequenceReview: evidence.sequenceReview }),
                 },
                 triageMeta: options.triageMeta,
                 feedback: options.reviewFeedback,
@@ -657,7 +656,7 @@ export class RuntimeWorkflows {
         return true;
     }
 
-    /** Reopen saved approval through the same tool and decisions as a planning turn. */
+    /** Deliberately open a saved Plan for a new review through the usual review tool. */
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
@@ -680,7 +679,9 @@ export class RuntimeWorkflows {
                 }
                 activeSession.rebindProjectRoot(prepared.documentRoot);
                 const toolCallId = crypto.randomUUID();
-                const tool = createPlanWrittenTool({ hostedSession: activeSession, agentName });
+                const reports = workflowEvents(activeSession);
+                const priorEventIds = reports.pending().map((event) => event.eventId);
+                const tool = createPlanWrittenTool({ hostedSession: activeSession, agentName, intent: "review" });
                 const result = await tool.execute(
                     toolCallId,
                     { planName: selected.planName },
@@ -688,15 +689,20 @@ export class RuntimeWorkflows {
                     undefined,
                     {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
                 );
-                const event = workflowEvents(activeSession).claim({ kinds: ["plan_written"], owningSession: null });
+                const event = reports.claim({
+                    kinds: ["plan_written"],
+                    owningSession: null,
+                    excludeEventIds: priorEventIds,
+                });
                 if (event?.kind !== "plan_written") {
+                    if (result.details?.reason === "sequence_already_started") return { outcome: "saved" as const };
                     if (result.details?.reason === "approved_plan_unavailable") {
                         emitSystemStatus(activeSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
                         return { outcome: "repair_required" as const };
                     }
                     throw new Error(result.content.map((item) => (item.type === "text" ? item.text : "")).join("\n"));
                 }
-                workflowEvents(activeSession).settle(event);
+                reports.settle(event);
                 return event.payload as import("@runwield/workflow/events").PlanWrittenEventPayload;
             },
             { activateAgent: false },
@@ -709,7 +715,7 @@ export class RuntimeWorkflows {
                 agentName,
                 planName: plan.planName,
                 triageMeta: outcome.triageMeta || plan.attrs,
-                associationPurpose: "review",
+                intent: "review",
                 initialRequest: conversationTurn
                     ? buildPlanConversationRequest({ planName: plan.planName, feedback: outcome.feedback })
                     : `Revise docs/plans/${plan.planName}.md using this review feedback, then submit it with plan_written.
@@ -745,26 +751,25 @@ ${outcome.feedback || ""}`,
         }
         if (outcome.outcome !== "approved_execute") return { kind: outcome.outcome };
         const approval = outcome.approval;
-        const submitted = this.lastPlanReview(session)?.submission;
-        if (submitted && (!approval || approval.reviewOperationId !== submitted.operationId)) {
-            emitSystemStatus(session, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
-            return { kind: "repair_required" as const };
-        }
         const approvedPlanId = approval?.planId || outcome.triageMeta?.planId || planId;
         const approved = await checkoutPlanDocuments
             .open(session.cwd)
             .evidenceById(approvedPlanId)
             .catch((error) => {
-                if (approval) return null;
+                if (approval && !approval.sequenceReview) return null;
                 throw error;
             });
         const evidence = approval
-            ? await readApprovedExecutionEvidence(session.cwd, outcome.planName || plan.planName, approval)
+            ? await checkoutPlanApproval.readExecutionEvidence(session.cwd, outcome.planName || plan.planName, approval)
             : await loadPlanActionEvidence(session.cwd, approvedPlanId).then((result) => {
                   if (result.kind !== "success") throw new Error(result.message);
                   return result.evidence;
               });
-        if (!approved || !evidence || (approval && approved.revision !== approval.revision)) {
+        if (
+            !approved ||
+            !evidence ||
+            (approval && !approval.sequenceReview && approved.revision !== evidence.revision)
+        ) {
             emitSystemStatus(session, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
             return { kind: "repair_required" as const };
         }

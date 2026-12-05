@@ -41,8 +41,8 @@ export class StalePlanBodyError extends Error {
 }
 
 export class PlanNotFoundError extends Error {
-    constructor(planId: string) {
-        super(`Plan not found for planId: ${planId}`);
+    constructor(planId: string, message = `Plan not found for planId: ${planId}`) {
+        super(message);
         this.name = "PlanNotFoundError";
     }
 }

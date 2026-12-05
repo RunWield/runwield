@@ -1,3 +1,4 @@
+import { checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { plans } from "@runwield/plans";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -6,7 +7,7 @@ import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
-import { readApprovedExecutionEvidence } from "@runwield/workflow/plan-actions";
+
 import { savePlanBodyById } from "../../plan-store/index.ts";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import {
@@ -17,7 +18,7 @@ import {
 } from "@runwield/plans/package-storage";
 
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
-import { applyPlanReviewConversation, openProjectPlanLifecycle } from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle } from "../../plan-store/index.ts";
 import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,
@@ -257,24 +258,33 @@ test("shared review and readiness retain complete input and ignore controller-on
                     event: "readiness_passed",
                     expectedRevision: approved.revision,
                 });
-                const evidence = await readApprovedExecutionEvidence(f.root, "one", committed);
+                const evidence = await checkoutPlanApproval.readExecutionEvidence(f.root, "one", committed);
                 equal(evidence?.status, "ready_for_work");
                 equal(evidence?.planId, committed.planId);
                 equal(evidence?.revision, committed.revision);
                 deepEqual(evidence?.worktree, { kind: "none" });
-                equal(await readApprovedExecutionEvidence(f.root, "different", committed), undefined);
+                equal(await checkoutPlanApproval.readExecutionEvidence(f.root, "different", committed), undefined);
                 const missingId = plans.identity.parse("missing");
                 ok(missingId);
                 equal(
-                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, planId: missingId }),
+                    await checkoutPlanApproval.readExecutionEvidence(f.root, "one", {
+                        ...committed,
+                        planId: missingId,
+                    }),
                     undefined,
                 );
                 equal(
-                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, revision: approved.revision }),
+                    await checkoutPlanApproval.readExecutionEvidence(f.root, "one", {
+                        ...committed,
+                        revision: approved.revision,
+                    }),
                     undefined,
                 );
                 equal(
-                    await readApprovedExecutionEvidence(f.root, "one", { ...committed, controllerEvidence: "stale" }),
+                    await checkoutPlanApproval.readExecutionEvidence(f.root, "one", {
+                        ...committed,
+                        controllerEvidence: "stale",
+                    }),
                     undefined,
                 );
             },
@@ -420,7 +430,7 @@ test("formatting-only review captures new exact bytes while reply-only review pr
                 const { displayedVersion: replyVersion } = await preparePlanReviewVersion(f.root, "one", view.path, {
                     expectedRevision: view.revision,
                 });
-                const reply = await applyPlanReviewConversation(f.root, replyVersion, {
+                const reply = await checkoutPlanReview.converse(f.root, replyVersion, {
                     feedback: "Explain the approach",
                 });
                 equal(reply.conversationTurn, true);

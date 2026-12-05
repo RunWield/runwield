@@ -97,7 +97,7 @@ export function isAnsweredPlanReview(response: PlanReviewResponse | null | undef
     if (response?.outcome === RuntimeInteractionOutcomes.UNSUPPORTED) return false;
     if (payload.remoteReview === true) return true;
     if (payload.committedPlanReview) return true;
-    if (payload.approved === true) return true;
+    if (payload.approved === true || payload.sequenceDecision?.approved === true) return true;
     const documents = payload.sequenceDecision?.documents || payload.documents;
     if (
         Array.isArray(documents) &&

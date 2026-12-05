@@ -1,6 +1,13 @@
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
+import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { fauxAssistantMessage, fauxText, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { createOwnerWorkspaceApp } from "./server.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
+import type { ReviewDecisionBody } from "../review/review-test-fixture.ts";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
@@ -20,7 +27,146 @@ interface FixturePlanProgress extends OwnerPlanProgress {
     expectedRevision: string;
 }
 
+type WorkspaceReviewRequest =
+    | { action: "review_plan"; requestId: string }
+    | { requestId: string; response: ReviewDecisionBody & { documentRevision: string } };
+
 const repository = defineCommittedGitFixture({ ".gitignore": ".wld/internal/\n" });
+
+for (const choice of ["later", "feedback"] as const) {
+    test(`Workspace Review Plan opens a pending Sequence for ${choice} without continuing its old Run`, async () => {
+        await withRuntimeCommandFixture(
+            "workspace-explicit-sequence-review-",
+            async ({ projectRoot, setModelResponseFactory }) => {
+                const store = openOwnerCoordinationStore();
+                const project = store.projects.register({ root: projectRoot });
+                const origin = "http://127.0.0.1:8787";
+                const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store });
+                const service = app.sessionContinuation;
+                const request = store.createPairingRequest();
+                store.approvePairingRequest(request.code);
+                const device = store.claimPairingRequest(request.proof);
+                const cookie = `rw_owner_device=${encodeURIComponent(device.credential)}; rw_owner_csrf=${encodeURIComponent(device.csrf)}`;
+                const post = (path: string, payload: WorkspaceReviewRequest) =>
+                    app.handler()(
+                        new Request(new URL(path, origin), {
+                            method: "POST",
+                            headers: {
+                                cookie,
+                                "x-runwield-csrf": device.csrf,
+                                "content-type": "application/json",
+                                origin,
+                            },
+                            body: JSON.stringify(payload),
+                        }),
+                    );
+                const name = "sequence";
+                const first = "sequence/first";
+                const planId = "workspace-review-sequence";
+                try {
+                    await savePlan(projectRoot, name, "# Sequence", {
+                        planId,
+                        classification: "PROJECT",
+                        type: "sequence",
+                        status: "draft",
+                    });
+                    await savePlan(projectRoot, first, "# First step", {
+                        parentPlan: name,
+                        classification: "PLANNED_CHANGE",
+                        status: "draft",
+                        order: 1,
+                        executionAgent: "engineer",
+                        collaborationRecommendation: "autonomous",
+                    });
+                    const documents = await prepareSequenceReviewPresentation(projectRoot, name);
+                    const displayed = await prepareSequenceReviewVersion(projectRoot, name, documents);
+                    const accepted = await checkoutPlanReview.applySequence(projectRoot, displayed, {
+                        approved: true,
+                        approvalAction: "run",
+                        documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+                    });
+                    const prior = accepted.sequence?.approvalReference;
+                    assertExists(prior);
+                    const pending = await checkoutPlanReview.recoverNativeSequenceHandoff(projectRoot, planId, name);
+                    assertEquals(pending?.sequence?.approvalReference, prior);
+                    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
+                    const turns: string[] = [];
+                    setModelResponseFactory(({ messages }) => {
+                        turns.push(getCurrentSystemPrompt(messages));
+                        return fauxAssistantMessage(fauxText("I will address the Sequence feedback."));
+                    });
+                    const path = `/api/owner/projects/${project.projectId}/plans/${planId}/workflow`;
+                    const payload = { action: "review_plan", requestId: "open-current-sequence" } as const;
+                    const response = await post(path, payload);
+                    const opened: WorkspacePlanReviewStarted = await response.json();
+                    assertEquals(response.status, 202, JSON.stringify(opened));
+                    assertExists(opened.reviewUrl);
+                    const operation = service.getOperation(opened.operationId);
+                    assertExists(operation.runwieldSessionId);
+                    assertExists(operation.liveInteraction);
+                    const { interactionId } = operation.liveInteraction;
+                    const review = await service.getLivePlanReview({
+                        projectId: project.projectId,
+                        runwieldSessionId: operation.runwieldSessionId,
+                        operationId: opened.operationId,
+                        interactionId,
+                        planId,
+                    });
+                    const source = review?.request.planReview;
+                    assertExists(source?.documentRevision);
+                    assertExists(source.sequenceDocuments);
+                    assertEquals(
+                        source.sequenceDocuments.map(({ planName }) => planName),
+                        [name, first],
+                    );
+                    assertEquals(turns.length, 0);
+                    assertEquals(
+                        await checkoutPlanAccess.readExecutionAttemptId(projectRoot, documents[1].planId),
+                        undefined,
+                    );
+                    const retry = await post(path, payload);
+                    assertEquals(retry.status, 202);
+                    assertEquals((await retry.json()).operationId, opened.operationId);
+                    const answer = await post(
+                        `/api/owner/projects/${project.projectId}/session-operations/${opened.operationId}/interactions/${interactionId}/answer`,
+                        {
+                            requestId: "answer-current-sequence",
+                            response: {
+                                documentRevision: source.documentRevision,
+                                ...(choice === "later"
+                                    ? { approved: true, approvalAction: "later" }
+                                    : { approved: false, feedback: "Revise the first step." }),
+                                documents: source.sequenceDocuments.map(({ planId, plan }) => ({ planId, plan })),
+                            },
+                        },
+                    );
+                    assertEquals(answer.status, 202, await answer.text());
+                    for (let i = 0; i < 500 && service.getOperation(opened.operationId).status === "running"; i++)
+                        await new Promise((resolve) => setTimeout(resolve, 10));
+                    const settled = service.getOperation(opened.operationId);
+                    assertEquals(settled.status, "completed", JSON.stringify(settled));
+                    assertEquals(turns.length, choice === "later" ? 0 : 1);
+                    if (choice === "feedback") assertStringIncludes(turns[0], "You are the Architect");
+                    assertEquals(
+                        await checkoutPlanAccess.readExecutionAttemptId(projectRoot, documents[1].planId),
+                        undefined,
+                    );
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(projectRoot).load(first))?.attrs.status,
+                        choice === "later" ? "ready_for_work" : "draft",
+                    );
+                    assertEquals(
+                        await checkoutPlanReview.recoverNativeSequenceHandoff(projectRoot, planId, name),
+                        undefined,
+                    );
+                } finally {
+                    await app.close();
+                    store.close();
+                }
+            },
+        );
+    });
+}
 
 for (const withSession of [false, true]) {
     test(`Workspace resumes a held Plan ${withSession ? "with" : "without"} a Session, then offers review`, async () => {

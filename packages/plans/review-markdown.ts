@@ -1,14 +1,15 @@
 import quikdown from "quikdown";
 import { stripRuntimeFields } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import { injectFrontMatter, planDocumentMarkdown } from "./format.ts";
+import { injectFrontMatter, planDocumentMarkdown, resolvePlanExecutionPolicy } from "./format.ts";
 
-interface ReviewDocumentSource {
+export interface ReviewDocumentSource {
     attrs: PlanFrontMatter;
     body: string;
 }
 
-function reviewMarkdownEvidence(source: string): string {
+/** Project Markdown to the same review meaning used by formatting-equivalence checks. */
+export function reviewMarkdownEvidence(source: string): string {
     // Rendering can trim code, omit list ordinals, or discard extra table cells.
     // Preserve those source details, and treat raw HTML as opaque content.
     const protectedSource: string[] =
@@ -58,6 +59,14 @@ export function reviewFrontMatterEvidence(attrs: PlanFrontMatter): string {
     );
 }
 
+/** Compare effective policy without changing the existing serialized review fingerprint. */
+function reviewDefinitionEvidence(attrs: PlanFrontMatter): string {
+    const policy = resolvePlanExecutionPolicy(attrs);
+    if (!policy.ok) return reviewFrontMatterEvidence(attrs);
+    const { executionAgent, collaborationRecommendation } = policy.policy;
+    return reviewFrontMatterEvidence({ ...attrs, executionAgent, collaborationRecommendation });
+}
+
 export function sameReviewedMarkdown(left: string, right: string): boolean {
     return left === right || reviewMarkdownEvidence(left) === reviewMarkdownEvidence(right);
 }
@@ -80,4 +89,22 @@ export function reviewSourceStillMatches(
         sameReviewedMarkdown(current.body, originalBody) &&
         reviewFrontMatterEvidence(current.attrs) === reviewFrontMatterEvidence(originalAttrs)
     );
+}
+
+/** Decide whether reopening a saved approval should return the Plan to draft. */
+export function reviewDefinitionStillMatches(
+    current: ReviewDocumentSource,
+    originalAttrs: PlanFrontMatter,
+    originalBody: string,
+): boolean {
+    return (
+        sameReviewedMarkdown(current.body, originalBody) &&
+        reviewDefinitionEvidence(current.attrs) ===
+            reviewDefinitionEvidence({ ...originalAttrs, status: current.attrs.status })
+    );
+}
+
+/** Normalize reviewed definition and prose when proving an accepted generation. */
+export function reviewedDefinitionEvidence(source: ReviewDocumentSource): string {
+    return JSON.stringify([reviewDefinitionEvidence(source.attrs), reviewMarkdownEvidence(source.body)]);
 }

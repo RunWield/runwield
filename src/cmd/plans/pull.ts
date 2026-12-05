@@ -96,6 +96,7 @@ async function launchPlanningAgent(pulled: OwnedPlanPullResult, options: RunPlan
     return await sessionRuntime.runPlanningAgent(sessionId, {
         agentName,
         initialRequest,
+        intent: "review",
         triageMeta: pulled.attrs,
         planName: pulled.planName,
     });

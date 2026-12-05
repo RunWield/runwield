@@ -367,3 +367,24 @@ export async function recoverRetainedSequenceReviewReceipt(cwd: string, intent: 
     if (!record) return;
     return (await reconcileRetainedSequenceJournal(cwd, record, true))?.review;
 }
+
+/** Settle the accepted checkout decision for this parent before consulting its approval authority. */
+export async function recoverAcceptedRetainedSequenceForParent(
+    cwd: string,
+    planId: string,
+    planName: string,
+): Promise<void> {
+    await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], async () => {
+        const records = (await listTransitionRecoveryRecords(cwd, { diagnostic: true })).filter((record) => {
+            if (record.planName !== planName || !isRetainedSequenceJournal(record)) return false;
+            const checked = checkedMembers(record);
+            return checked?.accepted && checked.complete[0].planId === planId && checked.receipt?.planId === planId;
+        });
+        if (records.length > 1) throw new Error("The accepted Sequence decision needs recovery.");
+        const [record] = records;
+        if (!record) return;
+        const recovered = await reconcileRetainedSequenceJournal(cwd, record, true);
+        if (!recovered?.resolved)
+            throw new Error(recovered?.reason ?? "The accepted Sequence decision is unavailable.");
+    });
+}
