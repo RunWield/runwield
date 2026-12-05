@@ -62,7 +62,20 @@ re-exports. Session Runtime had 62 production references and Workflow had 18. Bo
 references. The largest groups were `src/shared/workflow/` (31 Runtime and 11 Workflow references),
 `src/shared/session/` (18 Runtime references), and `src/plan-store/` (six Runtime and four Workflow references).
 
-At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and Session Runtime had 50. The mounted-store and recording extraction removed one Session Runtime reference. Session Runtime now owns [isolated Reviewer and Repair continuation](runwield-package-architecture/session-validation-feedback.md#isolated-reviewer-and-repair-continuation), which removes the dependency on the root validation adapter and brings Session Runtime to 48 direct production references. Moving the metrics journal into Workflow reduced its direct production references to 13. Moving [native Session image attachments](runwield-package-architecture/session-persistence.md#native-session-image-attachments) into Session Runtime reduced its direct production references to 44. Plans, Pi-AI and ACP have zero direct production or test references into root `src/`. Moving [native settings reads and refresh](runwield-package-architecture/native-settings-refresh.md) into Pi-AI removed one more Session Runtime reference. The remaining Workflow and Session Runtime references and the move into `apps/` are still open.
+At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and
+Session Runtime had 50. The mounted-store and recording extraction removed one Session Runtime reference.
+Moving [isolated Reviewer and Repair continuation](runwield-package-architecture/session-validation-feedback.md#isolated-reviewer-and-repair-continuation)
+into Session Runtime reduced its count to 48. Moving the metrics journal into Workflow reduced its count to 13.
+Moving [native Session image attachments](runwield-package-architecture/session-persistence.md#native-session-image-attachments)
+and [active Agent turn control](runwield-package-architecture/session-turn-control.md) into Session Runtime reduced its count
+to 44 and then to 40. Moving [native settings reads and refresh](runwield-package-architecture/native-settings-refresh.md)
+into Pi-AI reduced it to 39.
+
+Moving the [native workflow invocation contracts](runwield-package-architecture/session-workflow-invocations.md)
+into Session Runtime removed three more references. At the December 5 main checkpoint `d464f64b4`, Session Runtime
+had 36 direct production references into root `src/` and Workflow had 13. Plans, Pi-AI and ACP had zero direct
+production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move
+into `apps/` are still open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
@@ -95,12 +108,17 @@ follow the remaining production imports.
 [Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
 [SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
 
-Workflow owns observation redaction, the local write queue, the Project metrics journal, its recording and history
-boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Publication takes its journal result
-type from Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application
-owns capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report. Installation, journal, Claude CLI, and Workspace integration
-tests run from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
+Workflow owns command observations, observation redaction, the local write queue, the Project metrics journal, its
+recording and history boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Native hosts and
+Session Runtime choose what to invoke and signal command phases. Publication takes its journal result type from
+Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application owns
+the other capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report.
+Command observation tests run in Workflow. Installation, journal, Claude CLI, and Workspace integration tests run
+from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 · [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
+
+Moving [command observations](runwield-package-architecture/langfuse-exporter.md#command-observations) into Workflow
+removed one Session Runtime direct production reference to root `src/` after the [December 5 checkpoint](#migration-status).
 
 For the app move, relocate the remaining command, presentation, and process entry points to `apps/` with
 their tests and assets. Update build, packaging, and release paths. Verify the compiled CLI, `wld --mode acp`

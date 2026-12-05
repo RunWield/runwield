@@ -56,7 +56,8 @@ epoch, and write deadline. Append returns the observation and `JournalResult`, i
 identity. `resolveEpoch(filePath, enabledAtCall?, projectOverride?)` returns `JournalEpochState`.
 `readReportEpoch(filePath)` returns the saved epoch, and `captureExportStart(filePath)` returns `MetricsExportJournalStart`.
 
-Session, command, Workflow, and Workspace capture adapters send observations to `workflowMetrics.recording`.
+Session, Workflow, and Workspace capture adapters send observations to `workflowMetrics.recording`.
+`workflowMetrics.commands` builds command observations and uses the same recorder.
 The recorder resolves the admitted primary Project from the checkout, reads effective recording consent, and preserves
 capture epochs and deadlines when supplied. It applies legacy redaction or v2 event and field allowlists. It sends
 sanitized rows through a single process write queue to the Project journal. The journal rechecks consent and history
@@ -68,6 +69,26 @@ authorizes destinations and dispatches delivery. [Recorder](../../../packages/wo
 | `record(metric: WorkflowMetricInput<Details>, cwd: string): Promise<WorkflowMetricResult>` | Accept a checkout and a `WorkflowMetricV1Input` or `WorkflowMetricV2Input`. V1 requires an event and may carry legacy details. V2 requires version 2, a supported category and event, a recorder ID, and a sequence. It accepts the named measurement and linkage fields, including an optional event ID and timestamp. The recorder verifies field values and checks that the event belongs to the category before writing. A caller can pass consent, collection epoch, history epoch, and a deadline captured earlier. When the journal returns observation evidence, `WorkflowMetricReplayResult` carries the sanitized row, settlement, and captured metadata. A caller can check `result.v` before passing that same result to `record` again. Failures before the recorder calls the journal append return a reason without a version or replay evidence. |
 | `drain(timeoutMs?: number): Promise<void>` | Wait for the process-local write queue as it stands at the call, for up to 5 seconds by default. Native shutdown and test callers share the same queue. |
 | `readLegacy(record: LegacyWorkflowMetricInput): LegacyWorkflowMetricReport \| null` | Check the version, timestamp, and event name. Return the timestamp, a reporting-safe event name, and the `legacy/partial` marker for supported v1 observations. The Usage report calls this while reading existing history. |
+
+### Command observations
+
+TUI, ACP, Workspace, and Session Runtime choose the command, classify it, and signal its phases. The Workflow command
+methods use the Project recorder for consent, sanitization, and journal writes. Both methods accept the Project
+checkout, command name, kind (`builtin`, `template`, or `skill`), and surface (`tui`, `workspace`, or `acp`). The
+caller may include an alias, Session ID, request ID, and execution ID. An omitted or empty invocation ID is replaced
+with a generated `cmd_` ID. Supply the same invocation ID when reporting phases separately. [Command observations](../../../packages/workflow/command-observations.ts)
+
+| Command operation | Input and result |
+| --- | --- |
+| `commands.track(options: SlashCommandOptions): SlashCommandInvocation` | Create a handle for one command. Its read-only `invocationId` links the command to related execution and Session observations. |
+| `invocation.recordStart(phase?: "start" \| "opened"): Promise<void>` | Record sequence 0 and start the duration clock. The default is `start`. Callers use `opened` for a picker waiting for selection. |
+| `invocation.recordDispatched(): Promise<void>` | Record sequence 1 on the first dispatch before finish. |
+| `invocation.recordFinish(settlement: SlashCommandSettlement): Promise<void>` | Record the first finish with `succeeded`, `failed`, `canceled`, or `rejected`. Accept an optional error reason and execution ID. The supplied execution ID overrides the one used at start. Duration starts at the last start signal or at handle creation and is clamped to zero. The method waits up to 100 ms for queued writes. |
+| `commands.record(observation: SlashCommandObservationInput): Promise<void>` | Record a host-reported `start`, `opened`, `dispatched`, or `finish` phase. For a finish, the host can supply duration, outcome, an error reason, and whether it reported a dispatch. Duration defaults to zero and outcome defaults to `succeeded`. Finish waits up to 100 ms for queued writes. |
+
+Finish uses sequence 2 when dispatch was signaled and sequence 1 otherwise. A rejected outcome uses the `rejected`
+journal phase. Both paths use the invocation ID as the recorder ID. The handle suppresses repeated dispatch and
+finish signals, including after a failed write. The direct method submits each phase exactly as the host reports it.
 
 Both `destination.scanProject(source, signal?)` and `snapshot.inspectProject(source)` accept
 `MetricsExportProjectSource` with the journal path, Project reference, grant ID, starting history epoch, and byte offset.
