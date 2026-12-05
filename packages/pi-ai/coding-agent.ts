@@ -1,6 +1,7 @@
 import {
     createAgentSession,
     DefaultResourceLoader,
+    estimateTokens,
     type AgentSession,
     type CreateAgentSessionOptions,
     type CreateAgentSessionResult,
@@ -73,6 +74,8 @@ export interface CodingAgent {
     prompt(session: Pick<AgentSession, "prompt">, input: TurnInput, options?: PromptOptions): Promise<void>;
     /** Deliver steering to a streaming session and report whether it accepted the input. */
     steer(session: StreamingAgent | null | undefined, input: TurnInput): Promise<boolean>;
+    /** Estimate the total tokens in a set of messages using the Pi SDK. */
+    estimateMessageTokens(messages: readonly Parameters<typeof estimateTokens>[0][]): number;
     /** Validate and coerce externally supplied tool arguments using its Pi schema. */
     validateToolArguments: typeof validateToolArguments;
     /** Build the transcript message for an external tool call. */
@@ -117,6 +120,11 @@ export const codingAgent: CodingAgent = {
         if (!session?.isStreaming || typeof session.steer !== "function") return false;
         await session.steer(text, images?.length ? images : undefined);
         return true;
+    },
+    estimateMessageTokens(messages) {
+        let tokens = 0;
+        for (const message of messages) tokens += estimateTokens(message);
+        return tokens;
     },
     validateToolArguments,
     toolCallMessage,

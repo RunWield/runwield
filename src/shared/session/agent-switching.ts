@@ -11,7 +11,6 @@ import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
     appendDebugLog,
     ensureRootAgentSession,
-    getRootSessionSwitchState,
     markRootAgentSwitch,
     runRootTurn,
     shouldReuseExistingRootSession,
@@ -161,7 +160,7 @@ export async function switchActiveAgent(
     const previousHandler = hostedSession.getActiveOnMessage();
     const previousRootSession = hostedSession.getRootAgentSession();
     const activeModelState = hostedSession.getActiveModelState?.() || { model: "" };
-    const rootSwitchState = getRootSessionSwitchState(hostedSession);
+    const rootSwitchState = hostedSession.rootAgentState.readSelection();
     const previousSwitch = switchMetadata.get(hostedSession);
     const effectiveModel = rootSwitchState?.model ?? previousSwitch?.model ?? activeModelState.model;
     const sessionManager = options.sessionManager || hostedSession.getRootSessionManager?.() || undefined;

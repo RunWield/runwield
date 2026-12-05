@@ -15,7 +15,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "./agent-switching.ts";
-import { __getRootSessionMetadataForTests } from "./session.ts";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { buildPostTriageRequest } from "../workflow/workflow-prompts.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -318,7 +317,7 @@ test("switchActiveAgent rebuilds same Agent roots when cwd changes", async () =>
         const secondRoot = hostedSession.getRootAgentSession();
         assert(secondRoot && secondRoot !== firstRoot);
         assertEquals(hostedSession.cwd, nextRoot);
-        assertEquals(__getRootSessionMetadataForTests(secondRoot as AgentSession)?.cwd, nextRoot);
+        assertEquals(hostedSession.rootAgentState.readSelection()?.cwd, nextRoot);
         hostedSession.dispose();
     });
 });
@@ -502,28 +501,19 @@ test("switchActiveAgent resolves the active preset model when Router dispatches 
             await switchActiveAgent(hostedSession, { agentName: "router", sessionManager });
             const routerRoot = hostedSession.getRootAgentSession();
             assert(routerRoot);
-            assertEquals(
-                __getRootSessionMetadataForTests(routerRoot as AgentSession)?.model,
-                "runtime-command-fixture/router-model",
-            );
+            assertEquals(hostedSession.rootAgentState.readSelection()?.model, "runtime-command-fixture/router-model");
 
             await switchActiveAgent(hostedSession, { agentName: "guide", sessionManager });
             const guideRoot = hostedSession.getRootAgentSession();
             assert(guideRoot);
-            assertEquals(
-                __getRootSessionMetadataForTests(guideRoot as AgentSession)?.model,
-                "runtime-command-fixture/guide-model",
-            );
+            assertEquals(hostedSession.rootAgentState.readSelection()?.model, "runtime-command-fixture/guide-model");
 
             await switchActiveAgent(hostedSession, { agentName: "engineer", sessionManager });
 
             assertEquals(hostedSession.getRootAgentName(), "engineer");
             const engineerRoot = hostedSession.getRootAgentSession();
             assert(engineerRoot);
-            assertEquals(
-                __getRootSessionMetadataForTests(engineerRoot as AgentSession)?.model,
-                "runtime-command-fixture/engineer-model",
-            );
+            assertEquals(hostedSession.rootAgentState.readSelection()?.model, "runtime-command-fixture/engineer-model");
             const persistedModelChanges = sessionManager.getBranch().filter((entry) => entry.type === "model_change");
             assertEquals(
                 {
@@ -545,7 +535,7 @@ test("switchActiveAgent resolves the active preset model when Router dispatches 
             assert(alternateEngineerRoot);
             assertEquals(alternateEngineerRoot === engineerRoot, false);
             assertEquals(
-                __getRootSessionMetadataForTests(alternateEngineerRoot as AgentSession)?.model,
+                hostedSession.rootAgentState.readSelection()?.model,
                 "runtime-command-fixture/engineer-alt-model",
             );
             hostedSession.dispose();
