@@ -107,10 +107,11 @@ test("package execution prepares an isolated code worktree without materializing
         ok(planId);
         const dbPath = getOwnerCoordinationDatabasePath();
         await rejects(fs.stat(dbPath), { code: "ENOENT" });
-        await rejects(
-            async () => await openProjectWorkflows(f.identity.projectId).forPlan(planId).readProgress(),
-            /not registered/,
-        );
+        const homeProgress = await openProjectWorkflows(f.identity.projectId).forPlan(planId).readProgress();
+        ok(homeProgress);
+        equal(homeProgress.planId, planId);
+        equal(homeProgress.status, "ready_for_work");
+        equal(homeProgress.attemptId, undefined);
         await rejects(fs.stat(dbPath), { code: "ENOENT" });
         const registry = projects.registrations.open();
         try {

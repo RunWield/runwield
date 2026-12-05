@@ -109,6 +109,7 @@ test("bounded remote see_image records vision requests, not verification turns",
                 : new Response(null, { status: 401 }),
         );
         try {
+            assertEquals(await fsReaddir(personal), []);
             const { session } = await createBoundedRemoteModelSession({
                 cwd: fixture.projectRoot,
                 mount: { globalRoot: personal, lost: new Promise<void>(() => {}), close: () => Promise.resolve() },
@@ -126,6 +127,10 @@ test("bounded remote see_image records vision requests, not verification turns",
                 },
             });
             try {
+                assertEquals(
+                    (await fixture.readMetrics()).map(({ event }) => event),
+                    ["candidate_evaluated", "selection_resolved"],
+                );
                 await t.test("measured usage crosses streamSimple and keeps supplied zero", async () => {
                     visionResponse.usage = {
                         input: 41,
@@ -256,8 +261,16 @@ test("bounded remote see_image records vision requests, not verification turns",
                     );
                     assertEquals(report.totals.activeDays, 0);
                     assertEquals(report.totals.tokens.exclusions > 0, true);
+                    assertEquals(
+                        await fsReaddir(join(personal, "projects")),
+                        report.projects.map(({ projectId }) => projectId),
+                    );
+                    assertEquals((await fsReaddir(join(personal, "projects", report.projects[0].projectId))).sort(), [
+                        "identity.lock",
+                        "project.wld.json",
+                    ]);
                 });
-                assertEquals(await fsReaddir(personal), []);
+                assertEquals(await fsReaddir(personal), ["projects"]);
                 await assertRejects(() => fsStat(join(fixture.homeDir, ".wld", "projects")), Error, "ENOENT");
             } finally {
                 session.dispose();
