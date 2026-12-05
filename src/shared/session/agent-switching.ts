@@ -3,7 +3,7 @@
  * Adapter-neutral active Agent switch transaction.
  */
 
-import { createPairCheckpointTool } from "../../tools/pair-checkpoint.ts";
+import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
 import { createAgentHandler } from "./agent-handler.ts";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
