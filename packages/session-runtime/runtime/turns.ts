@@ -13,7 +13,7 @@ import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segme
 import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
-} from "../../../src/shared/session/prompt-template-settings.ts";
+} from "../native-commands/prompt-template-settings.ts";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { requestHostedSessionInteraction } from "../interaction-broker.ts";
 import { RuntimeInteractionTypes } from "../interactions.ts";

@@ -6,7 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { type RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { assembleFinalSystemPrompt } from "../session/session.ts";
 import type { InvocationAgentModel } from "@runwield/pi-ai/invocation-models";
-import { selectInvocationModel } from "../session/invocation-model-selection.ts";
+import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { getPromptTemplatePaths } from "@runwield/session-runtime/native-commands";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
@@ -69,7 +69,7 @@ export async function resolveBoundedRemoteModelSelection(
         systemPrompt: "",
     };
     const override = selection.provider ? `${selection.provider}/${selection.modelId}` : selection.modelOverride;
-    const { model } = await selectInvocationModel({
+    const { model } = await hostedInvocationModel.select({
         projectRoot: selection.cwd,
         agent: agentDef,
         agentName,

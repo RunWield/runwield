@@ -63,7 +63,7 @@ import {
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
-import { selectInvocationModel } from "./invocation-model-selection.ts";
+import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
@@ -917,7 +917,7 @@ export async function buildAgentSession({
 
     const modelRuntime = await getModelRuntime();
     const modelRegistry = getNativeModelRegistry();
-    const selection = await selectInvocationModel(
+    const selection = await hostedInvocationModel.select(
         { projectRoot: sessionCwd, agent: agentDef, agentName, modelOverride, registry: modelRegistry },
         targetHostedSession || undefined,
         ignoreManualModelOverride,
@@ -1520,7 +1520,7 @@ export async function buildExecutionSession(
         ? await agentRegistry.isolated.load(opts.subAgentDefinition.id, opts.subAgentDefinition.options)
         : await agentRegistry.get(opts.agentName, sessionCwd);
     const modelRegistry = getNativeModelRegistry();
-    const selection = await selectInvocationModel(
+    const selection = await hostedInvocationModel.select(
         {
             projectRoot: sessionCwd,
             agent: agentDef,

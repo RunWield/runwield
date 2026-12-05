@@ -2,7 +2,7 @@ import { agentRegistry } from "@runwield/agents";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "../../constants.ts";
-import { selectInvocationModel } from "../session/invocation-model-selection.ts";
+import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -20,7 +20,7 @@ export async function getReviewerConfiguration(options: ReviewerConfigurationOpt
     const definition = await agentRegistry.isolated.load(agentRegistry.ids.isolated.REVIEWER, {
         reviewerMode: "discovery",
     });
-    const { model: selected } = await selectInvocationModel({
+    const { model: selected } = await hostedInvocationModel.select({
         projectRoot: configurationRoot,
         agent: definition,
         agentName: primaryAgentIds.REVIEWER,
