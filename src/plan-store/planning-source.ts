@@ -1,11 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
-import { projects } from "@runwield/projects";
-import {
-    isPrimaryTargetCheckout,
-    loadTargetPlan,
-    readTargetBranchPlansByParent,
-} from "@runwield/plans/project-plan-catalog";
+import { isPrimaryTargetCheckout, loadTargetPlan } from "@runwield/plans/project-plan-catalog";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 
@@ -17,15 +12,10 @@ import {
     inspectControllerDocumentWorktrees,
     writeControllerState,
 } from "@runwield/plans/workflow-controller";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
-import {
-    type PlanningPlanAttributes,
-    targetBranchForPlan,
-    prepareExistingTargetSnapshot,
-} from "../shared/workflow/planning-target.ts";
+import { checkoutPlanningTarget, type PlanningPlanAttributes } from "@runwield/plans/planning-target";
 
-export type LoadedCanonicalPlanSource = {
+type LoadedCanonicalPlanSource = {
     kind: "loaded";
     path: string;
     relativePath: string;
@@ -33,7 +23,7 @@ export type LoadedCanonicalPlanSource = {
     attrs: LoadedPlan["attrs"];
 };
 
-export function loadedCanonicalSource(planName: string, plan: LoadedPlan): LoadedCanonicalPlanSource {
+function loadedCanonicalSource(planName: string, plan: LoadedPlan): LoadedCanonicalPlanSource {
     return {
         kind: "loaded",
         path: plan.path,
@@ -43,22 +33,8 @@ export function loadedCanonicalSource(planName: string, plan: LoadedPlan): Loade
     };
 }
 
-export async function prepareTargetBranchPlansByParent(cwd: string, targetBranch: string, parentPlanName: string) {
-    const projectRoot = projects.checkout.primaryRoot(cwd);
-    await enterProjectRuntime(projectRoot);
-    const target = (await isPrimaryTargetCheckout(projectRoot, targetBranch))
-        ? undefined
-        : await prepareExistingTargetSnapshot(projectRoot, targetBranch);
-    return (await readTargetBranchPlansByParent(projectRoot, targetBranch, parentPlanName, target)).plans;
-}
-
 /** Document authority is independent of the committed code baseline used for a new worktree. */
-export async function loadPlanningTargetPlan(
-    projectRoot: string,
-    planName: string,
-    targetBranch: string,
-    baseRef: string,
-) {
+async function loadPlanningTargetPlan(projectRoot: string, planName: string, targetBranch: string, baseRef: string) {
     return (await isPrimaryTargetCheckout(projectRoot, targetBranch))
         ? await checkoutPlanDocuments.open(projectRoot).load(planName)
         : await loadTargetPlan(projectRoot, planName, baseRef);
@@ -77,7 +53,10 @@ export async function withPlanningPlanIdentity<T>(
         );
         let planId = registered?.planId;
         if (!planId) {
-            const target = await prepareExistingTargetSnapshot(cwd, targetBranchForPlan(attrs));
+            const target = await checkoutPlanningTarget.prepareSnapshot(
+                cwd,
+                checkoutPlanningTarget.branchForPlan(attrs),
+            );
             const plan = await loadPlanningTargetPlan(cwd, name, target.baseBranch, target.baseRef);
             if (!plan) throw new Error(`Plan ${name} does not exist on target ${target.baseBranch}.`);
             const committed = plan.attrs.planId ? null : await loadTargetPlan(cwd, name, target.baseRef);
@@ -109,7 +88,7 @@ export async function bindPlanningDocument(
     await writeControllerState(cwd, { planName: name, planId }, { documentWorktreeId: attemptId });
 }
 
-export interface PlanningDocumentCopy {
+interface PlanningDocumentCopy {
     projectRoot: string;
     executionCwd: string;
     planName: string;

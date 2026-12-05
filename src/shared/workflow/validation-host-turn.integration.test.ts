@@ -1,5 +1,9 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
+import { planDoctor } from "@runwield/plans/maintenance";
+import { findById, reconcileEntryIdentity } from "@runwield/project-runtime/test-fixtures";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { runValidationAttempt } from "./validation-supervisor.ts";
 import {
     planFixtureEvidenceDirectory,
     planFixtureReviewContinuityPath,
@@ -43,6 +47,46 @@ async function files(root: string, result = new Map<string, string>()): Promise<
     }
     return result;
 }
+
+test("host validation repairs a stale registered Plan name before claiming its attempt", async () => {
+    const fixture = await hostFixture({ retained: true });
+    try {
+        await withRetainedPlanFixture(fixture.root, async () => {
+            const plan = await fixture.plan();
+            assertExists(plan.attrs.planId);
+            const initial = await reconcileEntryIdentity(fixture.root, fixture.id, { planName: "previous-name" });
+
+            const checked = await planDoctor.check(fixture.root);
+            const finding = checked.issues.find(
+                (issue) => issue.kind === "registry_plan_identity_mismatch" && issue.worktreeId === fixture.id,
+            );
+            assertEquals(finding?.repairable, true);
+            assertEquals((await findById(fixture.root, fixture.id))?.planName, "previous-name");
+            assertEquals(plan.attrs.validationCheckpoint ?? null, null);
+
+            const result = await runValidationAttempt({
+                projectRoot: fixture.root,
+                planName: "p",
+                expectedPlanId: plan.attrs.planId,
+                expectedWorktreeId: fixture.id,
+                runtime: { kind: "host" },
+            });
+
+            // The claim looks up the existing attempt by current Plan name. The
+            // stale name would reject its expected attempt ID before running CI.
+            assertEquals(await fixture.ciCount(), 1, JSON.stringify(result));
+            const repaired = await findById(fixture.root, fixture.id);
+            assertExists(repaired);
+            assertEquals(repaired.planName, "p");
+            assertEquals(repaired.planId, initial.planId);
+            assertEquals(repaired.path, initial.path);
+            assertEquals(repaired.branch, initial.branch);
+            assertEquals((await fixture.plan()).attrs.validationCheckpoint?.attemptId, fixture.id);
+        });
+    } finally {
+        await fixture.close();
+    }
+});
 
 test("fresh network-denied host turns validate real work without a Session or hidden state", async () => {
     const fixture = await hostFixture();

@@ -45,8 +45,6 @@ export {
 
 export type { TransitionResult } from "./transitions.ts";
 
-export { runPlansDoctor } from "./doctor.ts";
-
 // Named effect coordination derives its lock resources internally; callers perform external Git effects.
 export { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "./transitions.ts";
 
@@ -85,13 +83,10 @@ export { retainUserVerifiedPlan, clearPlanRecoveryAfterCleanup } from "./recover
 export { resolveRecoveryWorktree, type RecoveryWorktreeContext, type PlanRecoveryIdentity } from "./recovery-source.ts";
 
 export {
-    prepareTargetBranchPlansByParent,
-    loadPlanningTargetPlan,
     withPlanningPlanIdentity,
     assertPlanningDocumentAvailable,
     bindPlanningDocument,
     installPlanningDocument,
-    type PlanningDocumentCopy,
 } from "./planning-source.ts";
 
 export { loadPlanningTargetForPreparation } from "./planning-source.ts";

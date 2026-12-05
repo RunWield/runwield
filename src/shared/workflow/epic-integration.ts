@@ -45,8 +45,8 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
+import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
 import { defaultEpicBranchName } from "@runwield/plans/epic-branch";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
@@ -385,7 +385,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
     const prepared = await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, epicPlanName);
     const branch = epicBranchOf(prepared.plan?.attrs);
     if (!checkoutPlanAccess.hasCanonicalAccess() && branch && (await isGitRepository(projectRoot))) {
-        await prepareTargetBranchPlansByParent(projectRoot, branch, epicPlanName);
+        await checkoutPlanningTarget.prepareChildren(projectRoot, branch, epicPlanName);
         for (const child of await checkoutPlanDocuments.open(prepared.documentRoot).children(epicPlanName)) {
             await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, child.name);
         }

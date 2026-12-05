@@ -35,7 +35,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
+import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -120,7 +120,7 @@ export async function resolveEpicContinuation({
         (await isGitRepository(cwd))
     ) {
         const targetCompleted = (
-            await prepareTargetBranchPlansByParent(cwd, completedTargetBranch, parentPlanName)
+            await checkoutPlanningTarget.prepareChildren(cwd, completedTargetBranch, parentPlanName)
         ).find(
             (plan) =>
                 plan.name === completedPlanName ||
@@ -161,7 +161,7 @@ export async function resolveEpicContinuation({
     const targetBranch = typeof parent.attrs.targetBranch === "string" ? parent.attrs.targetBranch.trim() : "";
     const family =
         !checkoutPlanAccess.hasCanonicalAccess() && targetBranch && (await isGitRepository(cwd))
-            ? await prepareTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)
+            ? await checkoutPlanningTarget.prepareChildren(cwd, targetBranch, parentPlanName)
             : await checkoutPlanDocuments.open(cwd).children(parentPlanName);
     const siblings = family
         .filter((plan) => isPlannedChangeClassification(plan.attrs.classification))

@@ -8,12 +8,7 @@ import {
 } from "@runwield/project-runtime/registry-inspection";
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
-import {
-    type PlanningPlanAttributes,
-    hasLocalPlanningBranch,
-    targetBranchForPlan,
-    prepareExistingTargetSnapshot,
-} from "./planning-target.ts";
+import { checkoutPlanningTarget, type PlanningPlanAttributes } from "@runwield/plans/planning-target";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import {
     loadPlanningTargetForPreparation,
@@ -142,7 +137,10 @@ async function preparePlanningWorktreeForPlanEntered(
                     `Planning worktree for ${planName} found a different registered Plan: ${existing.planName}.`,
                 );
             }
-            const target = await prepareExistingTargetSnapshot(projectRoot, targetBranchForPlan(planAttrs));
+            const target = await checkoutPlanningTarget.prepareSnapshot(
+                projectRoot,
+                checkoutPlanningTarget.branchForPlan(planAttrs),
+            );
             const targetPlan = canonicalPlan
                 ? await checkoutPlanDocuments.open(projectRoot).load(planName)
                 : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
@@ -168,7 +166,10 @@ async function preparePlanningWorktreeForPlanEntered(
                 throw new Error(`Registered worktree contains a different Plan ID. Your files were not changed.`);
             }
             if (existing.status !== "planning") return { entry: existing, plan, reused: true };
-            const target = await prepareExistingTargetSnapshot(projectRoot, targetBranchForPlan(planAttrs));
+            const target = await checkoutPlanningTarget.prepareSnapshot(
+                projectRoot,
+                checkoutPlanningTarget.branchForPlan(planAttrs),
+            );
             if (existing.baseBranch !== target.baseBranch) {
                 throw new Error(
                     `Planning worktree targets ${existing.baseBranch}, but Plan targets ${target.baseBranch}.`,
@@ -194,17 +195,17 @@ async function preparePlanningWorktreeForPlanEntered(
         }
     }
 
-    const targetBranch = targetBranchForPlan(planAttrs);
+    const targetBranch = checkoutPlanningTarget.branchForPlan(planAttrs);
     const branch = targetBranch.replace(/^origin\//, "");
     const interrupted = interruptedAttempt ? existing : undefined;
     if (interrupted && interrupted.baseBranch !== branch)
         throw new Error(`Planning worktree targets ${interrupted.baseBranch}, but Plan targets ${branch}.`);
-    if (!interrupted && !(await hasLocalPlanningBranch(projectRoot, branch))) {
+    if (!interrupted && !(await checkoutPlanningTarget.hasLocalBranch(projectRoot, branch))) {
         await prepareTargetBranchRef(projectRoot, targetBranch);
     }
     const target = interrupted
         ? { baseRef: interrupted.baseCommit, baseBranch: interrupted.baseBranch, targetRef: interrupted.baseRef }
-        : await prepareExistingTargetSnapshot(projectRoot, targetBranch);
+        : await checkoutPlanningTarget.prepareSnapshot(projectRoot, targetBranch);
     const targetPlan = canonicalPlan
         ? await checkoutPlanDocuments.open(projectRoot).load(planName)
         : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
@@ -328,5 +329,3 @@ async function preparePlanningWorktreeForPlanEntered(
     }
     return transition.value as PlanningWorktreeResult;
 }
-
-export { prepareTargetBranchPlansByParent } from "../../plan-store/index.ts";

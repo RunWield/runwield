@@ -14,6 +14,7 @@
         "./project-plan-catalog": "./project-plan-catalog.ts",
         "./authoring": "./authoring.ts",
         "./maintenance": "./maintenance.ts",
+        "./planning-target": "./planning-target.ts",
         "./execution": "./execution.ts",
         "./sharing": "./sharing.ts",
         "./collaboration-pull": "./collaboration-pull.ts",

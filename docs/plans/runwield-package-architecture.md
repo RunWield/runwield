@@ -581,6 +581,37 @@ the registered Git attachment and the exact before or after HEAD even if Git mov
 new base. A preparation checkpoint requires the saved commit in the registered attempt. When older journals omit
 the branch, the registered attempt and commit provide the evidence.
 
+### Plan Doctor
+
+The CLI and validation supervisor call `planDoctor` from `@runwield/plans/maintenance` with the checkout root.
+The CLI owns flags, directory consent, interactive identity choice, and report formatting. The validation supervisor
+runs repair before claiming planned-change validation.
+
+| Operation | Behavior |
+| --- | --- |
+| `planDoctor.check(projectRoot)` | Reads existing runtime layout, Plan packages or checkout documents, retained attempts, journals, and cached Git evidence. It does not admit identity, adopt runtime storage, fetch, or write. Each scan starts with fresh local evidence. Legacy layouts awaiting adoption and layouts blocked by unsafe evidence receive structured findings. |
+| `planDoctor.repair(projectRoot)` | Enters the runtime and reconciles issues only where the evidence allows it. This includes recoverable packages, proven journal outcomes, verified stale locks, missing Plan identity, and provable registry drift. It can refresh target refs and check publication evidence. A fresh passive scan reports remaining findings. |
+
+Both operations return `DoctorResult` with `issues` and `repaired`. The count covers individual fixes such as closed
+journals, removed stale locks, and repaired registry entries. Check always returns zero. Runtime adoption, package
+recovery, and registry preparation can change state while the count stays zero. Each `DoctorIssue` carries its kind and
+message, with the Plan name, attempt ID, safe repair availability, and recovery guidance where available. Passive
+publication inspection accepts applicable saved receipts.
+Committed archive copies without pending attempts stay historical. Unclaimed Git artifacts and uncertain recovery
+records remain available for inspection. [Plan Doctor](../../packages/plans/maintenance.ts) ·
+[Target preparation](../../packages/plans/planning-target.ts)
+
+### Checkout planning target
+
+Planning and deliberate Doctor repair use `checkoutPlanningTarget` from `@runwield/plans/planning-target`.
+
+| Operation | Behavior |
+| --- | --- |
+| `branchForPlan(attrs)` | Returns the saved delivery branch when present, otherwise the Plan's target branch. Reports an error when neither is recorded. `PlanningPlanAttributes` carries these optional branch fields and the Plan's optional stable ID for planning callers. |
+| `hasLocalBranch(projectRoot, branch)` | Checks whether the local branch exists without contacting a remote. |
+| `prepareSnapshot(projectRoot, targetBranch)` | Returns `targetRef`, `baseBranch`, and the commit in `baseRef` for deliberate preparation. Refreshes a configured upstream and can fall back to the existing local branch when the remote target was removed. |
+| `prepareChildren(cwd, targetBranch, parentPlanName)` | Enters the primary checkout runtime and returns the Epic's child Plans from the primary checkout on that target or its prepared Git snapshot. |
+
 ### Plan sharing
 
 Apps open one sharing handle for an admitted Project. These five operations cover the maintainer’s review cycle.

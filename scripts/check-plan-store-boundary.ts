@@ -83,6 +83,8 @@ const workRecordIndex = "packages/plans/work-record-index.ts";
 const workRecordIndexStorage = "packages/plans/work-records/index-storage.ts";
 const workRecordSearch = "packages/plans/work-records/search.ts";
 const projectPlanCatalog = "packages/plans/project-plan-catalog.ts";
+const planMaintenance = "packages/plans/maintenance.ts";
+const planningTarget = "packages/plans/planning-target.ts";
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
@@ -342,7 +344,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [checkoutDocumentFiles]: {
         [checkoutDocumentCatalog]: ["checkoutPlanDocumentFiles"],
         "src/plan-store.ts": ["checkoutPlanDocumentFiles"],
-        "src/plan-store/doctor.ts": ["checkoutPlanDocumentFiles"],
+        [planMaintenance]: ["checkoutPlanDocumentFiles"],
         [reviewSnapshots]: ["checkoutPlanDocumentFiles"],
         "src/plan-store.test.ts": ["checkoutPlanDocumentFiles"],
     },
@@ -354,16 +356,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
         [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
         "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
-        "src/plan-store/planning-source.ts": [
-            "isPrimaryTargetCheckout",
-            "loadTargetPlan",
-            "readTargetBranchPlansByParent",
-        ],
-        "src/plan-store/doctor.ts": ["inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
+        "src/plan-store/planning-source.ts": ["isPrimaryTargetCheckout", "loadTargetPlan"],
+        [planMaintenance]: ["getArchivedPlansDir", "inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
+        [planningTarget]: ["isPrimaryTargetCheckout", "readTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
         [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
         "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/planning-target.ts": ["resolveExistingTargetSnapshot"],
         "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
         "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
         "src/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
@@ -649,7 +647,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/children.ts": ["withLocalProjectAction"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
     "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
-    "src/plan-store/doctor.ts": ["withLocalProjectAction", "readLocalHomeStore"],
+    [planMaintenance]: ["withLocalProjectAction", "readLocalHomeStore"],
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [recordingBacklink]: ["withLocalProjectAction"],
@@ -807,6 +805,7 @@ function ownerMember(path: string): boolean {
     return (
         path === checkoutDocumentCatalog ||
         path === checkoutDocumentFiles ||
+        path === planMaintenance ||
         path.startsWith("src/plan-store/") ||
         privateMembers.has(path)
     );
@@ -1111,7 +1110,6 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     return (
         name === "TargetBranchSnapshotUnavailableError" &&
         (file === "src/cmd/load-plan/plan-epic-flow.ts" ||
-            file === "src/shared/workflow/planning-target.ts" ||
             file === "src/shared/workflow/planning-worktree-inspection.test.ts")
     );
 }
@@ -1431,6 +1429,44 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
+        if (target === planningTarget) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/planning-target" ||
+                    !isAllowedNamedImport(node, ["checkoutPlanningTarget", "PlanningPlanAttributes"]))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout target preparation directly from the Plans entry point.",
+                });
+            return;
+        }
+        if (
+            target === planMaintenance ||
+            target === "src/plan-store/doctor.ts" ||
+            target === "src/shared/workflow/planning-target.ts"
+        ) {
+            if (
+                target !== planMaintenance ||
+                (!file.startsWith("packages/plans/") &&
+                    (specifier !== "@runwield/plans/maintenance" || ts.isExportDeclaration(node.parent)))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import Plan maintenance and target preparation directly from their Plans entry points.",
+                });
+            return;
+        }
+        if (file === "src/shared/workflow/validation-supervisor.ts" && target === "src/cmd/plans/doctor.ts") {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Validation repairs through Plan Doctor without loading the CLI.",
+            });
+            return;
+        }
         if (retiredWorkflowPreparation.includes(target) || target === checkoutWorkflowPreparation) {
             if (
                 !file.startsWith("packages/plans/") &&
@@ -1656,6 +1692,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         if (target === publicationRecovery) {
             if (
                 (specifier !== "@runwield/plans/publication-recovery" &&
+                    file !== planMaintenance &&
                     file !== checkoutWorkflowAccess &&
                     file !== checkoutWorkflowPreparation &&
                     file !== checkoutPublication &&

@@ -65,7 +65,12 @@ interface RegistryMigrationIssue {
 }
 
 interface RegistryIntegrityIssue {
-    kind: string;
+    kind:
+        | "duplicate_live_attempt"
+        | "duplicate_worktree_id"
+        | "malformed_registry"
+        | "malformed_registry_entry"
+        | "unsupported_schema_version";
     message: string;
     ids: string[];
 }
