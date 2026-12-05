@@ -48,7 +48,7 @@ export interface ClaudeCliStreamCallbacks {
     onThinkingEnd?: () => void;
     onThinkingObserved?: () => void;
     isTerminalAccepted?: () => boolean;
-    onNativeToolStart?: (call: { callId: string; toolName: string; args?: Record<string, unknown> }) => void;
+    onNativeToolStart?: (call: { callId: string; toolName: string; args?: JsonRecord }) => void;
     onNativeToolResult?: (result: { callId: string; isError: boolean; resultText?: string }) => void;
     /** Request/model detail can overlap the terminal turn total; it is not additive. */
     onUsage?: (observation: {

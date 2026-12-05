@@ -19,7 +19,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
 import { withCollidingMetricProjects, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { UsageReporter, usageProjectIdentityForRoot } from "./usage-reporting.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
@@ -439,7 +439,7 @@ console.log(JSON.stringify(await workflowMetrics.journal.append((await import("n
 
 test("an execution recorder cannot restore late usage after clear", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, userInitiated: true });
+        const recorder = sessionExecutionRecording.create({ projectRoot, userInitiated: true });
         await recorder.recordExecutionStart();
         const reporter = new UsageReporter();
         await reporter.clear([projectRoot]);
@@ -1067,7 +1067,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
 test("passive reporting and recorder startup leave an unadmitted Project untouched", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
         assertEquals(projects.checkout.inspect(projectRoot).kind, "fresh");
-        new ExecutionMetricsRecorder({ projectRoot });
+        sessionExecutionRecording.create({ projectRoot });
         assertEquals(new UsageReporter().query([projectRoot], period, zone).projects, []);
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
         assertEquals(

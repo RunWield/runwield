@@ -4,7 +4,7 @@ import { assertEquals } from "../testing/assertions.ts";
 import { join } from "node:path";
 import type { CompletedTurn } from "@runwield/pi-ai/turn";
 import { withWorkflowMetricsFixture } from "../testing/workflow-metrics-fixture.ts";
-import { ExecutionMetricsRecorder, type ModelUsageObservation } from "../shared/workflow/execution-metrics.ts";
+import { sessionExecutionRecording, type ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { UsageReporter } from "../shared/workflow/usage-reporting.ts";
 import { createSeeImageTool } from "./see-image.ts";
@@ -52,7 +52,7 @@ async function observeVision(testCase: VisionCase) {
         await setCustomSetting("visionFallback", { model: "vision/model" }, "project", fixture.projectRoot);
         if (testCase.disabled) await setCustomSetting("workflowMetrics", false, "project", fixture.projectRoot);
         await fsWriteFile(join(fixture.projectRoot, "shot.png"), new Uint8Array([1, 2, 3]));
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot: fixture.projectRoot,
             sessionId: "vision-session",
             dispatchKind: "auxiliary",

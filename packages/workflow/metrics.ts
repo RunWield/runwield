@@ -170,6 +170,7 @@ export type {
 } from "./metrics-export-destination.ts";
 
 export {
+    type ContextSnapshotUsageState,
     type LegacyWorkflowMetricInput,
     type LegacyWorkflowMetricReport,
     type WorkflowMetricCategory,

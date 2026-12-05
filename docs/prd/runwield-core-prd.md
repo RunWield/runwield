@@ -4243,6 +4243,8 @@ and observed model time, not delayed reconciliation time. A later association ca
 A delivery attempt's committed registry
 association identifies its Plan independently of Session ownership. Missing attribution stays absent. Outcome records
 retain operation, transition, or confirmed delivery identity and exclude free-form errors.
+[Native Session recording](../plans/runwield-package-architecture/session-execution-recording.md) reads this committed
+Session evidence and sends observations to the Workflow journal.
 
 **Requirement: Repair preserves history and makes measurement gaps explicit.** Existing v1 rows stay unchanged; absent
 v2 links or coverage are not inferred from adjacent rows. Locked repair truncates only an incomplete final line and

@@ -5,12 +5,12 @@ import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { ExecutionMetricsRecorder } from "../workflow/execution-metrics.ts";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "./bridged-tools/mcp-bridge.ts";
 
 test("authenticated bridge records admitted results and known-tool rejections in its execution", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = new ExecutionMetricsRecorder({ projectRoot, backend: "claude-cli" });
+        const recorder = sessionExecutionRecording.create({ projectRoot, backend: "claude-cli" });
         await recorder.recordExecutionStart();
         const observations: Promise<void>[] = [];
         const tool = defineTool({

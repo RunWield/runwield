@@ -447,6 +447,19 @@ const V2_EVENT_CATEGORIES = {
     command_dispatched: "command",
     command_finished: "command",
 } as const;
+const CONTEXT_SNAPSHOT_USAGE_STATES = [
+    "estimated",
+    "reported",
+    "unknown_after_compaction",
+    "normal",
+    "approaching_limit",
+    "clean",
+    "overflow",
+] as const;
+
+/** Context usage states accepted by the measurement journal. */
+export type ContextSnapshotUsageState = (typeof CONTEXT_SNAPSHOT_USAGE_STATES)[number];
+
 const V2_ENUMS = {
     planKind: new Set(["PLANNED_CHANGE", "PROJECT", "QUICK_FIX", "OPERATION"]),
     outcome: new Set([
@@ -606,15 +619,7 @@ const V2_ENUMS = {
     measurementAvailability: new Set(["complete", "partial", "unavailable"]),
     aggregationBasis: new Set(["turn", "request", "alternative"]),
     inputCacheBasis: new Set(["includes_cache", "excludes_cache", "unknown"]),
-    usageState: new Set([
-        "estimated",
-        "reported",
-        "unknown_after_compaction",
-        "normal",
-        "approaching_limit",
-        "clean",
-        "overflow",
-    ]),
+    usageState: new Set<string>(CONTEXT_SNAPSHOT_USAGE_STATES),
     samplingPoint: new Set([
         "execution_start",
         "execution_end",

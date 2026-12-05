@@ -56,8 +56,9 @@ epoch, and write deadline. Append returns the observation and `JournalResult`, i
 identity. `resolveEpoch(filePath, enabledAtCall?, projectOverride?)` returns `JournalEpochState`.
 `readReportEpoch(filePath)` returns the saved epoch, and `captureExportStart(filePath)` returns `MetricsExportJournalStart`.
 
-Session, Workflow, and Workspace capture adapters send observations to `workflowMetrics.recording`.
-`workflowMetrics.commands` builds command observations and uses the same recorder.
+[Native Session recording](session-execution-recording.md) and the Workflow and Workspace capture adapters send
+observations to `workflowMetrics.recording`. `workflowMetrics.commands` builds command observations and uses the same recorder.
+
 The recorder resolves the admitted primary Project from the checkout, reads effective recording consent, and preserves
 capture epochs and deadlines when supplied. It applies legacy redaction or v2 event and field allowlists. It sends
 sanitized rows through a single process write queue to the Project journal. The journal rechecks consent and history

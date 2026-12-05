@@ -1,4 +1,4 @@
-import type { MeasurementAvailability } from "../../shared/workflow/execution-metrics.ts";
+import type { MeasurementAvailability } from "@runwield/session-runtime/execution-recording";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
 import type { GuidedReviewUsage } from "../../cmd/guided-review/protocol.ts";
 import process from "node:process";
