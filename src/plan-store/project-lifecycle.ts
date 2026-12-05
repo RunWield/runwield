@@ -1,5 +1,4 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { plans, type PlanEvent, type PlanEventDetails, type PlanFrontMatter, type PlanId } from "@runwield/plans";
@@ -24,13 +23,7 @@ import { PlanNotFoundError } from "@runwield/plans/store";
 import { runArchiveTransition } from "./transitions.ts";
 import { archiveProjectCatalogPlan, committedArchive } from "./archiving.ts";
 import { bindCheckoutPlanLifecycle, bindProjectPlanStore } from "@runwield/plans/project-store-binding";
-import {
-    applyManagedProjectLifecycleEvent,
-    recordPlanEvent,
-    recordProjectPlanEvent,
-    type RecordPlanEventRequest,
-} from "./events.ts";
-import { archiveManagedProjectPlan, restoreManagedProjectPlan } from "./managed.ts";
+import { recordPlanEvent, recordProjectPlanEvent, type RecordPlanEventRequest } from "./events.ts";
 import {
     applyProjectPlanReviewEvent,
     applyRetainedPlanReviewConversation,
@@ -153,8 +146,7 @@ async function applyCheckoutPlanEvent(
     requireRevision(observed.revision);
     const planId = plans.identity.parse(observed.planId);
     const apply = async (): Promise<CheckoutPlanEventOutcome> => {
-        const lifecycle =
-            (checkoutPlanAccess.hasCanonicalAccess() || managedPlanStoreActive()) && openPlanLifecycleForCheckout(cwd);
+        const lifecycle = checkoutPlanAccess.hasCanonicalAccess() && openPlanLifecycleForCheckout(cwd);
         if (planId && lifecycle) {
             const committed = await lifecycle.applyEvent(planId, {
                 event,
@@ -178,7 +170,7 @@ async function applyCheckoutPlanEvent(
         }
         return { kind: "retained", attrs: await applyWorkflowPlanEvent(request) };
     };
-    if (checkoutPlanAccess.hasCanonicalAccess() || managedPlanStoreActive()) return await apply();
+    if (checkoutPlanAccess.hasCanonicalAccess()) return await apply();
     const access = planId && (await checkoutPlanAccess.select(cwd, observed.planName, planId));
     return access ? await checkoutPlanAccess.withAccess(cwd, access, apply, observed.planName) : await apply();
 }
@@ -214,7 +206,7 @@ export async function applySequencePlanReviewForWorkflow(
     if (!binding) throw new Error("The review Project is no longer available.");
     if (documentRevision && documentRevision !== planReviewDocumentRevision(displayedVersion)) {
         const recovered = await recoverRefreshedSequenceReview(cwd, displayedVersion, documentRevision, decision);
-        if (recovered) return await completeSequenceReviewForWorkflow(cwd, recovered);
+        if (recovered) return completeSequenceReviewForWorkflow(recovered);
         const refreshed = await refreshPlanReviewVersion(cwd, displayedVersion);
         if (documentRevision !== refreshed.documentRevision) {
             return {
@@ -233,7 +225,7 @@ export async function applySequencePlanReviewForWorkflow(
                   event: decision.approved === true ? "review_approved" : "review_feedback",
                   displayedVersion,
               });
-        return await completeSequenceReviewForWorkflow(root, result);
+        return completeSequenceReviewForWorkflow(result);
     }, "retained");
 }
 
@@ -298,11 +290,7 @@ function projectPlanLifecycle(
         const planId = requirePlanId(id);
         return await run(async (cwd) => {
             requireRevision(request.expectedRevision);
-            if (managedPlanStoreActive())
-                return await applyManagedProjectLifecycleEvent(cwd, planId, {
-                    ...request,
-                    details: basicEventDetails(request.details),
-                });
+
             const { owner, name, retained } = await observeLocalCatalogPlan(planId, request.expectedRevision);
             const committed = await recordProjectPlanEvent({
                 cwd,
@@ -324,14 +312,14 @@ function projectPlanLifecycle(
             run(async (cwd) => {
                 const planId = requirePlanId(id);
                 requireRevision(options.expectedRevision);
-                if (managedPlanStoreActive()) return await archiveManagedProjectPlan(cwd, planId, options);
+
                 return await moveLocalCatalogPlan(cwd, planId, "archive", options);
             }),
         restore: (id, expectedRevision) =>
             run(async (cwd) => {
                 const planId = requirePlanId(id);
                 requireRevision(expectedRevision);
-                if (managedPlanStoreActive()) return await restoreManagedProjectPlan(cwd, planId, expectedRevision);
+
                 return await moveLocalCatalogPlan(cwd, planId, "restore", { expectedRevision });
             }),
     };

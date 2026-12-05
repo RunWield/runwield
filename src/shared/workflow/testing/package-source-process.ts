@@ -1,3 +1,5 @@
+import { recorderSubmitting } from "../../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
@@ -15,21 +17,18 @@ const source = await withPackageWorkflow(
         if (process.argv[3] === "historical")
             return (await readPublishedDeliverySources(root, JSON.parse(process.argv[4]))).delivered;
         if (process.argv[3] === "fail" || process.argv[3] === "retry") {
-            const { retryWorkRecordForPlan } = await import("../../work-records/auto-generation.ts");
             const { createWorkRecordMnemotecaFixture } =
                 await import("../../work-records/test-fixtures/mnemoteca-port.ts");
-            return await retryWorkRecordForPlan({
-                cwd: root,
-                planName: current.metadata.name,
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: async (prompt) => {
+            return await openWorkRecordRecording(root, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(async (prompt) => {
                     if (process.argv[3] === "fail") throw new Error("Recorder service unavailable");
                     const source = await checkoutWorkRecords.preparePublishedSource(root, current.metadata.name);
                     if (!source || JSON.parse(prompt).source.body !== source.body)
                         throw new Error("Recorder lost retained source");
                     return { title: "Retried delivery", summary: "Recorded retained delivery inputs." };
-                },
-            });
+                }),
+            }).retry(current.metadata.name);
         }
         return await checkoutWorkRecords.preparePublishedSource(root, current.metadata.name);
     },

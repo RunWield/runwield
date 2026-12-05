@@ -1,6 +1,7 @@
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual as same } from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
@@ -171,13 +172,32 @@ test("a restricted external host reads home documents through the actual MCP car
             );
             const bin = join(f.root, "test-bin");
             await mkdir(bin);
-            // Mnemoteca is an external process; Core still performs real canonical hydration and status filtering.
-            const candidates = [record.attrs.recordId, archived.attrs.recordId, foreign.attrs.recordId].map((id) => ({
-                metadata: { tags: [`work-record:${id}`] },
-            }));
+            // Model a populated Mnemoteca index so Core can check freshness before hydrating and filtering results.
+            const candidates = [record, archived, foreign].map(({ attrs: { recordId }, markdown }) => {
+                const digest = createHash("sha256").update(markdown).digest("hex");
+                const tags = [`work-record:${recordId}`, `work-record-content:${recordId.toLowerCase()}:${digest}`];
+                return { metadata: { tags } };
+            });
+            const indexTags = candidates.flatMap(({ metadata: { tags } }) => tags).sort();
             await writeFile(
                 join(bin, "mnemoteca"),
-                `#!/bin/sh\ncase "$1" in\nlist) echo '[1] indexed' ;;\nsearch) cat <<'RESULT'\n${JSON.stringify({ results: candidates })}\nRESULT\n;;\n*) exit 1 ;;\nesac\n`,
+                `#!/bin/sh
+case "$1" in
+list) echo '[1] indexed' ;;
+tags)
+    printf 'Tags in "%s":\\n' "$3"
+    cat <<'TAGS'
+${indexTags.map((tag) => `- ${tag}`).join("\n")}
+TAGS
+    ;;
+search)
+    cat <<'RESULT'
+${JSON.stringify({ results: candidates })}
+RESULT
+    ;;
+*) exit 1 ;;
+esac
+`,
                 { mode: 0o755 },
             );
             const config = {

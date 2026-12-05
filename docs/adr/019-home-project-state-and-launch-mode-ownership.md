@@ -30,7 +30,7 @@ configuration, a distinct administrative-directory checkout ID, and `.wld-projec
 identity and verified Session/Attached locator records live under `~/.wld/projects/<projectId>/project.wld.json`. Workspace registration remains optional
 and separate. Explicit managed-remote owner context does not introduce remote-store persistence. This narrow delivery
 does not implement document relocation. Ordinary runtime relocation is now the accepted decision in ADR-016;
-managed launch now uses the owner transport described below. Session/Connect continuation now
+managed launch now mounts the personal Plan Store as described in ADR-017. Session/Connect continuation now
 resolves verified original stores after moves and accepted clone links, without relocating bundles or locks, rewriting
 historical evidence, transferring execution attempts, or changing managed-remote ownership. ADR-014 owns that accepted
 Session lookup decision; the broader home-state proposal remains proposed.
@@ -107,7 +107,7 @@ replacing the Markdown body. A Git snapshot can supply a passive read while the 
 carries a separate revision and has no write target. Checkout recovery remains an explicit workflow operation.
 
 The preceding implementation history describes the incremental prerequisites. Its internal-only/public-activation
-limits are superseded for local/manual-SSH use by this section. The managed owner transport is described below;
+limits are superseded for local/manual-SSH use by this section. The mounted personal store is described below;
 Confirmed retention and pruning now run through the personal owner.
 
 ### Milestone history
@@ -177,40 +177,19 @@ Separate personal-store ownership from the host that performs Git effects:
 | Launch mode              | Personal store owner | Execution-runtime owner  |
 | ------------------------ | -------------------- | ------------------------ |
 | Local `wld`              | Local account        | Local account            |
-| Manual SSH, then `wld`   | Remote account       | Remote account           |
+| Manual SSH, then `wld`   | Remote account by default | Remote account       |
+| SSH shell with an explicit laptop mount | Laptop account for the Plan Store | Remote account |
 | Laptop `wld remote host` | Laptop account       | Remote execution account |
 
-Personal storage includes Plans, Plan locks, controller state, Work Records and their indexes, and collaboration
-secrets. Execution runtime includes repository/worktree registries, Git-effect journals, publication staging,
+Personal storage includes Plans, Plan locks, controller state, canonical Work Records and collaboration
+secrets. Each execution host maintains its own derived Work Record search index. Execution runtime includes repository/worktree registries, Git-effect journals, publication staging,
 repair checkouts, and Git delivery evidence. Both live under their responsible account's home Project tree; neither
 uses checkout `.wld/internal/`. Repository bindings and personal-store owner identity distinguish execution records
 when several clones or personal owners use the same Project. Git coordination stays on the execution host.
 
-For managed remote execution, use authenticated, connection-scoped personal-store operations for authoritative
-metadata, locks, and durable acknowledgements. An SSHFS mount can expose editable Markdown; it is not native writer
-authority. Operation IDs and expected revisions permit reconciliation of lost acknowledgements without replaying
-external effects. No permanent daemon, mandatory hosted service, or second saved Plan is required.
+For an SSH launch, the execution host runs the ordinary Plans lifecycle and filesystem driver against the mounted personal root. The project registration survives without a laptop checkout. Publication verifies frozen policy, attempt, candidate and target against the execution checkout's Git state; the same recording code settles the parent or child Work Record on either host. The personal SSHFS trial uses one writer at a time. [Mounted Plan Store decision and limits](017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
 
-The Project-store service admits either an ordinary local checkout or a trusted home-only Project/repository registration.
-Home-only authority is revalidated against the current account's `project.wld.json`; it has no synthetic checkout or
-source path. Keeping that identity distinct makes an accidental owner-side Git/registry call an explicit execution-host
-refusal instead of a wrong-machine operation. Production managed startup now obtains trusted remote identity, registers
-that home-only owner and binds the public Plan interface before importing workflow consumers. Deliberate admission
-adopts eligible personal runtime; passive discovery remains read-only. Native personal locks and indexes stay on the
-laptop, while remote-home execution journals retain Git-effect evidence. Independent remote proof precedes personal
-lifecycle and record settlement; copy policy is frozen from the execution repository.
-
-Durable operation identity and canonical effects share the existing native lock boundary. A retained effect intent
-records the bounded replacement before it occurs; recovery verifies the original resource and settles the same effect
-before another writer proceeds. Connection caches cannot prove completion after restart. ID reservations survive lost
-receipts, and immutable snapshot references avoid copying frozen history into acknowledgements. Index reconciliation
-uses the existing canonical Work Record owner and does not manufacture publication proof.
-
-An eligible parent Epic can own a child's Work Record. Recording carries the child's retained publication reference
-inside the existing owner operation, while checking the parent's current revision and the sealed Work Record owner.
-The service locks both package identities and validates the exact attempt and retained input before reserving or
-writing the record. Looking for the child's preparation on the parent would lose this relationship; accepting only a
-parent name would lose the proof binding. This extends neither public recording semantics nor storage ownership.
+Older releases sent named Plan mutations to a laptop service. A retained receipt is evidence of a completed transition during recovery. New writes use the normal store and lifecycle journals.
 
 Session resume resolves established admitted storage directories before applying the initial directory-name check.
 A moved Project can retain its original bundle directory and native lock. The resumed current cwd comes from the
@@ -232,9 +211,7 @@ Alternatives considered:
   context on the execution host preserves the current remote-project boundary without a laptop checkout.
 - **Always use the execution account's Plan store.** This is correct for ordinary `wld`, including manual SSH, but
   contradicts the selected laptop ownership for `wld remote`.
-- **Use the mounted laptop directory as the remote writer boundary.** A pathname does not establish native lock,
-  SQLite, or durable-acknowledgement semantics. Owner-executed mutations make those guarantees explicit and reuse the
-  existing remote personal-service boundary.
+- **Send Plan operations to a laptop service.** This offered native laptop locks but duplicated Plan and Work Record operations across hosts. The personal trial uses the mounted driver with one writer. A deployment requiring simultaneous writers must qualify its storage separately.
 - **Keep checkout copies or a `.wld/plans` alias.** Copies preserve competing live authorities; the alias conflicts
   with keeping only settings and overrides in project `.wld/`. Expose live paths and authorized document operations.
 

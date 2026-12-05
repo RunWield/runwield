@@ -52,7 +52,7 @@ export interface ProjectWorkflows {
     readActivity(planIds: readonly PlanId[]): Promise<ReadonlyMap<PlanId, WorkflowActivity>>;
 }
 
-/** Open the registered Project's workflows without admitting or modifying its checkout. */
+/** Open workflows for a Workspace registration or canonical home Project without admitting a checkout. */
 export function openProjectWorkflows(projectId: ProjectId): ProjectWorkflows {
     return openHostProjectWorkflows(projectId);
 }

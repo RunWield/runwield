@@ -36,16 +36,6 @@ import {
 } from "./format.ts";
 import { loadPackageWorkflowPlan, selectedPackage } from "./lifecycle-metadata.ts";
 import { inspectLocalHomeStore, readLocalHomeStore } from "./local-plan-owner.ts";
-import {
-    listManagedArchives,
-    listManagedPlans,
-    readManagedArchive,
-    readManagedResourceCatalog,
-} from "./managed-plan-catalog.ts";
-import { readManagedPlan, readManagedPlanResource } from "./managed-plan-client.ts";
-import { readManagedPlanBody } from "./managed-plan-documents.ts";
-import { selectManagedPlan } from "./managed-plan-review.ts";
-import { managedPlanStoreActive, managedRetainedExecutionActive } from "./managed-project-connection.ts";
 import { listPlanPackages, packageDocumentContent, readPlanPackage } from "./package-storage.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { checkoutPlanDocumentFiles } from "./checkout-plan-document-files.ts";
@@ -57,7 +47,7 @@ import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
 import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import type { ProjectId, ProjectIdentity } from "@runwield/projects";
+import { projects, type ProjectId, type ProjectIdentity } from "@runwield/projects";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "./store.ts";
 
 export type ResolvedCheckoutPlan = {
@@ -98,7 +88,7 @@ export type CheckoutPlanActionLookup =
 type PlanMenuEntry = Pick<PlanListEntry, "name" | "attrs">;
 
 export interface CheckoutPlanDocuments {
-    /** Read one active document by name. Managed references also accept a durable ID or an admitted saved path. */
+    /** Read one active document by name. */
     load(reference: string): Promise<LoadedPlan | null>;
     /** Read the checked document for workflow guards. Local results distinguish missing, malformed, unreadable and non-file paths. */
     strict(name: string): ReturnType<typeof readWorkflowPlanStrict>;
@@ -116,9 +106,9 @@ export interface CheckoutPlanDocuments {
     evidenceById(id: string): Promise<PlanResource>;
     /** Read the action candidate and its verified local reservation. Confirmed absence throws PlanNotFoundError. */
     actionSourceById(id: string): Promise<CheckoutPlanActionLookup>;
-    /** Read an active local resource by ID. The managed owner can also return archived resources. */
+    /** Read an active resource by ID. */
     byId(id: string): Promise<PlanResource>;
-    /** Read body, revision and body hash by ID. The local lookup uses active resources. Managed results can include archived prose. */
+    /** Read body, revision and body hash for an active resource by ID. */
     bodyById(id: string): Promise<PlanBodyResource>;
     /** Return healthy resources alongside document diagnostics. */
     catalog(): Promise<ReadPlanResourceCatalogResult>;
@@ -141,21 +131,17 @@ export interface CheckoutPlanDocuments {
 type ReadSource = <Result>(query: (cwd: string) => Promise<Result>) => Promise<Result>;
 
 function bindDocuments(read: ReadSource): CheckoutPlanDocuments {
-    const list = (cwd: string) => (managedPlanStoreActive() ? listManagedPlans(cwd) : listLocalPlans(cwd));
-    const evidence = (cwd: string, id: string) =>
-        managedPlanStoreActive() ? readManagedPlanResource(cwd, id) : findLocalPlanEvidenceById(cwd, id);
-    const catalog = (cwd: string) =>
-        managedPlanStoreActive() ? readManagedResourceCatalog(cwd) : readLocalResourceCatalog(cwd);
+    const list = (cwd: string) => listLocalPlans(cwd);
+    const evidence = (cwd: string, id: string) => findLocalPlanEvidenceById(cwd, id);
+    const catalog = (cwd: string) => readLocalResourceCatalog(cwd);
     return {
-        load: (reference) =>
-            read((cwd) => (managedPlanStoreActive() ? readManagedPlan(cwd, reference) : loadLocalPlan(cwd, reference))),
+        load: (reference) => read((cwd) => loadLocalPlan(cwd, reference)),
         strict: (name) => read((cwd) => readWorkflowPlanStrict(cwd, name)),
         list: () => read(list),
         listSaved: () => read((cwd) => listSaved(cwd)),
         selectable: (scope) => read((cwd) => listSelectable(cwd, scope)),
         saved: (reference) =>
             read(async (cwd) => {
-                if (managedPlanStoreActive()) return await readManagedPlan(cwd, reference);
                 const selected = (await listLocalPlanDocuments(cwd)).find(
                     (plan) => plan.name === reference || plan.attrs.planId === reference || plan.path === reference,
                 );
@@ -165,7 +151,6 @@ function bindDocuments(read: ReadSource): CheckoutPlanDocuments {
         evidenceById: (id) => read((cwd) => evidence(cwd, id)),
         actionSourceById: (id) =>
             read(async (cwd) => {
-                if (managedPlanStoreActive()) return { plan: await evidence(cwd, id) };
                 return await readLocalHomeStore(
                     cwd,
                     async () => {
@@ -179,39 +164,14 @@ function bindDocuments(read: ReadSource): CheckoutPlanDocuments {
                     },
                 );
             }),
-        byId: (id) => read((cwd) => (managedPlanStoreActive() ? evidence(cwd, id) : findLocalPlanById(cwd, id))),
-        bodyById: (id) =>
-            read((cwd) => (managedPlanStoreActive() ? readManagedPlanBody(cwd, id) : readLocalPlanBody(cwd, id))),
+        byId: (id) => read((cwd) => findLocalPlanById(cwd, id)),
+        bodyById: (id) => read((cwd) => readLocalPlanBody(cwd, id)),
         catalog: () => read(catalog),
-        resources: () =>
-            read(async (cwd) => {
-                if (!managedPlanStoreActive()) return await listLocalPlanResources(cwd);
-                const { diagnostics, resources } = await catalog(cwd);
-                if (diagnostics.length) throw new Error(diagnostics[0].message);
-                return resources;
-            }),
-        resolve: (reference) =>
-            read(async (cwd) => {
-                if (!managedPlanStoreActive()) return await resolveLocalPlan(cwd, reference);
-                const selected = await selectManagedPlan(cwd, reference);
-                const plan = await readManagedPlan(cwd, selected.planId);
-                if (!plan) throw new Error(`Plan not found: ${reference}`);
-                return { ...plan, planName: selected.planName };
-            }),
-        children: (parent) =>
-            read(async (cwd) => {
-                if (!managedPlanStoreActive()) return await findLocalPlanChildren(cwd, parent);
-                const { planName, planId } = await selectManagedPlan(cwd, parent);
-                return managedChildren(await listManagedPlans(cwd), planName, planId);
-            }),
-        archives: () =>
-            read((cwd) => (managedPlanStoreActive() ? listManagedArchives(cwd) : listLocalArchivedPlans(cwd))),
-        archived: (reference, byId = false) =>
-            read((cwd) =>
-                managedPlanStoreActive()
-                    ? readManagedArchive(cwd, reference, byId)
-                    : readLocalArchivedPlan(cwd, reference, byId),
-            ),
+        resources: () => read(listLocalPlanResources),
+        resolve: (reference) => read((cwd) => resolveLocalPlan(cwd, reference)),
+        children: (parent) => read((cwd) => findLocalPlanChildren(cwd, parent)),
+        archives: () => read((cwd) => listLocalArchivedPlans(cwd)),
+        archived: (reference, byId = false) => read((cwd) => readLocalArchivedPlan(cwd, reference, byId)),
         reference: (reference) => read((cwd) => planDocumentReference(cwd, reference)),
         siblingDependencies: (parent, dependencies) =>
             read((cwd) => readSiblingDependencies(cwd, parent, dependencies)),
@@ -219,7 +179,7 @@ function bindDocuments(read: ReadSource): CheckoutPlanDocuments {
 }
 
 function listSaved(cwd: string) {
-    return managedPlanStoreActive() ? listManagedPlans(cwd, true) : listLocalPlanDocuments(cwd);
+    return listLocalPlanDocuments(cwd);
 }
 
 /** Passive operational reads for checkout and host consumers. */
@@ -378,28 +338,14 @@ async function resolveLocalPlanInProject(cwd: string, arg: string): Promise<Reso
     throw new Error(`Plan not found: ${arg}. Use '${CLI_BIN} plans' to list available plans.`);
 }
 
-function managedChildren(plans: PlanListEntry[], parentName: string, parentId?: string): PlanListEntry[] {
-    return plans.filter(
-        ({ attrs }) => attrs.parentPlan === parentName || (parentId !== undefined && attrs.parentPlan === parentId),
-    );
-}
-
 async function readSiblingDependencies(
     cwd: string,
     parentPlan: string,
     dependencies: PlanDependencyInput,
 ): Promise<PlanDependencyState[]> {
     const { name: parentPlanName } = canonicalizeStoredPlanName(parentPlan);
-    if (!managedPlanStoreActive()) {
-        const siblings = await findLocalPlanChildren(cwd, parentPlanName);
-        return resolveSiblingChildPlanDependencyStates(parentPlanName, dependencies, siblings);
-    }
-    // Resolve the family from one passive catalog response from the laptop owner.
-    const catalog = await listManagedPlans(cwd);
-    const parent =
-        catalog.find(({ name }) => name === parentPlanName) ?? catalog.find(({ attrs }) => attrs.planId === parentPlan);
-    const siblings = parent ? managedChildren(catalog, parent.name, parent.attrs.planId) : [];
-    return resolveSiblingChildPlanDependencyStates(parent?.name ?? parentPlanName, dependencies, siblings);
+    const siblings = await findLocalPlanChildren(cwd, parentPlanName);
+    return resolveSiblingChildPlanDependencyStates(parentPlanName, dependencies, siblings);
 }
 
 async function planDocumentReference(cwd: string, reference: string): Promise<string> {
@@ -412,8 +358,7 @@ async function planDocumentReference(cwd: string, reference: string): Promise<st
     return plan
         ? join(plan.path, "context.md")
         : join(
-              owner.identity.executionAccountHome,
-              ".wld",
+              projects.home.personalRoot(owner.identity),
               "projects",
               owner.identity.projectId,
               "plans",
@@ -423,7 +368,7 @@ async function planDocumentReference(cwd: string, reference: string): Promise<st
 }
 
 async function listSelectable(cwd: string, scope: "all" | "canonical" = "all") {
-    const retained = managedRetainedExecutionActive() || hasRetainedCheckoutSource(cwd);
+    const retained = hasRetainedCheckoutSource(cwd);
     if (retained && scope === "canonical") return [];
     const projectId = retained ? undefined : checkoutPlanIdentity(cwd)?.projectId;
     if (!retained && !projectId) return [];
@@ -437,11 +382,6 @@ async function listSelectable(cwd: string, scope: "all" | "canonical" = "all") {
 }
 
 async function readMenuDocument(cwd: string, entry: PlanMenuEntry) {
-    if (managedPlanStoreActive()) {
-        const plan = await readManagedPlan(cwd, entry.attrs.planId || entry.name);
-        if (!plan) throw new Error(`Plan not found: ${entry.name}`);
-        return { ...plan, planName: entry.name };
-    }
     const owner = inspectLocalHomeStore(cwd);
     if (owner.kind !== "local") throw new Error("No saved Plan store for this Project.");
     const plan = await readPlanPackage(owner.identity, { name: entry.name, planId: entry.attrs.planId });

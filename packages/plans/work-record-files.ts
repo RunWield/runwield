@@ -16,11 +16,12 @@ import {
     documents,
     isWorkRecordId,
     type ProjectWorkRecord,
+    type GeneratedWorkRecordSections,
     type WorkRecordFrontMatter,
     type WorkRecordResource,
 } from "./work-records/documents.ts";
 import { validateWorkRecordCreation } from "./work-records/creation-input.ts";
-import { retainedFiles } from "./work-records/retained-files.ts";
+import { retainedFiles, type PreparedRecordCopy, type RecordingPreparation } from "./work-records/retained-files.ts";
 
 export { WorkRecordReadError } from "./work-records/canonical-files.ts";
 export type { ListWorkRecordsOptions, WriteWorkRecordOptions } from "./work-records/canonical-files.ts";
@@ -28,7 +29,6 @@ export type { WorkRecordCreationOperation } from "./work-records/creation-receip
 export type { RecordingPreparation, WorkRecordLocation, WorkRecordLocations } from "./work-records/retained-files.ts";
 
 type WorkRecordCreationFields = Omit<WorkRecordFrontMatter, "recordId">;
-type WorkRecordCreationOptions = Pick<WriteWorkRecordOptions, "fileName">;
 
 interface RecordingPublication {
     record: WorkRecordResource;
@@ -37,10 +37,12 @@ interface RecordingPublication {
 
 export interface WorkRecordCreation {
     readonly recordId: string;
+    readonly preparation: RecordingPreparation;
+    acceptSections(sections: GeneratedWorkRecordSections, record: PreparedRecordCopy): Promise<RecordingPreparation>;
     create(
         attrs: WorkRecordCreationFields,
         body: string,
-        options?: WorkRecordCreationOptions,
+        options?: WriteWorkRecordOptions,
     ): Promise<RecordingPublication>;
 }
 
@@ -56,14 +58,18 @@ export interface OwnedProjectWorkRecords extends ProjectWorkRecords {
 }
 
 function recordingCreation(
-    recordId: string,
+    preparation: RecordingPreparation,
+    accept: WorkRecordCreation["acceptSections"],
     publish: (...args: Parameters<ReturnType<typeof canonicalFiles>["restoreRecord"]>) => Promise<RecordingPublication>,
 ): WorkRecordCreation {
+    const { recordId } = preparation;
     if (!isWorkRecordId(recordId)) throw new Error("Invalid Work Record identity.");
     return {
         recordId,
+        preparation,
+        acceptSections: accept,
         async create(attrs, body, options) {
-            return await publish({ ...attrs, recordId }, body, { fileName: options?.fileName });
+            return await publish({ ...attrs, recordId }, body, options);
         },
     };
 }
@@ -113,11 +119,11 @@ async function listDocuments(canonical: ReturnType<typeof canonicalFiles>): Prom
 
 /** Open the filesystem driver for an admitted personal Project owner. */
 function forOwner(owner: ProjectStoreIdentity) {
-    if (owner.personalOwner.kind !== "execution-account")
-        throw new Error("Work Records require a locally admitted personal owner.");
+    if (!projects.home.canAccessPersonalFiles(owner))
+        throw new Error("Work Records require an accessible personal owner.");
     const identity = structuredClone(owner);
-    const home = identity.executionAccountHome;
-    const root = join(home, ".wld", "projects", identity.projectId);
+    const home = projects.home.personalRoot(identity);
+    const root = join(home, "projects", identity.projectId);
     const records = join(root, "work-records");
     const internal = join(root, "internal", "work-records");
     const retained = retainedFiles(identity, internal);
@@ -231,12 +237,22 @@ function forOwner(owner: ProjectStoreIdentity) {
         },
         async beginRecordingCreation(attemptId: string) {
             const preparation = await retained.reserveRecordingCreation(attemptId);
-            return recordingCreation(preparation.recordId, publishRecording);
+            return recordingCreation(
+                preparation,
+                (sections, record) =>
+                    retained.acceptRecordingSections(attemptId, preparation.recordId, sections, record),
+                publishRecording,
+            );
         },
         async resumePreparedRecordingCreation(attemptId: string) {
             const preparation = await retained.readPreparation(attemptId);
             if (!preparation) throw new Error("Recording preparation is missing.");
-            return recordingCreation(preparation.recordId, publishRecording);
+            return recordingCreation(
+                preparation,
+                (sections, record) =>
+                    retained.acceptPreparedSections(attemptId, preparation.recordId, sections, record),
+                publishRecording,
+            );
         },
         reservePreparation(attemptId: string) {
             return retained.reservePreparation(attemptId);
@@ -271,8 +287,7 @@ function forCheckout(cwd: string) {
         if (inspected.kind !== "existing") throw new Error("Work Record creation requires an admitted checkout.");
         const identity = inspected.identity;
         const internal = join(
-            identity.executionAccountHome,
-            ".wld",
+            projects.home.personalRoot(identity),
             "projects",
             identity.projectId,
             "internal",
@@ -307,13 +322,17 @@ function forCheckout(cwd: string) {
         async beginRecordingCreation(attemptId: string) {
             const retained = checkoutRetainedFiles();
             const preparation = await retained.reserveRecordingCreation(attemptId);
-            return recordingCreation(preparation.recordId, (attrs, body, options) =>
-                retained.mutate(async () => {
-                    const existing = await existingRecording(canonical, attrs);
-                    return existing
-                        ? { record: existing, disposition: "existing" }
-                        : { record: await canonical.restoreRecord(attrs, body, options), disposition: "created" };
-                }),
+            return recordingCreation(
+                preparation,
+                (sections, record) =>
+                    retained.acceptRecordingSections(attemptId, preparation.recordId, sections, record),
+                (attrs, body, options) =>
+                    retained.mutate(async () => {
+                        const existing = await existingRecording(canonical, attrs);
+                        return existing
+                            ? { record: existing, disposition: "existing" }
+                            : { record: await canonical.restoreRecord(attrs, body, options), disposition: "created" };
+                    }),
             );
         },
         mutate,
@@ -353,7 +372,16 @@ export function workRecordOwnerLayout() {
     return {
         ...layout,
         identity,
-        database: join(layout.internal, "index.sqlite3"),
+        // SQLite needs the execution account's filesystem even when canonical records are mounted.
+        database: join(
+            identity.executionAccountHome,
+            ".wld",
+            "projects",
+            identity.projectId,
+            "internal",
+            "work-records",
+            "index.sqlite3",
+        ),
         collection: `${identity.projectId}:${key}:work-records`,
     };
 }
@@ -369,7 +397,7 @@ export async function withWorkRecordOwner<T>(
     }
     const inspected = projects.checkout.inspect(cwd);
     if (
-        identity.personalOwner.kind !== "execution-account" ||
+        !projects.home.canAccessPersonalFiles(identity) ||
         inspected.kind !== "existing" ||
         inspected.identity.projectId !== identity.projectId ||
         inspected.identity.repositoryId !== identity.repositoryId ||

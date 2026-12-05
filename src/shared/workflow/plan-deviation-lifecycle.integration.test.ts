@@ -1,3 +1,6 @@
+import { ok } from "node:assert/strict";
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
@@ -23,7 +26,7 @@ import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts"
 import { runValidationPhase } from "./validation.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
-import { recordBackfillSource } from "../work-records/index.ts";
+
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 
@@ -178,16 +181,16 @@ test("confirmed Pair Plan Deviation survives restart, review, and Work Record ba
                 (candidate) => candidate.planName === "navigation",
             );
             if (!source) throw new Error("Work Record backfill did not discover the verified Plan.");
-            const outcome = await recordBackfillSource(executionRoot, source, {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                now: () => new Date("2026-09-10T00:00:00.000Z"),
-                runRecorderStep: () =>
+            const outcome = await openWorkRecordRecording(executionRoot, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting(() =>
                     Promise.resolve({
                         title: "Navigation Deviation",
                         summary: "Completed the confirmed navigation direction.",
                     }),
-            });
-            assertEquals(outcome.status, "generated");
+                ),
+            }).backfill(source);
+            ok(outcome.status === "generated", JSON.stringify(outcome));
             const record = await findWorkRecordById(executionRoot, outcome.recordId!);
             assertStringIncludes(
                 record?.sections["Deviations from Plan"] || "",

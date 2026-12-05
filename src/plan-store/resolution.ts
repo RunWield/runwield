@@ -1,12 +1,7 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type ResolvedCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { projects } from "@runwield/projects";
-import { readManagedPlan } from "@runwield/plans/managed-plan-client";
-import { selectManagedPlan, withManagedPlan } from "@runwield/plans/managed-plan-review";
-import { readManagedRetainedExecution } from "@runwield/plans/managed-plan-client";
-import { importPlans } from "./imports.ts";
 import { checkoutPlanAccess, type PlanAccess, type PlanDocumentTarget } from "@runwield/plans/checkout-access";
 import { importLocalPlanReference } from "./access.ts";
 import { LegacyPackageContinuation } from "./workflows.ts";
@@ -139,23 +134,6 @@ export async function resolvePlanWithPrimaryRecovery(
     planArg: string,
     packageSelection?: PlanAccess,
 ): Promise<LoadPlanResolution> {
-    if (!packageSelection && managedPlanStoreActive()) {
-        let reference = planArg;
-        if (planArg.endsWith(".md") && !(await readManagedPlan(projectRoot, planArg))) {
-            const retained = await readManagedRetainedExecution(projectRoot, planArg);
-            if (!retained || retained.cleanupComplete || retained.abandonmentComplete) {
-                const imported = await importPlans(projectRoot, planArg);
-                if (imported.planIds.length !== 1) throw new Error("Load one Plan document at a time.");
-                reference = imported.planIds[0];
-            }
-        }
-        const selected = await selectManagedPlan(projectRoot, reference);
-        if (selected.retainedAttemptId)
-            return await withManagedPlan(projectRoot, selected, () =>
-                resolvePlanWithPrimaryRecovery(projectRoot, selected.planName),
-            );
-        return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(selected.planId) };
-    }
     if (!packageSelection && !currentPackageSelection()) {
         await prepareWorktreeRegistry(projectRoot);
         const local = await importLocalPlanReference(projectRoot, planArg);

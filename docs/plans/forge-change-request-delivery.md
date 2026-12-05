@@ -358,7 +358,7 @@ conform to the same application state model rather than create parallel lifecycl
   delivery receipts outside Plan Markdown.
 - `src/shared/worktree-registry.js` — retain live execution and publication identity until finalization and cleanup are
   proven.
-- `src/shared/work-records/auto-generation.ts` and generation/reconciliation modules — reuse Recorder, backlinks,
+- `@runwield/workflow/work-record-recording` and `@runwield/plans/checkout-work-records` — reuse Recorder, backlinks,
   supersession, indexing, and idempotent source-Plan identity after merge proof.
 - `src/shared/ticket-references.ts`, Plan serialization, Slicer, Workspace Ticket display, and Work Record ticket
   aggregation — reuse the complete existing URL-preservation path.

@@ -1,15 +1,18 @@
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { getCwd } from "../../constants.ts";
+import { getCwd, getHomeDir } from "../../constants.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { parseRemoteInteractiveConfig } from "./entry.ts";
 
 import process from "node:process";
 
-async function privateEntry(args: string[], input?: string) {
+async function privateEntry(args: string[], input?: string, env?: Record<string, string>) {
     const child = spawnNativeProcess(process.execPath, {
         cwd: getCwd(),
-        args: ["run", ...[], "src/cli.ts", ...args],
+        args: ["run", "src/cli.ts", ...args],
+        env,
         stdin: input === undefined ? "null" : "piped",
         stdout: "piped",
         stderr: "piped",
@@ -62,12 +65,38 @@ test("remote view rejects an unfinished input header", async () => {
     assertStringIncludes(result.stderr, "configuration is missing or incomplete");
 });
 
+test("a shell Plan Store requires both settings and rejects a path without a mount", async () => {
+    const cwd = getCwd();
+    const missingOwner = await privateEntry(["wr", "list"], undefined, { WLD_PERSONAL_STORE_ROOT: cwd });
+    assertEquals(missingOwner.code, 1);
+    assertStringIncludes(missingOwner.stderr, "WLD_PERSONAL_STORE_OWNER");
+    assertEquals(missingOwner.stdout, "");
+
+    if (process.platform === "linux") {
+        const directory = await mkdtemp(join(getHomeDir(), "detached-plan-store-"));
+        try {
+            const detached = await privateEntry(["wr", "list"], undefined, {
+                WLD_PERSONAL_STORE_ROOT: directory,
+                WLD_PERSONAL_STORE_OWNER: "/laptop/account",
+            });
+            assertEquals(detached.code, 1);
+            assertStringIncludes(detached.stderr, "path is not mounted");
+            assertEquals(detached.stdout, "");
+        } finally {
+            await rm(directory, { recursive: true });
+        }
+    }
+});
+
 test("remote bootstrap rejects invalid control identity, cwd, and mount roots", async () => {
     const config = {
         review: { socketPath: `/tmp/wld-remote-${"a".repeat(32)}/review.sock`, origin: "http://127.0.0.1:43127" },
         connection: { port: 1234, credential: "a".repeat(64) },
         cwd: "/remote/project",
-        resources: { globalRoot: "/private/verified-mount" },
+        resources: {
+            globalRoot: "/private/verified-mount",
+            personalOwner: { kind: "managed-remote", identity: "/laptop" },
+        },
         memoryCollection: "project@host-1234",
         view: { host: "host", cwd: "/remote/project", status: "Connected", trust: "Trusted", readiness: "Ready" },
     };
@@ -93,7 +122,10 @@ test("remote bootstrap rejects missing or unsafe review transport before TUI sta
     const config = {
         connection: { port: 1234, credential: "a".repeat(64) },
         cwd: "/remote/project",
-        resources: { globalRoot: "/private/verified-mount" },
+        resources: {
+            globalRoot: "/private/verified-mount",
+            personalOwner: { kind: "managed-remote", identity: "/laptop" },
+        },
         memoryCollection: "project@host-1234",
         view: { host: "host", cwd: "/remote/project", status: "Connected", trust: "Trusted", readiness: "Ready" },
     };

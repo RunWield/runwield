@@ -12,7 +12,6 @@ import {
 } from "@runwield/plans/collaboration-operation-receipts";
 import { PlanServerPushConflictError, prepareSharedPlanPush } from "@runwield/plans/collaboration-push";
 import { COLLABORATION_STATE_REMOTE_CANONICAL, normalizePlanServerUrl } from "@runwield/plans/format";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import {
     buildCollaborationUrl,
     parseCollaborationUrl,
@@ -28,7 +27,6 @@ import {
     resolveCompatibleSecretRecord,
 } from "../../shared/collaboration/secrets.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import { admitManagedPlanCheckout, pushManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
@@ -45,11 +43,7 @@ async function secretPaths(cwd: string, projectSecrets: boolean) {
 
 /** Bind the push to the Project owner for both entry points. */
 export function bindPlanPush(run: ReturnType<typeof bindProjectPlanStore>, mode: "retained" | "write" = "write") {
-    return (intent: PlanPushIntent) =>
-        run(
-            (cwd) => (managedPersonalStoreActive() ? pushManagedPlan(cwd, intent) : executeOwnedPlanPush(cwd, intent)),
-            mode,
-        );
+    return (intent: PlanPushIntent) => run((cwd) => executeOwnedPlanPush(cwd, intent), mode);
 }
 
 /** Resolve the CLI's checkout before pushing through the same owner as the public API. */
@@ -57,8 +51,7 @@ export async function pushPlanRevision({
     cwd = getCwd(),
     ...intent
 }: PushPlanRevisionOptions): Promise<OwnedPlanPushResult> {
-    if (managedPersonalStoreActive()) await admitManagedPlanCheckout(cwd);
-    else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
+    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) throw new Error("Plan push requires an admitted Project.");
     return await bindPlanPush(bindProjectPlanStore(admitted.projectId, { admitted }), "retained")(intent);

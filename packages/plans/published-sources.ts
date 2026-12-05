@@ -8,8 +8,6 @@ import {
     parsePlanFrontMatter,
     type PlanFrontMatter,
 } from "./format.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
-import { readManagedDeliverySources, readManagedDeliveredPublication } from "./managed-publication.ts";
 import { readPlanPackageInput, readPlanPackagePublication } from "./package-storage.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
 import { publicationCopiesForCheckout, type PackagePublicationReference } from "./publication-copies.ts";
@@ -44,9 +42,7 @@ export async function readPublishedDeliverySources(
     const reference = publicationReference(attempt);
     if (reference) {
         const confirmed = confirmedPublication(attempt.phase);
-        return managedPlanStoreActive()
-            ? await readManagedDeliverySources(root, reference, confirmed)
-            : await readOwnerDeliverySources(recordingOwner(root), reference, confirmed);
+        return await readOwnerDeliverySources(recordingOwner(root), reference, confirmed);
     }
     if (!attempt.artifactCommit) throw new Error("The delivered Plan artifact commit is missing.");
     const delivered = await readSource(root, attempt.artifactCommit, attempt.planName);
@@ -83,9 +79,7 @@ export async function readPublishedRecordMarkdown(
 
     const reference = publicationReference(attempt);
     if (reference) {
-        const manifest = managedPlanStoreActive()
-            ? await readManagedDeliveredPublication(root, reference)
-            : await readOwnerDeliveredPublication(recordingOwner(root), reference);
+        const manifest = await readOwnerDeliveredPublication(recordingOwner(root), reference);
         return manifest.preparedRecord?.path === path
             ? manifest.preparedRecord.text
             : manifest.copies.find((copy) => copy.kind === "work-record" && copy.path === path)?.text || null;

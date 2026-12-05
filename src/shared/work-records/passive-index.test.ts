@@ -156,8 +156,9 @@ async function verifyIndexSearch(hasCanonicalRecords: boolean, scenario: IndexSe
     const root = await realpath(await fixture.checkout());
     try {
         await enterProjectRuntime(root);
+        const index = createWorkRecordMnemotecaFixture();
         if (hasCanonicalRecords) {
-            await restoreWorkRecordDocument(
+            const record = await restoreWorkRecordDocument(
                 root,
                 {
                     kind: "work_record",
@@ -171,6 +172,7 @@ async function verifyIndexSearch(hasCanonicalRecords: boolean, scenario: IndexSe
                 },
                 "# Current example\n\n## Summary\n\nCurrent knowledge.\n",
             );
+            await workRecordIndex.sync(root, record, { mnemotecaPort: index });
         }
         const database = canonicalDatabase(root);
         const collection = await inspectWorkRecordIndex.collectionName(root);
@@ -198,6 +200,7 @@ async function verifyIndexSearch(hasCanonicalRecords: boolean, scenario: IndexSe
             mnemotecaPort: {
                 run(args, command) {
                     deepEqual(command, { cwd: root, env: { MNEMOTECA_DB_PATH: database } });
+                    if (args[0] === "tags" && hasCanonicalRecords) return index.run(args, command);
                     const step = steps.shift();
                     ok(step, `Unexpected Mnemoteca command: ${args[0]}`);
                     deepEqual(args, expectedArgs[step[0]]);

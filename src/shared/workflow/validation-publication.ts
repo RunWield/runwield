@@ -1,4 +1,4 @@
-import { formatWorkRecordRetryCommand } from "../work-records/auto-generation.ts";
+import { formatWorkRecordRetryCommand } from "@runwield/workflow/work-record-recording";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
@@ -351,7 +351,10 @@ async function runLockedPublicationPhase(
                 : undefined;
         const workRecordSource = context.nonGitInPlace
             ? recording?.recordingPlanId && recording.recordingPlanId !== args.triageMeta.planId
-                ? { planId: recording.recordingPlanId, recordId: recording.recordId }
+                ? {
+                      planId: recording.recordingPlanId,
+                      recordId: "recordId" in recording ? recording.recordId : undefined,
+                  }
                 : await checkoutWorkRecords.bindRetainedInPlaceSource(
                       context.executionCwd || context.projectRoot,
                       args.planName,
@@ -1063,15 +1066,15 @@ export async function buildVerifiedResult(
             ? await saveDeliveredWorkRecordEvidence(projectRoot, publication, recordMarkdown)
             : null;
     if (recordArtifact) evidence.artifacts.push(recordArtifact);
+    const backlink = recordingOwner?.attrs.workRecord;
+    const displayedPath = publication
+        ? recordArtifact?.path
+        : await checkoutWorkRecords.resolveBacklinkPath(projectRoot, backlink);
     const deliveryReport = buildDeliveryReport({
         planName: args.planName,
         attrs: {
             ...deliveredAttrs,
-            workRecord: publication
-                ? recordArtifact
-                    ? { ...recordingOwner?.attrs.workRecord, path: recordArtifact.path }
-                    : undefined
-                : recordingOwner?.attrs.workRecord,
+            workRecord: backlink && (!publication || displayedPath) ? { ...backlink, path: displayedPath } : undefined,
         },
         planPath: !publication && local?.path ? relative(projectRoot, local.path).replaceAll("\\", "/") : undefined,
         publication,

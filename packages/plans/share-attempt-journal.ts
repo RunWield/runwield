@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFileSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { enter } from "@runwield/project-runtime";
+import { projectCollaborationDirectory } from "@runwield/project-runtime/layout";
 import { projects, type ProjectId, type ProjectStoreIdentity } from "@runwield/projects";
 import { ensurePrivateDir, openNativeFileLock, syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
-import { getHomeDir } from "@runwield/resources/home";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import { normalizePlanServerUrl } from "./format.ts";
 import {
@@ -97,15 +97,6 @@ function readAttempt(
     };
 }
 
-async function projectAttemptDirectory(project: ProjectStoreIdentity): Promise<string> {
-    if (projects.home.isOwner(project)) {
-        projects.home.assertStoreIdentity(project);
-        return join(projects.home.storeLocation(project), "internal", "plan-share-attempts");
-    }
-    const layout = await enter(project);
-    return join(dirname(layout.primary.projectSecretStorePath), "plan-share-attempts");
-}
-
 async function withAttempt<Result>(
     project: ProjectStoreIdentity,
     planId: PlanId,
@@ -113,8 +104,12 @@ async function withAttempt<Result>(
 ): Promise<Result> {
     if (!isPlanId(planId)) throw new Error("Plan sharing requires a durable Plan ID.");
     const { projectId } = project;
-    const globalDirectory = join(getHomeDir(), ".wld", "plan-share-attempts");
-    const projectDirectory = await projectAttemptDirectory(project);
+    if (!projects.home.isOwner(project)) await enter(project);
+    const globalDirectory = join(projects.home.personalRoot(project), "plan-share-attempts");
+    const projectDirectory = join(projectCollaborationDirectory(project), "plan-share-attempts");
+    const globalEntries = lstatSync(globalDirectory, { throwIfNoEntry: false });
+    if (globalEntries && !globalEntries.isDirectory())
+        throw new Error("Plan sharing storage must use a real directory.");
     const key = createHash("sha256")
         .update(JSON.stringify([projectId, planId]))
         .digest("hex");
@@ -125,9 +120,11 @@ async function withAttempt<Result>(
     let active = false;
     const assertActive = () => {
         if (!active) throw new Error("The Plan sharing attempt lock is no longer held.");
+        projects.home.personalRoot(project);
     };
     try {
         await lock.lock(true);
+        projects.home.personalRoot(project);
         const globalAttempt = readAttempt(globalPath, projectId, planId, false);
         const projectAttempt = readAttempt(projectPath, projectId, planId, true);
         if (globalAttempt && projectAttempt) throw new Error("Conflicting pending Plan sharing attempts.");

@@ -3,13 +3,6 @@ import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { loadPlan } from "./checkout-plan-read.ts";
 import { isChildFeaturePlan, isProjectPlan, type PlanFrontMatter } from "./format.ts";
 import { loadPackageWorkflowPlan, selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
-import { readManagedPlan } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
-import {
-    readManagedDeliverySources,
-    readManagedRecordingContext,
-    settleManagedPublication,
-} from "./managed-publication.ts";
 import { readPlanPackage } from "./package-storage.ts";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { currentPackageSelection } from "./project-workflow-scope.ts";
@@ -57,25 +50,11 @@ function withCanonicalBacklink(
 const conflictingRetryMessage =
     "The recording owner already links a different Work Record. This delivery’s record was not changed.";
 
-/** Recheck the admitted writing owner before reserving or generating for a published attempt. */
-export function assertPublishedWorkRecordRetry(source: WorkRecordSource, workRecord: PlanFrontMatter["workRecord"]) {
-    if (conflictsWithPublishedRetry(source, workRecord)) throw new Error(conflictingRetryMessage);
-}
-
 /** Inspect source and backlink evidence without recreating a missing checkout Plan. */
 export async function inspectPublishedWorkRecordSource(
     root: string,
     planName: string,
 ): Promise<PublishedWorkRecordSource | null> {
-    if (managedPlanStoreActive()) {
-        const reference = (await readManagedRecordingContext(planName, false))?.publishedReference;
-        if (!reference) return null;
-        const source = (await readManagedDeliverySources(root, reference, true)).workRecordOwner;
-        if (!source) return null;
-        const current = await readManagedPlan(root, source.planId);
-        if (!current) throw new Error("Recording owner is unavailable.");
-        return withCanonicalBacklink(source, current.attrs.workRecord, current.revision);
-    }
     const selection = currentPackageSelection();
     if (selection) {
         const selected = await selectedPackage(planName);
@@ -170,7 +149,6 @@ export async function retainPublishedWorkRecordSource(root: string, attempt: Del
         throw new Error("Recording source requires confirmed publication.");
     }
     const reference = publicationReference(attempt);
-    if (managedPlanStoreActive() && reference) return await settleManagedPublication(root, reference);
     if (reference) {
         const { workRecordOwner } = await readPublishedDeliverySources(root, attempt);
         if (!workRecordOwner) return;

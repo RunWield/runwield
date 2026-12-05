@@ -5,10 +5,8 @@ import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
-import { connectOwner } from "../shared/remote/authenticated-plan-store-fixture.ts";
 import { recordPlanEvent } from "../shared/testing/plan-state-fixture.ts";
 import { join } from "node:path";
-import { PreparedProjectStore } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
@@ -21,7 +19,7 @@ import { git } from "../shared/git-test-fixture.ts";
 import { recordingFixture } from "../shared/workflow/testing/package-recording-fixture.ts";
 
 for (const plans of [false, true]) {
-    test(`home-owned recording retains independent execution policy with Plan copies ${plans}`, async () => {
+    test(`recording retains independent execution policy with Plan copies ${plans}`, async () => {
         const fixture = await publicationFixture();
         try {
             const owner = await projects.home.register({
@@ -29,47 +27,31 @@ for (const plans of [false, true]) {
                 repositoryId: fixture.identity.repositoryId,
                 displayName: "Execution policy",
             });
-            const service = new PreparedProjectStore(owner);
-            const candidate = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
-            await fixture.stageCandidate(candidate);
-            const initial = await service.execute({ kind: "read", planId: "plan-one", resource: "context.md" });
-            ok("revision" in initial.result);
-            const seal = () =>
+            const scope = <T>(run: () => Promise<T>) =>
                 projects.home.withOwner(owner, () =>
-                    checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", () =>
-                        checkoutPlanPublication.seal("one", fixture.workflow.worktreeId!, candidate, "main", true),
-                    ),
+                    checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", run),
                 );
+            const candidate = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
+            const attemptId = fixture.workflow.worktreeId!;
+            await fixture.stageCandidate(candidate);
+            const seal = () => scope(() => checkoutPlanPublication.seal("one", attemptId, candidate, "main", true));
             await rejects(seal(), /settings must be frozen/);
-            const command = {
-                kind: "freeze-publication-policy" as const,
-                operationId: randomUUID(),
-                planId: "plan-one",
-                expectedRevision: initial.result.revision!,
-                attemptId: fixture.workflow.worktreeId!,
-                policy: { plans, workRecords: !plans, autoGenerateRecords: !plans },
-            };
+            const policy = { plans, workRecords: !plans, autoGenerateRecords: !plans };
             await rejects(
-                service.execute({ ...command, operationId: randomUUID(), attemptId: "another-attempt" }),
+                scope(() => checkoutPlanPublication.freezePolicy("one", "another-attempt", policy)),
                 /different execution attempt/,
             );
-            const outcome = await service.execute(command);
-            equal("status" in outcome.result && outcome.result.status, "completed");
-            // A replacement service reconciles the original operation and keeps its exact outcome.
-            const restarted = new PreparedProjectStore(owner);
-            deepEqual(await restarted.execute(command), outcome);
-            const current = await restarted.execute({ kind: "read", planId: "plan-one", resource: "context.md" });
-            ok("revision" in current.result);
-            await restarted.execute({
-                ...command,
-                operationId: randomUUID(),
-                expectedRevision: current.result.revision!,
-                policy: { plans: !plans, workRecords: plans, autoGenerateRecords: plans },
-            });
+            await scope(() => checkoutPlanPublication.freezePolicy("one", attemptId, policy));
+            await scope(() => checkoutPlanPublication.freezePolicy("one", attemptId, policy));
+            await scope(() =>
+                checkoutPlanPublication.freezePolicy("one", attemptId, {
+                    plans: !plans,
+                    workRecords: plans,
+                    autoGenerateRecords: plans,
+                }),
+            );
             const reference = await seal();
-            const result = await restarted.execute({ kind: "read-publication", planId: "plan-one", reference });
-            ok("manifest" in result.result);
-            const manifest = result.result.manifest;
+            const manifest = await readPlanPackagePublication(owner, reference);
             const store = openProjectPlanStore(owner.projectId, { admitted: owner });
             const copies = await store.publicationCopies.read(reference);
             deepEqual(copies, manifest.copies);
@@ -118,12 +100,7 @@ for (const stage of ["recording", "publication"] as const) {
                     checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", run),
                 );
             const { read } = await import("../shared/testing/plan-package-fixture.ts");
-            const service = new PreparedProjectStore(owner);
-            const readManifest = async (reference: typeof original) => {
-                const { result } = await service.execute({ kind: "read-publication", planId: "plan-one", reference });
-                ok("manifest" in result);
-                return result.manifest;
-            };
+            const readManifest = (reference: typeof original) => readPlanPackagePublication(owner, reference);
             const before = await read(owner);
             equal(Object.hasOwn(before.metadata.workflow!, "publicationPolicy"), false);
             const frozen = await readManifest(original);
@@ -224,38 +201,23 @@ for (const prepared of [false, true]) {
             const readArtifacts = async () =>
                 await Promise.all((await readdir(folder)).sort().map((file) => readFile(join(folder, file), "utf8")));
             const artifacts = await readArtifacts();
-            const service = new PreparedProjectStore(owner);
-            const initial = await service.execute({ kind: "read", planId: "plan-one", resource: "context.md" });
-            ok("revision" in initial.result);
-            await service.execute({
-                kind: "freeze-publication-policy",
-                operationId: randomUUID(),
-                planId: "plan-one",
-                expectedRevision: initial.result.revision!,
-                attemptId,
-                policy: changed,
-            });
+            await fixture.scope(() => checkoutPlanPublication.freezePolicy("one", attemptId, changed));
             deepEqual((await read(owner)).metadata, stopped.metadata);
-            const request = {
-                kind: "seal-publication" as const,
-                operationId: randomUUID(),
-                planId: "plan-one",
-                expectedRevision: initial.result.revision!,
-                attemptId,
-                validatedCommit: candidate,
-                targetBranch: "main",
-                preparation: true,
-                publicationPolicy: changed,
-            };
-            await rejects(
-                service.execute({ ...request, operationId: randomUUID(), targetBranch: "another-branch" }),
-                /Durable publication input does not match this attempt/,
-            );
+            const seal = (targetBranch: string, isPreparation: boolean) =>
+                fixture.scope(() =>
+                    checkoutPlanPublication.seal(
+                        "one",
+                        attemptId,
+                        candidate,
+                        targetBranch,
+                        isPreparation,
+                        undefined,
+                        changed,
+                    ),
+                );
+            await rejects(seal("another-branch", true), /Durable publication input does not match this attempt/);
             deepEqual((await read(owner)).metadata.workflow?.recordingPreparation, preparation);
-            const reply = await service.execute(request);
-            ok("snapshotId" in reply.result);
-            equal(reply.result.snapshotId, final.inputId);
-            equal(reply.result.snapshotDigest, final.digest);
+            deepEqual(await seal("main", true), final);
             const resumed = await projects.home.withOwner(owner, () =>
                 checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", () =>
                     checkoutPlanPublication.prepareRecording("one", attemptId, candidate, "main", changed),
@@ -266,18 +228,7 @@ for (const prepared of [false, true]) {
             deepEqual(recovered.metadata.workflow?.publication, final);
             deepEqual(recovered.metadata.workflow?.recordingPreparation, preparation);
             equal(recovered.metadata.workflow?.publicationPolicy, undefined);
-            const active = await service.execute({ kind: "read", planId: "plan-one", resource: "context.md" });
-            ok("revision" in active.result);
-            await rejects(
-                service.execute({
-                    ...request,
-                    operationId: randomUUID(),
-                    expectedRevision: active.result.revision!,
-                    targetBranch: "another-branch",
-                    preparation: false,
-                }),
-                /Durable publication input does not match this attempt/,
-            );
+            await rejects(seal("another-branch", false), /Durable publication input does not match this attempt/);
             deepEqual((await read(owner)).metadata, recovered.metadata);
             deepEqual(await readArtifacts(), artifacts);
         } finally {
@@ -323,201 +274,97 @@ async function markCandidateReviewed(fixture: PublicationFixture, attemptId: str
 }
 
 for (const stage of ["recording", "final", "both"] as const) {
-    for (const host of ["checkout", "classic remote", "combined remote"] as const) {
-        test(`${host} advances a reviewed candidate from historical ${stage} saved before acknowledgement`, async () => {
-            const fixture = await publicationFixture(true);
-            let connection: Awaited<ReturnType<typeof connectOwner>> | undefined;
-            try {
-                const { read } = await import("../shared/testing/plan-package-fixture.ts");
-                const attemptId = fixture.workflow.worktreeId!;
-                const firstCommit = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
-                const before = await read(fixture.identity);
-                const metadataPath = join(before.path, "plan.wld.json");
-                const metadataBeforeSeal = await readFile(metadataPath);
-                const recording =
-                    stage !== "final"
-                        ? await fixture.scope(() =>
-                              checkoutPlanPublication.seal("one", attemptId, firstCommit, "main", true, legacyPolicy),
-                          )
-                        : undefined;
-                const final =
-                    stage !== "recording"
-                        ? await fixture.scope(() =>
-                              checkoutPlanPublication.seal("one", attemptId, firstCommit, "main", false, legacyPolicy),
-                          )
-                        : undefined;
-                const original = (final ?? recording)!;
-                const originalManifest = await readPlanPackagePublication(fixture.identity, original);
-                // Keep the immutable files and revert the acknowledgement, as after a process stop.
-                await writeFile(metadataPath, metadataBeforeSeal);
-                const candidate = await advanceReviewedCandidate(fixture, attemptId);
+    test(`The checkout advances a reviewed candidate from historical ${stage} saved before acknowledgement`, async () => {
+        const fixture = await publicationFixture(true);
+        try {
+            const { read } = await import("../shared/testing/plan-package-fixture.ts");
+            const attemptId = fixture.workflow.worktreeId!;
+            const firstCommit = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
+            const before = await read(fixture.identity);
+            const metadataPath = join(before.path, "plan.wld.json");
+            const metadataBeforeSeal = await readFile(metadataPath);
+            const recording =
+                stage !== "final"
+                    ? await fixture.scope(() =>
+                          checkoutPlanPublication.seal("one", attemptId, firstCommit, "main", true, legacyPolicy),
+                      )
+                    : undefined;
+            const final =
+                stage !== "recording"
+                    ? await fixture.scope(() =>
+                          checkoutPlanPublication.seal("one", attemptId, firstCommit, "main", false, legacyPolicy),
+                      )
+                    : undefined;
+            const original = (final ?? recording)!;
+            const originalManifest = await readPlanPackagePublication(fixture.identity, original);
+            // Keep the immutable files and revert the acknowledgement, as after a process stop.
+            await writeFile(metadataPath, metadataBeforeSeal);
+            const candidate = await advanceReviewedCandidate(fixture, attemptId);
 
-                const owner =
-                    host === "checkout"
-                        ? fixture.identity
-                        : await projects.home.register({
-                              projectId: fixture.identity.projectId,
-                              repositoryId: fixture.identity.repositoryId,
-                              displayName: "Interrupted publication",
-                          });
-                const artifacts = join(
-                    owner.executionAccountHome,
-                    ".wld",
-                    "projects",
-                    owner.projectId,
-                    "internal",
-                    "plan-packages",
-                    "publications",
-                );
-                const beforeBytes = await readFile(metadataPath);
-                const originalFiles = (await readdir(artifacts)).sort();
-                const originalBytes = await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file))));
-                const stopped = await read(owner);
-                equal(stopped.metadata.workflow?.recordingPreparation, undefined);
-                equal(stopped.metadata.workflow?.publication, undefined);
-                equal(stopped.metadata.workflow?.publicationPolicy, undefined);
+            const owner = fixture.identity;
+            const artifacts = join(
+                owner.executionAccountHome,
+                ".wld",
+                "projects",
+                owner.projectId,
+                "internal",
+                "plan-packages",
+                "publications",
+            );
+            const beforeBytes = await readFile(metadataPath);
+            const originalFiles = (await readdir(artifacts)).sort();
+            const originalBytes = await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file))));
+            const stopped = await read(owner);
+            equal(stopped.metadata.workflow?.recordingPreparation, undefined);
+            equal(stopped.metadata.workflow?.publication, undefined);
+            equal(stopped.metadata.workflow?.publicationPolicy, undefined);
 
-                if (projects.home.isOwner(owner)) connection = await connectOwner(owner);
-                const client = connection?.client;
-                const revision = async () => {
-                    if (!client) throw new Error("Expected an authenticated Plan Store client");
-                    const { result } = await client.execute({
-                        kind: "read",
-                        planId: "plan-one",
-                        resource: "context.md",
-                    });
-                    ok("revision" in result && result.revision);
-                    return result.revision;
-                };
-                const seal = async (
-                    targetBranch: string,
-                    preparation: boolean,
-                    operationId = randomUUID(),
-                    validatedCommit = candidate,
-                ) => {
-                    if (!client)
-                        return await fixture.scope(() =>
-                            checkoutPlanPublication.seal(
-                                "one",
-                                attemptId,
-                                validatedCommit,
-                                targetBranch,
-                                preparation,
-                                undefined,
-                                currentPolicy,
-                            ),
-                        );
-                    const { result } = await client.execute({
-                        kind: "seal-publication",
-                        operationId,
-                        expectedRevision: await revision(),
-                        planId: "plan-one",
+            const seal = (targetBranch: string, preparation: boolean) =>
+                fixture.scope(() =>
+                    checkoutPlanPublication.seal(
+                        "one",
                         attemptId,
-                        validatedCommit,
+                        candidate,
                         targetBranch,
                         preparation,
-                        ...(host === "combined remote" ? { publicationPolicy: currentPolicy } : {}),
-                    });
-                    ok("snapshotId" in result && result.snapshotId && result.snapshotDigest);
-                    return { ...original, inputId: result.snapshotId, digest: result.snapshotDigest };
-                };
-                if (client && host === "classic remote") {
-                    await client.execute({
-                        kind: "freeze-publication-policy",
-                        operationId: randomUUID(),
-                        planId: "plan-one",
-                        expectedRevision: await revision(),
-                        attemptId,
-                        policy: currentPolicy,
-                    });
-                    deepEqual(await readFile(metadataPath), beforeBytes);
-                }
-
-                if (client) {
-                    const operationId = randomUUID();
-                    await rejects(seal("another-branch", false, operationId), { status: 409 });
-                    const { result } = await client.execute({ kind: "reconcile", planId: "plan-one", operationId });
-                    deepEqual(result, { operationId, status: "unstarted" });
-                } else
-                    await rejects(
-                        seal("another-branch", false),
-                        /different.*attempt|does not match this candidate|belongs to another delivery attempt/,
-                    );
-                deepEqual(await readFile(metadataPath), beforeBytes);
-                deepEqual((await readdir(artifacts)).sort(), originalFiles);
-                deepEqual(
-                    await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))),
-                    originalBytes,
+                        undefined,
+                        currentPolicy,
+                    ),
                 );
+            await rejects(
+                seal("another-branch", false),
+                /different.*attempt|does not match this candidate|belongs to another delivery attempt/,
+            );
+            deepEqual(await readFile(metadataPath), beforeBytes);
+            deepEqual((await readdir(artifacts)).sort(), originalFiles);
+            deepEqual(await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))), originalBytes);
 
-                if (host === "combined remote" && client) {
-                    const refuse = async (validatedCommit: string) => {
-                        for (const preparation of [true, false]) {
-                            const operationId = randomUUID();
-                            const metadata = await readFile(metadataPath);
-                            await rejects(seal("main", preparation, operationId, validatedCommit), { status: 409 });
-                            const { result } = await client.execute({
-                                kind: "reconcile",
-                                planId: "plan-one",
-                                operationId,
-                            });
-                            deepEqual(result, { operationId, status: "unstarted" });
-                            deepEqual(await readFile(metadataPath), metadata);
-                            deepEqual((await readdir(artifacts)).sort(), originalFiles);
-                            deepEqual(
-                                await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))),
-                                originalBytes,
-                            );
-                        }
-                    };
-                    await refuse(candidate);
-                    await fixture.stageCandidate(firstCommit);
-                    await refuse(candidate);
-                    await markCandidateReviewed(fixture, attemptId);
-                    await git(fixture.root, ["branch", "another-branch", "main"]);
-                    await fixture.stageCandidate(candidate, "another-branch");
-                    await refuse(candidate);
-                    await markCandidateReviewed(fixture, attemptId);
-                    await fixture.stageCandidate(candidate);
-                    const unrelated = await git(fixture.root, ["rev-parse", "main"]);
-                    ok(unrelated !== candidate && unrelated !== firstCommit);
-                    await refuse(unrelated);
-                } else {
-                    await fixture.stageCandidate(candidate);
-                }
+            await fixture.stageCandidate(candidate);
 
-                // When a final source exists, preparation must return a final reference and skip the Recorder.
-                const published = await seal("main", final !== undefined);
-                const manifest = await readPlanPackagePublication(owner, published);
-                equal(manifest.stage, undefined);
-                equal(manifest.validatedCommit, candidate);
-                equal(manifest.targetBranch, "main");
-                ok(published.inputId !== original.inputId);
-                equal(manifest.planCopies, legacyPolicy.plans);
-                equal(manifest.workRecordCopies, originalManifest.workRecordCopies);
-                equal(manifest.autoGenerateRecords, originalManifest.autoGenerateRecords);
-                deepEqual(manifest.members, originalManifest.members);
-                deepEqual(manifest.copies, originalManifest.copies);
-                equal(manifest.preparedRecord, undefined);
-                const recovered = await read(owner);
-                deepEqual(
-                    recovered.metadata.workflow?.recordingPreparation,
-                    stage === "recording" ? recording : undefined,
-                );
-                deepEqual(recovered.metadata.workflow?.publication, published);
-                equal(recovered.metadata.workflow?.publicationPolicy, undefined);
-                deepEqual(await seal("main", false), published);
-                equal((await readdir(artifacts)).length, originalFiles.length + 1);
-                deepEqual(
-                    await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))),
-                    originalBytes,
-                );
-            } finally {
-                await connection?.close();
-                await fixture.cleanup();
-            }
-        });
-    }
+            // When a final source exists, preparation must return a final reference and skip the Recorder.
+            const published = await seal("main", final !== undefined);
+            const manifest = await readPlanPackagePublication(owner, published);
+            equal(manifest.stage, undefined);
+            equal(manifest.validatedCommit, candidate);
+            equal(manifest.targetBranch, "main");
+            ok(published.inputId !== original.inputId);
+            equal(manifest.planCopies, legacyPolicy.plans);
+            equal(manifest.workRecordCopies, originalManifest.workRecordCopies);
+            equal(manifest.autoGenerateRecords, originalManifest.autoGenerateRecords);
+            deepEqual(manifest.members, originalManifest.members);
+            deepEqual(manifest.copies, originalManifest.copies);
+            equal(manifest.preparedRecord, undefined);
+            const recovered = await read(owner);
+            deepEqual(recovered.metadata.workflow?.recordingPreparation, stage === "recording" ? recording : undefined);
+            deepEqual(recovered.metadata.workflow?.publication, published);
+            equal(recovered.metadata.workflow?.publicationPolicy, undefined);
+            deepEqual(await seal("main", false), published);
+            equal((await readdir(artifacts)).length, originalFiles.length + 1);
+            deepEqual(await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))), originalBytes);
+        } finally {
+            await fixture.cleanup();
+        }
+    });
 }
 
 test("recording on an active reviewed candidate advances the prior final rather than replaying another commit", async () => {
@@ -623,9 +470,8 @@ test("conflicting retained candidates leave the owner's Plan and immutable files
     }
 });
 
-test("authenticated candidate advancement preserves the finished Recorder outcome and its single copy", async () => {
+test("Candidate advancement preserves the finished Recorder outcome and its single copy", async () => {
     const fixture = await recordingFixture({ plans: true, workRecords: true });
-    let connection: Awaited<ReturnType<typeof connectOwner>> | undefined;
     try {
         const { read } = await import("../shared/testing/plan-package-fixture.ts");
         const stopped = await fixture.validate({ boundary: "manifest" });
@@ -669,35 +515,14 @@ test("authenticated candidate advancement preserves the finished Recorder outcom
         const artifacts = join(projects.home.storeLocation(owner), "internal", "plan-packages", "publications");
         const originalFiles = (await readdir(artifacts)).sort();
         const originalBytes = await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file))));
-        connection = await connectOwner(owner);
-        const { client } = connection;
         const changed = { plans: false, workRecords: false, autoGenerateRecords: false };
-        const seal = async () => {
-            const { result: current } = await client.execute({
-                kind: "read",
-                planId: "plan-one",
-                resource: "context.md",
-            });
-            ok("revision" in current && current.revision);
-            const { result } = await client.execute({
-                kind: "seal-publication",
-                planId: "plan-one",
-                expectedRevision: current.revision,
-                operationId: randomUUID(),
-                attemptId,
-                validatedCommit: candidate,
-                targetBranch: "main",
-                preparation: true,
-                publicationPolicy: changed,
-            });
-            ok("snapshotId" in result && result.snapshotId && result.snapshotDigest);
-            return { ...firstSeal, inputId: result.snapshotId, digest: result.snapshotDigest };
-        };
+        const seal = () =>
+            fixture.scope(() =>
+                checkoutPlanPublication.seal("one", attemptId, candidate, "main", true, undefined, changed),
+            );
         const next = await seal();
         ok(next.inputId !== firstSeal.inputId);
-        const { result } = await client.execute({ kind: "read-publication", planId: "plan-one", reference: next });
-        ok("manifest" in result);
-        const { manifest } = result;
+        const manifest = await readPlanPackagePublication(owner, next);
         equal(manifest.stage, undefined, "A final seal skips a new Recorder turn.");
         equal(manifest.validatedCommit, candidate);
         equal(manifest.targetBranch, "main");
@@ -723,7 +548,6 @@ test("authenticated candidate advancement preserves the finished Recorder outcom
         equal((await readdir(artifacts)).length, originalFiles.length + 1);
         deepEqual(await Promise.all(originalFiles.map((file) => readFile(join(artifacts, file)))), originalBytes);
     } finally {
-        await connection?.close();
         await fixture.cleanup();
     }
 });

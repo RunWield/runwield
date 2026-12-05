@@ -4,8 +4,6 @@ import { EPIC_INTEGRATION_REPORT_FILE_NAME, EPIC_MANUAL_QA_FILE_NAME } from "./f
 import { checkoutEpicArtifactPath } from "./artifact-files.ts";
 import { loadPlan } from "./checkout-plan-read.ts";
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
-import { readManagedPlan } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import {
     appendCheckoutQa,
     bindProjectPlanArtifacts,
@@ -18,7 +16,7 @@ import { PlanNotFoundError } from "./store-errors.ts";
 import type { ManualQaSection } from "./store.ts";
 
 async function workflowPlan(cwd: string, name: string) {
-    return managedPlanStoreActive() ? await readManagedPlan(cwd, name) : await loadPlan(cwd, name);
+    return await loadPlan(cwd, name);
 }
 
 function relativeArtifactPath(cwd: string, path: string): string {
@@ -28,7 +26,7 @@ function relativeArtifactPath(cwd: string, path: string): string {
 /** Workflow names and display paths survive for retained checkout attempts and existing metadata. */
 export async function workflowEpicArtifacts(cwd: string, epicName: string) {
     const owner = inspectLocalHomeStore(cwd);
-    const canonical = managedPlanStoreActive() || owner.kind === "local";
+    const canonical = owner.kind === "local";
     if (!canonical && owner.kind !== "retained-checkout") throw new Error("Epic artifacts require the admitted Plan.");
     const epic = await workflowPlan(cwd, epicName);
     if (!epic) throw new PlanNotFoundError(epicName);

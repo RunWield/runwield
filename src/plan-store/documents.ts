@@ -2,16 +2,13 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { saveRetainedCheckoutProse, writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projectPlanDocuments, type PlanDocumentView } from "@runwield/plans/project-plan-documents";
 import { isPlanId } from "@runwield/plans/format";
 import { isSharedPlanLocked, type CollaborationWriteOptions } from "@runwield/plans/collaboration-lock";
-import { readManagedDocument, saveManagedDocument, saveManagedProse } from "@runwield/plans/managed-plan-documents";
 
 export async function readPlanDocuments(planId: string, name = "context.md"): Promise<PlanDocumentView> {
-    if (managedPlanStoreActive()) return await readManagedDocument(planId, name);
     const owner = currentPackageProject();
     if (!owner) throw new Error("Package authority requires explicit admission.");
     return await projectPlanDocuments.forOwner(owner).readPlanDocuments(planId, name);
@@ -24,7 +21,6 @@ export async function savePlanDocument(
     body: string,
     options: CollaborationWriteOptions = {},
 ): Promise<PlanDocumentView> {
-    if (managedPlanStoreActive()) return await saveManagedDocument(planId, name, revision, body);
     const owner = currentPackageProject();
     if (!owner) throw new Error("Plan document access requires Project admission.");
     return await projectPlanDocuments.forOwner(owner).savePlanDocument(planId, name, revision, body, options);
@@ -53,8 +49,6 @@ export interface PlanDocumentIdentity {
 }
 /** Read one Plan resource through its admitted source, including retained execution documents. */
 export async function readPlanResource(cwd: string, identity: PlanDocumentIdentity, resource = "context.md") {
-    if (managedPlanStoreActive()) return await readManagedDocument(identity.planId, resource, cwd);
-
     return await readLocalHomeStore(
         cwd,
         async () => {
@@ -81,7 +75,6 @@ export async function readPlanResource(cwd: string, identity: PlanDocumentIdenti
 
 /** Replace prose against an observed revision while preserving all owner metadata. */
 export async function savePlanProse(cwd: string, name: string, body: string, expectedRevision: string) {
-    if (managedPlanStoreActive()) return await saveManagedProse(cwd, name, body, expectedRevision);
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     return await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
         if (currentPackageProject()) {

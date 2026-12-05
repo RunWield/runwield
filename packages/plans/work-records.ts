@@ -1,10 +1,6 @@
 import type { ValidationCheckpoint } from "./controller-state.ts";
 import type { PlanDeviation, PlanFrontMatter, TicketReference } from "./format.ts";
-import type {
-    WorkRecordCompletionMode,
-    WorkRecordFrontMatter,
-    WorkRecordScope,
-} from "./work-records/documents.ts";
+import type { WorkRecordCompletionMode, WorkRecordFrontMatter, WorkRecordScope } from "./work-records/documents.ts";
 
 import type { PackagePublicationReference } from "./publication-copies.ts";
 import type { RecordingPreparation } from "./work-records/retained-files.ts";
@@ -12,7 +8,7 @@ import { documents } from "./work-records/documents.ts";
 import { workRecordViews } from "./work-records/views.ts";
 
 export { approveWorkRecord, supersedeWorkRecord } from "./work-records/lifecycle.ts";
-export { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
+export { normalizeRecorderOutput, parseRecorderSections } from "./work-records/recorder-output.ts";
 export {
     attachEpicChildren,
     buildActiveWorkRecordSource,
@@ -40,6 +36,7 @@ export interface PlanRecordingContext {
     preparation?: PackagePublicationReference;
     autoGenerateRecords?: boolean;
     publishedReference?: PackagePublicationReference;
+    requiresPublicationProof?: boolean;
     preparedRecord?: RecordingPreparation;
 }
 

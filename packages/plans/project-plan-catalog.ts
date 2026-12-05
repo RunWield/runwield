@@ -18,8 +18,6 @@ import {
     type PlanTextLoaded as ParsedPlanText,
 } from "./format.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
-import { readManagedArchive } from "./managed-plan-catalog.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import { projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
@@ -303,12 +301,9 @@ async function loadArchivedPlanInProject(
 
 /** Read by durable identity from the bound Plan owner or its explicitly retained checkout. */
 export async function readProjectArchivedPlan(cwd: string, planId: PlanId): Promise<ProjectPlanDocument> {
-    const managed = managedPlanStoreActive();
     const identity = currentPackageProject();
-    if (identity && !managed) return await projectPlanFiles.forOwner(identity).readArchived(planId);
-    const resource = managed
-        ? await readManagedArchive(cwd, planId, true)
-        : await readLocalArchivedPlan(cwd, planId, true);
+    if (identity) return await projectPlanFiles.forOwner(identity).readArchived(planId);
+    const resource = await readLocalArchivedPlan(cwd, planId, true);
     if (!resource || resource.attrs.planId !== planId) throw new PlanNotFoundError(planId);
     return { ...projectPlanDocumentFields({ ...resource, relativePath: planArtifactReference(planId) }), planId };
 }

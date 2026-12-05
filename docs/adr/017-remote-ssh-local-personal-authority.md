@@ -4,7 +4,7 @@ status: accepted
 
 # Remote SSH with Local Personal Authority
 
-Last updated: 2026-10-26 EDT
+Last updated: 2026-12-04 EST
 
 ## Local home-store activation
 
@@ -13,6 +13,20 @@ under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project ca
 revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
 or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
 Session bundle authority and managed-remote personal ownership retain their existing contracts.
+
+## Plan Store access from SSH
+
+For file-backed Plans and Work Records, the SSH launcher mounts the personal Plan Store and starts ordinary `wld`
+in the remote checkout. The launcher supplies the store location. Plans opens it for the checkout's stable Project
+ID through the same filesystem driver used locally. Plan transitions, approval, history, recording and retry run
+through their usual owners on the machine running `wld`. Git publication evidence comes from that machine's checkout.
+In an existing Linux SSH shell, `WLD_PERSONAL_STORE_ROOT` selects the actual mountpoint and `WLD_PERSONAL_STORE_OWNER`
+identifies the laptop account by its absolute home path. The mount selects Plan and Work Record files, while the
+shell retains its execution home and its own Session, model, and Memory configuration.
+
+The personal trial supports **one machine writing the store at a time**. In a Mac-to-Linux SSHFS test, a second writer on the other machine could take the same native file lock. The launcher seals the directory underneath the mount. An active store refuses operations if the mounted directory changes identity. Reconnect opens the same project and Plan IDs. Simultaneous editing requires storage with verified cross-host locking.
+
+Earlier releases sent named Plan operations over the laptop connection. The mounted filesystem supersedes that adapter. Session persistence, model authentication and Memory follow their respective ownership decisions. [Filesystem qualification](../plans/runwield-package-architecture/work-record-recording.md#mounted-store-qualification)
 
 ## Context and Constraints
 
@@ -39,23 +53,7 @@ Split execution from personal authority:
 - Remote Core owns the TUI, Agent loop, and project tools. Workflow capabilities follow the same execution boundary;
   their product scope is defined in [Core Remote connection](../prd/runwield-core-prd.md#remote-connection).
 - The laptop owns authenticated model requests, personal-data services, and authoritative Session bundles.
-- Managed startup registers a home-only Project owner from trusted remote repository identity. The public Plan owner
-  routes named personal-store operations to that connection. Plans, native mutation locks, controllers, collaboration
-  secrets and Work Records stay laptop-owned without a laptop source checkout. Git registries, publication staging,
-  repair state and execution journals stay under the remote account's home Project tree. Staged adoption preserves
-  exact original attempt ownership; repository Plan and record copies still require explicit import.
-- Publication freezes delivery-copy settings from the execution repository. The laptop independently requests remote
-  Git proof before settling Git delivery or approving its records; a request saying publication succeeded is insufficient.
-  Non-Git completion instead matches the reserved attempt and an independent execution-host identity check. Its durable
-  receipt retains non-Git evidence without a commit or target branch and authorizes recording retries.
-  Reconnection retains operation IDs and proof. Disconnection never selects remote-account personal storage.
-- The laptop owner records review answer proof with the managed Plan operation. The proof binds the authenticated
-  Project and repository, Plan, operation, displayed revision, and a digest of the accepted answer. A reconnecting
-  [Workspace review](../prd/runwield-workspace-prd.md#browser-plan-review-and-workflow) uses a read-only lookup for
-  its original answer. The owner verifies completion and the digest of the saved decision before acknowledging.
-  The lookup sends digests and returns an acknowledgement without transferring review content, dispatch data, or
-  attachments. Earlier receipts without this proof require reopening the review after the live interaction ends.
-  Review writes request proof through transport metadata, preserving the original command identity across upgrades.
+- The execution host runs Plan review, publication, and Work Record settlement against the mounted store. A review checks the displayed revision. Publication freezes policy and verifies Git in the execution checkout. In-place delivery checks the reserved attempt there. Plans owns the resulting decisions, receipts and record links. A laptop checkout is optional.
 - OpenSSH supplies terminal transport and forwarding. A connection-scoped laptop service supplies model and personal
   operations; no permanent daemon or hosted Workspace dependency is required.
 - Remote SSHFS mounts the laptop's full `~/.wld` at a fresh private remote path through standard OpenSSH SFTP. Personal

@@ -698,6 +698,66 @@ test("missing established storage and a reused old root cannot create replacemen
     });
 });
 
+test(
+    "a manual SSH Plan mount preserves moved Session history and refuses the replaced checkout",
+    {
+        skip: process.platform !== "linux",
+    },
+    async () => {
+        await withHome(async (home) => {
+            const root = await realpath(await repository.checkout());
+            const replacement = await realpath(await repository.checkout());
+            const moved = `${root}-moved`;
+            try {
+                const saved = await seed(root);
+                const originalTranscript = await readFile(saved.path);
+                await rename(root, moved);
+                await rename(replacement, root);
+                await child(
+                    moved,
+                    `
+                import { deepEqual, equal, rejects, throws } from "node:assert/strict";
+                import { configureShellPlanStore } from ${JSON.stringify(import.meta.resolve("@runwield/resources/personal"))};
+                import { projects } from ${JSON.stringify(identityModule)};
+                import { openLocalFileSessionStore } from ${JSON.stringify(storeModule)};
+                import { liveSession } from ${JSON.stringify(resumeModule)};
+                const root = ${JSON.stringify(root)};
+                const moved = ${JSON.stringify(moved)};
+                const projectId = ${JSON.stringify(saved.project.projectId)};
+                const transcript = ${JSON.stringify(saved.path)};
+                configureShellPlanStore("/proc", "/laptop/account");
+                const plan = projects.launch.current();
+                equal(plan.personalOwner.identity, "/laptop/account");
+                equal(projects.home.personalRoot(plan), "/proc");
+                deepEqual(projects.storage.launchContext().personalOwner, {
+                    kind: "execution-account",
+                    identity: ${JSON.stringify(home)},
+                });
+                await projects.launch.withContext(plan, async () => {
+                    const store = openLocalFileSessionStore();
+                    try {
+                        deepEqual((await liveSession.listResumable(moved, store)).map(({ path }) => path), [transcript]);
+                        const project = store.ensureRuntimeProject({ root: moved });
+                        equal(project.projectId, projectId);
+                        deepEqual(projects.storage.sessionRoots(projectId), [moved]);
+                        throws(() => store.ensureRuntimeProject({ root }), /another Project identity/);
+                        await rejects(liveSession.listResumable(root, store), /another Project identity/);
+                    } finally {
+                        store.close();
+                    }
+                });
+            `,
+                );
+                deepEqual(await readFile(saved.path), originalTranscript);
+            } finally {
+                await rm(root, { recursive: true, force: true });
+                await rm(moved, { recursive: true, force: true });
+                await rm(replacement, { recursive: true, force: true });
+            }
+        });
+    },
+);
+
 test("runtime loading keeps tools in the selected checkout and settles into the same moved Session", async () => {
     await withHome(async () => {
         const root = await realpath(await repository.checkout()),

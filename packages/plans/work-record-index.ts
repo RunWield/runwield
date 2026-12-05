@@ -5,7 +5,7 @@ import {
     syncWorkRecordToIndex,
     type WorkRecordIndexOptions,
 } from "./work-records/index-storage.ts";
-import { readWorkRecordById, searchWorkRecordEvidence, searchWorkRecords } from "./work-records/search.ts";
+import { readWorkRecordById, searchWorkRecords } from "./work-records/search.ts";
 
 export type { WorkRecordIndexOptions, WorkRecordIndexSyncResult } from "./work-records/index-storage.ts";
 export type { WorkRecordReadOptions, WorkRecordSearchOptions } from "./work-records/search.ts";
@@ -31,7 +31,7 @@ async function indexPublishedWorkRecords(
 
 /** Maintain and query the derived index for an admitted Work Record owner. */
 export const workRecordIndex = {
-    /** Add or replace the index entry derived from the supplied canonical Work Record. */
+    /** Add or replace the index entry for an eligible canonical Work Record. */
     sync: syncWorkRecordToIndex,
     /** Index confirmed Work Record copies and return the associated Plan classifications. */
     syncPublished: indexPublishedWorkRecords,
@@ -43,6 +43,4 @@ export const workRecordIndex = {
     search: searchWorkRecords,
     /** Read the canonical document by its stable Work Record ID. */
     read: readWorkRecordById,
-    /** Return the current records' canonical Markdown for the selected managed-owner protocol. */
-    searchEvidence: searchWorkRecordEvidence,
 } as const;

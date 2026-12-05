@@ -90,7 +90,8 @@ export function findLinkableExistingRecord(
         (record) =>
             (!recordingId || record.attrs.recordId.toLowerCase() === recordingId) &&
             (record.attrs.status === "approved" ||
-                (source.pendingPublication && record.attrs.status === "pending_verification")) &&
+                ((source.pendingPublication || source.preparation !== undefined) &&
+                    record.attrs.status === "pending_verification")) &&
             record.attrs.origin === "internal" &&
             record.attrs.scope === source.scope &&
             record.attrs.completionMode === source.completionMode &&

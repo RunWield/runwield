@@ -81,7 +81,7 @@ async function reviewedAnonymousRevision(source: WorkRecordSource): Promise<stri
 function activeBackfillRoute(checkout: string): WorkRecordBackfillEligible["route"] {
     if (checkoutPlanAccess.capture()) return "retry";
     const { kind } = inspectLocalHomeStore(checkout);
-    return kind === "local" || kind === "managed-remote" ? "retry" : "legacy_backfill";
+    return kind === "local" ? "retry" : "legacy_backfill";
 }
 
 export async function previewBackfill(checkout: string): Promise<WorkRecordBackfillPreview> {

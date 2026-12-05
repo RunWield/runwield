@@ -2,9 +2,7 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { selectManagedPlan } from "@runwield/plans/managed-plan-review";
 import { selectLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
@@ -44,11 +42,6 @@ async function prepareDocument(cwd: string, planName: string, prepareIdentity = 
 
 /** Admit a deliberate Plan action before it selects authority or checks revisions. */
 export async function preparePlanController(projectRoot: string, planName: string): Promise<string> {
-    if (managedPlanStoreActive()) {
-        await selectManagedPlan(projectRoot, planName);
-        await enterProjectRuntime(projectRoot);
-        return projectRoot;
-    }
     if (!currentPackageSelection() && inspectLocalHomeStore(projectRoot).kind === "local")
         return await checkoutPlanAccess.withWorkflow(projectRoot, planName, () =>
             preparePlanController(projectRoot, planName),
@@ -71,10 +64,6 @@ export async function preparePlanController(projectRoot: string, planName: strin
 
 /** Prepare controller authority, then select the actionable document. */
 export async function preparePlanWorkflow(projectRoot: string, planName: string, packageSelection?: PlanAccess) {
-    if (managedPlanStoreActive()) {
-        await preparePlanController(projectRoot, planName);
-        return await checkoutPlanLocations.inspect(projectRoot, planName);
-    }
     if (!packageSelection && !currentPackageSelection())
         packageSelection = await selectLocalPlanAccess(projectRoot, planName);
     if (packageSelection) {

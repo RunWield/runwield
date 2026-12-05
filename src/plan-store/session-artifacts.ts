@@ -1,6 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { dirname, posix, resolve } from "node:path";
 import { plans } from "@runwield/plans";
@@ -14,7 +13,6 @@ import {
 } from "@runwield/plans/format";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 
-import { readManagedDocument } from "@runwield/plans/managed-plan-documents";
 import { readPlanDocuments, readPlanResource } from "./documents.ts";
 
 import { openPlanStoreForCheckout } from "./project-plans.ts";
@@ -89,10 +87,8 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
     return await readLocalHomeStore(
         cwd,
         async () => {
-            if (planId && (currentPackageProject() || managedPlanStoreActive())) {
-                const document = managedPlanStoreActive()
-                    ? await readManagedDocument(planId, resource, cwd, "read")
-                    : await readPlanDocuments(planId, resource);
+            if (planId && currentPackageProject()) {
+                const document = await readPlanDocuments(planId, resource);
                 return artifactResult(cwd, document.planName, planId, resource, document.body);
             }
             const catalog = await checkoutPlanDocuments.open(cwd).catalog();
@@ -119,7 +115,7 @@ async function readPlanSessionArtifactForCheckout(cwd: string, requestedPath: st
                 return artifactResult(cwd, plan.name, plan.planId, resource, document.body);
             }
             let markdown: string | null | undefined;
-            if (currentPackageProject() || managedPlanStoreActive()) {
+            if (currentPackageProject()) {
                 const planId = plans.identity.parse(plan.planId);
                 if (!planId) throw new Error("Epic artifacts require a durable Plan ID.");
                 markdown = (await openPlanStoreForCheckout(cwd)?.artifacts.read(planId, artifactName))?.body;

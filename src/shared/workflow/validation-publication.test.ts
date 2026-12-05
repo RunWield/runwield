@@ -1,3 +1,5 @@
+import { ok } from "node:assert/strict";
+import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
@@ -13,10 +15,10 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
+
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
-import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
+
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -273,13 +275,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 await fsMkdir(`${sourceRoot}/docs/work-records`, { recursive: true });
                                 const invalidRecord = "# Existing invalid record without front matter\n";
                                 await fsWriteFile(`${sourceRoot}/docs/work-records/invalid.md`, invalidRecord);
-                                const recording = await autoGenerateWorkRecordForCompletedPlan({
-                                    cwd: sourceRoot,
-                                    planName,
-                                    mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                                    pendingPublication: Boolean(worktree),
-                                });
-                                assertEquals(recording.status, "failed");
+                                const recording = await openNativeWorkRecordRecording(
+                                    sourceRoot,
+                                    createWorkRecordMnemotecaFixture(),
+                                ).automatic(planName, worktree ? "prepare_publication" : "completion");
+                                ok(recording.status === "failed", JSON.stringify(recording));
                                 assertStringIncludes(recording.error || "", "invalid.md");
                                 assertEquals(recording.targetPlanName, ownerName);
                                 const saved = await checkoutPlanDocuments.open(sourceRoot).load(ownerName);
@@ -404,12 +404,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                             }),
                                         ),
                                     ]);
-                                    const retried = await retryWorkRecordForPlan({
-                                        cwd: projectRoot,
-                                        planName,
-                                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                                    });
-                                    assertEquals(retried.status, "generated", retried.message);
+                                    const retried = await openNativeWorkRecordRecording(
+                                        projectRoot,
+                                        createWorkRecordMnemotecaFixture(),
+                                    ).retry(planName);
+                                    ok(retried.status === "generated", retried.message);
                                     assertEquals((await listWorkRecords(projectRoot)).length, 1);
                                     if (primaryCopy === "stale") {
                                         assertEquals(
@@ -425,11 +424,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                     }
                                     assertEquals(await git(projectRoot, ["rev-parse", "HEAD"]), primaryHead);
                                     assertEquals(await git(remoteRoot, ["rev-parse", "main"]), remoteHead);
-                                    const again = await retryWorkRecordForPlan({
-                                        cwd: projectRoot,
-                                        planName,
-                                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                                    });
+                                    const again = await openNativeWorkRecordRecording(
+                                        projectRoot,
+                                        createWorkRecordMnemotecaFixture(),
+                                    ).retry(planName);
+                                    ok(again.status === "skipped", again.message);
                                     assertEquals(again.reason, "existing_backlink");
                                     assertEquals(again.recordId, retried.recordId);
                                     assertEquals(

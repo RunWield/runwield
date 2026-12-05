@@ -150,7 +150,7 @@ export function ensureProject(baseDir: string, root: string, now?: () => string)
     if (!statSync(enteredRoot).isDirectory()) throw new Error("Project root must be a directory");
     const canonicalRoot = realpathSync.native(enteredRoot);
     projects.storage.assertUnclaimedSessionRoot(canonicalRoot);
-    const identity = projects.checkout.admitForStorage(canonicalRoot);
+    const identity = projects.checkout.admitForStorage(canonicalRoot, { context: projects.storage.launchContext() });
     const bindings = projects.storage
         .inspect(identity.checkoutRoot)
         .filter((item) => dirname(sessionStoragePath(item.sessionDirectory, baseDir)) === resolve(baseDir));

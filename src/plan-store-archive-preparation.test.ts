@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { strictEqual, ok } from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { updateArchivedPlanFrontMatter } from "./plan-store.ts";
+import { updateArchivedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
 import { defineCommittedGitFixture } from "./shared/git-test-fixture.ts";

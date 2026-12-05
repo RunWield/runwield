@@ -3,14 +3,12 @@ import type { LegacySharePreferences, PlanShareIntent } from "@runwield/plans/sh
 import { plans, type PlanId } from "@runwield/plans";
 import { normalizePlanServerUrl } from "@runwield/plans/format";
 import { MAINTAINER_SCOPE, parseCollaborationUrl, REVIEWER_SCOPE } from "@runwield/plans/plan-server";
-import { managedPersonalStoreActive } from "@runwield/plans/managed-project-connection";
 import type { OpenPlanSharingOptions, PlanSharing, PulledPlanRevision } from "@runwield/plans/sharing";
 import { parseMaintainerPullLink } from "@runwield/plans/collaboration-pull";
 import { PlanNotFoundError, type ProjectPlanStoreOptions } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { CLI_BIN, getCwd } from "../../constants.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import { admitManagedPlanCheckout, shareManagedPlan } from "../managed.ts";
 import { bindProjectPlanStore, checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
 import { ensurePlanIdentity } from "../checkout-mutations.ts";
 import { collaborationPlanLocation, prepareCollaborationPlan } from "./operations.ts";
@@ -103,11 +101,7 @@ function publicPullResult({
 
 function bindPlanSharing(run: ReturnType<typeof bindProjectPlanStore>, checkout?: ProjectPlanStoreOptions) {
     return (intent: PlanShareIntent) =>
-        run(
-            (cwd) =>
-                managedPersonalStoreActive() ? shareManagedPlan(cwd, intent) : executeOwnedPlanShare(cwd, intent),
-            checkout ? "retained" : "write",
-        );
+        run((cwd) => executeOwnedPlanShare(cwd, intent), checkout ? "retained" : "write");
 }
 
 /** Translate the existing CLI's checkout and Plan reference at the Project boundary. */
@@ -115,8 +109,7 @@ export async function sharePlanForReview({
     cwd = getCwd(),
     ...intent
 }: SharePlanForReviewOptions): Promise<SharedPlanReviewLink> {
-    if (managedPersonalStoreActive()) await admitManagedPlanCheckout(cwd);
-    else if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
+    if (!projects.home.current()) await prepareWorktreeRegistry(cwd);
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) throw new Error("Plan sharing requires an admitted Project.");
     return await bindPlanSharing(bindProjectPlanStore(admitted.projectId, { admitted }), { admitted })(intent);

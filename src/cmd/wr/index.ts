@@ -1,3 +1,4 @@
+import { parseProjectId } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "@runwield/plans/checkout-work-records";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
@@ -11,7 +12,8 @@ import { importWorkRecords } from "../../shared/work-records/import.ts";
  * List, search, read, index, and backfill canonical Work Records.
  */
 
-import { retryWorkRecordForPlan } from "../../shared/work-records/auto-generation.ts";
+import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
+import type { WorkRecordResult } from "@runwield/workflow/work-record-recording";
 import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
 import {
@@ -19,12 +21,7 @@ import {
     listWorkRecordSupersessionProposals,
     rejectWorkRecordSupersessionProposal,
 } from "@runwield/plans/work-record-supersession";
-import {
-    formatWorkRecordList,
-    formatWorkRecordSearchResults,
-    runWorkRecordBackfill,
-    type BackfillResult,
-} from "../../shared/work-records/index.ts";
+import { formatWorkRecordList, formatWorkRecordSearchResults } from "../../shared/work-records/index.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { startArtifactReadSurface } from "../../ui/review/review-launcher.ts";
@@ -165,13 +162,11 @@ function formatWorkRecordBackfillPreview(result: WorkRecordBackfillPreview) {
     return lines.join("\n");
 }
 
-function formatWorkRecordBackfillOutcomes(outcomes: BackfillResult["outcomes"]) {
+function formatWorkRecordBackfillOutcomes(outcomes: readonly WorkRecordResult[]) {
     if (!outcomes.length) return "[RunWield] No Work Records generated or linked.";
     const lines = ["[RunWield] Work Record backfill results:"];
     for (const outcome of outcomes) {
-        if (outcome.status === "failed") {
-            lines.push(`  Failed ${outcome.planName}: ${outcome.error || "unknown error"}`);
-        } else {
+        if (outcome.status === "generated" || outcome.status === "linked") {
             lines.push(
                 `  ${outcome.status === "linked" ? "Linked" : "Generated"} ${outcome.planName}: ${outcome.path}`,
             );
@@ -183,11 +178,33 @@ function formatWorkRecordBackfillOutcomes(outcomes: BackfillResult["outcomes"]) 
                 lines.push(`    Run wld wr supersede ${outcome.recordId}.`);
             }
             if (outcome.indexWarning) lines.push(`    WARNING: ${outcome.indexWarning}`);
+        } else {
+            lines.push(
+                `  Failed ${outcome.planName}: ${outcome.status === "failed" ? outcome.error : outcome.message}`,
+            );
         }
     }
-    const failed = outcomes.filter((outcome) => outcome.status === "failed").length;
+    const failed = outcomes.filter((outcome) => outcome.status !== "generated" && outcome.status !== "linked").length;
     lines.push(`[RunWield] ${outcomes.length - failed}/${outcomes.length} source(s) succeeded; ${failed} failed.`);
     return lines.join("\n");
+}
+
+function noWorkRecords(): void {
+    console.log("[RunWield] No Work Records found. Use wld wr import <path> to import existing records.");
+}
+
+async function runWorkRecordRead(argv: string[]): Promise<void> {
+    const flags = parseArgs(argv, { boolean: ["no-open"], string: ["project"] });
+    rejectUnknownFlags(flags, ["no-open", "project"]);
+    if (flags._.length !== 1) throw new Error("Usage: wld wr read <recordId> [--project <projectId>] [--no-open]");
+    const projectId = typeof flags.project === "string" ? parseProjectId(flags.project) : undefined;
+    if (flags.project !== undefined && !projectId) throw new Error("Invalid Project ID.");
+    const read = async () =>
+        await openWorkRecordReadSurface(await workRecordIndex.read(getCwd(), String(flags._[0]), { projectId }), {
+            noOpen: Boolean(flags["no-open"]),
+        });
+    if (projectId) return await read();
+    return await readLocalHomeStore(getCwd(), read, noWorkRecords);
 }
 
 export async function runWorkRecordsCommand(argv: string[], options: WorkRecordCommandOptions): Promise<void> {
@@ -196,13 +213,12 @@ export async function runWorkRecordsCommand(argv: string[], options: WorkRecordC
         printCommandHelp("wr");
         return;
     }
+    if (argv[0] === "read") return await runWorkRecordRead(argv.slice(1));
     const execute = () => runWorkRecordsCommandInOwner(argv, options);
     if (argv[0] === "backfill") return await execute();
     if (["import", "index", "rebuild", "retry", "supersede"].includes(argv[0]))
         return await withLocalProjectAction(getCwd(), execute);
-    return await readLocalHomeStore(getCwd(), execute, () =>
-        console.log("[RunWield] No Work Records found. Use wld wr import <path> to import existing records."),
-    );
+    return await readLocalHomeStore(getCwd(), execute, noWorkRecords);
 }
 async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordCommandOptions): Promise<void> {
     const mnemotecaPort = options.mnemotecaPort;
@@ -256,9 +272,9 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
         const [planName, extra] = delimited ? rest.slice(1) : rest;
         if (!planName || extra !== undefined || (!delimited && planName.startsWith("-")))
             throw new Error("Usage: wld wr retry [--] <plan-name>");
-        const result = await retryWorkRecordForPlan({ cwd: getCwd(), planName, mnemotecaPort });
+        const result = await openNativeWorkRecordRecording(getCwd(), mnemotecaPort).retry(planName);
         console.log(result.message);
-        if (result.recordId && result.supersessionProposals?.length) {
+        if ((result.status === "generated" || result.status === "linked") && result.supersessionProposals?.length) {
             await resolveCommandProposals(result.recordId, result.supersessionProposals, options);
         }
         return;
@@ -295,10 +311,12 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
                 return;
             }
             const recordConfirmedSources = async () => {
-                const result = await runWorkRecordBackfill(checkout, { mnemotecaPort }, preview.eligible);
+                const recording = openNativeWorkRecordRecording(checkout, mnemotecaPort);
+                const outcomes: WorkRecordResult[] = [];
+                for (const reviewed of preview.eligible) outcomes.push(await recording.backfill(reviewed));
                 backfillFinished = true;
-                console.log(formatWorkRecordBackfillOutcomes(result.outcomes));
-                for (const outcome of result.outcomes) {
+                console.log(formatWorkRecordBackfillOutcomes(outcomes));
+                for (const outcome of outcomes) {
                     if (
                         (outcome.status === "generated" || outcome.status === "linked") &&
                         outcome.recordId &&
@@ -423,21 +441,6 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
             formatWorkRecordSearchResults(
                 await workRecordIndex.search(getCwd(), query, { includeAll: Boolean(parsed.all), mnemotecaPort }),
             ),
-        );
-        return;
-    }
-
-    if (subcommand === "read") {
-        const parsed = parseArgs(rest, { boolean: ["help", "no-open"], alias: { h: "help" } });
-        if (parsed.help) {
-            printCommandHelp("wr");
-            return;
-        }
-        rejectUnknownFlags(parsed, ["no-open"]);
-        if (parsed._.length !== 1) throw new Error("Usage: wld wr read <recordId> [--no-open]");
-        await openWorkRecordReadSurface(
-            await workRecordIndex.read(getCwd(), String(parsed._[0]), { accessMode: "all" }),
-            { noOpen: Boolean(parsed["no-open"]) },
         );
         return;
     }

@@ -173,7 +173,10 @@ console.log("RETURNED_AFTER_TERMINATION");
                                 origin: "http://127.0.0.1:43127",
                             },
                             connection: { port: service.port, credential: service.credential },
-                            resources: { globalRoot: resources },
+                            resources: {
+                                globalRoot: resources,
+                                personalOwner: { kind: "managed-remote", identity: homeDir },
+                            },
                             memoryCollection: "clipboard-bootstrap",
                             cwd: projectRoot,
                             view: {

@@ -26,9 +26,12 @@ const RECOVERY_LOCK_HEARTBEAT_MS = Math.floor(RECOVERY_LOCK_STALE_MS / 3);
 const LOCK_RETRY_MS = 50;
 const INDEX_GUIDANCE = "Run `wld wr index rebuild` to repair the derived Work Record index.";
 
-export interface WorkRecordSupersessionOptions {
+export interface WorkRecordSupersessionRecords {
     successorRecordId: string;
     predecessorRecordIds: string[];
+}
+
+export interface WorkRecordSupersessionOptions extends WorkRecordSupersessionRecords {
     mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
@@ -236,7 +239,7 @@ function uniqueRecordMap(records: WorkRecordResource[]): Map<string, WorkRecordR
     return byId;
 }
 
-function requestedIds(options: WorkRecordSupersessionOptions): { successorId: string; predecessorIds: string[] } {
+function requestedIds(options: WorkRecordSupersessionRecords): { successorId: string; predecessorIds: string[] } {
     const successorId = validateId(options.successorRecordId, "successorRecordId");
     if (!Array.isArray(options.predecessorRecordIds) || options.predecessorRecordIds.length === 0) {
         throw new Error("predecessorRecordIds must contain at least one Work Record UUID.");
@@ -308,7 +311,7 @@ async function writePrepared(cwd: string, replacements: PreparedReplacement[]): 
     }
 }
 
-async function projectFreshCanonicalRecords(
+export async function projectFreshCanonicalRecords(
     cwd: string,
     changedRecordIds: string[],
     mnemotecaPort: WorkRecordMnemotecaPort,
@@ -357,7 +360,7 @@ async function projectFreshCanonicalRecords(
 
 async function applyLocked(
     cwd: string,
-    options: WorkRecordSupersessionOptions,
+    options: WorkRecordSupersessionRecords,
     requirePending: boolean,
 ): Promise<WorkRecordResource[]> {
     const { successorId, predecessorIds } = requestedIds(options);
@@ -410,14 +413,18 @@ export async function applyWorkRecordSupersession(cwd: string, options: WorkReco
     return await withWorkRecordMutation(() => applyWorkRecordSupersessionLocked(cwd, options));
 }
 
-async function applyWorkRecordSupersessionLocked(cwd: string, options: WorkRecordSupersessionOptions) {
+/** Settle canonical relationships before exposing a pending recording to the index. */
+export async function writeWorkRecordSupersession(cwd: string, options: WorkRecordSupersessionRecords) {
     const release = await acquireSupersessionLock(cwd);
-    let records: WorkRecordResource[];
     try {
-        records = await withLocalWorkRecordMutation(cwd, () => applyLocked(cwd, options, false));
+        return await withLocalWorkRecordMutation(cwd, () => applyLocked(cwd, options, false));
     } finally {
         await release();
     }
+}
+
+async function applyWorkRecordSupersessionLocked(cwd: string, options: WorkRecordSupersessionOptions) {
+    const records = await writeWorkRecordSupersession(cwd, options);
     const projection = await projectFreshCanonicalRecords(
         cwd,
         records.map((record) => record.attrs.recordId),

@@ -1,13 +1,13 @@
 import { readLocalHomeStore } from "../local-plan-owner.ts";
+import { createHash } from "node:crypto";
 import type { WorkRecordIndexFailure, WorkRecordIndexRebuildResult } from "../work-records.ts";
 import { projects } from "@runwield/projects";
 import { workRecordCollections } from "../project-store-collections.ts";
 import { workRecordOwnerLayout } from "../work-record-files.ts";
-import { assertContainedPath } from "@runwield/resources/fs";
+import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { lstat, mkdir as fsMkdir } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { remoteProjectOwner } from "@runwield/resources/personal";
 import { basename, dirname } from "node:path";
 import type { MnemotecaCommandResult, WorkRecordMnemotecaPort } from "../work-record-mnemoteca.ts";
 import type { ProjectWorkRecord } from "../store.ts";
@@ -21,14 +21,15 @@ interface PlainListOptions {
     recordId?: string;
 }
 
-/** The change applied to the derived entry for a stable Work Record ID. */
+/** The result of projecting a stable Work Record ID into the index. */
 export interface WorkRecordIndexSyncResult {
-    action: "added" | "updated";
+    action: "added" | "updated" | "skipped";
     recordId: string;
     documentId?: number;
 }
 
 const LOCATOR_PREFIX = "work-record:";
+const CONTENT_PREFIX = "work-record-content:";
 const REBUILD_GUIDANCE = "Run `wld wr index rebuild` to repair the derived Work Record index.";
 
 class MnemotecaExitError extends Error {
@@ -85,6 +86,11 @@ function getWorkRecordLocatorTag(record: ProjectWorkRecord) {
     return `${LOCATOR_PREFIX}${record.attrs.recordId}`;
 }
 
+function contentTag(record: ProjectWorkRecord) {
+    const digest = createHash("sha256").update(record.markdown).digest("hex");
+    return `${CONTENT_PREFIX}${record.attrs.recordId.toLowerCase()}:${digest}`;
+}
+
 export function recordIdFromTags(tags: string[]) {
     const tag = tags.find((candidate) => candidate.startsWith(LOCATOR_PREFIX));
     return tag ? tag.slice(LOCATOR_PREFIX.length) : "";
@@ -99,6 +105,7 @@ function buildWorkRecordIndexTags(record: ProjectWorkRecord) {
         `completion:${record.attrs.completionMode}`,
         `archived:${record.attrs.archivedAt ? "true" : "false"}`,
         `superseded:${record.attrs.status === "superseded" || record.attrs.supersededBy ? "true" : "false"}`,
+        contentTag(record),
         getWorkRecordLocatorTag(record),
     ];
     return [...new Set(tags)];
@@ -154,8 +161,7 @@ async function indexDatabasePath(cwd: string): Promise<string | undefined> {
         return admitted.database;
     }
     const layout = (await checkedProjectRuntimeLayout(cwd)).primary;
-    if (remoteProjectOwner()?.kind === "managed-remote" || projects.checkout.inspect(cwd).kind === "existing")
-        return layout.workRecordIndexDatabasePath;
+    if (projects.checkout.inspect(cwd).kind === "existing") return layout.workRecordIndexDatabasePath;
     // An identity-free Project retains its existing derived collection until deliberate admission.
     return undefined;
 }
@@ -171,6 +177,25 @@ export async function workRecordIndexDatabaseExists(cwd: string): Promise<boolea
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
         throw error;
     }
+}
+
+async function withIndexLock<T>(cwd: string, action: () => Promise<T>): Promise<T> {
+    const run = async () => {
+        const database = await indexDatabasePath(cwd);
+        if (!database) return await action();
+        const path = `${database}.lock`;
+        const owner = workRecordOwnerLayout();
+        if (owner) await assertContainedPath(owner.identity.executionAccountHome, path);
+        await fsMkdir(dirname(database), { recursive: true, mode: 0o700 });
+        const lock = openNativeFileLock(path);
+        try {
+            await lock.lock(true);
+            return await action();
+        } finally {
+            lock.close();
+        }
+    };
+    return await readLocalHomeStore(cwd, run, run);
 }
 
 async function runMnemotecaWorkRecordCommandInScope(cwd: string, args: string[], options: WorkRecordIndexOptions) {
@@ -258,9 +283,21 @@ export async function syncWorkRecordToIndex(
     record: ProjectWorkRecord,
     options: WorkRecordIndexOptions,
 ): Promise<WorkRecordIndexSyncResult> {
-    await verifyMnemotecaUpdateAvailable(cwd, options);
-    const collection = await getWorkRecordIndexCollectionName(cwd);
-    await initializeWorkRecordIndex(cwd, collection, options);
+    if (!isIndexableWorkRecord(record)) return { action: "skipped", recordId: record.attrs.recordId };
+    return await withIndexLock(cwd, async () => {
+        await verifyMnemotecaUpdateAvailable(cwd, options);
+        const collection = await getWorkRecordIndexCollectionName(cwd);
+        await initializeWorkRecordIndex(cwd, collection, options);
+        return await syncIndexedRecord(cwd, collection, record, options);
+    });
+}
+
+async function syncIndexedRecord(
+    cwd: string,
+    collection: string,
+    record: ProjectWorkRecord,
+    options: WorkRecordIndexOptions,
+): Promise<WorkRecordIndexSyncResult> {
     const tags = buildWorkRecordIndexTags(record);
     const content = buildWorkRecordIndexDocument(record);
     const ids = await findIndexedDocumentIdsByRecordId(cwd, record.attrs.recordId, options);
@@ -280,6 +317,45 @@ export async function syncWorkRecordToIndex(
         options,
     );
     return { action: "updated", recordId: record.attrs.recordId, documentId: id };
+}
+
+/** Refresh new or changed canonical Markdown in an existing host index. */
+export async function refreshIndexedWorkRecords(
+    cwd: string,
+    collection: string,
+    records: readonly ProjectWorkRecord[],
+    options: WorkRecordIndexOptions,
+): Promise<void> {
+    if (!records.length || !workRecordOwnerLayout()) return;
+    const byId = Map.groupBy(records, (record) => record.attrs.recordId.toLowerCase());
+    async function staleRecords() {
+        try {
+            const out = await runMnemotecaWorkRecordCommand(
+                cwd,
+                ["tags", "--name", collection, "--format", "plain"],
+                options,
+            );
+            const tags = new Set(
+                out
+                    .split("\n")
+                    .filter((line) => line.startsWith("- "))
+                    .map((line) => line.slice(2)),
+            );
+            return [...byId.values()].flatMap(([record, duplicate]) =>
+                record && !duplicate && !tags.has(contentTag(record)) ? [record] : [],
+            );
+        } catch (error) {
+            if (error instanceof Error && isMissingWorkRecordIndexCollection(error, collection)) return [];
+            throw error;
+        }
+    }
+    if (!(await staleRecords()).length) return;
+    await withIndexLock(cwd, async () => {
+        const stale = await staleRecords();
+        if (!stale.length) return;
+        await verifyMnemotecaUpdateAvailable(cwd, options);
+        for (const record of stale) await syncIndexedRecord(cwd, collection, record, options);
+    });
 }
 
 export async function inspectWorkRecordIndexCollection(
@@ -308,6 +384,18 @@ export async function rebuildWorkRecordIndex(
 }
 
 export async function rebuildWorkRecordIndexForRecords(
+    cwd: string,
+    options: WorkRecordIndexOptions,
+    records: readonly ProjectWorkRecord[],
+): Promise<WorkRecordIndexRebuildResult> {
+    return await withIndexLock(cwd, () => rebuildIndex(cwd, options, records.filter(isIndexableWorkRecord)));
+}
+
+export function isIndexableWorkRecord(record: ProjectWorkRecord): boolean {
+    return record.attrs.status !== "pending_verification";
+}
+
+async function rebuildIndex(
     cwd: string,
     options: WorkRecordIndexOptions,
     records: readonly ProjectWorkRecord[],
@@ -349,8 +437,10 @@ export async function pruneWorkRecordIndex(
     options: WorkRecordIndexOptions,
 ): Promise<string | undefined> {
     try {
-        for (const id of await findIndexedDocumentIdsByRecordId(cwd, recordId, options))
-            await runMnemotecaWorkRecordCommand(cwd, ["delete", String(id)], options);
+        await withIndexLock(cwd, async () => {
+            for (const id of await findIndexedDocumentIdsByRecordId(cwd, recordId, options))
+                await runMnemotecaWorkRecordCommand(cwd, ["delete", String(id)], options);
+        });
     } catch (error) {
         return `Work Record was pruned. ${REBUILD_GUIDANCE} ${error instanceof Error ? error.message : String(error)}`;
     }

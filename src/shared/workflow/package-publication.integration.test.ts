@@ -1,3 +1,5 @@
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import process from "node:process";
 import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
@@ -6,12 +8,11 @@ import { applyWorkRecordSupersession } from "@runwield/plans/work-record-superse
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { connectOwner } from "../remote/authenticated-plan-store-fixture.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
+
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -377,96 +378,41 @@ for (const [child, failRecording, historical] of [
                     deepEqual(replay, { recordingPending: false });
                     deepEqual((await read(identity)).metadata, settled.metadata);
 
-                    const other = await create(identity, { planId: "another-plan", name: "another" });
-                    const owner = await projects.home.register({
-                        projectId: identity.projectId,
-                        repositoryId: identity.repositoryId,
-                        displayName: "Non-Git publication replay",
-                    });
-                    const { client, close } = await connectOwner(owner);
-                    try {
-                        const revision = async (planId: string) => {
-                            const { result } = await client.execute({ kind: "read", planId, resource: "context.md" });
-                            ok("revision" in result && result.revision);
-                            return result.revision;
-                        };
-                        const planId = p.metadata.planId;
-                        const expectedRevision = await revision(planId);
-                        const attemptId = delivery.attemptId;
-                        equal(settled.metadata.workflow?.attempt, undefined);
-                        const policy = { plans: true, workRecords: true, autoGenerateRecords: true };
-                        const metadataPath = join(settled.path, "plan.wld.json");
-                        const artifacts = join(
-                            owner.executionAccountHome,
-                            ".wld",
-                            "projects",
-                            owner.projectId,
-                            "internal",
-                            "plan-packages",
-                            "publications",
-                        );
-                        const metadata = await fs.readFile(metadataPath);
-                        const files = (await fs.readdir(artifacts)).sort();
-                        const manifests = await Promise.all(files.map((file) => fs.readFile(join(artifacts, file))));
-                        const records = await listWorkRecords(root);
-                        equal(records.length, 0);
-                        await client.execute({
-                            kind: "freeze-publication-policy",
-                            operationId: crypto.randomUUID(),
-                            planId,
-                            expectedRevision,
-                            attemptId,
-                            policy,
-                        });
-                        const seal = {
-                            kind: "seal-publication" as const,
-                            expectedRevision,
-                            planId,
-                            attemptId,
-                            validatedCommit: "",
-                            targetBranch: "",
-                        };
-                        for (const request of [seal, { ...seal, preparation: true, publicationPolicy: policy }]) {
-                            const { result } = await client.execute({ ...request, operationId: crypto.randomUUID() });
-                            ok("snapshotId" in result);
-                            equal(result.snapshotId, delivery.inputId);
-                            equal(result.snapshotDigest, delivery.digest);
-                            equal(result.attemptId, attemptId);
-                            equal(result.revision, expectedRevision);
-                        }
-                        await rejects(
-                            client.execute({ ...seal, targetBranch: "main", operationId: crypto.randomUUID() }),
-                            /Invalid publication input/,
-                        );
-                        for (const request of [
-                            { ...seal, attemptId: crypto.randomUUID() },
-                            {
-                                ...seal,
-                                planId: other.metadata.planId,
-                                expectedRevision: await revision(other.metadata.planId),
-                            },
-                            { ...seal, validatedCommit: "a".repeat(40) },
-                            { ...seal, validatedCommit: "a".repeat(40), targetBranch: "main" },
-                        ]) {
-                            const operationId = crypto.randomUUID();
-                            await rejects(client.execute({ ...request, operationId }), { status: 409 });
-                            const { result } = await client.execute({
-                                kind: "reconcile",
-                                planId: request.planId,
-                                operationId,
-                            });
-                            deepEqual(result, { operationId, status: "unstarted" });
-                        }
-                        deepEqual(await fs.readFile(metadataPath), metadata);
-                        deepEqual((await fs.readdir(artifacts)).sort(), files);
-                        deepEqual(
-                            await Promise.all(files.map((file) => fs.readFile(join(artifacts, file)))),
-                            manifests,
-                        );
-                        deepEqual(await listWorkRecords(root), records);
-                    } finally {
-                        await close();
+                    await create(identity, { planId: "another-plan", name: "another" });
+                    const attemptId = delivery.attemptId;
+                    equal(settled.metadata.workflow?.attempt, undefined);
+                    const policy = { plans: true, workRecords: true, autoGenerateRecords: true };
+                    const metadataPath = join(settled.path, "plan.wld.json");
+                    const artifacts = join(
+                        join(identity.executionAccountHome, ".wld", "projects", identity.projectId),
+                        "internal",
+                        "plan-packages",
+                        "publications",
+                    );
+                    const metadata = await fs.readFile(metadataPath);
+                    const files = (await fs.readdir(artifacts)).sort();
+                    const manifests = await Promise.all(files.map((file) => fs.readFile(join(artifacts, file))));
+                    const records = await listWorkRecords(root);
+                    equal(records.length, 0);
+                    await checkoutPlanPublication.freezePolicy("one", attemptId, policy);
+                    deepEqual(await checkoutPlanPublication.seal("one", attemptId, "", ""), delivery);
+                    deepEqual(
+                        await checkoutPlanPublication.seal("one", attemptId, "", "", true, undefined, policy),
+                        delivery,
+                    );
+                    for (const [name, attempt, commit, target] of [
+                        ["one", attemptId, "", "main"],
+                        ["one", crypto.randomUUID(), "", ""],
+                        ["another", attemptId, "", ""],
+                        ["one", attemptId, "a".repeat(40), ""],
+                        ["one", attemptId, "a".repeat(40), "main"],
+                    ]) {
+                        await rejects(checkoutPlanPublication.seal(name, attempt, commit, target));
                     }
+                    deepEqual(await fs.readFile(metadataPath), metadata);
+                    deepEqual((await fs.readdir(artifacts)).sort(), files);
+                    deepEqual(await Promise.all(files.map((file) => fs.readFile(join(artifacts, file)))), manifests);
+                    deepEqual(await listWorkRecords(root), records);
                 }
                 ok(workflow.packageAttemptId);
                 equal((await attempt.readProgress()).attemptId, workflow.packageAttemptId);
@@ -483,16 +429,15 @@ for (const [child, failRecording, historical] of [
                             planId: p.metadata.planId,
                         });
                     equal((await source()).workRecordOwner?.attrs.workRecord?.status, "failed");
-                    const retried = await retryWorkRecordForPlan({
-                        cwd: root,
-                        planName: "one",
-                        mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                        runRecorderStep: () =>
+                    const retried = await openWorkRecordRecording(root, {
+                        localIndexProcess: createWorkRecordMnemotecaFixture(),
+                        runRecorder: recorderSubmitting(() =>
                             Promise.resolve({
                                 title: "Recovered non-Git record",
                                 summary: "Recorded again using the confirmed delivery.",
                             }),
-                    });
+                        ),
+                    }).retry("one");
                     equal(retried.status, "generated", JSON.stringify(retried));
                     const replayed = await reopened.advanceHostValidation();
                     equal(replayed.kind, "verified");

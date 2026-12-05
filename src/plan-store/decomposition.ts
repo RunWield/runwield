@@ -1,6 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 
@@ -212,7 +211,7 @@ export async function finalizePlanDecomposition(
             alreadyReady: before?.attrs.status === "ready_for_work",
         };
     };
-    return managedPlanStoreActive() || localOwner.kind === "local" || localOwner.kind === "empty"
+    return localOwner.kind === "local" || localOwner.kind === "empty"
         ? await withLocalProjectAction(cwd, canonicalFinalize)
         : await withPlanCatalogLock(cwd, async () => {
               const childDescriptors = descriptors;

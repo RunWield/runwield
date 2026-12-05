@@ -1784,7 +1784,7 @@ async function hostRecorderSubmissionError(
     workRecord: VerifiedHostValidationResult["workRecord"],
 ): Promise<string | undefined> {
     if (!submitted) return;
-    const { parseRecorderSections } = await import("../work-records/generation.ts");
+    const { parseRecorderSections } = await import("@runwield/plans/work-records");
     try {
         parseRecorderSections(submitted.sections);
     } catch (error) {

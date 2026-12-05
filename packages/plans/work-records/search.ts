@@ -1,6 +1,6 @@
+import type { ProjectId } from "@runwield/projects";
+import { bindProjectPlanStore } from "../project-store-binding.ts";
 import { readLocalHomeStore } from "../local-plan-owner.ts";
-import { managedPersonalStoreActive } from "../managed-project-connection.ts";
-import { searchManagedWorkRecords } from "../managed-work-records.ts";
 import { workRecordCollections } from "../project-store-collections.ts";
 import type {
     WorkRecordAccessMode,
@@ -12,8 +12,10 @@ import { workRecordViews } from "./views.ts";
 import {
     getWorkRecordIndexCollectionName,
     inspectWorkRecordIndexCollection,
+    isIndexableWorkRecord,
     isMissingWorkRecordIndexCollection,
     rebuildWorkRecordIndexForRecords,
+    refreshIndexedWorkRecords,
     recordIdFromTags,
     runMnemotecaWorkRecordCommand,
     workRecordIndexDatabaseExists,
@@ -28,6 +30,7 @@ export type WorkRecordSearchOptions = WorkRecordIndexOptions & WorkRecordQueryOp
 /** Visibility for a canonical lookup. The default is all statuses. */
 export interface WorkRecordReadOptions {
     accessMode?: WorkRecordAccessMode;
+    projectId?: ProjectId;
 }
 
 interface WorkRecordDocumentSearchResult extends Omit<WorkRecordSearchResult, "records"> {
@@ -72,7 +75,6 @@ export async function searchWorkRecords(
     query: string,
     options: WorkRecordSearchOptions,
 ): Promise<WorkRecordSearchResult> {
-    if (managedPersonalStoreActive()) return await searchManagedWorkRecords(cwd, query, options);
     return await readLocalHomeStore(
         cwd,
         async () => {
@@ -97,7 +99,8 @@ async function searchWorkRecordDocumentsInOwner(
     if (!trimmed) throw new Error("Work Record search query is required.");
     const accessMode = options.includeAll ? "all" : options.accessMode || "current";
     const canonical = await workRecordCollections.forCheckout(cwd).list();
-    const hasCanonicalRecords = canonical.length > 0;
+    const searchable = canonical.filter(isIndexableWorkRecord);
+    const hasCanonicalRecords = searchable.length > 0;
     if (!hasCanonicalRecords && !(await workRecordIndexDatabaseExists(cwd)))
         return emptySearchResult(trimmed, accessMode);
 
@@ -106,7 +109,8 @@ async function searchWorkRecordDocumentsInOwner(
     if (!hasCanonicalRecords && collectionState !== "populated") return emptySearchResult(trimmed, accessMode);
 
     const rebuild =
-        collectionState === "populated" ? null : await rebuildWorkRecordIndexForRecords(cwd, options, canonical);
+        collectionState === "populated" ? null : await rebuildWorkRecordIndexForRecords(cwd, options, searchable);
+    if (collectionState === "populated") await refreshIndexedWorkRecords(cwd, collection, searchable, options);
     const args = ["search", "--name", collection, "--format", "json", "--limit", String(options.limit || 20), trimmed];
     let output: string;
     try {
@@ -167,7 +171,7 @@ async function searchWorkRecordDocumentsInOwner(
             stale.push(recordId);
             continue;
         }
-        if (!canAccessRecord(accessMode, record)) continue;
+        if (!isIndexableWorkRecord(record) || !canAccessRecord(accessMode, record)) continue;
         records.push(record);
     }
     return {
@@ -185,6 +189,12 @@ export async function readWorkRecordById(
     recordId: string,
     options: WorkRecordReadOptions = {},
 ): Promise<WorkRecordReadResult> {
+    if (options.projectId)
+        return await bindProjectPlanStore(
+            options.projectId,
+            {},
+            "passive-registration",
+        )((root) => readWorkRecordByIdInOwner(root, recordId, options), "read");
     return await workRecordCollections.withReadScope(
         cwd,
         () => readWorkRecordByIdInOwner(cwd, recordId, options),
@@ -212,14 +222,4 @@ async function readWorkRecordByIdInOwner(
         body: record.body,
         markdown: record.markdown,
     };
-}
-
-/** Adapt a selected managed-owner query to the SSH protocol's canonical Markdown evidence. */
-export async function searchWorkRecordEvidence(
-    cwd: string,
-    query: string,
-    options: Pick<WorkRecordSearchOptions, "limit" | "mnemotecaPort">,
-) {
-    const result = await searchWorkRecordDocumentsInOwner(cwd, query, { ...options, accessMode: "current" });
-    return result.records.map((record) => ({ recordId: record.attrs.recordId, markdown: record.markdown }));
 }

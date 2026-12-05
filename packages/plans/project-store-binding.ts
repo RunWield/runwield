@@ -1,15 +1,11 @@
 import {
     parseProjectId,
     projects,
+    ProjectRegistrationMissing,
     type ProjectId,
     type ProjectIdentity,
     type ProjectStoreIdentity,
 } from "@runwield/projects";
-import {
-    captureManagedProjectPlanAccess,
-    managedPersonalStoreActive,
-    managedRetainedExecutionActive,
-} from "./managed-project-connection.ts";
 import { currentPackageProject, currentPackageSelection, withPackageProject } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource, validatedRetainedCheckoutSource } from "./retained-checkout.ts";
 import { PlanAccessMismatchError } from "./store-errors.ts";
@@ -24,23 +20,12 @@ export function bindProjectPlanStore(
     options: ProjectPlanStoreOptions,
     registration?: RegistrationMode,
 ) {
-    const binding = projectPlanStoreBinding(projectId, options, registration);
-    const managed = captureManagedProjectPlanAccess(projectId, binding.admitted);
-    const local = managed ? undefined : binding.openLocal();
-    if (managed) binding.verifyManagedRegistration();
+    const verify = projectPlanStoreBinding(projectId, options, registration);
     return async <Result>(
         operation: (cwd: string) => Promise<Result>,
         mode: "read" | "write" | "workflow-read" | "retained" = "write",
     ): Promise<Result> => {
-        if (managed) {
-            binding.verifyManagedRegistration();
-            if (mode !== "retained" && managedRetainedExecutionActive())
-                throw new Error("Managed Plan owner is unavailable.");
-            return await managed(operation);
-        }
-        if (!local || managedPersonalStoreActive())
-            throw new PlanAccessMismatchError("The Project's Plan owner changed after opening.");
-        const identity = local();
+        const identity = verify();
         const cwd = projects.home.storeLocation(identity);
         const scope = mode === "workflow-read" || mode === "retained" ? currentPackageProject() : undefined;
         if (scope) {
@@ -78,8 +63,7 @@ export function checkoutPlanIdentity(cwd: string) {
 /** An admitted retained checkout can review its own document without opening the canonical writer. */
 export function bindCheckoutPlanLifecycle(cwd: string) {
     const retained = validatedRetainedCheckoutSource(cwd);
-    if (retained && !managedPersonalStoreActive())
-        return { projectId: retained.projectId, run: bindRetainedCheckoutPlan(cwd, retained) };
+    if (retained) return { projectId: retained.projectId, run: bindRetainedCheckoutPlan(cwd, retained) };
     const admitted = checkoutPlanIdentity(cwd);
     if (!admitted) return undefined;
     return { projectId: admitted.projectId, run: bindProjectPlanStore(admitted.projectId, { admitted }) };
@@ -88,7 +72,7 @@ export function bindCheckoutPlanLifecycle(cwd: string) {
 function bindRetainedCheckoutPlan(cwd: string, retained: ProjectIdentity): ReturnType<typeof bindProjectPlanStore> {
     return async (operation, mode = "write") => {
         if (mode !== "retained") throw new Error("This Plan transition requires the canonical Project owner.");
-        if (managedPersonalStoreActive() || validatedRetainedCheckoutSource(cwd) !== retained)
+        if (validatedRetainedCheckoutSource(cwd) !== retained)
             throw new PlanAccessMismatchError("The retained Plan review source changed. Reopen review.");
         projects.launch.verifyAccountHome(retained);
         return await operation(cwd);
@@ -98,7 +82,7 @@ function bindRetainedCheckoutPlan(cwd: string, retained: ProjectIdentity): Retur
 /** Bind Workflow's passive observations and execution operations to their admitted Plan owner. */
 export function bindProjectWorkflowPlans(projectId: ProjectId, options: ProjectPlanStoreOptions) {
     const admitted = options.admitted;
-    if (admitted && !projects.home.isOwner(admitted) && !managedPersonalStoreActive()) {
+    if (admitted && !projects.home.isOwner(admitted)) {
         const retained = validatedRetainedCheckoutSource(admitted.checkoutRoot);
         if (retained) {
             if (
@@ -151,14 +135,24 @@ function projectPlanStoreBinding(
 
     function verifyLocal(): ProjectStoreIdentity {
         if (admitted) {
+            if (!projects.home.canAccessPersonalFiles(admitted)) throw new Error("Personal Plan Store is unavailable.");
             projects.home.assertStoreIdentity(admitted);
             if (projects.home.isOwner(admitted)) return admitted;
         }
-        const current = checkoutIdentity(
-            projectId,
-            admitted?.checkoutRoot ?? registeredRoot(projectId, registry, registration === "passive-registration"),
-        );
-        if (current.personalOwner.kind !== "execution-account") throw new Error("Managed Plan owner is unavailable.");
+        let root = admitted?.checkoutRoot;
+        if (!root) {
+            try {
+                root = registeredRoot(projectId, registry, registration === "passive-registration");
+            } catch (error) {
+                if (registry || !(error instanceof ProjectRegistrationMissing)) throw error;
+                // A canonical Project can exist on the laptop without a laptop checkout or Workspace registration.
+                const owner = projects.home.find(projectId);
+                if (!owner) throw error;
+                return owner;
+            }
+        }
+        const current = checkoutIdentity(projectId, root);
+        if (!projects.home.canAccessPersonalFiles(current)) throw new Error("Personal Plan Store is unavailable.");
         if (
             admitted &&
             (current.repositoryId !== admitted.repositoryId ||
@@ -170,23 +164,15 @@ function projectPlanStoreBinding(
         return current;
     }
 
-    return {
-        admitted,
-        verifyManagedRegistration() {
-            if (registry) checkoutIdentity(projectId, projects.registrations.requireActiveRoot(registry, projectId));
-        },
-        openLocal() {
-            const initial = verifyLocal();
-            return () => {
-                const current = verifyLocal();
-                if (
-                    current.personalOwner.identity !== initial.personalOwner.identity ||
-                    current.executionAccountHome !== initial.executionAccountHome
-                )
-                    throw new PlanAccessMismatchError("The Project's Plan owner changed after opening.");
-                projects.launch.verifyAccountHome(initial);
-                return current;
-            };
-        },
+    const initial = verifyLocal();
+    return () => {
+        const current = verifyLocal();
+        if (
+            current.personalOwner.identity !== initial.personalOwner.identity ||
+            current.executionAccountHome !== initial.executionAccountHome
+        )
+            throw new PlanAccessMismatchError("The Project's Plan owner changed after opening.");
+        projects.launch.verifyAccountHome(initial);
+        return current;
     };
 }

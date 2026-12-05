@@ -1203,7 +1203,7 @@ export interface PlanHumanReviewMetadata {
     humanReviewedAt: string | null;
 }
 
-export const MANAGED_LIFECYCLE_DECISIONS = [
+export const AUTHORITY_ONLY_LIFECYCLE_DECISIONS = [
     "manual_status_change",
     "manual_closed_without_verification",
     "manual_user_verified",
@@ -1219,29 +1219,8 @@ export const MANAGED_LIFECYCLE_DECISIONS = [
     "epic_integration_stale",
 ] as const;
 
-export interface ManagedLifecycleDecision {
-    event: (typeof MANAGED_LIFECYCLE_DECISIONS)[number];
-    details: Pick<
-        PlanEventDetails,
-        | "manualTargetStatus"
-        | "holdReason"
-        | "closedWithoutVerificationReason"
-        | "closedWithoutVerificationAt"
-        | "userVerificationNote"
-        | "holdStalenessBaseline"
-        | "heldFromStatus"
-        | "epicDoneEnoughSummary"
-        | "epicDeliveryTargetBranch"
-        | "integrationCommit"
-        | "integrationReport"
-        | "failureReason"
-    >;
-}
-
-export type ManagedExecutionCheckpoint = ManagedLifecycleCheckpoint | ManagedPublicationCandidateCheckpoint;
-
 /** Owner-supplied identity for the trusted execution launcher's Git observation. */
-export interface ManagedPublicationCandidateRequest {
+export interface PublicationCandidateRequest {
     projectId: string;
     repositoryId: string;
     personalOwner: string;
@@ -1250,39 +1229,6 @@ export interface ManagedPublicationCandidateRequest {
     generation: string;
     targetBranch?: string;
     reviewedIdentity?: string;
-}
-
-interface ManagedPublicationCandidateCheckpoint {
-    event: "publication_candidate_staged";
-    details: { validatedCommit: string; targetBranch: string };
-}
-
-interface ManagedLifecycleCheckpoint {
-    event:
-        | "validation_checkpoint_saved"
-        | "validation_invalidated"
-        | "execution_started"
-        | "execution_failed"
-        | "implementation_finished"
-        | "mechanical_validation_failed"
-        | "mechanical_validation_passed"
-        | "semantic_review_feedback"
-        | "semantic_review_passed"
-        | "validation_passed"
-        | "validation_failed";
-    details: Pick<
-        PlanEventDetails,
-        | "failureReason"
-        | "executionReport"
-        | "executionBaselineTree"
-        | "validationCiAttempts"
-        | "validationSemanticRounds"
-        | "mechanicalFailureKind"
-        | "validationCheckpoint"
-        | "humanReviewMode"
-        | "humanReviewDecision"
-        | "humanReviewedAt"
-    >;
 }
 
 export interface SharedPlanReviewDecision extends PlanReviewContent {

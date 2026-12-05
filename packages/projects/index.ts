@@ -19,6 +19,7 @@ export {
     type ProjectSessionStorageBinding,
     type ProjectStoreIdentity,
 } from "./identity.ts";
+export { ProjectRegistrationMissing } from "./registration.ts";
 export type {
     OpenedProjectRegistry,
     ProjectClockOptions,

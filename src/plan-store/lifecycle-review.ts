@@ -1,5 +1,4 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import { plans, type PlanId } from "@runwield/plans";
 import type {
@@ -21,7 +20,7 @@ import {
     type ReviewDecision,
 } from "@runwield/plans/retained-plan-review";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import type { ProjectId } from "@runwield/projects";
+import { projects, type ProjectId } from "@runwield/projects";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import {
     findSequenceReviewOperationResult,
@@ -50,12 +49,6 @@ import {
     recoverRetainedIndividualReviewReceipt,
     StaleRetainedReviewWriteError,
 } from "@runwield/plans/individual-review";
-import {
-    applyManagedSequenceReview,
-    hasManagedReviewAnswer,
-    readManagedSequenceHandoff,
-    readManagedReviewAnswer,
-} from "@runwield/plans/managed-plan-review";
 import { applyPlanReviewForExecution, applySharedPlanReviewDecision } from "./review.ts";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { applySequenceReviewDecision } from "./sequence-review.ts";
@@ -100,14 +93,7 @@ export async function acceptPlanReview(
     return await binding.run(async (root) => {
         const retained = checkedVersion(binding.projectId, root, displayedVersion.planId, displayedVersion);
         if (!retained) return staleReview();
-        if (managedPlanStoreActive()) {
-            // Verify the connected owner can return a durable answer before asking it to accept a new one.
-            const previous = await readManagedReviewAnswer(root, submission);
-            if (previous)
-                return previous.kind === "individual"
-                    ? previous.result
-                    : projectSequenceResult(previous.result, displayedVersion.planId);
-        }
+
         const normalized = { ...decision, approved: decision.approved === true, conversationTurn: false };
         return await settleReviewVersion(retained, normalized, undefined, submission);
     }, "retained");
@@ -129,12 +115,10 @@ export async function recoverAcceptedPlanReview(
     const planId = plans.identity.parse(submission.planId);
     if (!owner || !planId) return undefined;
     const binding = localReviewReceiptBinding(owner);
-    let committed = managedPlanStoreActive()
-        ? await readManagedReviewAnswer(cwd, submission)
-        : owner.personalOwner.kind === "execution-account"
-          ? await recoverOwnerReviewAnswer(owner, binding, submission)
-          : undefined;
-    if (!committed && !managedPlanStoreActive()) {
+    let committed = projects.home.canAccessPersonalFiles(owner)
+        ? await recoverOwnerReviewAnswer(owner, binding, submission)
+        : undefined;
+    if (!committed) {
         const directory = retainedPlanReviewReceiptDirectory(cwd, owner);
         const intent = pendingReviewAnswerIntent(directory, binding, submission);
         if (intent) {
@@ -231,8 +215,8 @@ export async function hasCommittedPlanReviewAnswer(
     const owner = checkoutPlanIdentity(cwd);
     if (!owner || owner.projectId !== projectId) return false;
     const answer = { ...reference, documentRevision, decisionDigest: planReviewAnswerDigest(decision) };
-    if (managedPlanStoreActive()) return await hasManagedReviewAnswer(cwd, answer);
-    if (owner.personalOwner.kind !== "execution-account") return false;
+
+    if (!projects.home.canAccessPersonalFiles(owner)) return false;
     return await withPlanPackageCatalogRead(owner, () =>
         Promise.resolve(
             hasCommittedManagedReviewAnswer(
@@ -321,7 +305,7 @@ async function recoverPlanReviewOperation(
     decision: ReviewDecision,
 ) {
     const owner = checkoutPlanIdentity(cwd);
-    if (!owner || managedPlanStoreActive() || owner.personalOwner.kind !== "execution-account") return undefined;
+    if (!owner || !projects.home.canAccessPersonalFiles(owner)) return undefined;
     const directory = planOperationReceiptDirectory(owner);
     return await withPlanPackageCatalogRead(owner, () => {
         const receipt = inspectOperationReceipt(
@@ -344,7 +328,7 @@ async function applyRetainedReview(
     const result = await inReviewCheckout<InternalProjectPlanReviewEventResult>(version, async () => {
         if (source.kind === "sequence") {
             const options = { cwd, documents: source.documents, decision, operationId: version.operationId };
-            if (managedPlanStoreActive()) return await applyManagedSequenceReview(options);
+
             return projectSequenceResult(await applySequenceReviewDecision(options), version.planId);
         }
         if (decision.documents) return staleReview();
@@ -365,8 +349,8 @@ async function applyRetainedReview(
 
 function reviewReceiptLocation(version: SerializedPlanReviewVersion) {
     const owner = checkoutPlanIdentity(version.cwd);
-    if (!owner || managedPlanStoreActive()) return undefined;
-    const localOwner = owner.personalOwner.kind === "execution-account";
+    if (!owner) return undefined;
+    const localOwner = projects.home.canAccessPersonalFiles(owner);
     if (!localOwner && !version.retainedCheckout) return undefined;
     const directory = retainedPlanReviewReceiptDirectory(version.cwd, owner);
     return { owner, localOwner, directory };
@@ -507,17 +491,8 @@ async function settleReviewVersion(
 }
 
 /** Read private dispatch data only when the Sequence review continues into an Agent turn. */
-export async function completeSequenceReviewForWorkflow(cwd: string, decision: InternalProjectPlanReviewEventResult) {
-    if (decision.approved && decision.approvalAction !== "run") return presentPlanReviewResult(decision);
-    const { managedSequenceOperationId, planId, revision } = decision;
-    if (!managedSequenceOperationId || !planId || decision.cancellationReason || decision.recoveryRequired)
-        return decision;
-    const handoff = projectSequenceResult(
-        await readManagedSequenceHandoff(cwd, planId, managedSequenceOperationId),
-        planId,
-    );
-    if (handoff.revision !== revision) throw new Error("Sequence handoff belongs to a different committed review.");
-    return handoff;
+export function completeSequenceReviewForWorkflow(decision: InternalProjectPlanReviewEventResult) {
+    return decision.approved && decision.approvalAction !== "run" ? presentPlanReviewResult(decision) : decision;
 }
 
 /** A conversation turn uses the existing edit rules with the review source as its precondition. */

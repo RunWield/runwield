@@ -1,8 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import { renameManagedPlan } from "./managed.ts";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { packageWorkflowLocks, selectedPackage } from "@runwield/plans/lifecycle-metadata";
@@ -16,7 +14,6 @@ export async function renamePlan(
     name: string,
     expectedRevision: string,
 ): Promise<void> {
-    if (managedPlanStoreActive()) return await renameManagedPlan(cwd, reference, name, expectedRevision);
     await checkoutPlanAccess.withWorkflow(cwd, reference, async () => {
         const owner = currentPackageProject();
         if (!owner) throw new Error("Renaming requires a canonical Plan; import the retained document first.");

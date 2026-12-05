@@ -23,7 +23,7 @@ planId: "9551469a-5924-4adb-a6ae-3383632b2f33"
 Retire the root `src/` directory in three passes. Preserve behavior for users, integration clients, and existing data at every step.
 
 1. **Publish the interfaces.** Work through the domains below in order. Review each domain as a whole. Present its entry points, inputs and results, callers, data owner, storage, recovery rules, and open product choices together. Migrate all callers through the approved contract. Apps continue running from their current locations. Move implementation that belongs to the interface as it is extracted, and record which operations still rely on a runtime implementation in `src/`.
-2. **Make the packages independent.** Start again with Tools and follow the same order. Move each domain's remaining implementation, storage drivers, and tests to its owner. For example, finish the project-bound Plan store opener and its local and managed storage operations. Add a CI check that rejects package imports or re-exports from root `src/`, imports of another package's internals, and cycles between packages, including type-only dependencies. Verify each package through its public entry points.
+2. **Make the packages independent.** Start again with Tools and follow the same order. Move each domain's remaining implementation, storage drivers, and tests to its owner. For example, finish the project-bound Plan store opener and its filesystem storage operations for local and mounted stores. Add a CI check that rejects package imports or re-exports from root `src/`, imports of another package's internals, and cycles between packages, including type-only dependencies. Verify each package through its public entry points.
 3. **Construct the apps and retire `src/`.** Compose the packages in `apps/`. Move command handling, presentation, and process startup to the app that owns each entry point. Relocate the remaining tests and assets with their owners, update build and release paths, and exercise the shipped entry points. This pass is complete when root `src/` is gone and the apps build, test, and package from the new layout.
 
 ## Packages and extraction order
@@ -61,6 +61,8 @@ tree and direct TypeScript module references from `packages/` into root `src/`, 
 re-exports. Session Runtime had 62 production references and Workflow had 18. Both had zero direct test and JSDoc
 references. The largest groups were `src/shared/workflow/` (31 Runtime and 11 Workflow references),
 `src/shared/session/` (18 Runtime references), and `src/plan-store/` (six Runtime and four Workflow references).
+
+At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production references into root `src/` and Session Runtime had 50. The mounted-store and recording extraction removes one of the Session Runtime references. Plans, Pi-AI and ACP had zero direct production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move into `apps/` are still open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
@@ -224,7 +226,7 @@ The package boundary check covers Projects and its tests. Tests in the package e
 
 ### Project runtime entry
 
-`@runwield/project-runtime` exposes `enter(checkout: ProjectIdentity): Promise<ProjectRuntimeLayout>` to code that needs to prepare an admitted checkout for a write. Projects supplies the identity. Runtime verifies it, recovers interrupted storage migrations and returns the locations for the primary and selected checkouts. A managed Plan write uses the selected checkout's journal to retain its operation ID across a lost response. Plans owns that operation and its retry.
+`@runwield/project-runtime` exposes `enter(checkout: ProjectIdentity): Promise<ProjectRuntimeLayout>` to code that needs to prepare an admitted checkout for a write. Projects supplies the identity. Runtime verifies it, recovers interrupted storage migrations and returns the locations for the primary and selected checkouts. An interrupted Plan write uses the store's journal to retain its operation ID across a retry. Plans owns that operation and its retry.
 
 Commands that start with a directory resolve identity through Projects before entering. Passive reads inspect storage without entering. A factory worker uses the same project-bound Plan store contract as Workspace.
 
@@ -376,7 +378,7 @@ attempts and publication receipts. It asks Plans to change a Plan. [Lifecycle co
 
 An acknowledgement identifies the generation the store committed. Replaying a retained operation after losing its
 reply returns its original outcome, even if another writer has since changed the Plan. A fresh transition checks its
-observed revision against the current Plan. Screens read current content through the project-bound store. In managed SSH mode the laptop commits the change and returns the outcome over the authenticated connection.
+observed revision against the current Plan. Screens read current content through the project-bound store. Over SSH the running process commits the change to the mounted store.
 The same lifecycle contract applies to a future PostgreSQL driver.
 
 Plans binds each displayed version to its original reviewed source. For a Sequence that source includes every member.
@@ -391,11 +393,10 @@ History, storage paths, and commit coordination belong to the owner.
 Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
 decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
 the durable journal against the stored documents and controller state before completing or rolling back the operation.
-A retry preserves a file that someone edited after the decision. Managed SSH uses the same owner and can look up a
-committed answer after a lost reply. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
+A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
 worktree evidence through Project Runtime while capturing the Sequence.
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
-[Recovery journal](../../packages/plans/transition-journal.ts) · [Managed review client](../../packages/plans/managed-plan-review.ts)
+[Recovery journal](../../packages/plans/transition-journal.ts)
 
 Plans owns the comparison between the displayed review and the current input. All review surfaces keep the original
 review usable across bookkeeping writes and check the Plan, required documents, family, execution policy and
@@ -417,15 +418,14 @@ action and the original readiness or execution attempt. Workspace acknowledges a
 Attached individual review uses the same owner and keeps the external host responsible for dispatching its worker.
 Approve for Later permits readiness only. Older decisions without verifiable authorization require an explicit Run.
 
-[Checkout Plan publication](runwield-package-architecture/checkout-publication.md) holds the checked host scope, freezes Plan input and copy policy, and records delivery settlement through the local or managed owner. [Plan publication recovery](runwield-package-architecture/publication-recovery.md) describes how Plans settles imported delivery using Project Runtime observations.
+[Checkout Plan publication](runwield-package-architecture/checkout-publication.md) holds the checked host scope, freezes Plan input and copy policy, and records delivery settlement through the admitted personal store. [Plan publication recovery](runwield-package-architecture/publication-recovery.md) describes how Plans settles imported delivery using Project Runtime observations.
 
 ## Project-bound Plan Store
 
 Open `openProjectPlanStore(projectId, options?)` from `@runwield/plans/store`. Plans assembles every operation
 and collection behind one owner binding. Workspace can supply its active registry and a worker can supply
-the identity admitted by Projects. Managed SSH supplies the authenticated owner connection at startup. Opening
-a handle inspects the registration without creating or migrating it. Each use rechecks the Project and personal
-owner. Mutations run their existing admission and preparation. [Store contract](../../packages/plans/store.ts) ·
+the identity admitted by Projects. The SSH launcher supplies the owner's mounted root at startup. An ordinary remote shell can select that root explicitly. Both use the same filesystem driver as local `wld`. Opening a handle inspects the registration without creating or migrating it. Each use rechecks
+the Project and personal owner. Mutations run their existing admission and preparation. [Store contract](../../packages/plans/store.ts) ·
 [Store binding](../../packages/plans/project-store-binding.ts)
 
 | Property or operation | Result |
@@ -440,13 +440,11 @@ owner. Mutations run their existing admission and preparation. [Store contract](
 | `workRecords.list()`, `workRecords.read(recordId)`, `workRecords.create(input)` | All Work Record documents, one document or `null`, or the persisted record with its assigned ID and filename. |
 | `publicationCopies.read(reference)` | The exact Markdown and destinations frozen for a sealed publication reference. |
 
-Checkout commands use the application adapter to enter the selected host workflow or admit a checkout over
-SSH. The adapter adds workflow entry and command compatibility methods to the package store. The store's
+Checkout commands use the application adapter to enter the workflow or admit a checkout on the execution host. The adapter adds workflow entry and command compatibility methods to the package store. The store's
 Plan and artifact operations use the same package implementation from either entry point.
 [Checkout adapter](../../src/plan-store/project-plans.ts)
 
-Plans resolves both active reads inside that binding. Canonical reads use package files and managed reads use the
-bound laptop connection. Explicit retained executions can browse earlier checkout documents and use checked registry
+Plans resolves both active reads inside that binding. Canonical reads use package files under the selected personal root. Explicit retained executions can browse earlier checkout documents and use checked registry
 entries to follow the current execution document. Target-only children come from locally available Git snapshots.
 Display keeps healthy Plans beside document diagnostics. Direct lookup requires the exact durable ID, including for
 older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
@@ -464,14 +462,14 @@ Workflow owns [checkout Plan action evidence](runwield-package-architecture/work
 It matches the observed Plan generation to the accepted approval and the Project Runtime registry. The named app Plan Store operation
 prepares and commits lifecycle actions through the existing transition journal.
 
-Plans resolves the saved evidence and execution roots used by Workflow progress, Workspace activity, and the SSH owner batch. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
+Plans resolves the saved evidence and execution roots used by Workflow progress and Workspace activity. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
-Plans resolves the frozen delivery evidence used by Workflow, the managed owner, and Work Record retry.
+Plans resolves the frozen delivery evidence used by Workflow and Work Record retry.
 [Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)
 
 The Plans filesystem driver owns catalog and Plan locks, revision checks, immutable workflow inputs, controller
 evidence, and recovery of package writes and operation receipts. For explicit import, the host observes and
-revalidates the checkout or SSH source while Plans holds the locks and commits the resulting import evidence.
+revalidates the execution checkout while Plans holds the locks and commits the resulting import evidence.
 
 Desktop, TUI, ACP and worker callers read a Plan by its stable ID with `store.read(planId)`. For a Plan imported
 during an active local run, the private Plans reader verifies the original attempt, repository, branch and checkout
@@ -480,30 +478,14 @@ Git snapshot. After settlement, reads use the canonical Plan. [Retained checkout
 
 For a canonical Plan, the filesystem driver assembles the document, revision, family references and controller state.
 When the execution checkout lives on an SSH host, the laptop can serve the saved document without querying the host.
-During recovery the host supplies an observation of the requested attempt. Plans verifies it against the saved Plan
-and binds it to that operation. For Recreate, the host journal links the old and new attempt IDs and Plans owns
-the switch between them. Desktop, TUI, ACP and worker callers continue to use `store.read(planId)`.
-[Managed execution recovery evidence](runwield-package-architecture/managed-execution-recovery-evidence.md)
+An SSH-launched process checks the original attempt in its own Git checkout. Plans also recognizes completed writes recorded by older SSH launches when the saved receipt and checkout agree. [Recovery implementation](../../packages/plans/execution-recovery-evidence.ts)
 
 The CLI computes checkout-relative paths when it displays archived resources.
 
-The managed client and the SSH service use `@runwield/plans/project-store-wire` for the existing command and reply
-formats. Plans checks the Project binding and validates each reply against the request that produced it. The host
-authenticates the connection, owns its lifetime, and dispatches accepted commands to the store.
-[Managed Plan store protocol](../../packages/plans/project-store-wire.ts)
+An SSH launch binds ordinary `wld` to the mounted personal Plan Store. Local and remote callers use the same create,
+revise, history, and lifecycle operations. The store assigns the Plan ID and checks revisions in its normal write path.
+[Mounted storage](../adr/017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
 
-Plans translates managed create and revise requests into owner commands, replays an interrupted request under its
-original identity, and reads its committed result. It also reads the managed catalog, archived Plans and history.
-The CLI, Desktop and worker use the same project-bound store methods for either owner.
-[Managed authoring](../../packages/plans/managed-plan-authoring.ts) · [Managed catalog](../../packages/plans/managed-plan-catalog.ts) · [Managed history](../../packages/plans/managed-plan-history.ts)
-
-The SSH host opens the Plans authoring filesystem driver for the admitted Project. It calls `createPlan(request)`
-or `revisePlan(request)` after authenticating and validating the wire command. A fresh create carries the content
-and operation ID. The driver reserves its Plan ID with that operation. A revise carries the existing Plan ID and
-expected revision. The driver hashes the original command with its bound Project identity and writes the Plan
-and its durable receipt under the existing locks. A retained `author-plan` request keeps both recorded IDs and
-its original payload. New authoring receipts retain the document the operation committed. A retry returns that document even after a
-later revision, rename or archive. Receipts written before document retention keep their original replay behavior.
 The public store and `plan_written` keep their create and revise methods. Plans inspects the local owner and admits
 the checkout for authoring, including restoring a missing home registration from its recorded checkout. It resolves
 active Plans by stable ID before a revision and checks the expected revision again under the write locks. Typed
@@ -518,8 +500,7 @@ by the caller, including when reading older result files. Plans also stores Sequ
 compact decisions at their original committed revisions. Plans uses its transition journal to
 settle Sequence receipts and fill in missing child approval fields in older results. The host publishes the full
 workflow handoff after the decision commits. Plans stores child authoring results before
-publishing the family and replays the original result after the matching receipt completes. The SSH execution host
-translates the saved paths for its callers.
+publishing the family and replays the original result after the matching receipt completes. Callers receive paths valid for the process running the workflow.
 [Operation receipts](../../packages/plans/operation-receipts.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) · [Recovery](../../packages/plans/transition-journal.ts)
 
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
@@ -583,22 +564,17 @@ Desktop can use the result directly.
 
 `push(planId)` publishes the edited body to the Plan’s saved Shared Space. The result contains `planId`, `planName`,
 `serverUrl`, `spaceId`, `previousRevision`, and the accepted `revision`. Apps can use `share(planId)` when they need
-access links. A fresh push requires an edited body and the current remote revision. If the managed owner accepted a
+access links. A fresh push requires an edited body and the current remote revision. If the Plan Server accepted a
 push and its reply was lost, retrying returns the accepted revision.
 
-The Projects and SSH bindings still run
-in the host alongside the Plan store opener. Plans owns the portable connection, encryption, and link protocol.
+The host opens the store for the selected Project. Plans owns the portable connection, encryption, and link protocol.
 The Plan store records the remote space and revision. Plans owns the shared write lock and its redacted errors.
 The existing share, pull, push, and unshare handlers keep their lock bypasses.
 [Sharing contract](../../packages/plans/sharing.ts) · [Plan Server connection](../../packages/plans/plan-server/connection.ts) · [Host opener](../../src/plan-store/collaboration/sharing.ts) · [Sharing decision](../adr/008-remote-canonical-collaborative-shared-spaces.md)
 · [Shared Plan lock](../../packages/plans/collaboration-lock.ts)
 
 Plans owns the filesystem journal for pending shares. The personal host binds it to an admitted Project, then uses
-`withAttempt(planId, run)` to retain or replay a share under one lock across both credential locations. Managed SSH
-recovery uses `settle(planId, receipt)` to clear only the matching attempt. Plans stores managed collaboration results and
-network-effect evidence beside the existing operation receipts. The personal host chooses the credential location,
-executes the collaboration command, and applies any retained Plan mutation during recovery. It returns the saved result
-after the operation completes. A deleted or expired share returns its Plan ID and keeps the original request ID in
+`withAttempt(planId, run)` to retain or replay a share under one lock across both credential locations. `settle(planId, receipt)` clears only a matching attempt. Shares use the same personal credentials and retry journal through a mount. A deleted or expired share returns its Plan ID and keeps the original request ID in
 owner storage for settlement. [Share attempt journal](../../packages/plans/share-attempt-journal.ts) · [Collaboration receipts](../../packages/plans/collaboration-operation-receipts.ts)
 
 ### Work Records
@@ -614,53 +590,34 @@ Opening the Plan Store binds its `workRecords` collection to the same Project ID
 A document includes its typed front matter, title, summary, sections, body, original Markdown, and a relative document path. Absolute owner locations stay in the filesystem driver. Workspace applies its own visibility rules when displaying and indexing records. The agent memory tools retain their current-only policy and Mnemoteca search behavior.
 
 Plans implements the bound collection, its passive checkout and registration adapters, and its retained checkout reads.
-Local and managed collections share the Markdown format and case-insensitive ID lookup. Plans stores creation receipts
-and replays interrupted managed creation with the original identity and result. [Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts) · [Managed client](../../packages/plans/managed-work-records.ts)
+The filesystem collection uses one Markdown format and case-insensitive ID lookup across hosts. The same driver reads a mounted root. Plans stores creation receipts and recognizes interrupted legacy creation by its original identity and result. [Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts)
 
 #### Recorder generation and explicit retry
 
-[Proposed Work Record generation and retry contract](runwield-package-architecture/work-record-recording.md)
+Apps open a Workflow recording scope for automatic recording, retry and confirmed backfill. Plans owns source
+selection, publication proof, ID reservation, accepted sections, canonical Markdown, backlinks and index recovery.
+A retry reuses the delivery's frozen input and the Work Record ID the store reserved before the Recorder turn.
+The CLI displays the passive preview and passes each approved row back to Workflow. Plans verifies it again on write.
+[Complete recording interface and caller map](runwield-package-architecture/work-record-recording.md) ·
+[Workflow](../../packages/workflow/work-record-recording.ts) · [Plans](../../packages/plans/checkout-work-records.ts)
 
-Plans already resolves active and archived recording families, checks retained delivery evidence, restores a missing
-historical Plan through its checked writer, and settles prepared and in-place records. Reuse those operations. In-place
-settlement repairs a saved outcome. Explicit retry can start a Recorder for a missing or failed outcome.
-Plans owns [backfill discovery, eligibility, and link estimates](runwield-package-architecture/work-record-recording.md#backfill-preview).
-The CLI displays the review and refreshes it after confirmation.
-[Published delivery sources](runwield-package-architecture/published-delivery-sources.md) ·
-[Checkout recording](../../packages/plans/checkout-work-records.ts) · [Prepared settlement](../../packages/plans/prepared-work-record.ts)
+Session Runtime runs the native Recorder in an isolated Session and waits for the accepted tool submission.
+Connect retains its authenticated request and checkpoint across host waits. SSH-launched sessions run the same recording code on the execution host and save the canonical record in the mounted store.
+[Native Recorder](../../packages/session-runtime/work-record-recorder.ts) ·
+[Delivery sources](runwield-package-architecture/published-delivery-sources.md) ·
+[Work Record scenarios](../prd/runwield-core-prd.md#work-records)
 
-1. Move provenance, Markdown preparation, reservations, backlinks, failure writes and legacy
-   archive identity into Plans. Send accepted sections through the existing managed commands. Keep authentication and
-   execution proof at the host boundary, with persistent writes, approval and indexing on the authenticated personal owner.
-2. Move targeted selection and timing into Workflow. Fresh automatic recording uses effective settings. A sealed candidate
-   uses frozen input, attempt and policy, including independent copy choices. Confirmed delivery requires matching saved
-   proof. Explicit retry bypasses disabled automation and uses delivered prose, the delivered child's checkpoint and original
-   terminal Epic where applicable, its reserved record ID, and the current checked backlink revision. Reject missing proof,
-   conflicting identity or backlink, and same-path replacement. [Workflow](../../packages/workflow/index.ts)
-3. Session Runtime runs the native Recorder in an isolated in-memory Session. It waits for the accepted Tools submission,
-   reuses the same Session for one corrective turn, and stops the Agent before returning accepted sections. The native host
-   supplies its existing Agent backend and provider execution. Connect still uses its authenticated Recorder callback and
-   retains its checkpoint identity across host waits and rejections. [Native Recorder](../../packages/session-runtime/work-record-recorder.ts)
-
-Qualify TUI completion, Workspace completion and Session continuation, ACP validation and slash commands, CLI retry and
-backfill, Plan hold and Epic completion, publication and recovery, and managed Git, non-Git and composed-owner flows.
-Workspace retry still checks committed Session evidence. Backfill uses targeted retry for admitted active Plans and canonical
-generation for eligible legacy and archived sources.
-
-Finish when boundary checks enforce the split and retry preserves delivered code, user source edits and frozen delivery input.
-Replay retains accepted sections, creation time, published copies, later Plan and Work Record edits, and archive and
-supersession decisions. With matching delivery proof, Plans settles the Plan backlink, retained copy locations, and
-declared supersession before approving the canonical Work Record for ordinary retrieval. Index repair reuses the canonical
-record and stable entry without another Recorder turn or publication.
-[Core recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery) · [Work Record scenarios](../prd/runwield-core-prd.md#work-records)
+The remote shell uses ordinary `wld` over SSH with the personal Plan Store mounted on the execution host.
+The same Plan lifecycle and Markdown driver write the same Work Record paths. A mount failure returns a recoverable
+store error and retry stays bound to the same owner. The SSHFS trial supports one writing machine at a time. A Linux retry after an in-flight disconnect and a Mac lookup returned the same store-assigned ID.
+[Mounted Plan Store target and qualification](runwield-package-architecture/work-record-recording.md#target-for-a-remote-shell)
 
 #### Derived Work Record index
 
 Plans owns the index format, Mnemoteca command arguments and result parsing, and hydration from the canonical
 collection. Workflow and recording callers supply canonical documents or confirmed Git publication evidence. CLI
-and agent tools use the hydrated results. The managed host serves the owner query using the existing SSH protocol,
-and Plans maps returned paths to the execution host. Workspace keeps its separate cross-artifact search and uses the
-same Work Record collection and visibility rules. [Index interface](../../packages/plans/work-record-index.ts)
+and agent tools use the hydrated results. SSH-launched processes read the canonical records through the mounted store and maintain their derived index on the execution host. Workspace keeps its separate cross-artifact search
+and uses the same Work Record collection and visibility rules. [Index interface](../../packages/plans/work-record-index.ts)
 
 | Operation | Authority and result |
 | --- | --- |
@@ -670,7 +627,6 @@ same Work Record collection and visibility rules. [Index interface](../../packag
 | `prune(cwd, recordId, options)` | Removes the derived entries for the stable ID after approved retention prunes the canonical record. Returns a repair warning if index deletion fails. |
 | `search(cwd, query, options)` | Returns ranked canonical titles, summaries, metadata, notices and paths. Defaults to approved, unarchived and unsuperseded records. Returns stale candidate IDs and any bootstrap report. |
 | `read(cwd, recordId, options?)` | Returns one canonical record with body and original Markdown by stable ID, with an optional current-only policy. Uses the collection directly. |
-| `searchEvidence(cwd, query, options)` | Returns stable IDs and current canonical Markdown to the selected managed-owner protocol. |
 
 Canonical Markdown supplies the stable ID, title, summary, status, work scope, origin, completion mode, source Plan
 references and ticket URLs. Derived text also preserves the existing historical pre-publication notes section for
@@ -681,8 +637,7 @@ visibility and output fields at query time.
 The admitted personal owner uses `~/.wld/projects/<project-id>/internal/work-records/index.sqlite3` and the
 `<project-id>:<personal-owner-hash>:work-records` collection. Explicit retained checkouts keep their project-internal
 database and legacy collection name. The legacy name derives from the Git common directory, or the checkout name
-when Git is unavailable. Passive search without identity returns empty before opening Mnemoteca. Managed queries use the
-laptop's admitted owner. The host provides the existing `WorkRecordMnemotecaPort` for command execution only, and
+when Git is unavailable. Passive search without identity returns empty before opening Mnemoteca. The host provides the existing `WorkRecordMnemotecaPort` for command execution only, and
 Plans supplies an explicit checkout for every command and the database override selected by the owner rules. [Process port](../../packages/plans/work-record-mnemoteca.ts) · [Index storage](../../packages/plans/work-records/index-storage.ts)
 
 Search can bootstrap a collection that Mnemoteca confirms is empty or absent when canonical records exist. An empty
@@ -717,7 +672,7 @@ implementation. [Local history](../../packages/plans/local-history.ts)
 ### Plan artifacts and publication copies
 
 An Epic can own a Manual QA checklist and an integration report. The bound artifact collection uses the
-canonical package, the managed owner, or an explicitly admitted retained checkout. Read and save verify the
+canonical package or an explicitly admitted retained checkout. Read and save verify the
 Epic's exact ID. Manual QA also checks that the child belongs to that Epic. Generated QA uses the frozen
 attempt when the package owns execution. For an imported attempt still under its original checkout, append first
 reconciles the recorded transition and checks the original attempt, repository, and Git evidence. During that attempt, lookup checks the same checkout checklist and its child-name section. After verified
@@ -732,14 +687,14 @@ editor, and legacy canonical write adapters use the same owner. Plans checks the
 revision under the family locks, checks any supplied body hash, applies collaboration locks, and commits prose and any
 review reopening together. An observed revision from an unfinished imported checkout cannot authorize editing the saved
 canonical copy. When the editor is bound to a live imported document, Plans verifies its checkout and the file
-observed by the editor before replacing the Markdown. Plans also owns the managed document requests and their retries.
+observed by the editor before replacing the Markdown. Plans owns retries of interrupted document writes on either host.
 Workspace presents the response and catalog.
 [Plans document driver](../../packages/plans/project-plan-documents.ts)
 
 A batch commits only after every edit passes validation. For mixed Plan and source edits, the file tool keeps the
 source-file checkpoints on the host that owns the checkout.
 
-Use `store.publicationCopies.read(reference)` with the retained reference from a publication attempt. It returns the repository destinations and exact Markdown frozen for delivery. An attempt with both copy settings disabled can return an empty list. Later Plan edits and changes to repository settings leave the sealed payload intact. Plans checks that the reference belongs to the bound Project and reads the local or managed manifest. Plans owns
+Use `store.publicationCopies.read(reference)` with the retained reference from a publication attempt. It returns the repository destinations and exact Markdown frozen for delivery. An attempt with both copy settings disabled can return an empty list. Later Plan edits and changes to repository settings leave the sealed payload intact. Plans checks that the reference belongs to the bound Project and reads the manifest from the bound store. Plans owns
 the copy format, destination validation, and filesystem writes. The runtime checks Git evidence for earlier deliveries.
 Workflow decides when to create the copies commit, advance the target, or retry publication.
 [Publication copy contract](../../packages/plans/publication-copies.ts) · [Collection](../../packages/plans/project-store-collections.ts)

@@ -1,13 +1,21 @@
+import { addEntry } from "@runwield/project-runtime/test-fixtures";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import {
+    inspectOperationReceipt,
+    operationDigest,
+    operationHash,
+    planOperationReceiptDirectory,
+    runReceiptedOperation,
+} from "./operation-receipts.ts";
+import type { TransitionJournalRecord } from "./transition-journal.ts";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parseProjectId, projects, type HomeProjectOwner } from "@runwield/projects";
-import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
-import { currentExecutionRecoveryObservation, withManagedExecutionRecovery } from "./execution-recovery.ts";
-import { adoptManagedExecutionReplacement } from "./managed-execution-adoption.ts";
+import { projects, type HomeProjectOwner } from "@runwield/projects";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import {
     capturePlanPackageInput,
     createPlanPackage,
@@ -15,7 +23,6 @@ import {
     readPlanPackage,
     updatePlanPackageMetadata,
 } from "./package-storage.ts";
-import type { ExecutionRecoveryEvidence, ExecutionRecoveryRequest } from "./execution.ts";
 
 const repository = defineCommittedGitFixture();
 
@@ -25,10 +32,11 @@ async function reserve(owner: HomeProjectOwner, repositoryRoot: string, name: st
     const created = await createPlanPackage(owner, {
         planId,
         name,
+        definition: { classification: "PLANNED_CHANGE", status: "failed" },
         documents: { "context.md": `# ${name}\n`, "validation.md": "" },
     });
     const input = await capturePlanPackageInput(owner, planId);
-    const updated = await updatePlanPackageMetadata(owner, planId, created.metadata.revision, {
+    await updatePlanPackageMetadata(owner, planId, created.metadata.revision, {
         workflow: {
             attempt: {
                 personalOwner: owner.personalOwner.identity,
@@ -41,267 +49,208 @@ async function reserve(owner: HomeProjectOwner, repositoryRoot: string, name: st
     });
     const plan = await readPlanPackage(owner, { planId });
     ok(plan.kind === "loaded");
-    return { plan, operation: { planId, attemptId, expectedPlanName: name, expectedRevision: updated.revision } };
+    return { plan, planId, attemptId };
 }
 
-test("canonical recovery observations are isolated by operation and revoked when it ends", async () => {
-    const root = await realpath(await repository.checkout());
-    const remoteHome = await realpath(await mkdtemp(join(tmpdir(), "execution-recovery-host-")));
-    try {
-        const local = await projects.checkout.admit(root);
-        ok(local.kind === "existing");
-        const owner = await projects.home.register({ ...local.identity, displayName: "Recovery scope" });
-        const host = {
-            projectId: owner.projectId,
-            repositoryId: owner.repositoryId,
-            repositoryRoot: root,
-            personalOwner: { kind: "managed-remote" as const, identity: owner.personalOwner.identity },
-        };
-        const first = await reserve(owner, root, "first");
-        const second = await reserve(owner, root, "second");
-        const observe = (request: ExecutionRecoveryRequest): Promise<ExecutionRecoveryEvidence> =>
-            Promise.resolve({
-                request,
-                entry: {
-                    id: request.attemptId,
-                    planId: request.planId,
-                    planName: request.planName,
-                    path: join(remoteHome, request.planName),
-                    branch: `execution/${request.planName}`,
-                    status: request.purpose === "active" ? "active" : "abandoned",
-                },
-                observedAt: new Date().toISOString(),
-            });
-        const firstReady = Promise.withResolvers<void>();
-        const finishFirst = Promise.withResolvers<void>();
-        const releaseDetached = Promise.withResolvers<void>();
-        const detachedReads: Promise<ReturnType<typeof currentExecutionRecoveryObservation>>[] = [];
-        const refresh = { ...first.operation, action: "refresh" as const };
-        const stop = { ...second.operation, action: "stop" as const };
-        let applied = false;
-        await rejects(
-            withManagedExecutionRecovery(
-                owner,
-                host,
-                stop,
-                async (request) => {
-                    const evidence = await observe(request);
-                    return { ...evidence, entry: { ...evidence.entry, id: first.operation.attemptId } };
-                },
-                () => {
-                    applied = true;
-                    return Promise.resolve();
-                },
-            ),
-            /proof changed ownership/,
-        );
-        equal(applied, false);
-        equal(currentExecutionRecoveryObservation(owner, second.plan), null);
-
-        const running = withManagedExecutionRecovery(owner, host, refresh, observe, async () => {
-            detachedReads.push(
-                releaseDetached.promise.then(() => currentExecutionRecoveryObservation(owner, first.plan)),
-            );
-            firstReady.resolve();
-            await finishFirst.promise;
-            const selected = await readPlanPackage(owner, { planId: first.operation.planId });
-            ok(selected.kind === "loaded");
-            const current = currentExecutionRecoveryObservation(owner, selected);
-            equal(current?.entry.status, "active");
-            equal(current?.entry.id, first.operation.attemptId);
-            equal(currentExecutionRecoveryObservation(owner, second.plan), null);
-            equal(currentExecutionRecoveryObservation(local.identity, first.plan), null);
-            equal(currentExecutionRecoveryObservation(owner, first.plan, undefined, "stop"), null);
-            const wrongProject = parseProjectId(crypto.randomUUID());
-            ok(wrongProject);
-            for (const foreign of [
-                { ...owner, projectId: wrongProject },
-                { ...owner, repositoryId: crypto.randomUUID() },
-                { ...owner, personalOwner: { ...owner.personalOwner, identity: remoteHome } },
-            ])
-                equal(currentExecutionRecoveryObservation(foreign, first.plan), null);
-            const otherAttempt = { ...first.plan.metadata.workflow!.attempt!, attemptId: crypto.randomUUID() };
-            equal(currentExecutionRecoveryObservation(owner, first.plan, otherAttempt), null);
-        });
+for (const receiptState of ["missing", "completed", "conflicting", "stale Plan"] as const)
+    test(`the mounted store verifies historical recreation with ${receiptState === "stale Plan" ? "a newer Plan revision" : `a ${receiptState} receipt`}`, async () => {
+        const fixture = await realpath(await mkdtemp(join(tmpdir(), "retained-recreation-")));
+        const root = await realpath(await repository.checkout());
+        const remoteHome = join(fixture, "remote-home");
+        const replacementPath = join(fixture, "replacement");
         try {
-            await Promise.race([firstReady.promise, running]);
-            equal(currentExecutionRecoveryObservation(owner, first.plan), null);
-            await rejects(
-                withManagedExecutionRecovery(owner, host, stop, observe, async () => {
-                    detachedReads.push(
-                        releaseDetached.promise.then(() => currentExecutionRecoveryObservation(owner, second.plan)),
-                    );
-                    equal(currentExecutionRecoveryObservation(owner, first.plan), null);
-                    const selected = await readPlanPackage(owner, { planId: second.operation.planId });
-                    ok(selected.kind === "loaded");
-                    equal(currentExecutionRecoveryObservation(owner, selected)?.entry.status, "abandoned");
-                    throw new Error("Recovery interrupted.");
-                }),
-                /Recovery interrupted/,
-            );
-        } finally {
-            finishFirst.resolve();
-            try {
-                await running;
-            } finally {
-                releaseDetached.resolve();
-            }
-        }
-        equal(currentExecutionRecoveryObservation(owner, first.plan), null);
-        equal(currentExecutionRecoveryObservation(owner, second.plan), null);
-        deepEqual(await Promise.all(detachedReads), [null, null]);
-
-        const metadataPath = join(second.plan.path, "plan.wld.json");
-        let editedMetadata: string | undefined;
-        await rejects(
-            withManagedExecutionRecovery(
-                owner,
-                host,
-                stop,
-                async (request) => {
-                    const evidence = await observe(request);
-                    await updatePlanPackageMetadata(owner, stop.planId, stop.expectedRevision, {
-                        definition: { ...second.plan.metadata.definition, title: "Edited during host observation" },
-                    });
-                    editedMetadata = await readFile(metadataPath, "utf8");
-                    return evidence;
-                },
-                () => {
-                    applied = true;
-                    return Promise.resolve();
-                },
-            ),
-            /does not match the current canonical Plan attempt/,
-        );
-        equal(applied, false);
-        ok(editedMetadata);
-        equal(await readFile(metadataPath, "utf8"), editedMetadata);
-        const edited = await readPlanPackage(owner, { planId: stop.planId });
-        ok(edited.kind === "loaded");
-        equal(edited.metadata.revision, stop.expectedRevision + 1);
-        equal(edited.metadata.definition.title, "Edited during host observation");
-        deepEqual(edited.metadata.workflow?.attempt, second.plan.metadata.workflow?.attempt);
-        deepEqual(edited.documents, second.plan.documents);
-        equal(currentExecutionRecoveryObservation(owner, edited), null);
-    } finally {
-        await Promise.all([root, remoteHome].map((path) => rm(path, { recursive: true, force: true })));
-    }
-});
-
-test("replacement adoption preserves a materialized checklist's original attempt and operation", async () => {
-    const root = await realpath(await repository.checkout());
-    try {
-        const local = await projects.checkout.admit(root);
-        ok(local.kind === "existing");
-        const owner = await projects.home.register({ ...local.identity, displayName: "Recovery checklist" });
-        const host = {
-            projectId: owner.projectId,
-            repositoryId: owner.repositoryId,
-            repositoryRoot: root,
-            personalOwner: { kind: "managed-remote" as const, identity: owner.personalOwner.identity },
-        };
-        const parentPlanId = crypto.randomUUID();
-        const planId = crypto.randomUUID();
-        const name = "family/child";
-        const documents = { "context.md": "# Saved Plan\n", "validation.md": "" };
-        const parent = await createPlanPackage(owner, { planId: parentPlanId, name: "family", documents });
-        const child = await createPlanPackage(owner, {
-            planId,
-            name,
-            parentPlanId,
-            definition: { classification: "PLANNED_CHANGE", status: "failed" },
-            documents,
-        });
-        const input = await capturePlanPackageInput(owner, planId);
-        const attemptId = crypto.randomUUID();
-        const checklist = join(parent.path, "manual-qa.md");
-        const text = "# Generated checklist\n";
-        const generated = {
-            attemptId,
-            operationId: crypto.randomUUID(),
-            planId: parentPlanId,
-            name: "manual-qa.md" as const,
-            beforeHash: null,
-            text,
-            hash: createHash("sha256").update(text).digest("hex"),
-        };
-        const bound = await updatePlanPackageMetadata(owner, planId, child.metadata.revision, {
-            workflow: {
-                attempt: {
-                    attemptId,
-                    repositoryRoot: root,
-                    repositoryId: owner.repositoryId,
-                    personalOwner: owner.personalOwner.identity,
-                    input: { inputs: [input], definitionHash: "1".repeat(64) },
-                },
-                generatedArtifact: generated,
-            },
-        });
-        await writeFile(checklist, text);
-        const recreate = async (originalAttemptId: string, revision: number) => {
-            const selected = await readPlanPackage(owner, { planId });
-            ok(selected.kind === "loaded");
-            const replacementAttemptId = crypto.randomUUID();
+            await mkdir(remoteHome);
+            const local = await projects.checkout.admit(root);
+            ok(local.kind === "existing");
+            const owner = await projects.home.register({ ...local.identity, displayName: "Retained recreation" });
+            const personalOwner = { kind: "managed-remote" as const, identity: owner.personalOwner.identity };
+            const planName = "recreate";
+            const { plan, planId, attemptId } = await reserve(owner, root, planName);
             const operationId = crypto.randomUUID();
-            const expectedRevision = packageWorkflowRevision(selected);
-            const replacement = { planId, originalAttemptId, operationId, expectedRevision, replacementAttemptId };
-            await rejects(adoptManagedExecutionReplacement(owner, replacement), /requires proof/);
-            const written = await withManagedExecutionRecovery(
-                owner,
-                host,
-                {
-                    planId,
-                    attemptId: originalAttemptId,
-                    expectedPlanName: name,
-                    expectedRevision: revision,
-                    action: "recreate",
-                    recreate: { operationId, expectedRevision, replacementAttemptId },
-                },
-                (request) =>
-                    Promise.resolve({
-                        request,
-                        entry: {
-                            planId,
-                            planName: name,
-                            id: replacementAttemptId,
-                            status: "active",
-                            path: join(root, "replacement"),
-                            branch: "replacement",
-                            baseBranch: "main",
-                            baseCommit: "1".repeat(40),
-                            baseTree: "2".repeat(40),
-                        },
-                        transitionId: operationId,
-                        observedAt: new Date().toISOString(),
-                    }),
+            const replacementAttemptId = "a283f067";
+            const branch = "replacement";
+            const originalBranch = "discarded";
+            const baseBranch = await git(root, ["branch", "--show-current"]);
+            const baseCommit = await git(root, ["rev-parse", "HEAD"]);
+            const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
+            const expectedRevision = packageWorkflowRevision(plan);
+            await git(root, ["worktree", "add", "-b", branch, replacementPath, baseCommit]);
+            const runtime = await projects.launch.withContext(
+                { executionAccountHome: remoteHome, personalOwner },
                 async () => {
-                    await rejects(
-                        adoptManagedExecutionReplacement(owner, { ...replacement, operationId: crypto.randomUUID() }),
-                        /requires proof/,
-                    );
-                    return await adoptManagedExecutionReplacement(owner, replacement);
+                    const admitted = await projects.checkout.admit(root);
+                    ok(admitted.kind === "existing");
+                    await addEntry(root, {
+                        id: replacementAttemptId,
+                        planId,
+                        planName,
+                        path: replacementPath,
+                        branch,
+                        baseBranch,
+                        baseRef: baseBranch,
+                        baseCommit,
+                        baseTree,
+                        status: "active",
+                        createdAt: "2026-01-01T00:00:00Z",
+                        updatedAt: "2026-01-01T00:00:00Z",
+                    });
+                    return resolveProjectRuntimeLayout(root).selected.transitionJournalsDir;
                 },
             );
-            const after = await readPlanPackage(owner, { planId });
-            ok(after.kind === "loaded");
-            equal(packageWorkflowRevision(after), written);
-            equal(after.metadata.workflow?.attempt?.attemptId, replacementAttemptId);
-            equal(after.metadata.definition.status, "ready_for_work");
-            deepEqual(after.documents, selected.documents);
-            return after;
-        };
-        const replaced = await recreate(attemptId, bound.revision);
-        const replacementId = replaced.metadata.workflow!.attempt!.attemptId;
-        deepEqual(replaced.metadata.workflow?.generatedArtifact, { ...generated, reusedByAttemptId: replacementId });
-        const changed = await updatePlanPackageMetadata(owner, planId, replaced.metadata.revision, {
-            definition: { ...replaced.metadata.definition, status: "failed" },
-        });
-        const edited = "# User changed this checklist\n";
-        await writeFile(checklist, edited);
-        const next = await recreate(replacementId, changed.revision);
-        equal(next.metadata.workflow?.generatedArtifact, undefined);
-        equal(await readFile(checklist, "utf8"), edited);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
+            const original = {
+                id: attemptId,
+                planId,
+                planName,
+                path: join(fixture, "discarded"),
+                branch: originalBranch,
+                baseBranch,
+                baseCommit,
+                status: "active" as const,
+            };
+            const replacement = { worktreeId: replacementAttemptId, path: replacementPath, branch, baseCommit };
+            const record: TransitionJournalRecord = {
+                version: 1,
+                operation: "recovery_recreate",
+                transitionId: operationId,
+                state: "applying",
+                planName,
+                resources: [
+                    { kind: "plan", id: planName },
+                    { kind: "attempt", id: attemptId },
+                ],
+                intendedPostconditions: {
+                    managedRecreation: { originalAttemptId: attemptId, replacementAttemptId, baseCommit, baseBranch },
+                },
+                beforeFacts: {
+                    plan: { planId, revision: expectedRevision },
+                    worktreeRegistry: [{ id: attemptId, entry: original }],
+                },
+                completedEffects: [
+                    { effect: "recovery_recreate_prepared", proof: { worktreeId: attemptId } },
+                    { effect: "recovery_discard_registry_settled", proof: { worktreeId: attemptId, retained: false } },
+                    { effect: "recovery_recreate_git_worktree_created", proof: replacement },
+                    { effect: "recovery_recreate_registry_settled", proof: replacement },
+                ],
+            };
+            const path = join(runtime, `${operationId}.json`);
+            const originalBytes = JSON.stringify(record);
+            await mkdir(runtime, { recursive: true });
+            await writeFile(path, originalBytes);
+            const evaluate = `
+            import { configureRemotePersonalResources } from "@runwield/resources/personal";
+            import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
+            configureRemotePersonalResources(${JSON.stringify({
+                globalRoot: join(owner.executionAccountHome, ".wld"),
+                personalOwner,
+            })});
+            await executionRecoveryEvidence.reconcileRetainedRecreation(${JSON.stringify(root)}, ${JSON.stringify(planName)}, ${JSON.stringify(planId)});
+        `;
+            const run = () =>
+                captureForegroundProcess(process.execPath, {
+                    args: ["-e", evaluate],
+                    cwd: new URL("../..", import.meta.url).pathname,
+                    env: { ...process.env, HOME: remoteHome, WLD_TEST_SANDBOX_HOME: remoteHome },
+                });
+            const canonical = projects.home.inspect(owner.projectId, owner.repositoryId);
+            const directory = planOperationReceiptDirectory(canonical);
+            const receipt = {
+                binding: {
+                    projectId: owner.projectId,
+                    repositoryId: owner.repositoryId,
+                    ownerId: operationHash(owner.personalOwner.identity),
+                },
+                command: {
+                    kind: "recover-execution",
+                    operationId,
+                    planId,
+                    expectedRevision,
+                    attemptId,
+                    replacementAttemptId,
+                    action: "recreate",
+                    controllerRevision: null,
+                },
+            };
+            const digest = operationDigest(JSON.stringify(receipt));
+            const { workflow } = plan.metadata;
+            ok(workflow?.attempt);
+            if (receiptState === "completed") {
+                const updated = await updatePlanPackageMetadata(canonical, planId, plan.metadata.revision, {
+                    definition: { ...plan.metadata.definition, status: "ready_for_work" },
+                    workflow: { ...workflow, attempt: { ...workflow.attempt, attemptId: replacementAttemptId } },
+                });
+                await runReceiptedOperation(directory, operationId, digest, planId, () =>
+                    Promise.resolve({ revision: packageWorkflowRevision({ ...plan, metadata: updated }) }),
+                );
+                await git(replacementPath, ["commit", "--allow-empty", "-m", "Advance the replacement"]);
+                const advanced = await git(replacementPath, ["rev-parse", "HEAD"]);
+                ok(advanced !== baseCommit);
+                const failed = await run();
+                equal(failed.success, false);
+                ok(new TextDecoder().decode(failed.stderr).includes("recorded execution branch and baseline"));
+                equal(await readFile(path, "utf8"), originalBytes);
+                equal(await git(replacementPath, ["rev-parse", "HEAD"]), advanced);
+                equal(await git(replacementPath, ["branch", "--show-current"]), branch);
+                const unchanged = await readPlanPackage(projects.home.inspect(owner.projectId, owner.repositoryId), {
+                    planId,
+                });
+                ok(unchanged.kind === "loaded");
+                deepEqual(unchanged.metadata, updated);
+                await git(replacementPath, ["reset", "--hard", baseCommit]);
+            }
+            if (receiptState === "conflicting") {
+                await runReceiptedOperation(directory, operationId, "0".repeat(64), planId, () =>
+                    Promise.resolve({ revision: expectedRevision }),
+                );
+                const stopped = await run();
+                equal(stopped.success, false);
+                ok(new TextDecoder().decode(stopped.stderr).includes("already bound to a different request"));
+                equal(await readFile(path, "utf8"), originalBytes);
+                const unchanged = await readPlanPackage(projects.home.inspect(owner.projectId, owner.repositoryId), {
+                    planId,
+                });
+                ok(unchanged.kind === "loaded");
+                deepEqual(unchanged.metadata, plan.metadata);
+                return;
+            }
+
+            if (receiptState === "stale Plan") {
+                const changed = await updatePlanPackageMetadata(canonical, planId, plan.metadata.revision, {
+                    definition: { ...plan.metadata.definition, status: "implemented" },
+                });
+                const stopped = await run();
+                equal(stopped.success, false);
+                ok(new TextDecoder().decode(stopped.stderr).includes("original reservation changed"));
+                equal(await readFile(path, "utf8"), originalBytes);
+                const unchanged = await readPlanPackage(projects.home.inspect(owner.projectId, owner.repositoryId), {
+                    planId,
+                });
+                ok(unchanged.kind === "loaded");
+                deepEqual(unchanged.metadata, changed);
+                equal(inspectOperationReceipt(directory, operationId, planId, digest).status, "unavailable");
+                return;
+            }
+            const recovered = await run();
+            equal(recovered.success, true, new TextDecoder().decode(recovered.stderr));
+            await rejects(readFile(path), { code: "ENOENT" });
+            equal(await git(replacementPath, ["rev-parse", "HEAD"]), baseCommit);
+            const disk = await readPlanPackage(projects.home.inspect(owner.projectId, owner.repositoryId), { planId });
+            ok(disk.kind === "loaded");
+            equal(disk.metadata.definition.status, "ready_for_work");
+            deepEqual(disk.metadata.workflow?.attempt, { ...workflow.attempt, attemptId: replacementAttemptId });
+            equal(disk.metadata.revision, plan.metadata.revision + 1);
+            equal(
+                inspectOperationReceipt(directory, operationId, planId, digest).revision,
+                packageWorkflowRevision(disk),
+            );
+            const repeated = await run();
+            equal(repeated.success, true, new TextDecoder().decode(repeated.stderr));
+            const current = await readPlanPackage(projects.home.inspect(owner.projectId, owner.repositoryId), {
+                planId,
+            });
+            ok(current.kind === "loaded");
+            deepEqual(current.metadata, disk.metadata);
+        } finally {
+            await rm(root, { recursive: true, force: true });
+            await rm(fixture, { recursive: true, force: true });
+        }
+    });

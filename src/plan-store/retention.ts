@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { collectArchivedPlanUnits, type ArchivedPlanUnit } from "./archive-retention.ts";
 import { selectArchivedPlansForPrune, type ArchiveRetentionPolicy } from "./retention-selection.ts";
 import { getPlanArchiveRetentionPolicy, getWorkRecordRetentionPolicy } from "../shared/settings.ts";
-import { deleteWorkRecord, listLocalWorkRecords } from "@runwield/plans/work-record-store";
+import { deleteWorkRecord, listWorkRecords } from "@runwield/plans/work-record-store";
 import { unfinishedRecordingPins } from "@runwield/plans/prepared-work-record";
 import { withWorkRecordMutation } from "@runwield/plans/work-record-files";
 import { forgetWorkRecordLocations, readWorkRecordLocations } from "@runwield/plans/work-record-store";
@@ -35,12 +35,6 @@ import {
     prunePackageFamily,
     type LoadedPlanPackage,
 } from "@runwield/plans/package-storage";
-import {
-    managedPersonalStoreActive,
-    managedProjectConnectionLifetime,
-    withManagedProjectConnection,
-} from "@runwield/plans/managed-project-connection";
-import { requestManagedRetention } from "./managed.ts";
 
 export interface RecordCandidate {
     recordId: string;
@@ -98,7 +92,7 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
     const owner = currentPackageProject();
     const { policy } = context;
     const catalog = empty ? [] : await catalogIn(owner);
-    const records = empty ? [] : await listLocalWorkRecords(cwd, { createDir: false });
+    const records = empty ? [] : await listWorkRecords(cwd, { createDir: false });
     const pins = await unfinishedRecordingPins();
     function pinPublication(manifest: PackagePublicationManifest) {
         for (const { metadata } of manifest.members) {
@@ -208,21 +202,13 @@ async function state(cwd: string, context: RetentionContext, empty = false) {
     return { plans, records: { due, policy: policy.records }, catalog, resources: records };
 }
 export type RetentionPreview = Pick<Awaited<ReturnType<typeof state>>, "plans" | "records">;
-export async function localRetentionPreview(
-    cwd: string,
-    context: () => Promise<RetentionContext> = () => readExecutionRetention(cwd),
-): Promise<RetentionPreview> {
+async function preview(cwd: string): Promise<RetentionPreview> {
     const { plans, records } = await readLocalHomeStore(
         cwd,
-        async () => state(cwd, await context()),
+        async () => state(cwd, await readExecutionRetention(cwd)),
         () => state(cwd, { policy: retentionPolicies(cwd), pending: [] }, true),
     );
     return { plans, records };
-}
-async function preview(cwd: string) {
-    return managedPersonalStoreActive()
-        ? await requestManagedRetention(cwd, { kind: "preview-retention" })
-        : await localRetentionPreview(cwd);
 }
 export async function previewPlanRetention(cwd: string) {
     return (await preview(cwd)).plans;
@@ -255,11 +241,10 @@ async function planCopies(owner: ProjectStoreIdentity, family: LoadedPlanPackage
     }
     return copies;
 }
-export async function localConfirmRetention(
+async function confirmOwnerRetention(
     cwd: string,
     kind: RetentionKind,
     token: string,
-    context: () => Promise<RetentionContext> = () => readExecutionRetention(cwd),
     mnemotecaPort: WorkRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
 ): Promise<PruneResult> {
     const skipped = { deleted: false, copies: [] };
@@ -270,7 +255,7 @@ export async function localConfirmRetention(
             const run = async () => {
                 const effect = owner ? pruneEffect(kind, token) : undefined;
                 const retained = await effect?.read();
-                const current = await state(cwd, await context());
+                const current = await state(cwd, await readExecutionRetention(cwd));
                 async function finishRecord(recordId: string, copies: PruneCopy[]) {
                     await forgetWorkRecordLocations(recordId);
                     const indexWarning = await workRecordIndex.prune(cwd, recordId, { mnemotecaPort });
@@ -336,7 +321,7 @@ export async function localConfirmRetention(
         () => skipped,
     );
 }
-async function cleanCopy(root: string, copy: PruneCopy, journal: string, signal?: AbortSignal) {
+async function cleanCopy(root: string, copy: PruneCopy, journal: string) {
     if (
         typeof copy.path !== "string" ||
         isAbsolute(copy.path) ||
@@ -356,9 +341,9 @@ async function cleanCopy(root: string, copy: PruneCopy, journal: string, signal?
             if (cursor === root) break;
         }
     }
-    await removeContainedCopy(root, path, copy.digest, journal, signal);
+    await removeContainedCopy(root, path, copy.digest, journal);
 }
-export async function settlePruneCopies(cwd: string, kind: RetentionKind, token: string): Promise<PruneResult> {
+async function settlePruneCopies(cwd: string, kind: RetentionKind, token: string): Promise<PruneResult> {
     return await readLocalHomeStore<PruneResult>(
         cwd,
         () =>
@@ -378,21 +363,7 @@ export async function confirmRetention(
     token: string,
     mnemotecaPort?: WorkRecordMnemotecaPort,
 ) {
-    const run = () => confirmRetentionInOwner(cwd, kind, token, mnemotecaPort);
-    return await (managedPersonalStoreActive() ? withManagedProjectConnection(run) : run());
-}
-
-async function confirmRetentionInOwner(
-    cwd: string,
-    kind: RetentionKind,
-    token: string,
-    mnemotecaPort?: WorkRecordMnemotecaPort,
-) {
-    const managed = managedPersonalStoreActive();
-    const signal = managed ? managedProjectConnectionLifetime() : undefined;
-    const result = managed
-        ? await requestManagedRetention(cwd, { kind: "confirm-retention", target: kind, token })
-        : await localConfirmRetention(cwd, kind, token, undefined, mnemotecaPort);
+    const result = await confirmOwnerRetention(cwd, kind, token, mnemotecaPort);
     if (result.indexWarning) console.warn(result.indexWarning);
     if (result.deleted && result.copies.length) {
         const binding = projects.checkout.inspect(cwd);
@@ -401,12 +372,10 @@ async function confirmRetentionInOwner(
             const directory = join(runtime.selected.internalRoot, "prune-copies");
             const lockPath = join(directory, "cleanup.lock");
             await assertManagedRuntimePath(lockPath, binding.identity.executionAccountHome);
-            signal?.throwIfAborted();
             ensurePrivateDir(directory);
             const lock = openNativeFileLock(lockPath);
             try {
                 await lock.lock(true);
-                signal?.throwIfAborted();
                 for (const copy of result.copies) {
                     if (copy.repositoryId !== binding.identity.repositoryId) continue;
                     const key = digest(
@@ -415,9 +384,8 @@ async function confirmRetentionInOwner(
                     const journal = join(directory, key + ".json");
                     await assertManagedRuntimePath(journal, binding.identity.executionAccountHome);
                     try {
-                        await cleanCopy(binding.identity.checkoutRoot, copy, journal, signal);
+                        await cleanCopy(binding.identity.checkoutRoot, copy, journal);
                     } catch (error) {
-                        signal?.throwIfAborted();
                         // A journal can own a detached editor save. Keep that cleanup pending.
                         const entry = await lstat(journal).catch((cause: NodeJS.ErrnoException) => {
                             if (cause.code !== "ENOENT") throw cause;
@@ -425,8 +393,7 @@ async function confirmRetentionInOwner(
                         if (entry) throw error;
                     }
                 }
-                if (managed) await requestManagedRetention(cwd, { kind: "settle-prune-copies", target: kind, token });
-                else await settlePruneCopies(cwd, kind, token);
+                await settlePruneCopies(cwd, kind, token);
             } finally {
                 lock.close();
             }

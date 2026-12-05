@@ -18,8 +18,12 @@ import {
     assertRecord,
     normalizeLocalSecretRecord,
 } from "@runwield/plans/plan-server";
-import { getHomeDir } from "../../constants.ts";
-import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { assertPersonalResourcePathSync, personalOwnerPath } from "@runwield/resources/personal";
+import {
+    enterProjectRuntime,
+    projectCollaborationDirectory,
+    resolveProjectRuntimeLayout,
+} from "@runwield/project-runtime/layout";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { collaborationSecretStoreLockPath } from "@runwield/project-runtime";
 import { openNativeFileLock } from "@runwield/resources/fs";
@@ -66,39 +70,44 @@ export function secretRecordKey(planId: string, spaceId: string): string {
     return `${planId}:${spaceId}`;
 }
 
-export function getGlobalSecretStorePath(homeDir = getHomeDir()): string {
-    return join(homeDir, ".wld", "collaboration-secrets.json");
+export function getGlobalSecretStorePath(homeDir?: string): string {
+    const root = homeDir !== undefined ? join(homeDir, ".wld") : projects.home.personalRoot(projects.launch.current());
+    return join(root, "collaboration-secrets.json");
 }
 
-export function getGlobalSecretStoreLocation(homeDir = getHomeDir()): SecretStoreLocation {
+export function getGlobalSecretStoreLocation(homeDir?: string): SecretStoreLocation {
     return { owner: "global", path: getGlobalSecretStorePath(homeDir) };
 }
 
 export function getProjectSecretStorePath(projectRoot: string): string {
     const owner = projects.home.current();
-    if (owner) {
-        projects.home.assertStoreIdentity(owner);
-        return join(projects.home.storeLocation(owner), "internal", "collaboration-secrets.json");
-    }
+    if (owner) return join(projectCollaborationDirectory(owner), "collaboration-secrets.json");
+    const checkout = projects.checkout.inspect(projectRoot);
+    if (checkout.kind === "invalid") throw checkout.cause ?? new Error(checkout.message);
+    if (checkout.kind === "existing")
+        return join(projectCollaborationDirectory(checkout.identity), "collaboration-secrets.json");
     return resolveProjectRuntimeLayout(projectRoot).primary.projectSecretStorePath;
 }
 
 export async function getProjectSecretStoreLocation(projectRoot: string): Promise<SecretStoreLocation> {
     const owner = projects.home.current();
     if (owner) return { owner: "home-project", homeOwner: owner, path: getProjectSecretStorePath(projectRoot) };
-    const layout = await enterProjectRuntime(projectRoot);
-    return { owner: "project", projectRoot, path: layout.primary.projectSecretStorePath };
+    await enterProjectRuntime(projectRoot);
+    return { owner: "project", projectRoot, path: getProjectSecretStorePath(projectRoot) };
 }
 
 async function resolveSecretStorePath(location: SecretStoreLocation): Promise<string> {
-    if (location.owner === "global") return location.path;
+    if (location.owner === "global") {
+        assertPersonalResourcePathSync(location.path, "Collaboration secrets");
+        return location.path;
+    }
     if (location.owner === "home-project") {
         if (!location.homeOwner) throw new Error("Home Project secret owner is required.");
-        projects.home.assertStoreIdentity(location.homeOwner);
-        return join(projects.home.storeLocation(location.homeOwner), "internal", "collaboration-secrets.json");
+        return join(projectCollaborationDirectory(location.homeOwner), "collaboration-secrets.json");
     }
     if (!location.projectRoot) throw new Error("Project secret store location requires a project root.");
-    return (await enterProjectRuntime(location.projectRoot)).primary.projectSecretStorePath;
+    await enterProjectRuntime(location.projectRoot);
+    return getProjectSecretStorePath(location.projectRoot);
 }
 
 async function readStoreDocument(path: string): Promise<SecretStoreDocument> {
@@ -145,7 +154,10 @@ async function writeStoreDocument(path: string, document: SecretStoreDocument): 
 }
 
 export async function readSecretStore(location: SecretStoreLocation): Promise<SecretStoreDocument> {
-    return await readStoreDocument(await resolveSecretStorePath(location));
+    const path = await resolveSecretStorePath(location);
+    const document = await readStoreDocument(path);
+    assertPersonalResourcePathSync(path, "Collaboration secrets");
+    return document;
 }
 
 async function withSecretStoreLock<Result>(
@@ -158,7 +170,10 @@ async function withSecretStoreLock<Result>(
     const lock = openNativeFileLock(collaborationSecretStoreLockPath(path));
     try {
         await lock.lock(true);
-        return await run(path);
+        assertPersonalResourcePathSync(path, "Collaboration secrets");
+        const result = await run(path);
+        assertPersonalResourcePathSync(path, "Collaboration secrets");
+        return result;
     } finally {
         lock.close();
     }
@@ -380,7 +395,11 @@ export async function captureUnshareSecretRecords(
                 (!record.serverUrl || record.serverUrl === serverUrl) &&
                 matchesUnshareCredential(record, credential),
         )
-        .map(({ path, key, record }) => ({ path, key, digest: unshareSecretRecordDigest(record) }));
+        .map(({ path, key, record }) => ({
+            path: personalOwnerPath(path),
+            key,
+            digest: unshareSecretRecordDigest(record),
+        }));
 }
 
 /** Remove matching credentials for the saved server and space, including compatible legacy records. */
@@ -397,7 +416,9 @@ export async function deleteCompatibleSecretRecords(
         await updateSecretStore(path, (records) => {
             let changed = false;
             for (const key of keys) {
-                const confirmed = captured?.find((entry) => entry.path === path.path && entry.key === key);
+                const confirmed = captured?.find(
+                    (entry) => entry.path === personalOwnerPath(path.path) && entry.key === key,
+                );
                 if (captured && !confirmed) continue;
                 const record = Object.hasOwn(records, key) ? records[key] : undefined;
                 if (!record) {

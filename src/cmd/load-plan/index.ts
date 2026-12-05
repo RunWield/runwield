@@ -1,3 +1,4 @@
+import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
@@ -42,11 +43,7 @@ import { isPlanArchivePending, startBackgroundArchive } from "./archive-backgrou
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
-import {
-    handlePlanRecovery,
-    resumeManagedRecreationFromLoadPlan,
-    SYSTEM_RECOVERY_FLOW_PORTS,
-} from "./plan-recovery-flow.ts";
+import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "./plan-recovery-flow.ts";
 import {
     buildManagedUnsupportedLoadPlanMessage,
     createPlanSessionSurface,
@@ -447,19 +444,34 @@ export async function runLoadPlanCommand(
             );
             return;
         }
-        const recoveryAgentName = isEpicPlan(plan.attrs) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
-        if (
-            await resumeManagedRecreationFromLoadPlan({
-                projectRoot,
-                plan,
-                agentName: recoveryAgentName,
-                uiAPI,
-                session,
-                ports: SYSTEM_RECOVERY_FLOW_PORTS,
-            })
-        ) {
-            restoreAgentName = selectPlanFlowRestoreAgent(initialAgentName, recoveryAgentName);
-            return;
+        if (plan.attrs.planId) {
+            try {
+                if (
+                    await executionRecoveryEvidence.reconcileRetainedRecreation(
+                        projectRoot,
+                        plan.planName,
+                        plan.attrs.planId,
+                    )
+                ) {
+                    const selection = await checkoutPlanAccess.select(projectRoot, plan.planName, plan.attrs.planId);
+                    if (!selection) throw new Error("The recovered Plan could not be reopened.");
+                    skipRouterRestore = true;
+                    return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
+                        runLoadPlanCommand([plan.planName], options, epicReview),
+                    );
+                }
+            } catch (error) {
+                uiAPI.appendSystemMessage(
+                    buildPlanRecoveryUserMessage({
+                        kind: "worktree_cleanup_result",
+                        failed: true,
+                        detail: error instanceof Error ? error.message : String(error),
+                    }),
+                    true,
+                    "RunWield",
+                );
+                return;
+            }
         }
         // Clear our own leftovers before doing anything with the Plan. An interrupted
         // lifecycle operation blocks every later one, and the record is RunWield's

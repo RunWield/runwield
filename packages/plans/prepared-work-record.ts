@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { workRecordIndex } from "./work-record-index.ts";
 import type { HostRecorderState } from "./validation-checkpoint.ts";
 import { normalizeRecorderOutput, workRecords } from "./work-records.ts";
 import {
@@ -17,7 +16,7 @@ import {
     workRecordDigest,
 } from "./work-record-store.ts";
 import { approveWorkRecord } from "./work-records/lifecycle.ts";
-import { applyWorkRecordSupersession } from "./work-record-supersession.ts";
+import { projectFreshCanonicalRecords, writeWorkRecordSupersession } from "./work-record-supersession.ts";
 import type { PackagePublicationManifest } from "./store.ts";
 import type { WorkRecordMnemotecaPort } from "./work-record-mnemoteca.ts";
 
@@ -73,6 +72,8 @@ export async function settlePreparedRecord(
         const preparation = await readPreparedPackageRecord(manifest.attemptId);
         if (!preparation || preparation.recordId !== recordId || preparation.record?.text !== copy.text)
             throw new Error("Retained recording preparation does not match delivery.");
+        const declaration = frozen.attrs.supersedes;
+        const declaredIds = [declaration ?? []].flat();
         if (!preparation.settled) {
             const owner = currentWorkRecordOwner()!;
             if (
@@ -98,21 +99,17 @@ export async function settlePreparedRecord(
                 current.body === frozen.body &&
                 (current.attrs.status !== "pending_verification" || current.markdown === copy.text)
             ) {
-                const declared = frozen.attrs.supersedes;
                 const predecessors: string[] = [];
-                for (const id of Array.isArray(declared) ? declared : declared ? [declared] : []) {
+                for (const id of declaredIds) {
                     const predecessor = await findWorkRecordById(cwd, id);
                     if (predecessor && (!predecessor.attrs.supersededBy || predecessor.attrs.supersededBy === recordId))
                         predecessors.push(id);
                 }
-                if (predecessors.length) {
-                    const result = await applyWorkRecordSupersession(cwd, {
+                if (predecessors.length)
+                    await writeWorkRecordSupersession(cwd, {
                         successorRecordId: recordId,
                         predecessorRecordIds: predecessors,
-                        mnemotecaPort,
                     });
-                    if (result.indexWarning) return result.indexWarning;
-                }
                 const settled = await findWorkRecordById(cwd, recordId);
                 if (!settled) throw new Error("Prepared canonical Work Record is missing.");
                 // Approval follows retained locations and all declared relationships.
@@ -126,14 +123,13 @@ export async function settlePreparedRecord(
             await files.writePreparation({ ...preparation, settled: true });
         }
 
-        const record = await findWorkRecordById(cwd, recordId);
-        if (!record) throw new Error("Prepared canonical Work Record is missing.");
-        try {
-            await workRecordIndex.sync(cwd, record, { mnemotecaPort });
-        } catch (error) {
-            return `Delivery is confirmed. Work Record index synchronization can retry: ${error instanceof Error ? error.message : String(error)}`;
+        const changedIds = [recordId];
+        for (const id of declaredIds) {
+            const predecessor = await findWorkRecordById(cwd, id);
+            if (predecessor?.attrs.supersededBy === recordId) changedIds.push(id);
         }
-        return undefined;
+        const { warning } = await projectFreshCanonicalRecords(cwd, changedIds, mnemotecaPort);
+        return warning && `Delivery is confirmed. Work Record index synchronization can retry: ${warning}`;
     });
 }
 

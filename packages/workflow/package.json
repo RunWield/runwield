@@ -24,7 +24,8 @@
         "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts",
         "./validation-command": "./validation-command.ts",
-        "./validation-host-evidence": "./validation-host-evidence.ts"
+        "./validation-host-evidence": "./validation-host-evidence.ts",
+        "./work-record-recording": "./work-record-recording.ts"
     },
     "dependencies": {
         "@runwield/agents": "workspace:*",

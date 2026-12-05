@@ -1,16 +1,9 @@
 import { checkoutPlanUpdates } from "./checkout-plan-updates.ts";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
-import { managedReviewSourceStillMatches } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import type { SequenceChildInput, SequenceReviewDecision } from "./lifecycle.ts";
 import { currentPackageSelection } from "./project-workflow-scope.ts";
-import {
-    retainedReviewTextRevision,
-    sequenceMemberStillMatches,
-    type SequenceReviewDocument,
-    type IndividualReviewSource,
-} from "./live-review.ts";
+import { retainedReviewTextRevision, sequenceMemberStillMatches, type SequenceReviewDocument } from "./live-review.ts";
 import {
     assertLegacyPackageSequenceMember,
     assertSequenceMemberAvailable,
@@ -22,7 +15,6 @@ import {
     snapshotRetainedSequenceReview,
     validatePackageSequenceReviewDecision,
 } from "./sequence-review.ts";
-import { prepareManagedSequence, snapshotManagedSequence } from "./managed-plan-review.ts";
 import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
@@ -61,7 +53,6 @@ export async function prepareSequenceReview(
     planName: string,
     inputs?: SequenceChildInput[],
 ): Promise<SequenceReviewDocument[]> {
-    if (managedPlanStoreActive()) return await prepareManagedSequence(cwd, planName, inputs);
     if (checkoutPlanAccess.requiresWorkflow(cwd))
         return await checkoutPlanAccess.withWorkflow(cwd, planName, () => prepareSequenceReview(cwd, planName, inputs));
     const members = await sequenceMembers(cwd, planName);
@@ -102,28 +93,10 @@ export async function prepareSequenceReview(
 }
 
 export async function snapshotSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
-    if (managedPlanStoreActive()) return await snapshotManagedSequence(cwd, planName);
     if (checkoutPlanAccess.requiresWorkflow(cwd))
         return await checkoutPlanAccess.withWorkflow(cwd, planName, () => snapshotSequenceReview(cwd, planName));
     if (currentPackageSelection()) return await snapshotPackageSequenceReview(cwd, planName);
     return await snapshotRetainedSequenceReview(cwd, planName);
-}
-
-function sequenceMemberReviewSource(cwd: string, document: SequenceReviewDocument): IndividualReviewSource {
-    return {
-        cwd,
-        packageInput: document.packageInput,
-        planName: document.planName,
-        planPath: document.planPath,
-        planWithFrontMatter: document.plan,
-        planRevision: document.revision,
-        originalAttrs: document.frontmatter,
-        reviewEvidence: {
-            planId: document.planId,
-            status: document.frontmatter.status,
-            worktree: { kind: "none" },
-        },
-    };
 }
 
 /** Prove every legacy tab's displayed bytes and workflow before accepting its historical browser revision. */
@@ -133,7 +106,7 @@ export async function legacySequenceReviewStillMatches(
     current: SequenceReviewDocument[],
 ): Promise<boolean> {
     if (!previous.length || current.length !== previous.length) return false;
-    if (!managedPlanStoreActive() && checkoutPlanAccess.requiresWorkflow(cwd))
+    if (checkoutPlanAccess.requiresWorkflow(cwd))
         return await checkoutPlanAccess.withWorkflow(cwd, previous[0].planName, () =>
             legacySequenceReviewStillMatches(cwd, previous, current),
         );
@@ -154,12 +127,9 @@ export async function legacySequenceReviewStillMatches(
                     return false;
                 continue;
             }
-            if (managedPlanStoreActive()) {
-                if (!(await managedReviewSourceStillMatches(sequenceMemberReviewSource(cwd, before)))) return false;
-            } else {
-                if (!currentPackageSelection()) return false;
-                await assertLegacyPackageSequenceMember(before, "exact");
-            }
+
+            if (!currentPackageSelection()) return false;
+            await assertLegacyPackageSequenceMember(before, "exact");
         }
         return true;
     } catch {

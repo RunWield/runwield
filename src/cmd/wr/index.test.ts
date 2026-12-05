@@ -4,12 +4,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { runHostValidation } from "../../shared/workflow/testing/run-host-validation.ts";
+import { setExactProjectCustomSetting } from "../../shared/settings.ts";
 import { renamePlan } from "../../plan-store/index.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import process from "node:process";
 import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -17,7 +21,13 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
-import { findWorkRecordById, listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
+import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
+import {
+    findWorkRecordById,
+    listWorkRecords,
+    replaceWorkRecord,
+    restoreWorkRecordDocument,
+} from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { tree } from "../../shared/testing/plan-package-fixture.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -85,6 +95,32 @@ async function saveVerifiedPlan(projectRoot: string, name = "standalone"): Promi
         createdAt: "2026-07-14T00:00:00.000Z",
         status: "verified",
     });
+}
+
+async function deliverPlanWithoutWorkRecord(projectRoot: string, planName: string) {
+    await seedPlan(projectRoot, planName, "# Delivered change", {
+        planId: "plan-standalone",
+        classification: "PLANNED_CHANGE",
+        status: "draft",
+        executionAgent: "engineer",
+        collaborationRecommendation: "autonomous",
+    });
+    await checkoutPlanAccess.withWorkflow(projectRoot, planName, async () => {
+        await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved", currentStatus: "draft" });
+        await recordPlanEvent({ cwd: projectRoot, planName, event: "readiness_passed", currentStatus: "approved" });
+    });
+    setExactProjectCustomSetting("verification_command", "true", projectRoot);
+    setExactProjectCustomSetting("codereview", "none", projectRoot);
+    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
+    await workflowExecutionPreferences.update(projectRoot, "project", {
+        key: "autoGenerateWorkRecords",
+        enabled: false,
+    });
+    const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName });
+    const attempt = await workflow.startOrResume({ executionCheckout: projectRoot });
+    await attempt.acceptCompletion({ executionReport: "Delivered the fixture in place." });
+    const delivered = await runHostValidation({ projectRoot, planName });
+    assertEquals(delivered.kind, "verified", JSON.stringify(delivered));
 }
 
 async function captureCommand(
@@ -331,7 +367,8 @@ test("wld wr backfill confirms only the Plans displayed before the typed answer"
                 status: "verified",
             });
         });
-        assertStringIncludes(output, "The reviewed backfill Plan changed.");
+        assertStringIncludes(output, "Failed standalone:");
+        assertStringIncludes(output, "source changed");
         assertEquals(output.includes("Failed renamed"), false, output);
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.workRecord, undefined);
         assertEquals(await listWorkRecords(projectRoot), []);
@@ -361,7 +398,8 @@ for (const sourceKind of ["active", "archived"] as const) {
             `;
             const output = await confirmBackfillAfter(projectRoot, ["-e", child], () => fsWriteFile(path, replacement));
             assertStringIncludes(output, `unnamed (${sourceKind}, verified, planned_change)`);
-            assertStringIncludes(output, "The reviewed backfill Plan changed.");
+            assertStringIncludes(output, "Failed unnamed:");
+            assertStringIncludes(output, "source changed");
             assertEquals(await fsReadFile(path, "utf8"), replacement);
             assertEquals(await listWorkRecords(projectRoot), []);
         });
@@ -390,60 +428,122 @@ test("wld wr index rebuild and search hydrate canonical project records", async 
     });
 });
 
-test("wld wr read --no-open serves canonical Markdown without launching a browser", async () => {
-    await withRuntimeCommandFixture("wr-read-", async ({ projectRoot }) => {
+test("wld wr search --all hides a pending Work Record already in an older index until approval", async () => {
+    await withRuntimeCommandFixture("wr-search-pending-", async ({ projectRoot }) => {
         process.chdir(projectRoot);
         await writeFixtureRecords(projectRoot);
-        const logs: string[] = [];
-        const urlReady = Promise.withResolvers<string>();
-        const originalLog = console.log;
-        console.log = (...values) => {
-            const line = values.map(String).join(" ");
-            logs.push(line);
-            const match = line.match(/Work Record read-only view: (http:\/\/\S+)/);
-            if (match) urlReady.resolve(match[1]);
-        };
-
-        let readUrl = "";
-        const command = runWorkRecordsCommand(["read", CURRENT_RECORD_ID, "--no-open"], {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        });
-        try {
-            readUrl = await Promise.race([
-                urlReady.promise,
-                new Promise<string>((_resolve, reject) =>
-                    setTimeout(() => reject(new Error("Timed out waiting for Work Record read URL.")), 5_000),
-                ),
-            ]);
-            const page = await (await fetch(readUrl)).text();
-            assertStringIncludes(page, "artifact-read");
-            assertStringIncludes(page, "Current Record");
-            assertStringIncludes(page, "Built the durable current machinery.");
-
-            const url = new URL(readUrl);
-            const token = url.searchParams.get("token");
-            if (!token) throw new Error("Work Record read URL did not include a token.");
-            const response = await fetch(new URL(`/api/review/exit?token=${encodeURIComponent(token)}`, url.origin), {
-                method: "POST",
-                headers: {
-                    "content-type": "application/json",
-                    "x-runwield-review-token": token,
-                },
-                body: JSON.stringify({ reviewType: "plan" }),
-            });
-            assertEquals(response.status, 200);
-            await command;
-        } finally {
-            console.log = originalLog;
-        }
-
-        assertEquals(
-            logs.some((line) => line.includes("Could not open your browser automatically")),
-            false,
+        const pending = await restoreWorkRecordDocument(
+            projectRoot,
+            { ...recordAttrs(crypto.randomUUID(), "plan-pending"), status: "pending_verification" },
+            "# Pending result\n\n## Summary\n\nAwaited validation.",
         );
-        assertStringIncludes(readUrl, "/review/plan?token=");
+        const mnemotecaPort = createWorkRecordMnemotecaFixture();
+        const options = { mnemotecaPort };
+        await captureCommand(["index", "rebuild"], options);
+        const collection = await inspectWorkRecordIndex.collectionName(projectRoot);
+        await mnemotecaPort.run(
+            [
+                "add",
+                "--name",
+                collection,
+                "--tag",
+                `work-record:${pending.attrs.recordId}`,
+                "--tag",
+                "status:pending_verification",
+                pending.markdown,
+            ],
+            { cwd: projectRoot },
+        );
+        assertEquals(mnemotecaPort.snapshot().length, 3);
+
+        const args = ["search", "Awaited validation", "--all"];
+        const hidden = await captureCommand(args, options);
+        assertStringIncludes(hidden, "No matching Work Records found.");
+        assertEquals(hidden.includes(pending.attrs.recordId), false);
+        assertEquals(hidden.includes("index was empty"), false);
+
+        await replaceWorkRecord(
+            projectRoot,
+            pending,
+            workRecords.documents.format({ ...pending.attrs, status: "approved" }, pending.body),
+        );
+        const approved = await captureCommand(args, options);
+        assertStringIncludes(approved, pending.attrs.recordId);
+        assertStringIncludes(approved, "Awaited validation.");
+        assertEquals(approved.includes("index was empty"), false);
+        assertEquals(mnemotecaPort.snapshot().length, 3);
+        assertEquals(mnemotecaPort.snapshot()[2].tags.includes("status:approved"), true);
     });
 });
+
+for (const fromCheckout of [true, false]) {
+    test(`wld wr read --no-open serves canonical Markdown ${fromCheckout ? "from its checkout" : "by Project ID without a checkout"}`, async () => {
+        await withRuntimeCommandFixture("wr-read-", async ({ projectRoot, homeDir }) => {
+            process.chdir(projectRoot);
+            await writeFixtureRecords(projectRoot);
+            const args = ["read", CURRENT_RECORD_ID, "--no-open"];
+            if (!fromCheckout) {
+                const project = projects.checkout.inspect(projectRoot);
+                if (project.kind !== "existing") throw new Error("Expected admitted fixture Project.");
+                const outsideCheckout = join(homeDir, "outside-checkout");
+                await mkdir(outsideCheckout);
+                process.chdir(outsideCheckout);
+                args.push("--project", project.identity.projectId);
+            }
+            const logs: string[] = [];
+            const urlReady = Promise.withResolvers<string>();
+            const originalLog = console.log;
+            console.log = (...values) => {
+                const line = values.map(String).join(" ");
+                logs.push(line);
+                const match = line.match(/Work Record read-only view: (http:\/\/\S+)/);
+                if (match) urlReady.resolve(match[1]);
+            };
+
+            let readUrl = "";
+            const command = runWorkRecordsCommand(args, {
+                mnemotecaPort: createWorkRecordMnemotecaFixture(),
+            });
+            try {
+                readUrl = await Promise.race([
+                    urlReady.promise,
+                    new Promise<string>((_resolve, reject) =>
+                        setTimeout(() => reject(new Error("Timed out waiting for Work Record read URL.")), 5_000),
+                    ),
+                ]);
+                const page = await (await fetch(readUrl)).text();
+                assertStringIncludes(page, "artifact-read");
+                assertStringIncludes(page, "Current Record");
+                assertStringIncludes(page, "Built the durable current machinery.");
+
+                const url = new URL(readUrl);
+                const token = url.searchParams.get("token");
+                if (!token) throw new Error("Work Record read URL did not include a token.");
+                const response = await fetch(
+                    new URL(`/api/review/exit?token=${encodeURIComponent(token)}`, url.origin),
+                    {
+                        method: "POST",
+                        headers: {
+                            "content-type": "application/json",
+                            "x-runwield-review-token": token,
+                        },
+                        body: JSON.stringify({ reviewType: "plan" }),
+                    },
+                );
+                assertEquals(response.status, 200);
+                await command;
+            } finally {
+                console.log = originalLog;
+            }
+
+            assertEquals(
+                logs.some((line) => line.includes("Could not open your browser automatically")),
+                false,
+            );
+            assertStringIncludes(readUrl, "/review/plan?token=");
+        });
+    });
+}
 
 test("wld wr supersede lists pending reasons and confirms one pending relation", async () => {
     await withRuntimeCommandFixture("wr-supersede-confirm-", async ({ projectRoot }) => {
@@ -555,7 +655,7 @@ test("wld wr rejects invalid command arguments before touching project state", a
 test("wld wr retry regenerates only its completed Plan and is idempotent", async () => {
     await withRuntimeCommandFixture("wr-targeted-retry-", async ({ projectRoot, setModelMessages }) => {
         process.chdir(projectRoot);
-        await saveVerifiedPlan(projectRoot);
+        await deliverPlanWithoutWorkRecord(projectRoot, "standalone");
         await seedPlan(projectRoot, "unrelated", "# Unrelated", {
             planId: "unrelated",
             classification: "PLANNED_CHANGE",
@@ -575,7 +675,7 @@ test("wld wr retry regenerates only its completed Plan and is idempotent", async
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("standalone"))?.attrs.status, "verified");
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("unrelated"))!.markdown, unrelated);
-        assertStringIncludes(await captureCommand(["retry", "standalone"], options), "existing_backlink");
+        assertStringIncludes(await captureCommand(["retry", "standalone"], options), "Work Record linked");
         assertEquals((await listWorkRecords(projectRoot)).length, 1);
     });
 });
@@ -584,7 +684,7 @@ for (const planName of ["-release", "--help", "-h"]) {
     test(`wld wr retry accepts the literal Plan name ${planName} after --`, async () => {
         await withRuntimeCommandFixture("wr-delimited-retry-", async ({ projectRoot, setModelMessages }) => {
             process.chdir(projectRoot);
-            await saveVerifiedPlan(projectRoot, planName);
+            await deliverPlanWithoutWorkRecord(projectRoot, planName);
             setModelMessages([
                 fauxAssistantMessage(
                     fauxToolCall("work_record_completed", {
@@ -609,7 +709,7 @@ for (const planName of ["-release", "--help", "-h"]) {
                 });
             const literal = await invoke("--", planName);
             assertEquals(literal.code, 0, new TextDecoder().decode(literal.stderr));
-            assertStringIncludes(new TextDecoder().decode(literal.stdout), "existing_backlink");
+            assertStringIncludes(new TextDecoder().decode(literal.stdout), "Work Record linked");
             if (planName === "--help") {
                 const help = await invoke("--help");
                 assertEquals(help.code, 0);

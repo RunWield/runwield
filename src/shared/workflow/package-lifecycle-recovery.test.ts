@@ -34,11 +34,6 @@ import {
     renamePlanPackage,
 } from "@runwield/plans/package-storage";
 import {
-    operationHash,
-    planReviewAnswerDigest,
-    sequenceReviewDocumentRevision,
-} from "@runwield/plans/operation-receipts";
-import {
     getPlanReviewOperationReference,
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
@@ -49,7 +44,7 @@ import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lif
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
-import { PreparedProjectStore, preparePlanWorkflow } from "../../plan-store/index.ts";
+import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
@@ -840,8 +835,6 @@ for (const boundary of ["review-documents", "review-metadata"])
 
 for (const [boundary, conversationTurn] of [
     ["sequence-cleanup-failure", false],
-    ["sequence-receipt-failure", false],
-    ["sequence-receipt-failure", true],
     ["sequence-accepted", false],
     ["sequence-accepted", true],
     ["sequence-verifying", false],
@@ -868,38 +861,25 @@ for (const [boundary, conversationTurn] of [
                 },
             });
             const planId = parent.metadata.planId;
-            const operationId = crypto.randomUUID();
-            const service = new PreparedProjectStore(f.root);
-            const { result: snapshot } = await service.execute({ kind: "sequence-snapshot", planId });
-            ok("sequenceDocuments" in snapshot);
-            const tabs = snapshot.sequenceDocuments;
+            const sessionId = "interrupted-sequence-review";
+            const documents = await prepareSequenceReviewPresentation(f.root, parent.metadata.name);
+            const displayed = await prepareSequenceReviewVersion(f.root, parent.metadata.name, documents, sessionId);
+            const version = serializePlanReviewVersion(displayed);
+            ok(version);
             const decision = {
-                kind: "sequence-decision" as const,
-                planId,
-                operationId,
-                expectedRevision: tabs[0].revision,
-                documents: tabs,
-                decision: {
-                    ...(conversationTurn
-                        ? { conversationTurn: true, feedback: "Clarify the rollout." }
-                        : { approved: true, approvalAction: "run" as const }),
-                    documents: tabs.map(({ planId, plan }) => ({ planId, plan })),
-                },
+                ...(conversationTurn
+                    ? { conversationTurn: true, feedback: "Clarify the rollout." }
+                    : { approved: true, approvalAction: "run" as const }),
+                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
             };
             const interrupted = await driver({
                 identity: f.identity,
                 command: "sequence",
                 planId,
                 boundary,
-                sequenceDecision: decision,
+                localSequenceReview: { version, decision, sessionId },
             });
-            equal(
-                interrupted.code,
-                acceptanceCrash ? 86 : boundary === "sequence-cleanup-failure" ? 0 : 2,
-                interrupted.output + interrupted.errors,
-            );
-            if (boundary === "sequence-receipt-failure")
-                ok(interrupted.output.includes("Sequence receipt replace failed"));
+            equal(interrupted.code, acceptanceCrash ? 86 : 0, interrupted.output + interrupted.errors);
             const journal = planPackageJournalDirectory(f.identity);
             const [active] = await fs.readdir(journal);
             ok(active);
@@ -913,21 +893,7 @@ for (const [boundary, conversationTurn] of [
             equal(saved.metadata.definition.status, conversationTurn ? "draft" : "ready_for_work");
             const exactApproval = { planId: child.metadata.planId, revision: packageWorkflowRevision(saved) };
 
-            const receipt = { planId, operationId };
-            const { result: before } = await service.execute({ kind: "reconcile", ...receipt });
-            equal(
-                "status" in before && before.status,
-                boundary === "sequence-cleanup-failure" ? "completed" : "pending",
-            );
-            const resultPath = join(journal, "..", "sequence-review-results", `${operationId}.json`);
-            if (boundary === "sequence-receipt-failure" && !conversationTurn) {
-                // An older sidecar kept Plan attributes that modern readers project out.
-                const legacyResult = JSON.parse(await fs.readFile(resultPath, "utf8"));
-                legacyResult.result.planAttrs = parent.metadata.definition;
-                await fs.writeFile(resultPath, JSON.stringify(legacyResult));
-            }
-            const retainedBytes = await fs.readFile(resultPath, "utf8");
-            // Retry the exact original request even though the approved child's editor has moved on.
+            // Retry the same displayed review after a subsequent edit.
             const edited = join(child.path, "context.md");
             await fs.writeFile(edited, "# Follow-up edits after review\n");
             if (boundary === "sequence-cleanup-failure") {
@@ -948,23 +914,22 @@ for (const [boundary, conversationTurn] of [
                     );
             }
             const updatedChild = await read(f.identity, child.metadata.planId);
-            const first = await service.execute(decision);
-            const second = await service.execute(decision);
-            deepEqual(second.result, first.result);
-            equal(await fs.readFile(resultPath, "utf8"), retainedBytes);
+            const restored = restorePlanReviewVersion(version, sessionId);
+            ok(restored);
+            const first = await applySequencePlanReviewForWorkflow(f.root, restored, decision);
+            const second = await applySequencePlanReviewForWorkflow(f.root, restored, decision);
+            deepEqual(second, first);
             equal((await fs.readdir(journal)).length, 0);
             const settled = await read(f.identity, child.metadata.planId);
             equal(settled.metadata.revision, updatedChild.metadata.revision);
             deepEqual(settled.metadata.history, updatedChild.metadata.history);
             equal(settled.metadata.name, acceptanceCrash ? "sequence/renamed" : saved.metadata.name);
-            const { result } = await service.execute({ kind: "read-sequence-result", ...receipt });
-            ok("sequenceResult" in result);
-            equal(result.sequenceResult.approved, !conversationTurn);
+            equal(first.approved, !conversationTurn);
             if (conversationTurn) {
-                equal(result.sequenceResult.conversationTurn, true);
-                equal(result.sequenceResult.feedback, "Clarify the rollout.");
+                equal(first.conversationTurn, true);
+                equal(first.feedback, "Clarify the rollout.");
             } else {
-                deepEqual(result.sequenceResult.workflowOutcome?.approval, exactApproval);
+                deepEqual(first.sequence?.approval, exactApproval);
             }
             equal(await fs.readFile(join(settled.path, "context.md"), "utf8"), "# Follow-up edits after review\n");
         } finally {
@@ -1050,184 +1015,6 @@ for (const live of [false, true]) {
     });
 }
 
-for (const boundary of ["sequence-before-acceptance", "sequence-accepted"] as const) {
-    test(`the Plan owner recovers a managed Sequence decision only after acceptance at ${boundary}`, async () => {
-        const fixture = await packageFixture();
-        try {
-            const { parent, child } = await createReplaySequence(fixture.identity);
-            const planId = parent.metadata.planId;
-            const operationId = crypto.randomUUID();
-            const owner = new PreparedProjectStore(fixture.root);
-            const { result } = await owner.execute({ kind: "sequence-snapshot", planId });
-            ok("sequenceDocuments" in result);
-            const documents = result.sequenceDocuments;
-            const decision = {
-                approved: true,
-                approvalAction: "run" as const,
-                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
-            };
-            const interrupted = await driver({
-                identity: fixture.identity,
-                command: "sequence",
-                planId,
-                boundary,
-                retainSequenceReviewAnswer: true,
-                sequenceDecision: {
-                    kind: "sequence-decision",
-                    planId,
-                    operationId,
-                    expectedRevision: documents[0].revision,
-                    documents,
-                    decision,
-                },
-            });
-            equal(interrupted.code, 86, interrupted.output + interrupted.errors);
-            const service = new PreparedProjectStore(fixture.root);
-            const request = {
-                kind: "resume-review-decision" as const,
-                planId,
-                reviewOperationId: operationId,
-                documentRevision: sequenceReviewDocumentRevision(documents),
-                decisionDigest: planReviewAnswerDigest(decision),
-            };
-            deepEqual((await service.execute({ ...request, kind: "lookup-review-decision" })).result, {
-                reviewCommitted: false,
-            });
-            deepEqual((await service.execute({ ...request, decisionDigest: "f".repeat(64) })).result, {
-                reviewCommitted: false,
-            });
-            const resumed = (await service.execute(request)).result;
-            if (boundary === "sequence-before-acceptance") {
-                deepEqual(resumed, { reviewCommitted: false });
-                return;
-            }
-            ok("reviewCommitted" in resumed && resumed.answer?.kind === "sequence");
-            equal(resumed.answer.result.approvalAction, "run");
-            equal(resumed.answer.result.workflowOutcome?.approval?.planId, child.metadata.planId);
-            deepEqual((await new PreparedProjectStore(fixture.root).execute(request)).result, resumed);
-            equal((await fs.readdir(planPackageJournalDirectory(fixture.identity))).length, 0);
-        } finally {
-            await fixture.cleanup();
-        }
-    });
-}
-
-for (const [childProof, historyFirst, replaceFails] of [
-    [true, false, false],
-    [false, false, false],
-    [true, true, false],
-    [true, false, true],
-    [true, true, true],
-] as const) {
-    const ordering = historyFirst ? "history-first" : "direct";
-    const expected = childProof ? "uses the journaled child proof" : "leaves handoff absent without child proof";
-    const replacement = replaceFails ? " after receipt replacement fails" : "";
-    test(`${ordering} managed replay of a legacy accepted Sequence ${expected}${replacement}`, async () => {
-        const f = await packageFixture();
-        try {
-            const { parent, child } = await createReplaySequence(f.identity);
-            const planId = parent.metadata.planId;
-            const operationId = crypto.randomUUID();
-            const service = new PreparedProjectStore(f.root);
-            const { result: snapshot } = await service.execute({ kind: "sequence-snapshot", planId });
-            ok("sequenceDocuments" in snapshot);
-            const tabs = snapshot.sequenceDocuments;
-            const command = {
-                kind: "sequence-decision" as const,
-                planId,
-                operationId,
-                expectedRevision: tabs[0].revision,
-                documents: tabs,
-                decision: {
-                    approved: true,
-                    approvalAction: "run" as const,
-                    documents: tabs.map(({ planId, plan }) => ({ planId, plan })),
-                },
-            };
-            const interrupted = await driver({
-                identity: f.identity,
-                command: "sequence",
-                planId,
-                boundary: "sequence-accepted",
-                sequenceDecision: command,
-                retainSequenceReviewAnswer: true,
-            });
-            equal(interrupted.code, 86, interrupted.output + interrupted.errors);
-            const journal = planPackageJournalDirectory(f.identity);
-            const resultPath = join(journal, "..", "sequence-review-results", `${operationId}.json`);
-            const receiptPath = join(journal, "..", "operations", `${operationId}.json`);
-            const retained = JSON.parse(await fs.readFile(resultPath, "utf8"));
-            delete retained.result.workflowOutcome.approval;
-            const text = `${JSON.stringify(retained, null, 2)}\n`;
-            const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
-            ok(receipt.reviewResultDigest);
-            receipt.reviewResultDigest = operationHash(text);
-            await fs.writeFile(resultPath, text);
-            await fs.writeFile(receiptPath, JSON.stringify(receipt));
-            if (!childProof) {
-                const [file] = await fs.readdir(journal);
-                const path = join(journal, file);
-                const record = JSON.parse(await fs.readFile(path, "utf8"));
-                record.completedEffects.at(-2).proof.plans[1].afterRevision = "unavailable";
-                await fs.writeFile(path, JSON.stringify(record));
-            }
-            const accepted = await read(f.identity, child.metadata.planId);
-            await renamePlanPackage(f.identity, child.metadata.planId, accepted.metadata.revision, "sequence/renamed");
-            await rejects(
-                service.execute({ ...command, decision: { ...command.decision, feedback: "Different request." } }),
-                /different request/,
-            );
-            if (replaceFails) {
-                const interruptedReceipt = await driver({
-                    identity: f.identity,
-                    command: historyFirst ? "history" : "sequence",
-                    planId,
-                    operationId,
-                    boundary: "sequence-receipt-failure",
-                    ...(historyFirst ? {} : { sequenceDecision: command, retainSequenceReviewAnswer: true }),
-                });
-                equal(interruptedReceipt.code, 2, interruptedReceipt.output + interruptedReceipt.errors);
-                ok(interruptedReceipt.output.includes("Sequence receipt replace failed"));
-                const pending = JSON.parse(await fs.readFile(receiptPath, "utf8"));
-                const enriched = await fs.readFile(resultPath, "utf8");
-                equal(pending.outcome.status, "pending");
-                equal(pending.reviewResultDigest, operationHash(text));
-                ok(pending.reviewResultDigest !== operationHash(enriched));
-                deepEqual(JSON.parse(enriched).result.workflowOutcome.approval, {
-                    planId: child.metadata.planId,
-                    revision: packageWorkflowRevision(accepted),
-                });
-            }
-            if (historyFirst) {
-                const { history } = openProjectPlanStore(f.identity.projectId, { admitted: f.identity });
-                await history.list(plans.identity.parse(planId)!);
-                const answer = await service.execute({
-                    kind: "lookup-review-decision",
-                    planId,
-                    reviewOperationId: operationId,
-                    documentRevision: sequenceReviewDocumentRevision(tabs),
-                    decisionDigest: planReviewAnswerDigest(command.decision),
-                });
-                deepEqual(answer.result, { reviewCommitted: true });
-            }
-            const settled = await service.execute(command, { retainReviewAnswer: true });
-            ok("status" in settled.result && settled.result.status === "completed");
-            const { result } = await service.execute({ kind: "read-sequence-result", planId, operationId });
-            ok("sequenceResult" in result);
-            equal(result.sequenceResult.approved, true);
-            deepEqual(
-                result.sequenceResult.workflowOutcome?.approval,
-                childProof ? { planId: child.metadata.planId, revision: packageWorkflowRevision(accepted) } : undefined,
-            );
-            const finalReceipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
-            equal(finalReceipt.reviewResultDigest, operationHash(await fs.readFile(resultPath, "utf8")));
-            equal((await fs.readdir(journal)).length, 0);
-        } finally {
-            await f.cleanup();
-        }
-    });
-}
-
 for (const [boundary, candidates] of [
     ["sequence-prepared", 0],
     ["sequence-applying", 0],
@@ -1262,15 +1049,23 @@ for (const [boundary, candidates] of [
             );
             const members = [parent, ...children];
             const unrelated = await create(f.identity, { planId: "unrelated", name: "unrelated" });
-            const legacyRun = boundary === "sequence-committed";
-            const accepted = boundary === "sequence-accepted" || legacyRun;
-            const operationId = accepted ? crypto.randomUUID() : undefined;
+            const accepted = boundary === "sequence-accepted" || boundary === "sequence-committed";
+            const sessionId = "history-sequence-review";
+            const tabs = await prepareSequenceReviewPresentation(f.root, parent.metadata.name);
+            const displayed = await prepareSequenceReviewVersion(f.root, parent.metadata.name, tabs, sessionId);
+            const version = serializePlanReviewVersion(displayed);
+            ok(version);
+            const decision = {
+                approved: true,
+                approvalAction: "run" as const,
+                documents: tabs.map(({ plan, planId }) => ({ plan, planId })),
+            };
             const interrupted = await driver({
                 identity: f.identity,
                 command: "sequence",
                 planId: parent.metadata.planId,
                 boundary,
-                operationId,
+                localSequenceReview: { version, decision, sessionId },
             });
             equal(interrupted.code, 86, interrupted.output + interrupted.errors);
             const journal = planPackageJournalDirectory(f.identity);
@@ -1287,39 +1082,16 @@ for (const [boundary, candidates] of [
             const beforeUnrelatedRead = await tree(join(journal, ".."));
             deepEqual((await history.list(unrelatedId)).milestones, []);
             deepEqual(await tree(join(journal, "..")), beforeUnrelatedRead);
-            if (operationId) {
-                const service = new PreparedProjectStore(f.root);
-                const receipt = { kind: "reconcile" as const, planId: parent.metadata.planId, operationId };
-                const before = (await service.execute(receipt)).result;
-                equal("status" in before && before.status, "pending");
-                const firstReady = {
-                    planId: children[0].metadata.planId,
-                    revision: packageWorkflowRevision(partial[1]),
-                };
-                const childContext = join(children[0].path, "context.md");
-                const newerBody = "# New first-child draft after the committed review\n";
-                if (legacyRun) {
-                    equal(record.state, "committed");
-                    const resultPath = join(journal, "..", "sequence-review-results", `${operationId}.json`);
-                    const legacy = JSON.parse(await fs.readFile(resultPath, "utf8"));
-                    deepEqual(legacy.result.workflowOutcome.approval, firstReady);
-                    delete legacy.result.workflowOutcome.approval;
-                    await fs.writeFile(resultPath, JSON.stringify(legacy));
-                    await fs.writeFile(childContext, newerBody);
-                    ok(packageWorkflowRevision(await read(f.identity, firstReady.planId)) !== firstReady.revision);
-                }
+            if (accepted) {
                 const [approved] = provisional;
                 const approvedId = plans.identity.parse(approved.metadata.planId)!;
                 deepEqual(await history.read(approvedId, approved.metadata.history![0].version), documents);
-                const after = (await service.execute(receipt)).result;
-                equal("status" in after && after.status, "completed");
-                const retained = (await service.execute({ ...receipt, kind: "read-sequence-result" })).result;
-                equal("sequenceResult" in retained && retained.sequenceResult.approved, true);
-                if (legacyRun) {
-                    ok("sequenceResult" in retained);
-                    deepEqual(retained.sequenceResult.workflowOutcome?.approval, firstReady);
-                    equal(await fs.readFile(childContext, "utf8"), newerBody);
-                }
+                const restored = restorePlanReviewVersion(version, sessionId);
+                ok(restored);
+                const reference = getPlanReviewOperationReference(restored);
+                ok(reference);
+                const recovered = await recoverPlanReviewResult(f.root, reference, decision);
+                equal(recovered?.approved, true);
             } else {
                 const edited = join(parent.path, "context.md");
                 await fs.writeFile(edited, "# An editor kept working\n");

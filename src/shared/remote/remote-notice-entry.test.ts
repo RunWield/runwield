@@ -51,7 +51,10 @@ test(
                         },
                         cwd: fixture.remoteProject,
                         connection: { port: fixture.control.port, credential: fixture.control.credential },
-                        resources: { globalRoot: fixture.mount },
+                        resources: {
+                            globalRoot: fixture.mount,
+                            personalOwner: { kind: "managed-remote", identity: fixture.home },
+                        },
                         memoryCollection: "remote-notice",
                         review: {
                             socketPath: `/tmp/wld-remote-${"a".repeat(32)}/review.sock`,

@@ -267,8 +267,23 @@ The agent roster:
 | Recorder          | Writes the durable Work Record after completion.                                                       |
 
 RunWield keeps personal Plans, Work Records and workflow state under `~/.wld/projects/<projectId>/`. The repository keeps
-Project settings, Agent overrides and project documentation. Ordinary SSH uses the remote account’s personal store.
-When you launch `wld remote <host>` from a laptop, the laptop owns the Plans and Work Records.
+Project settings, Agent overrides and project documentation. `wld remote <host>` mounts the laptop's personal store.
+
+In an existing Linux SSH shell, you can use the same store by mounting the laptop's `~/.wld` and pointing `wld` at
+the mountpoint. Set the owner to the laptop's absolute home path. Use a nonwritable directory underneath the mount
+and let only one machine write to an SSHFS store at a time.
+
+```sh
+export WLD_PERSONAL_STORE_ROOT=/absolute/path/to/mounted-wld
+export WLD_PERSONAL_STORE_OWNER=/Users/your-name
+cd /path/to/execution-checkout
+wld wr retry my-plan
+wld wr read work-record-id --no-open
+```
+
+The shell keeps its execution `HOME` and uses its own model, Session, and Memory configuration. If the mount is lost,
+restore it before retrying with the same Project and Plan IDs. From the laptop, use
+`wld wr read <recordId> --project <projectId>` to read the record without a local checkout.
 
 **Documentation:** [public manual](https://docs.runwield.dev) · [usage](https://docs.runwield.dev/usage/) ·
 [plans and workflows](https://docs.runwield.dev/workflows/) · [settings](https://docs.runwield.dev/settings/) ·

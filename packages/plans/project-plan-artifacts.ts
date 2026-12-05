@@ -1,6 +1,5 @@
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { randomUUID } from "node:crypto";
 import {
     appendGeneratedManualQaSection,
     epicArtifactDocument,
@@ -12,7 +11,6 @@ import {
     writeCheckoutEpicArtifact,
 } from "./artifact-files.ts";
 import {
-    decodePackageMarkdown,
     EPIC_MANUAL_QA_FILE_NAME,
     isEpicArtifactName,
     planArtifactReference,
@@ -28,98 +26,13 @@ import { loadPlan } from "./checkout-plan-read.ts";
 import { prepareManualQaSection } from "./manual-qa.ts";
 import type { bindProjectPlanStore } from "./project-store-binding.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog, withPackageWorkflow } from "./project-workflow-access.ts";
-import { mutateManagedPlan, readManagedActivePlanById } from "./managed-plan-client.ts";
-import { readManagedDocument } from "./managed-plan-documents.ts";
-import { selectManagedPlan } from "./managed-plan-review.ts";
-import { managedPlanStoreActive, withManagedProjectConnection } from "./managed-project-connection.ts";
 import { currentPackageProject, currentPackageSelection, preparePackageWorkflow } from "./project-workflow-scope.ts";
-import { PlanNotFoundError, ProjectStorePreconditionError, StalePlanWriteError } from "./store-errors.ts";
+import { PlanNotFoundError } from "./store-errors.ts";
 import type { ManualQaSection, ProjectPlanArtifacts } from "./store.ts";
 
 function requireArtifactName(name: string): EpicArtifactName {
     if (!isEpicArtifactName(name)) throw new Error(`Unknown Epic Artifact: ${name}`);
     return name;
-}
-
-async function managedPlan(cwd: string, planId: PlanId) {
-    if (!plans.identity.isValid(planId)) throw new Error("Plan artifact access requires a durable Plan ID.");
-    const plan = await readManagedActivePlanById(cwd, planId);
-    if (!plan || plan.planId !== planId) throw new PlanNotFoundError(planId);
-    return plan;
-}
-
-async function managedEpic(cwd: string, planId: PlanId) {
-    const epic = await managedPlan(cwd, planId);
-    if (epic.attrs.classification !== "PROJECT") throw new Error(`${epic.name} is not an Epic Plan.`);
-    return epic;
-}
-
-async function readManagedArtifact(cwd: string, planId: PlanId, name: EpicArtifactName) {
-    const context = await readManagedDocument(planId, "context.md", cwd, "read");
-    if (!context.documents.some((document) => document.name === name)) return null;
-    const document = await readManagedDocument(planId, name, cwd, "read");
-    return epicArtifactDocument(planId, name, document);
-}
-
-async function saveManagedArtifact(
-    cwd: string,
-    planId: PlanId,
-    name: EpicArtifactName,
-    body: string,
-    observedRevision: string,
-    expectedRevision?: string,
-) {
-    return await withManagedProjectConnection(async () => {
-        const revision = expectedRevision ?? observedRevision;
-        try {
-            const outcome = await mutateManagedPlan(
-                cwd,
-                {
-                    kind: "save-epic-artifact",
-                    operationId: randomUUID(),
-                    planId,
-                    expectedRevision: revision,
-                    resource: name,
-                    body,
-                },
-                expectedRevision === undefined ? "observed" : "explicit",
-            );
-            if (!outcome.revision) throw new Error("Managed Epic artifact save has no revision.");
-            return epicArtifactDocument(planId, name, {
-                body: decodePackageMarkdown(new TextEncoder().encode(body)),
-                revision: outcome.revision,
-            });
-        } catch (error) {
-            if (!(error instanceof ProjectStorePreconditionError)) throw error;
-            const current = await readManagedActivePlanById(cwd, planId);
-            throw new StalePlanWriteError(revision, current?.revision ?? "missing");
-        }
-    });
-}
-
-async function requireManagedFamily(cwd: string, epicId: PlanId, childId: PlanId) {
-    const [epic, child] = await Promise.all([managedEpic(cwd, epicId), managedPlan(cwd, childId)]);
-    if (child.attrs.parentPlan !== epic.name)
-        throw new Error(`Child Plan ${child.name} is not linked to Epic ${epic.name}.`);
-}
-
-async function appendManagedQa(cwd: string, epicId: PlanId, childId: PlanId, section: ManualQaSection) {
-    await requireManagedFamily(cwd, epicId, childId);
-    return await withManagedProjectConnection(async () => {
-        const parent = await selectManagedPlan(cwd, epicId, true);
-        const child = await selectManagedPlan(cwd, childId, true);
-        const result = await mutateManagedPlan(cwd, {
-            kind: "append-epic-qa",
-            operationId: randomUUID(),
-            planId: epicId,
-            expectedRevision: parent.revision,
-            childPlanId: childId,
-            childRevision: child.revision,
-            childHeading: section.childHeading,
-            checklistMarkdown: section.checklistMarkdown,
-        });
-        return result.qaStatus ?? "recorded";
-    });
 }
 
 async function appendLocalQa(
@@ -164,10 +77,6 @@ async function appendLocalQa(
 /** Artifact operations use the owner scope verified by the Project binding. */
 async function readProjectPlanArtifact(cwd: string, planId: PlanId, requested: EpicArtifactName) {
     const name = requireArtifactName(requested);
-    if (managedPlanStoreActive()) {
-        await managedEpic(cwd, planId);
-        return await readManagedArtifact(cwd, planId, name);
-    }
     const owner = currentPackageProject();
     if (owner) return await packageArtifactFiles(owner).read(planId, name);
     const plan = await retainedPlanById(cwd, planId);
@@ -184,10 +93,6 @@ async function saveProjectPlanArtifact(
     expectedRevision?: string,
 ) {
     const name = requireArtifactName(requested);
-    if (managedPlanStoreActive()) {
-        const epic = await managedEpic(cwd, planId);
-        return await saveManagedArtifact(cwd, planId, name, body, epic.revision, expectedRevision);
-    }
     const owner = currentPackageProject();
     if (owner) return await packageArtifactFiles(owner).save(planId, name, body, expectedRevision);
     const plan = await retainedPlanById(cwd, planId);
@@ -215,14 +120,6 @@ async function findImportedQa(cwd: string, owner: ProjectStoreIdentity, epicId: 
 }
 
 async function findProjectManualQaSection(cwd: string, epicId: PlanId, childId: PlanId) {
-    if (managedPlanStoreActive()) {
-        await requireManagedFamily(cwd, epicId, childId);
-        const existing = await readManagedArtifact(cwd, epicId, EPIC_MANUAL_QA_FILE_NAME);
-        return {
-            exists: hasManualQaSection(existing?.body ?? null, childId),
-            relativePath: planArtifactReference(epicId, EPIC_MANUAL_QA_FILE_NAME),
-        };
-    }
     const owner = currentPackageProject();
     if (owner) {
         const retained = await findImportedQa(cwd, owner, epicId, childId);
@@ -237,7 +134,6 @@ async function findProjectManualQaSection(cwd: string, epicId: PlanId, childId: 
 }
 
 async function appendProjectManualQaSection(cwd: string, epicId: PlanId, childId: PlanId, section: ManualQaSection) {
-    if (managedPlanStoreActive()) return await appendManagedQa(cwd, epicId, childId, section);
     const owner = currentPackageProject();
     if (owner) return await appendLocalQa(cwd, owner, epicId, childId, section);
     const [epic, child] = await Promise.all([retainedPlanById(cwd, epicId), retainedPlanById(cwd, childId)]);

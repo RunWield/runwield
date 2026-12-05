@@ -762,39 +762,3 @@ export async function revalidatePlanImport(
 export interface ImportCatalogEntry {
     metadata: Pick<PlanPackageMetadata, "planId" | "name" | "definition">;
 }
-export interface ManagedImportPreparationRequest extends PlanImportOptions {
-    projectId: string;
-    repositoryId: string;
-    personalOwner: string;
-    selection: string;
-    allocations: ImportAllocation[];
-    catalog: ImportCatalogEntry[];
-    createdAt: string;
-    prepared?: PreparedPlanImport;
-}
-/** The trusted execution process observes source bytes; the personal owner commits packages. */
-export async function inspectManagedImportSource(
-    identity: ProjectIdentity,
-    request: ManagedImportPreparationRequest,
-): Promise<PreparedPlanImport> {
-    if (
-        identity.projectId !== request.projectId ||
-        identity.repositoryId !== request.repositoryId ||
-        identity.personalOwner.identity !== request.personalOwner
-    )
-        throw new Error("Import source belongs to another Project or owner.");
-    if (request.prepared) {
-        if (request.prepared.includeArchived !== request.includeArchived)
-            throw new Error("Import archive selection changed.");
-        await revalidatePlanImport(identity, request.prepared, request.catalog, request.allocations);
-        return request.prepared;
-    }
-    return await preparePlanPackageImport(
-        identity,
-        request.selection,
-        request.allocations,
-        request.catalog,
-        request.createdAt,
-        request,
-    );
-}

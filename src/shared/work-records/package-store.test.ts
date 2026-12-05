@@ -1,3 +1,5 @@
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { recorderSubmitting, backfillRecordingFixture } from "./test-fixtures/recording.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { HostRecorderState } from "@runwield/plans/controller-state";
 import { workRecords } from "@runwield/plans/work-records";
@@ -17,7 +19,6 @@ import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { recordBackfillSource, runWorkRecordBackfill } from "./generation.ts";
 
 import {
     restoreWorkRecordDocument,
@@ -31,7 +32,6 @@ import { applyWorkRecordSupersession } from "@runwield/plans/work-record-superse
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { plans } from "@runwield/plans";
 import { importPlans, openProjectPlanLifecycle, renamePlan } from "../../plan-store/index.ts";
-import { retryWorkRecordForPlan } from "./auto-generation.ts";
 
 for (const operation of ["retry", "backfill"] as const) {
     test(`admitted ${operation} refuses a verified import without retained publication evidence`, async () => {
@@ -60,13 +60,15 @@ Mutable live prose.
                 (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
                 async () => {
                     const options = {
-                        mnemotecaPort: port,
-                        runRecorderStep: () => Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
+                        localIndexProcess: port,
+                        runRecorder: recorderSubmitting(() =>
+                            Promise.resolve({ title: "Unproved outcome", summary: "Live content." }),
+                        ),
                     };
                     const result =
                         operation === "retry"
-                            ? await retryWorkRecordForPlan({ cwd: f.root, planName: "imported", ...options })
-                            : (await runWorkRecordBackfill(f.root, options)).outcomes[0];
+                            ? await openWorkRecordRecording(f.root, options).retry("imported")
+                            : (await backfillRecordingFixture(f.root, options)).outcomes[0];
                     equal(result?.status, "failed", JSON.stringify(result));
                     ok(result.error?.includes("retained publication source"), JSON.stringify(result));
                     equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
@@ -101,14 +103,14 @@ test("admitted backfill preserves a replacement at the reviewed Plan name", asyn
             name: row.planName,
             definition: { classification: "PLANNED_CHANGE", status: "verified" },
         });
-        const outcome = await recordBackfillSource(f.root, row, {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            runRecorderStep: () => {
+        const outcome = await openWorkRecordRecording(f.root, {
+            localIndexProcess: createWorkRecordMnemotecaFixture(),
+            runRecorder: recorderSubmitting(() => {
                 throw new Error("Recorder must not run against the replacement.");
-            },
-        });
+            }),
+        }).backfill(row);
         equal(outcome.status, "failed");
-        ok(outcome.error?.includes("selection does not match"), JSON.stringify(outcome));
+        ok(outcome.error.includes("reviewed Plan source changed"), JSON.stringify(outcome));
         deepEqual((await read(f.identity, replacement.metadata.planId)).metadata, replacement.metadata);
         equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
     } finally {
@@ -132,12 +134,12 @@ test("canonical backfill rechecks the reviewed completion mode before trying pub
             {},
             { expectedRevision: source.revision },
         );
-        const outcome = await recordBackfillSource(f.root, row, {
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            runRecorderStep: () => {
+        const outcome = await openWorkRecordRecording(f.root, {
+            localIndexProcess: createWorkRecordMnemotecaFixture(),
+            runRecorder: recorderSubmitting(() => {
                 throw new Error("The Recorder ran with different completion evidence.");
-            },
-        });
+            }),
+        }).backfill(row);
         equal(outcome.status, "failed");
         ok(outcome.error?.includes("recording eligibility changed"), JSON.stringify(outcome));
         equal((await read(f.identity, plan.metadata.planId)).metadata.workflow?.workRecord, undefined);
@@ -180,16 +182,16 @@ test("archived backfill matches literal names and Plan IDs even when they cross-
             ],
         );
 
-        const outcome = await runWorkRecordBackfill(
+        const outcome = await backfillRecordingFixture(
             f.root,
             {
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: (prompt) => {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting((prompt) => {
                     const { source }: { source: { planId: string; body: string } } = JSON.parse(prompt);
                     equal(source.planId, "beta");
                     ok(source.body.includes("Verified alpha"));
                     return Promise.resolve({ title: "Alpha outcome", summary: "Verified delivery." });
-                },
+                }),
             },
             [preview.eligible[0]],
         );
@@ -226,14 +228,16 @@ Untrusted archive prose.
         await fs.writeFile(archivePath, archive);
         const port = createWorkRecordMnemotecaFixture();
         const options = {
-            mnemotecaPort: port,
-            runRecorderStep: () => Promise.resolve({ title: "Legacy outcome", summary: "Legacy archive outcome." }),
+            localIndexProcess: port,
+            runRecorder: recorderSubmitting(() =>
+                Promise.resolve({ title: "Legacy outcome", summary: "Legacy archive outcome." }),
+            ),
         };
         await checkoutPlanAccess.withAccess(
             f.root,
             (await checkoutPlanAccess.select(f.root, plan.metadata.planId))!,
             async () => {
-                const result = await runWorkRecordBackfill(f.root, options);
+                const result = await backfillRecordingFixture(f.root, options);
                 equal((await listWorkRecords(f.root, { createDir: false })).length, 0);
                 equal(port.snapshot().length, 0);
                 equal(result.outcomes.length, 0, JSON.stringify(result.outcomes));
@@ -244,9 +248,9 @@ Untrusted archive prose.
             },
         );
         equal(await fs.readFile(archivePath, "utf8"), archive);
-        equal((await runWorkRecordBackfill(f.root, options)).outcomes.length, 0);
+        equal((await backfillRecordingFixture(f.root, options)).outcomes.length, 0);
         await withRetainedPlanFixture(f.root, async () => {
-            const legacy = await runWorkRecordBackfill(f.root, options);
+            const legacy = await backfillRecordingFixture(f.root, options);
             equal(legacy.outcomes.length, 1);
             equal(legacy.outcomes[0].status, "generated", JSON.stringify(legacy.outcomes));
             const record = (await listWorkRecords(f.root))[0];

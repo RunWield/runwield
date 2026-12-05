@@ -1,9 +1,7 @@
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "@runwield/plans/execution";
 import type { PackageWorkflowInput } from "@runwield/plans/store";
 import { projects, type ProjectStoreIdentity as ProjectIdentity } from "@runwield/projects";
-import { reserveManagedExecution, readManagedExecutionDocuments } from "./managed.ts";
 import {
     projectPlanFiles,
     type PackagePlanTarget,
@@ -20,7 +18,6 @@ import {
     selectedPackage,
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
-import { AsyncLocalStorage } from "node:async_hooks";
 import {
     packageWorkflowRevision,
     readPlanPackageInput,
@@ -30,29 +27,8 @@ import {
 } from "@runwield/plans/package-storage";
 import type { WorkflowControllerState } from "@runwield/plans/controller-state";
 
-export interface PlanExecutionHost {
-    projectId: string;
-    repositoryId: string;
-    checkoutId: string;
-    repositoryRoot: string;
-    checkoutRoot: string;
-    personalOwner: { kind: "managed-remote"; identity: string };
-}
-const executionHosts = new AsyncLocalStorage<PlanExecutionHost>();
-export async function withPackageExecutionHost<T>(host: PlanExecutionHost, run: () => Promise<T>): Promise<T> {
-    return await executionHosts.run(host, run);
-}
 function executionRepositoryRoot(identity: ProjectIdentity): string {
-    if (!projects.home.isOwner(identity)) return projects.checkout.primaryRoot(identity.checkoutRoot);
-    const host = executionHosts.getStore();
-    if (
-        !host ||
-        host.projectId !== identity.projectId ||
-        host.repositoryId !== identity.repositoryId ||
-        host.personalOwner.identity !== identity.personalOwner.identity
-    )
-        throw new Error("Home-owned execution requires its authenticated execution host.");
-    return host.repositoryRoot;
+    return projects.checkout.primaryRoot(projects.home.requireCheckout(identity).checkoutRoot);
 }
 
 export class LegacyPackageContinuation extends Error {
@@ -111,7 +87,6 @@ export class PackageExecutionContinuation extends Error {
 
 /** Select, bind the resolved target, and reserve the reviewed input in one owner transaction. */
 export async function reservePlanExecution(planName: string, request: PlanExecutionReservation): Promise<string> {
-    if (managedPlanStoreActive()) return await reserveManagedExecution(planName, request);
     if (!currentPackageSelection())
         return (
             request.suggestedAttemptId || `${request.executionMode ? "non-git-" : ""}${crypto.randomUUID().slice(0, 8)}`
@@ -137,7 +112,6 @@ export async function readFrozenPlanExecutionDocuments(
     planName: string,
     input: PackageWorkflowInput | undefined,
 ): Promise<FrozenPlanExecutionDocuments | undefined> {
-    if (managedPlanStoreActive()) return await readManagedExecutionDocuments(planName, input);
     const selection = currentPackageSelection();
     if (!selection) return undefined;
     if (!input) throw new Error("Execution retained input is missing.");

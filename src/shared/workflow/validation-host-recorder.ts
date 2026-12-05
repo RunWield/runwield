@@ -1,43 +1,26 @@
 import { writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evidence";
-/** Recorder turn transport. Generation, persistence and indexing remain shared. */
-import { autoGenerateWorkRecordForCompletedPlan } from "../work-records/auto-generation.ts";
-import { parseRecorderSections, validateRecorderProposals } from "../work-records/generation.ts";
-import { sameHostIdentity, ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
+import { parseRecorderSections, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
+import {
+    sameHostIdentity,
+    ValidationHostRejected,
+    ValidationHostShutdown,
+    ValidationHostWait,
+} from "@runwield/workflow/host-contract";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { emitStatus } from "./validation-emit.ts";
 import type { ValidationLoopArgs } from "./validation-types.ts";
 
-interface RecorderPlanReference {
-    name: string;
-    path: string;
-    planId: string;
-    scope: "planned_change" | "epic";
-    completionMode?: string;
-    closureReason?: string;
-    userVerificationNote?: string;
-    userVerifiedAt?: string;
-    children: { name: string; path: string }[];
-}
-
-interface RecorderPromptReference {
-    successorRecordId: string;
-    settledSupersedes: string[];
-    source: RecorderPlanReference;
-}
-
+/** Execute or resume the connected host's Recorder turn. */
 export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pendingPublication: boolean) {
-    const result = await autoGenerateWorkRecordForCompletedPlan({
-        cwd,
-        planName: args.planName,
-        pendingPublication,
-        mnemotecaPort: args.workRecordMnemotecaPort,
-        runRecorderStep: async (prompt) => {
-            const source: RecorderPromptReference = JSON.parse(prompt);
+    const result = await openWorkRecordRecording(cwd, {
+        localIndexProcess: args.workRecordMnemotecaPort,
+        signal: args.hostTurn?.signal,
+        runRecorder: async ({ cwd, recordId, declaredSupersedes, source, validateSections }, signal) => {
+            if (signal?.aborted) throw new ValidationHostShutdown();
             let saved = args.validationCheckpoint!.hostRecorder;
-            if (saved && saved.recordId.toLowerCase() !== source.successorRecordId.toLowerCase())
-                throw new Error("The Recorder checkpoint belongs to a different Work Record identity.");
+            if (saved && saved.recordId.toLowerCase() !== recordId.toLowerCase()) throw new ValidationHostRejected();
             if (!saved) {
-                const recordId = source.successorRecordId;
                 const workflow = args.session.getActiveWorkflow();
                 const evidence = await writeDeliveryEvidenceArtifacts(
                     args.session.cwd,
@@ -46,8 +29,8 @@ export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pen
                 );
                 const references = JSON.stringify(
                     {
-                        planPath: source.source.path,
-                        childPlanPaths: source.source.children.map((child) => child.path),
+                        planPath: source.path,
+                        childPlanPaths: source.childPaths,
                         executionCwd: cwd,
                         diffAvailableAt: cwd,
                         targetBranch: workflow?.worktreeBaseBranch,
@@ -57,17 +40,17 @@ export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pen
                     2,
                 );
                 const task = JSON.stringify({
-                    successorRecordId: source.successorRecordId,
-                    settledSupersedes: source.settledSupersedes,
+                    successorRecordId: recordId,
+                    settledSupersedes: declaredSupersedes,
                     source: {
-                        name: source.source.name,
-                        path: source.source.path,
-                        planId: source.source.planId,
-                        scope: source.source.scope,
-                        completionMode: source.source.completionMode,
-                        closureReason: source.source.closureReason,
-                        userVerificationNote: source.source.userVerificationNote,
-                        userVerifiedAt: source.source.userVerifiedAt,
+                        name: source.name,
+                        path: source.path,
+                        planId: source.planId,
+                        scope: source.scope,
+                        completionMode: source.completionMode,
+                        closureReason: source.closureReason,
+                        userVerificationNote: source.userVerificationNote,
+                        userVerifiedAt: source.userVerifiedAt,
                     },
                 });
                 saved = {
@@ -91,17 +74,15 @@ export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pen
                 };
                 await validationHostEvidence.saveCheckpoint(args, { hostRecorder: saved });
             }
-            if (saved.sections) return saved.sections;
-            if (saved.failure) throw new Error(saved.failure);
+            if (saved.sections) return { kind: "submitted", sections: saved.sections };
+            if (saved.failure) return { kind: "failed", error: saved.failure };
             const resume = args.hostTurn?.resume;
             if (resume?.kind !== "recorder" || args.hostTurn?.consumed) throw new ValidationHostWait(saved.request);
             if (!sameHostIdentity(saved.request.identity, resume.identity)) throw new ValidationHostRejected();
             args.hostTurn!.consumed = true;
+            let sections: GeneratedWorkRecordSections;
             try {
-                const sections = parseRecorderSections(resume.sections);
-                await validateRecorderProposals(cwd, saved.recordId, sections.supersessionProposals || []);
-                await validationHostEvidence.saveCheckpoint(args, { hostRecorder: { ...saved, sections } });
-                return sections;
+                sections = await validateSections(parseRecorderSections(resume.sections));
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 const invalidSubmissions = saved.invalidSubmissions + 1;
@@ -124,10 +105,15 @@ export async function runHostRecorder(args: ValidationLoopArgs, cwd: string, pen
                     },
                 });
                 if (invalidSubmissions < 2) throw new ValidationHostWait(request);
-                throw new Error(`Recorder submission failed after two invalid submissions: ${message}`);
+                return {
+                    kind: "failed",
+                    error: `Recorder submission failed after two invalid submissions: ${message}`,
+                };
             }
+            await validationHostEvidence.saveCheckpoint(args, { hostRecorder: { ...saved, sections } });
+            return { kind: "submitted", sections };
         },
-    });
+    }).automatic(args.planName, pendingPublication ? "prepare_publication" : "completion");
     emitStatus(args, result.message, result.status === "failed" ? "warning" : "info");
     return result;
 }

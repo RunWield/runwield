@@ -35,9 +35,6 @@ import {
 import type { PlanFrontMatter } from "./document.ts";
 import { readLegacyEpicBranch } from "./epic-branch.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
-import { readManagedResourceCatalog } from "./managed-plan-catalog.ts";
-import { readManagedActivePlanDocument } from "./managed-plan-client.ts";
-import { managedPlanStoreActive } from "./managed-project-connection.ts";
 import type {
     PlanDocumentDiagnostic,
     PlanListEntry,
@@ -67,16 +64,13 @@ import { listControllerDocumentWorktrees, type ControllerDocumentWorktree } from
 /** Browse the admitted source. A display result can include per-document diagnostics. */
 export async function readProjectPlanDisplayCatalog(cwd: string): Promise<ProjectPlanCatalog> {
     const identity = currentPackageProject();
-    if (identity && !managedPlanStoreActive()) return await projectPlanFiles.forOwner(identity).list();
-    const catalog = managedPlanStoreActive()
-        ? await readManagedResourceCatalog(cwd)
-        : await readPlanResourceCatalog(cwd);
+    if (identity) return await projectPlanFiles.forOwner(identity).list();
+    const catalog = await readPlanResourceCatalog(cwd);
     return projectPlanCatalogFields(catalog, cwd);
 }
 
 /** Select an active Plan by its exact durable ID within the admitted source. */
 export async function readActiveProjectPlan(cwd: string, planId: PlanId): Promise<ProjectPlanDocument> {
-    if (managedPlanStoreActive()) return await readManagedActivePlanDocument(cwd, planId);
     const identity = currentPackageProject();
     if (identity) return await projectPlanFiles.forOwner(identity).read(planId);
     const resource = await findExactPlanResourceById(cwd, planId);

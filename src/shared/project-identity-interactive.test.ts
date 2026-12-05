@@ -1,6 +1,6 @@
 import { projects, type ProjectLaunchContext } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, notEqual, ok } from "node:assert/strict";
+import { equal, match, notEqual, ok } from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,7 +19,16 @@ interface InteractiveResult {
     output: string;
     sawPrompt: boolean;
 }
-async function runInteractive(root: string, home: string, keys: string): Promise<InteractiveResult> {
+interface InteractiveOptions {
+    env?: NodeJS.ProcessEnv;
+    expectedExitCode?: number;
+}
+async function runInteractive(
+    root: string,
+    home: string,
+    keys: string,
+    options: InteractiveOptions = {},
+): Promise<InteractiveResult> {
     let output = "";
     let sawPrompt = false;
     const terminal = new Terminal({
@@ -38,10 +47,17 @@ async function runInteractive(root: string, home: string, keys: string): Promise
         },
     });
     const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
-    const child = spawnPty([process.execPath, "--no-env-file", "--no-install", cli, "plans", "doctor"], {
+    const command = [process.execPath, "--no-env-file", "--no-install", cli, "plans", "doctor"];
+    const child = spawnPty(command, {
         cwd: root,
         terminal,
-        env: { ...process.env, HOME: home, WLD_TEST_SANDBOX_HOME: home, BUN_FEATURE_FLAG_NO_ORPHANS: "0" },
+        env: {
+            ...process.env,
+            HOME: home,
+            WLD_TEST_SANDBOX_HOME: home,
+            BUN_FEATURE_FLAG_NO_ORPHANS: "0",
+            ...options.env,
+        },
     });
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -54,7 +70,7 @@ async function runInteractive(root: string, home: string, keys: string): Promise
                 );
             }),
         ]);
-        equal(code, 0, output);
+        equal(code, options.expectedExitCode ?? 0, output);
         return { output, sawPrompt };
     } finally {
         clearTimeout(deadline);
@@ -96,6 +112,37 @@ test(
             equal((await runInteractive(roots[2], home, "\r")).sawPrompt, false);
         } finally {
             await rm(home, { recursive: true, force: true });
+            await rm(source, { recursive: true, force: true });
+        }
+    },
+);
+
+test(
+    "a manual SSH Plan selector uses its mount even when the execution account has a matching Project",
+    { skip: process.platform !== "linux" },
+    async () => {
+        const remote = await mkdtemp(join(tmpdir(), "identity-shell-mount-"));
+        const source = await fixture.checkout();
+        const remoteContext: ProjectLaunchContext = {
+            executionAccountHome: remote,
+            personalOwner: { kind: "execution-account", identity: remote },
+        };
+        try {
+            const known = join(remote, "known");
+            const pending = join(remote, "pending");
+            for (const root of [known, pending]) await git(source, ["clone", source, root]);
+            const local = await projects.checkout.admit(known, { context: remoteContext });
+            ok(local.kind === "existing");
+            equal(projects.checkout.inspect(pending, { context: remoteContext }).kind, "pending");
+            const result = await runInteractive(pending, remote, "\r", {
+                env: { WLD_PERSONAL_STORE_ROOT: "/proc", WLD_PERSONAL_STORE_OWNER: "/laptop/account" },
+                expectedExitCode: 1,
+            });
+            equal(result.sawPrompt, false, result.output);
+            match(result.output, /\/proc\/projects/);
+            equal(projects.storage.inspect(pending, { context: remoteContext }).length, 0);
+        } finally {
+            await rm(remote, { recursive: true, force: true });
             await rm(source, { recursive: true, force: true });
         }
     },

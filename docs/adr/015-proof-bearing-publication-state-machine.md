@@ -10,10 +10,7 @@ Ordinary local and manual-SSH Plan and Work Record access now uses the executing
 under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
 revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
 or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
-Managed remote publication uses the same execution-host phase machine. The laptop freezes the remote repository's
-copy and record-generation policy, then independently probes the registered execution runtime for matching Git proof
-before personal lifecycle or Work Record settlement. Proof binds personal owner, Project, repository, attempt,
-immutable input, candidate and target. Cleanup receipts retain that evidence; reconnect does not repeat a proven push.
+An SSH-launched process uses the same phase machine in its execution checkout. It freezes the repository's copy and recording policy, verifies Git against the retained candidate and target, and settles the result in the mounted personal store. The cleanup receipt binds the Project, repository, Plan and execution attempt so reconnect can recognize a completed push. [Mounted store decision](017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
 Session bundle authority retains its existing contract.
 
 ## Runtime inspection during local metadata publication
@@ -71,8 +68,7 @@ activate public package selection/copy settings, remote transport or pruning.
 For admitted packages, Recorder preparation is a separately retained input to that same publisher. Source and copy
 policy are frozen before the turn; accepted sections and record identity become durable before the final manifest.
 This separation lets ordinary and Attached recording resume without another turn or newer live Plan input. Canonical
-records, native mutation locks, location provenance and the derived index share explicit personal Project ownership;
-Project-level import does not need a dummy Plan. Basename namespaces and repository fallback would create a second
+records, native mutation locks and location provenance share explicit personal Project ownership. Each host builds its derived search index from those records. Project-level import does not need a dummy Plan. Basename namespaces and repository fallback would create a second
 authority, so neither participates in admitted retrieval.
 
 Default Work Record copies carry pending preparation confidence. Matching fresh publication proof settles the canonical

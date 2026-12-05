@@ -272,9 +272,11 @@ function primaryProject(rows: ProjectRow[], projectId: string): ProjectRow | und
     return rows.find((row) => row.id === projectId) ?? rows[0];
 }
 
+export class ProjectRegistrationMissing extends Error {}
+
 function requireProjectedProject(db: DatabaseSync, context: ProjectLaunchContext, projectId: string): ProjectRow {
     const row = primaryProject(projectRows(db, context, projectId), projectId);
-    if (!row) throw new Error(`Project not found: ${projectId}`);
+    if (!row) throw new ProjectRegistrationMissing(`Project not found: ${projectId}`);
     return row;
 }
 
@@ -616,7 +618,7 @@ function requireActiveProjectRoot(
               projectRows(db, context).filter((candidate) => canonicalProjectId(candidate) === projectId),
               projectId,
           );
-    if (!row) throw new Error(`Project not found: ${projectId}`);
+    if (!row) throw new ProjectRegistrationMissing(`Project not found: ${projectId}`);
     if (readProjectStatus(row) !== "active") throw new Error(`Project is inactive: ${projectId}`);
     const health = inspectProjectHealth(row, context);
     if (health.status !== "available") throw new Error(`Project root is not available: ${health.status}`);
@@ -745,13 +747,13 @@ export function inspectActiveProjectRoot(projectId: ProjectId): string {
     const homeProof = captureRegistryHome(context);
     const path = getOwnerCoordinationDatabasePath({ home: context.executionAccountHome });
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
-        throw new Error(`Project is not registered: ${projectId}`);
+        throw new ProjectRegistrationMissing(`Project is not registered: ${projectId}`);
     verifyExecutionAccountHome(homeProof);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
         verifyExecutionAccountHome(homeProof);
         const columns = db.prepare("PRAGMA table_info(projects)").all();
-        if (!columns.length) throw new Error(`Project is not registered: ${projectId}`);
+        if (!columns.length) throw new ProjectRegistrationMissing(`Project is not registered: ${projectId}`);
         return requireActiveProjectRoot(
             db,
             context,

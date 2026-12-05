@@ -1,6 +1,3 @@
-import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
-import type { RetainedFamilyIdentity, RetainedManagedExecution } from "@runwield/plans/managed-retained-execution";
-import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { projects } from "@runwield/projects";
 import process from "node:process";
 import { isStandaloneExecutable } from "../runtime-identity.ts";
@@ -101,7 +98,11 @@ export async function parseRemoteInteractiveConfig(header: string): Promise<Remo
         config.cwd !== config.view.cwd ||
         !config.resources ||
         typeof config.resources.globalRoot !== "string" ||
-        !config.resources.globalRoot.startsWith("/")
+        !config.resources.globalRoot.startsWith("/") ||
+        config.resources.personalOwner?.kind !== "managed-remote" ||
+        typeof config.resources.personalOwner.identity !== "string" ||
+        !config.resources.personalOwner.identity ||
+        config.resources.personalOwner.identity.includes("\0")
     )
         throw new Error("Invalid remote interactive configuration");
     const { validateRemoteReviewHostConfig } = await import("../../ui/workspace/server/review-host.ts");
@@ -112,8 +113,11 @@ export async function parseRemoteInteractiveConfig(header: string): Promise<Remo
 /** Start the normal remote TUI, then stay alive until its process lifetime ends. */
 export async function runRemoteView(): Promise<void> {
     const config = await parseRemoteInteractiveConfig(await readPrivateHeader());
-    const { activateRemoteProjectOwner } = await import("./managed-project-owner.ts");
-    const clearPlanStore = await activateRemoteProjectOwner(config);
+    const { configureRemotePersonalResources, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
+        await import("@runwield/resources/personal");
+    configureRemotePersonalResources(config.resources);
+    process.env[PERSONAL_PLAN_STORE_ROOT_ENV] = config.resources.globalRoot;
+    process.env[PERSONAL_PLAN_STORE_OWNER_ENV] = config.resources.personalOwner!.identity;
     const { configureRemoteSettingsConnection } = await import("@runwield/pi-ai/settings/remote");
     configureRemoteSettingsConnection(config.connection);
     const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
@@ -130,7 +134,6 @@ export async function runRemoteView(): Promise<void> {
     let lifecycle: import("../../ui/tui/chat-session.ts").InteractiveLifecycleHandle | undefined;
     const lifetime = Promise.withResolvers<void>();
     function end() {
-        clearPlanStore();
         lifetime.resolve();
     }
     const signals = ["SIGTERM", "SIGHUP"] as const;
@@ -160,7 +163,6 @@ export async function runRemoteView(): Promise<void> {
         // entry dispatch exits after return. Startup completion is not TUI exit.
         await lifetime.promise;
     } finally {
-        clearPlanStore();
         for (const signal of signals) process.off(signal, end);
         try {
             await lifecycle?.dispose();
@@ -181,12 +183,11 @@ export async function runRemoteView(): Promise<void> {
     }
 }
 
-/** Identity admission runs only for a deliberate Project action from the authenticated laptop launcher. */
-export async function runRemoteProjectAdmission(): Promise<void> {
-    const input: { cwd: string; ownerIdentity: string; admit: boolean } = JSON.parse(await readPrivateHeader());
+/** Verify Session and Memory identity without changing the checkout or its Plan Store. */
+export async function runRemoteProjectIdentity(): Promise<void> {
+    const input: { cwd: string; ownerIdentity: string } = JSON.parse(await readPrivateHeader());
     if (
         !input ||
-        typeof input.admit !== "boolean" ||
         typeof input.cwd !== "string" ||
         !input.cwd.startsWith("/") ||
         input.cwd.includes("\0") ||
@@ -194,233 +195,18 @@ export async function runRemoteProjectAdmission(): Promise<void> {
         !input.ownerIdentity ||
         input.ownerIdentity.includes("\0")
     )
-        throw new Error("Invalid managed Project admission.");
+        throw new Error("Invalid remote Project identity request.");
     const { getHomeDir } = await import("../../constants.ts");
-    const options = {
+    const result = projects.checkout.inspect(input.cwd, {
         context: {
             executionAccountHome: getHomeDir(),
-            personalOwner: { kind: "managed-remote" as const, identity: input.ownerIdentity },
+            personalOwner: { kind: "managed-remote", identity: input.ownerIdentity },
         },
-    };
-    const result = input.admit
-        ? await projects.checkout.admit(input.cwd, options)
-        : projects.checkout.inspect(input.cwd, options);
-    if (!input.admit && (result.kind === "fresh" || result.kind === "pending")) {
+    });
+    if (result.kind === "fresh" || result.kind === "pending") {
         console.log("null");
         return;
     }
-    if (result.kind !== "existing") throw new Error("Managed Project identity admission is unavailable.");
-    console.log(
-        JSON.stringify({
-            ...result.identity,
-            repositoryRoot: projects.checkout.primaryRoot(result.identity.checkoutRoot),
-        }),
-    );
-}
-
-/** Bulk private probes have a bounded single request and no subsequent interactive stream. */
-async function readPrivateProbeRequest(): Promise<string> {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (size <= 8 * 1024 * 1024) {
-        const buffer = new Uint8Array(64 * 1024);
-        const count = await readStreamInto(process.stdin, buffer);
-        if (count === null) throw new Error("Private probe request is incomplete.");
-        const bytes = buffer.subarray(0, count);
-        const newline = bytes.indexOf(10);
-        const part = newline < 0 ? bytes : bytes.subarray(0, newline);
-        size += part.byteLength;
-        if (size > 8 * 1024 * 1024) throw new Error("Private probe request exceeds its bound.");
-        chunks.push(part);
-        if (newline >= 0) {
-            if (newline !== count - 1) throw new Error("Private probe request has trailing bytes.");
-            const combined = new Uint8Array(size);
-            let offset = 0;
-            for (const chunk of chunks) {
-                combined.set(chunk, offset);
-                offset += chunk.byteLength;
-            }
-            return new TextDecoder("utf-8", { fatal: true }).decode(combined);
-        }
-    }
-    throw new Error("Private probe request exceeds its bound.");
-}
-
-/** Trusted launcher probes current Git; HTTP clients cannot supply a publication verdict. */
-export async function runRemotePublicationProof(): Promise<void> {
-    const input: {
-        cwd: string;
-        ownerIdentity: string;
-        manifest?: import("@runwield/plans/store").PackagePublicationManifest;
-        execution?: RetainedManagedExecution;
-        family?: RetainedFamilyIdentity;
-        recovery?: import("@runwield/plans/execution").ExecutionRecoveryRequest;
-        importSource?: import("../../plan-store/index.ts").ManagedImportPreparationRequest;
-        nonGit?: import("@runwield/plans/execution").ManagedExecutionIdentity;
-        publicationCandidate?: import("@runwield/plans/lifecycle").ManagedPublicationCandidateRequest;
-        retention?: import("@runwield/plans/project-store-wire").ProjectStoreBinding;
-        candidateOnly?: boolean;
-        requireCleanup?: boolean;
-        recordingSource?: boolean;
-        retained?: PublicationAttempt;
-    } = JSON.parse(await readPrivateProbeRequest());
-    const { getHomeDir } = await import("../../constants.ts");
-    if (
-        !input ||
-        typeof input.cwd !== "string" ||
-        !input.cwd.startsWith("/") ||
-        typeof input.ownerIdentity !== "string" ||
-        !input.ownerIdentity
-    )
-        throw new Error("Invalid managed publication probe.");
-    const context = {
-        executionAccountHome: getHomeDir(),
-        personalOwner: { kind: "managed-remote" as const, identity: input.ownerIdentity },
-    };
-    await projects.launch.withContext(context, async () => {
-        const identity = projects.checkout.inspect(input.cwd);
-        if (input.retention) {
-            const { createHash } = await import("node:crypto");
-            if (
-                identity.kind !== "existing" ||
-                identity.identity.projectId !== input.retention.projectId ||
-                identity.identity.repositoryId !== input.retention.repositoryId ||
-                createHash("sha256").update(input.ownerIdentity).digest("hex") !== input.retention.ownerId
-            )
-                throw new Error("Retention probe belongs to another execution repository.");
-            const context = await (await import("../../plan-store/index.ts")).readExecutionRetention(input.cwd);
-            console.log(JSON.stringify({ binding: input.retention, context }));
-            return;
-        }
-        if (input.publicationCandidate) {
-            const request = input.publicationCandidate;
-            if (
-                input.manifest ||
-                input.execution ||
-                input.recovery ||
-                input.nonGit ||
-                input.importSource ||
-                request.personalOwner !== input.ownerIdentity
-            )
-                throw new Error("Mixed publication candidate proof request.");
-            const evidence = await checkoutPlanPublication.observeReviewedCandidate(input.cwd, request);
-            console.log(JSON.stringify({ request, evidence }));
-            return;
-        }
-        if (input.nonGit) {
-            if (
-                input.manifest ||
-                input.execution ||
-                input.recovery ||
-                input.importSource ||
-                input.nonGit.personalOwner !== input.ownerIdentity
-            )
-                throw new Error("Mixed non-Git recovery request.");
-            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
-            console.log(JSON.stringify(await executionRecoveryEvidence.inspectNonGit(input.cwd, input.nonGit)));
-            return;
-        }
-        if (input.importSource) {
-            if (
-                input.manifest ||
-                input.execution ||
-                input.recovery ||
-                identity.kind !== "existing" ||
-                input.importSource.personalOwner !== input.ownerIdentity
-            )
-                throw new Error("Invalid import source proof request.");
-            console.log(
-                JSON.stringify(
-                    await (
-                        await import("../../plan-store/index.ts")
-                    ).inspectManagedImportSource(identity.identity, input.importSource),
-                ),
-            );
-            return;
-        }
-        if (input.recovery) {
-            if (input.manifest || input.execution || input.recovery.personalOwner !== input.ownerIdentity)
-                throw new Error("Mixed execution recovery proof request.");
-            const { executionRecoveryEvidence } = await import("@runwield/plans/execution-recovery-evidence");
-            const evidence = await executionRecoveryEvidence.inspect(input.cwd, input.recovery);
-            if (input.family) {
-                const entry = await (
-                    await import("@runwield/project-runtime/retained-registry")
-                ).findById(input.cwd, input.recovery.attemptId);
-                if (!entry) throw new Error("Original family execution is unavailable.");
-                console.log(
-                    JSON.stringify({
-                        request: input.recovery,
-                        member: await (
-                            await import("../../plan-store/index.ts")
-                        ).inspectRetainedFamilyMember(entry, input.family),
-                    }),
-                );
-            } else console.log(JSON.stringify(evidence));
-            return;
-        }
-        const expected = input.manifest || input.execution;
-        if (
-            !expected ||
-            Boolean(input.manifest) === Boolean(input.execution) ||
-            identity.kind !== "existing" ||
-            expected.projectId !== identity.identity.projectId ||
-            expected.repositoryId !== identity.identity.repositoryId ||
-            expected.personalOwner !== input.ownerIdentity
-        )
-            throw new Error("Publication probe owner changed.");
-        const { openPublication } = await import("@runwield/workflow/publication-runtime");
-        const publication = openPublication(input.cwd);
-        const proof = input.manifest
-            ? await publication.verifyManaged(input.manifest, input.retained)
-            : await publication.verifyRetained(input.execution!, {
-                  confirmed: input.retained,
-                  candidateOnly: input.candidateOnly === true,
-                  requireCleanup: input.requireCleanup === true,
-              });
-        if (input.recordingSource && input.execution) {
-            const { readPublishedDeliverySources, readPublishedRecordMarkdown } =
-                await import("@runwield/plans/published-sources");
-            const sources = await readPublishedDeliverySources(input.cwd, {
-                ...proof,
-                artifactCommit: input.candidateOnly ? proof.validatedCommit : proof.publishedCommit,
-            });
-            const recordPath = sources.workRecordOwner?.attrs.workRecord?.path;
-            const text =
-                !input.candidateOnly && recordPath
-                    ? await readPublishedRecordMarkdown(input.cwd, proof, recordPath)
-                    : null;
-            const recordCopy = text && recordPath ? { kind: "work-record", path: recordPath, text } : null;
-            console.log(JSON.stringify({ proof, sources, recordCopy }));
-        } else console.log(JSON.stringify(proof));
-    });
-}
-
-/** Personal runtime moves only through the verified launcher's staged transfer protocol. */
-export async function runRemoteRuntimeTransfer(): Promise<void> {
-    const input: { cwd: string; ownerIdentity: string; retire?: string } = JSON.parse(await readPrivateHeader());
-    if (
-        !input ||
-        typeof input.cwd !== "string" ||
-        !input.cwd.startsWith("/") ||
-        typeof input.ownerIdentity !== "string" ||
-        !input.ownerIdentity ||
-        (input.retire !== undefined && !/^[a-f0-9]{64}$/.test(input.retire))
-    )
-        throw new Error("Invalid managed runtime transfer request.");
-    const { getHomeDir } = await import("../../constants.ts");
-    const context = {
-        executionAccountHome: getHomeDir(),
-        personalOwner: { kind: "managed-remote" as const, identity: input.ownerIdentity },
-    };
-    await projects.launch.withContext(context, async () => {
-        const inspected = projects.checkout.inspect(input.cwd);
-        if (inspected.kind !== "existing") throw new Error("Runtime transfer requires verified Project identity.");
-        const { stageManagedPersonalRuntime, retireManagedPersonalRuntime } =
-            await import("../project-runtime-managed.ts");
-        if (input.retire) {
-            await retireManagedPersonalRuntime(inspected.identity, input.retire);
-            console.log(JSON.stringify({ retired: input.retire }));
-        } else console.log(JSON.stringify(await stageManagedPersonalRuntime(inspected.identity)));
-    });
+    if (result.kind !== "existing") throw new Error("Remote Project identity is unavailable.");
+    console.log(JSON.stringify(result.identity));
 }

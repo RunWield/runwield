@@ -142,7 +142,7 @@ type DisposableSessionManager = SessionManager & { dispose?(): void };
  */
 export function getRunWieldSessionsBaseDir(executionAccountHome?: string) {
     requireLocalSessionWriter();
-    const home = executionAccountHome ?? projects.launch.current().executionAccountHome;
+    const home = executionAccountHome ?? projects.storage.launchContext().executionAccountHome;
     return join(home || "~", ".wld", "sessions");
 }
 

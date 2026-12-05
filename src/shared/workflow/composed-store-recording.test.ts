@@ -1,3 +1,5 @@
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -12,14 +14,16 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { savePlanProse, readRecordingPublication } from "../../plan-store/index.ts";
+import { savePlanProse } from "../../plan-store/index.ts";
+import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { setExactProjectCustomSetting } from "../settings.ts";
-import { retryWorkRecordForPlan } from "../work-records/auto-generation.ts";
+
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Recording composition\n" });
@@ -194,27 +198,44 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         const reference = await checkoutPlanPublication.readReference(root, "delivery");
         ok(reference);
         const sealed = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
-            readRecordingPublication(root, "delivery", reference),
+            readPublishedDeliverySources(root, {
+                packageInput: reference,
+                planName: "delivery",
+                planId: reference.planId,
+                phase: "cleanup_complete",
+            }),
         );
-        equal(sealed.preparedRecord, undefined);
-        equal(sealed.validatedCommit, validatedCommit);
-        equal(sealed.targetBranch, "main");
-        equal(sealed.attemptId, reference.attemptId);
-        equal(sealed.planId, reference.planId);
+        equal(sealed.delivered.planId, reference.planId);
+        equal(sealed.workRecordOwner?.planId, reference.planId);
+        equal(sealed.workRecordOwner?.attrs.workRecord?.recordId, undefined);
+        const copies = publicationCopiesForCheckout(root);
+        deepEqual(await copies.read(reference), []);
+        ok(
+            await copies.verifyTarget(
+                remote,
+                {
+                    packageInput: reference,
+                    planId: reference.planId,
+                    attemptId: reference.attemptId,
+                    validatedCommit,
+                    targetBranch: "main",
+                },
+                publishedHead,
+            ),
+        );
+        ok(sealed.delivered.body.includes("Sealed sentinel scope"));
         const current = await checkoutPlanDocuments.open(root).load("delivery");
         ok(current);
         await savePlanProse(root, "delivery", "# Later live prose must not be recorded\n", current.revision);
         const result = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
-            retryWorkRecordForPlan({
-                cwd: root,
-                planName: "delivery",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-                runRecorderStep: (prompt) => {
+            openWorkRecordRecording(root, {
+                localIndexProcess: createWorkRecordMnemotecaFixture(),
+                runRecorder: recorderSubmitting((prompt) => {
                     ok(prompt.includes("Sealed sentinel scope"));
                     ok(!prompt.includes("Later live prose"));
                     return Promise.resolve({ title: "Retained delivery", summary: "Original sealed outcome." });
-                },
-            }),
+                }),
+            }).retry("delivery"),
         );
         equal(result.status, "generated", JSON.stringify(result));
         const records = await listWorkRecords(root);

@@ -1,6 +1,6 @@
+import { projects } from "@runwield/projects";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanIdentity } from "@runwield/plans/project-store-binding";
-import { managedPlanStoreActive } from "@runwield/plans/managed-project-connection";
 import {
     hasRetainedReviewCommit,
     inspectOperationReceipt,
@@ -21,7 +21,7 @@ import { readRetainedApprovalControllerEvidence, sameReviewControllerEvidence } 
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { retainedPlanReviewReceiptDirectory } from "@runwield/plans/sequence-review";
-import { applyManagedProjectLifecycleEvent, recordProjectPlanEvent } from "./events.ts";
+import { recordProjectPlanEvent } from "./events.ts";
 import type { InternalProjectPlanReviewEventResult } from "@runwield/plans/retained-plan-review";
 import { updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import {
@@ -97,7 +97,7 @@ export async function finishAcceptedRetainedExecutionStart({
     expectedControllerEvidence,
 }: RetainedReviewExecutionOperation) {
     const owner = checkoutPlanIdentity(cwd);
-    if (!owner || managedPlanStoreActive()) return;
+    if (!owner) return;
     const digest = operationDigest(
         JSON.stringify({ reviewOperationId, planId, attemptId, event: "execution_started" }),
     );
@@ -141,7 +141,7 @@ export async function finishAcceptedRetainedExecutionStart({
         return receipt.revision;
     };
     try {
-        return owner.personalOwner.kind === "execution-account"
+        return projects.home.canAccessPersonalFiles(owner)
             ? await withPlanPackageCatalogDiscovery(owner, commit)
             : await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], commit);
     } catch (error) {
@@ -198,16 +198,14 @@ export async function finishAcceptedIndividualPlanReadiness(
     const digest = operationDigest(JSON.stringify({ reviewOperationId, planId, revision, event }));
     const operationId = reviewLifecycleOperationId(digest);
     const commit = async (): Promise<CommittedReadiness> =>
-        managedPlanStoreActive()
-            ? await applyManagedProjectLifecycleEvent(cwd, planId, { event, expectedRevision: revision }, operationId)
-            : await commitLocalReadiness(cwd, planName, {
-                  planId,
-                  revision,
-                  event,
-                  operationId,
-                  digest,
-                  reviewOperationId,
-              });
+        await commitLocalReadiness(cwd, planName, {
+            planId,
+            revision,
+            event,
+            operationId,
+            digest,
+            reviewOperationId,
+        });
     const ready = await commit().catch((error) => {
         if (
             error instanceof StaleRetainedReviewWriteError ||
@@ -271,7 +269,7 @@ async function commitLocalReadiness(
         const directory = retainedPlanReviewReceiptDirectory(cwd, owner);
         const accepted = readCommittedRetainedReviewProof(directory, reviewOperationId, planId);
         if (!accepted) {
-            if (owner.personalOwner.kind !== "execution-account") throw new AcceptedPlanReviewSupersededError();
+            if (!projects.home.canAccessPersonalFiles(owner)) throw new AcceptedPlanReviewSupersededError();
             const receipt = await runReceiptedOperation(
                 directory,
                 operationId,
@@ -315,7 +313,7 @@ async function commitLocalReadiness(
             }),
         };
     };
-    return owner.personalOwner.kind === "execution-account"
+    return projects.home.canAccessPersonalFiles(owner)
         ? await withPlanPackageCatalogDiscovery(owner, commit)
         : await withOrderedTransitionResources(cwd, [{ kind: "catalog" }], commit);
 }

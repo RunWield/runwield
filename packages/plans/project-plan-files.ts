@@ -6,7 +6,6 @@ import { join } from "node:path";
 import type { PendingControllerRepair } from "./checkout-controller.ts";
 import { CONTROLLER_STATE_FIELDS, pickControllerState, type WorkflowControllerState } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import { currentExecutionRecoveryObservation } from "./execution-recovery.ts";
 import { packageDocumentText } from "./package-data.ts";
 import type { PackageInputReference } from "./file-snapshots.ts";
 import { operationDigest } from "./operation-receipts.ts";
@@ -75,7 +74,6 @@ import type {
     ProjectPlanReadAvailability,
 } from "./store.ts";
 
-export { currentExecutionRecoveryObservation } from "./execution-recovery.ts";
 export type { ReviewDocumentEquivalence } from "./review-input.ts";
 
 interface PackagePlanIdentity {
@@ -195,7 +193,7 @@ async function observeAttempt(
 ) {
     if (!binding) return null;
     const checkout = inspectPackageAttemptOwner(identity, plan.metadata.planId, binding);
-    if (!checkout) return currentExecutionRecoveryObservation(identity, plan, binding)?.entry ?? null;
+    if (!checkout) return null;
 
     const attempt = await projects.launch.withContext(checkout, () =>
         withProjectRuntimeReadScope(async () => {

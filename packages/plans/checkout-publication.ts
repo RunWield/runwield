@@ -32,30 +32,16 @@ import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import type { WorktreeDeliveryEvidence } from "./document-format/document.ts";
 import { updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import { withOrderedTransitionResources, withPlanLock, type TransitionResource } from "./checkout-locks.ts";
-import { buildPlanEventUpdates, type ManagedPublicationCandidateRequest } from "./lifecycle.ts";
+import { buildPlanEventUpdates, type PublicationCandidateRequest } from "./lifecycle.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
 import { recoverGeneratedManualQaArtifact } from "./artifact-files.ts";
-import {
-    assertManagedPublicationOwner,
-    freezeManagedPublicationPolicy,
-    readManagedPublicationReference,
-    restartManagedPublicationValidation,
-    sealManagedPublication,
-    settleManagedInPlace,
-    settleManagedPublication,
-} from "./managed-publication.ts";
 import { readPublishedDeliverySources } from "./published-sources.ts";
 import { currentPackageProject, currentPackageSelection, samePackageWorkflowOwner } from "./project-workflow-scope.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import type { PackagePublicationManifest } from "./store.ts";
 import { decodePackageMarkdown } from "./format.ts";
-import { managedPlanStoreActive, managedExecutionRoot } from "./managed-project-connection.ts";
-import { managedPlanClientAccess, readManagedExecution, readManagedPlan } from "./managed-plan-client.ts";
-import { currentManagedPlanSelection } from "./managed-plan-scope.ts";
-import { sameProjectStoreBinding } from "./project-store-wire.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
-import { readPublicationInput } from "./publication-input.ts";
 import { workRecordFiles } from "./work-record-files.ts";
 import { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
@@ -75,13 +61,7 @@ import {
     type PackageAttemptReference,
     type PackageWorkflowEvidence,
 } from "./package-storage.ts";
-import {
-    selectedPackage,
-    commitPackageWorkflowMetadata,
-    loadPackageWorkflowPlan,
-    packageWorkflowLocks,
-    updatePackageWorkflowMetadata,
-} from "./lifecycle-metadata.ts";
+import { selectedPackage, packageWorkflowLocks, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 import {
     samePackagePublicationReference,
     type DeliveryCopy,
@@ -119,39 +99,18 @@ function requireExecutionRepository(cwd: string, expected: ProjectIdentity): Pro
 
 async function readPublicationExecution(cwd: string, name: string): Promise<PublicationExecution> {
     const selection = currentPackageSelection();
-    const managed = managedPlanStoreActive() ? currentManagedPlanSelection() : undefined;
-    if (!selection && !managed) return await readLegacyActiveCheckoutWorktree(cwd, name);
-    const planId = selection?.planId ?? managed!.planId;
-    let entry;
-    if (selection) {
-        const plan = await selectedPackage(name);
-        if (plan.metadata.planId !== planId)
-            throw new PlanAccessMismatchError("Publication scope belongs to another Plan.");
-        const attempt = plan.metadata.workflow?.attempt;
-        if (!attempt) return null;
-        const checkout = inspectPackageAttemptOwner(selection.identity, planId, attempt);
-        if (!checkout) return null;
-        requireExecutionRepository(cwd, checkout);
-        if (attempt.executionMode === "non_git_in_place") return null;
-        entry = await readBoundPublicationExecution(checkout, attempt.attemptId);
-    } else {
-        if (managed?.planName !== name) throw new PlanAccessMismatchError("Publication scope belongs to another Plan.");
-        const caller = await managedPlanClientAccess(cwd, false);
-        const root = managedExecutionRoot();
-        const admitted = await managedPlanClientAccess(root, false);
-        if (!admitted || !caller || !sameProjectStoreBinding(managed.binding, admitted.owner.binding))
-            throw new PlanAccessMismatchError("Publication requires the recorded managed owner.");
-        const { result } = await admitted.owner.execute({ kind: "read-execution", planId });
-        if (!("execution" in result)) throw new Error("Managed execution context is unavailable.");
-        if (result.execution && result.execution.executionMode !== "non_git_in_place")
-            entry = await readBoundPublicationExecution(admitted.checkout, result.execution.attemptId);
-        if (!entry) {
-            const plan = await readManagedPlan(root, name);
-            if (plan?.attrs.planId !== planId)
-                throw new PlanAccessMismatchError("Publication scope belongs to another Plan.");
-            if (!result.execution || result.execution.executionMode === "non_git_in_place") return null;
-        }
-    }
+    if (!selection) return await readLegacyActiveCheckoutWorktree(cwd, name);
+    const { planId } = selection;
+    const plan = await selectedPackage(name);
+    if (plan.metadata.planId !== planId)
+        throw new PlanAccessMismatchError("Publication scope belongs to another Plan.");
+    const attempt = plan.metadata.workflow?.attempt;
+    if (!attempt) return null;
+    const checkout = inspectPackageAttemptOwner(selection.identity, planId, attempt);
+    if (!checkout) return null;
+    requireExecutionRepository(cwd, checkout);
+    if (attempt.executionMode === "non_git_in_place") return null;
+    const entry = await readBoundPublicationExecution(checkout, attempt.attemptId);
     if (!entry) throw new Error("The recorded publication attempt is unavailable.");
     if (entry.planId !== planId || entry.planName !== name)
         throw new PlanAccessMismatchError("Publication registry belongs to another Plan.");
@@ -233,10 +192,6 @@ async function withReviewedCandidate<T>(
 
 /** Invalidate stale validation evidence while preserving the active supervisor's ownership. */
 async function restartPlanValidation(cwd: string, name: string, attemptId: string, planId?: string): Promise<void> {
-    if (managedPlanStoreActive()) {
-        await restartManagedPublicationValidation(cwd, name, attemptId, planId);
-        return;
-    }
     await withPlanLock(cwd, name, async () => {
         const plan = await checkoutPlanDocuments.open(cwd).load(name);
         if (!plan || plan.attrs.planId !== planId) throw new Error("Publication Plan identity changed.");
@@ -286,7 +241,6 @@ async function readPlanPublicationReference(
     planName: string,
     expectedPlanId?: string,
 ): Promise<PackagePublicationReference | undefined> {
-    if (managedPlanStoreActive()) return await readManagedPublicationReference(cwd, planName, expectedPlanId);
     return await readLocalHomeStore(
         cwd,
         async () => {
@@ -474,7 +428,7 @@ async function resolveAttemptPublicationSource(
 /** Observe the exact candidate checkpoint in the attached execution checkout. */
 async function observeReviewedCandidate(
     cwd: string,
-    request: ManagedPublicationCandidateRequest,
+    request: PublicationCandidateRequest,
 ): Promise<WorktreeDeliveryEvidence> {
     const owner = projects.checkout.inspect(cwd);
     if (
@@ -556,44 +510,6 @@ async function observeReviewedCandidate(
         targetHeadBeforeMerge: targetCommit,
     };
 }
-/** Persist the trusted execution launcher's observation under the same lock as the Plan's retained inputs. */
-async function stageReviewedCandidate(
-    planId: string,
-    attemptId: string,
-    expectedRevision: string,
-    evidence: WorktreeDeliveryEvidence,
-): Promise<string> {
-    const target = { planId };
-    return await packageWorkflowLocks([target], async () => {
-        const selection = currentPackageSelection();
-        if (!selection || !projects.home.isOwner(selection.identity))
-            throw new Error("Managed candidate staging requires its personal owner.");
-        const plan = await selectedPackage(target);
-        const original = await resolveAttemptPublicationSource(selection.identity, plan, attemptId, {
-            validatedCommit: evidence.executionCommit,
-            targetBranch: evidence.targetBranch,
-        });
-        const files = projectPlanFiles.forOwner(selection.identity);
-        const controller = await files.readController(plan);
-        if (
-            original.kind !== "active" ||
-            original.binding.executionMode === "non_git_in_place" ||
-            plan.metadata.definition.status !== "reviewed" ||
-            controller.validationPhase !== "delivery"
-        )
-            throw new Error("Managed candidate staging requires its active reviewed Git attempt.");
-        const retained = original.final ?? original.recording;
-        if (!original.exactFinal && retained && retained.manifest.validatedCommit !== evidence.executionCommit) {
-            const review = controller.validationCheckpoint;
-            if (review?.attemptId !== attemptId || review.nextPhase !== "delivery" || !review.candidateIdentity)
-                throw new Error("A changed candidate requires its own reviewed validation checkpoint.");
-        }
-        await files.assertReviewInput(target, selection, original.binding.input);
-        if (isDeepStrictEqual(controller.deliveryEvidence, evidence)) return expectedRevision;
-        return await commitPackageWorkflowMetadata(target, { deliveryEvidence: evidence }, expectedRevision);
-    });
-}
-
 function withPackagePublicationPolicy(
     workflow: PackageWorkflowEvidence | undefined,
     attemptId: string,
@@ -609,7 +525,6 @@ async function freezePlanPublicationPolicy(
     attemptId: string,
     policy: ExecutionPublicationPolicy,
 ): Promise<void> {
-    if (managedPlanStoreActive()) return await freezeManagedPublicationPolicy(planName, attemptId, policy);
     await packageWorkflowLocks([planName], async () => {
         const selection = currentPackageSelection();
         if (!selection) throw new Error("Publication policy requires explicit Plan admission.");
@@ -634,15 +549,6 @@ async function sealPackagePublication(
     legacyPolicy?: ExecutionPublicationPolicy,
     publicationPolicy?: ExecutionPublicationPolicy,
 ): Promise<PackagePublicationReference> {
-    if (managedPlanStoreActive())
-        return await sealManagedPublication(
-            planName,
-            attemptId,
-            validatedCommit,
-            targetBranch,
-            preparation,
-            publicationPolicy,
-        );
     const selection = currentPackageSelection();
     if (!selection) throw new Error("Package publication requires explicit admission.");
     const catalog = await listPlanPackages(selection.identity, true);
@@ -849,7 +755,7 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
         attempt.packageInput.attemptId !== attempt.attemptId
     )
         throw new Error("Publication requires its frozen owner input.");
-    if (managedPlanStoreActive()) return await settleManagedPublication(root, attempt.packageInput);
+
     const selection = currentPackageSelection();
     if (
         !selection ||
@@ -926,23 +832,7 @@ interface LocalInPlaceDelivery {
 }
 
 /** Recheck the caller against the admitted non-Git checkout before changing delivery or recording. */
-async function assertInPlaceCheckout(cwd: string, planName: string, planId: string): Promise<void> {
-    if (managedPlanStoreActive()) {
-        const selection = currentManagedPlanSelection();
-        const live = await managedPlanClientAccess(cwd, false);
-        const admitted = await managedPlanClientAccess(managedExecutionRoot(), false);
-        if (
-            !live ||
-            !admitted ||
-            live.checkout.checkoutId !== admitted.checkout.checkoutId ||
-            (selection &&
-                (selection.planId !== planId ||
-                    selection.planName !== planName ||
-                    !sameProjectStoreBinding(selection.binding, live.owner.binding)))
-        )
-            throw new PlanAccessMismatchError("In-place delivery belongs to another managed checkout or Plan.");
-        return;
-    }
+function assertInPlaceCheckout(cwd: string, planId: string): void {
     const selection = currentPackageSelection();
     if (!selection || selection.planId !== planId)
         throw new PlanAccessMismatchError("In-place delivery requires its admitted Plan.");
@@ -974,11 +864,8 @@ async function settlePackageInPlace(
     planName: string,
     claim: InPlacePackageClaim,
 ): Promise<LocalInPlaceDelivery | undefined> {
-    await assertInPlaceCheckout(cwd, planName, claim.planId);
-    if (managedPlanStoreActive()) {
-        await settleManagedInPlace(cwd, planName, claim.planId, claim.attemptId, claim.receipt);
-        return undefined;
-    }
+    assertInPlaceCheckout(cwd, claim.planId);
+
     const selection = currentPackageSelection()!;
     const root = projects.home.storeLocation(selection.identity);
     const target = { planId: claim.planId, expectedName: planName };
@@ -1042,7 +929,7 @@ async function settlePackageInPlace(
 /** Refuse an inapplicable package reference before publication can change Git. */
 async function assertPackagePublicationOwner(attempt: PublicationOwnerClaim): Promise<void> {
     if (!attempt.packageInput) return;
-    if (managedPlanStoreActive()) return await assertManagedPublicationOwner(attempt);
+
     const selected = await selectedPackage(attempt.planName);
     const workflow = selected.metadata.workflow;
     const binding = workflow?.attempt;
@@ -1114,9 +1001,7 @@ async function preparePlanPublicationRecording(
         undefined,
         policy,
     );
-    const manifest = managedPlanStoreActive()
-        ? await readPublicationInput(managedExecutionRoot(), reference)
-        : await readPlanPackagePublication(currentPackageSelection()!.identity, reference);
+    const manifest = await readPlanPackagePublication(currentPackageSelection()!.identity, reference);
     return manifest.stage === "recording";
 }
 
@@ -1136,23 +1021,6 @@ async function preparePlanInPlacePublication(
     planName: string,
     policy: ExecutionPublicationPolicy,
 ): Promise<{ recordingPending: boolean } | undefined> {
-    if (managedPlanStoreActive()) {
-        const root = managedExecutionRoot();
-        const plan = await loadPackageWorkflowPlan(planName);
-        if (plan.attrs.executionMode !== "non_git_in_place")
-            throw new Error("In-place preparation requires its reserved non-Git execution.");
-        const execution = await readManagedExecution(root, plan.attrs.planId!);
-        if (execution)
-            return {
-                recordingPending: await preparePlanPublicationRecording(planName, execution.attemptId, "", "", policy),
-            };
-        const reference = await readManagedPublicationReference(root, planName, plan.attrs.planId);
-        if (!reference) throw new Error("In-place publication requires a recorded execution attempt.");
-        const manifest = await readPublicationInput(root, reference);
-        if (manifest.stage || manifest.targetBranch || manifest.validatedCommit)
-            throw new Error("Retained publication does not match the verified in-place delivery.");
-        return { recordingPending: false };
-    }
     const selection = currentPackageSelection();
     if (!selection) return undefined;
     const plan = await selectedPackage(planName);
@@ -1170,7 +1038,6 @@ export const checkoutPlanPublication = {
     prepareGeneratedArtifacts: preparePlanGeneratedArtifacts,
     restartValidation: restartPlanValidation,
     observeReviewedCandidate,
-    stageReviewedCandidate,
     freezePolicy: freezePlanPublicationPolicy,
     seal: sealPackagePublication,
     sealWithPolicy: sealPlanPublicationWithPolicy,

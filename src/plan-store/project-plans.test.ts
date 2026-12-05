@@ -9,9 +9,10 @@ import {
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_SCHEMA_V1_SQL } from "@runwield/resources/owner-database";
 import { DatabaseSync } from "@runwield/resources/sqlite";
-import { projects } from "@runwield/projects";
+import { parseProjectId, ProjectRegistrationMissing, projects } from "@runwield/projects";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -59,15 +60,46 @@ function ownerDatabaseSnapshot(databasePath: string) {
     }
 }
 
+test("a laptop-registered Project reopens Plans without a checkout or Workspace registration", async () => {
+    const projectId = parseProjectId(randomUUID());
+    ok(projectId);
+    const database = getOwnerCoordinationDatabasePath();
+    const personalRuntime = dirname(database);
+    await rejects(lstat(database), { code: "ENOENT" });
+    const beforeRegistration = await tree(personalRuntime);
+    throws(() => openProjectPlanStore(projectId), ProjectRegistrationMissing);
+    deepEqual(await tree(personalRuntime), beforeRegistration);
+
+    const owner = await projects.home.register({
+        projectId,
+        repositoryId: randomUUID(),
+        displayName: "Laptop Project",
+    });
+    const authored = await openProjectPlanStore(projectId, { admitted: owner }).create({
+        planName: "proposal",
+        contextMarkdown: "# Laptop Plan\n",
+    });
+    await rejects(lstat(database), { code: "ENOENT" });
+
+    const beforeRead = await tree(personalRuntime);
+    const reopened = openProjectPlanStore(projectId);
+    equal(reopened.projectId, projectId);
+    deepEqual(
+        (await reopened.list()).resources.map((entry) => entry.planId),
+        [authored.planId],
+    );
+    const document = await reopened.read(authored.planId);
+    equal(document.planId, authored.planId);
+    equal(document.body, "# Laptop Plan\n");
+    deepEqual(await tree(personalRuntime), beforeRead);
+});
+
 test("registered Plan reads preserve owner databases and runtime while writes still prepare storage", async () => {
     const fixture = await packageFixture();
     try {
         const { projectId, executionAccountHome } = fixture.identity;
         const database = getOwnerCoordinationDatabasePath({ home: executionAccountHome });
         await rejects(lstat(database), { code: "ENOENT" });
-        throws(() => openProjectPlanStore(projectId), /not registered/);
-        await rejects(lstat(database), { code: "ENOENT" });
-
         const legacy = new DatabaseSync(database);
         try {
             legacy.exec(OWNER_COORDINATION_SCHEMA_V1_SQL);

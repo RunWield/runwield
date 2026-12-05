@@ -26,13 +26,7 @@ import { defineTool, withFileMutationQueue } from "@earendil-works/pi-coding-age
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { dirname, isAbsolute, join } from "node:path";
 import { getHomeDir } from "../constants.ts";
-import {
-    operatePlanFile,
-    resolvePlanFileTarget,
-    savePlanFileBatch,
-    withPlanFileOperation,
-    type PlanFileResult,
-} from "../plan-store/index.ts";
+import { operatePlanFile, resolvePlanFileTarget, savePlanFileBatch, type PlanFileResult } from "../plan-store/index.ts";
 
 const multiFileEdit = toolRegistry.get("multi_file_edit");
 
@@ -352,108 +346,105 @@ export function createMultiFileEditTool(cwd: string) {
         // Pi validates the prepared arguments against the model-facing schema before execute.
         prepareArguments: (input) => multiFileEdit.prepareArguments(input as MultiFileEditInput) as MultiFileEditParams,
         async execute(_toolCallId, params, _signal, _onUpdate, _ctx): Promise<MultiFileEditResult> {
-            return await withPlanFileOperation(async () => {
-                const typedParams: MultiFileEditParams = params;
-                const baseDir = typedParams.root ? resolveRoot(typedParams.root, cwd) : cwd;
-                const groupedEdits = multiFileEdit.groupByPath(typedParams.edits);
-                const written: PreparedFileEdit[] = [];
-                try {
-                    const targets: EditTarget[] = [];
-                    for (const [label, edits] of groupedEdits) {
-                        const targetPath = await resolvePlanFileTarget(baseDir, label);
-                        if (targets.some((target) => target.path === targetPath))
-                            throw new Error("Duplicate file reached through different paths.");
-                        targets.push({
-                            path: targetPath,
-                            label,
-                            edits,
-                            owner: await operatePlanFile(cwd, { path: targetPath, mode: "prepare-edit" }),
+            const typedParams: MultiFileEditParams = params;
+            const baseDir = typedParams.root ? resolveRoot(typedParams.root, cwd) : cwd;
+            const groupedEdits = multiFileEdit.groupByPath(typedParams.edits);
+            const written: PreparedFileEdit[] = [];
+            try {
+                const targets: EditTarget[] = [];
+                for (const [label, edits] of groupedEdits) {
+                    const targetPath = await resolvePlanFileTarget(baseDir, label);
+                    if (targets.some((target) => target.path === targetPath))
+                        throw new Error("Duplicate file reached through different paths.");
+                    targets.push({
+                        path: targetPath,
+                        label,
+                        edits,
+                        owner: await operatePlanFile(cwd, { path: targetPath, mode: "prepare-edit" }),
+                    });
+                }
+                const remote =
+                    targets.some((target) => target.owner?.document) && targets.some((target) => !target.owner)
+                        ? remoteProjectOwner()
+                        : undefined;
+                const mixed = remote?.kind === "managed-remote";
+                const prepare = async () => {
+                    const result: PreparedFileEdit[] = [];
+                    for (const target of targets) {
+                        const source = mixed && !target.owner ? await readManagedSource(baseDir, target) : undefined;
+                        const original =
+                            target.owner?.content ?? source?.content ?? (await readOrdinarySource(target.path));
+                        const replacement = multiFileEdit.apply(original, target.edits, target.label);
+                        result.push({
+                            path: target.path,
+                            original,
+                            replacement,
+                            plan: target.owner,
+                            sourceIdentity: source?.identity,
+                            sourceRequest: source ? target.label : undefined,
                         });
                     }
-                    const remote =
-                        targets.some((target) => target.owner?.document) && targets.some((target) => !target.owner)
-                            ? remoteProjectOwner()
-                            : undefined;
-                    const mixed = remote?.kind === "managed-remote";
-                    const prepare = async () => {
-                        const result: PreparedFileEdit[] = [];
-                        for (const target of targets) {
-                            const source =
-                                mixed && !target.owner ? await readManagedSource(baseDir, target) : undefined;
-                            const original =
-                                target.owner?.content ?? source?.content ?? (await readOrdinarySource(target.path));
-                            const replacement = multiFileEdit.apply(original, target.edits, target.label);
-                            result.push({
-                                path: target.path,
-                                original,
-                                replacement,
-                                plan: target.owner,
-                                sourceIdentity: source?.identity,
-                                sourceRequest: source ? target.label : undefined,
-                            });
+                    return result;
+                };
+                let prepared: PreparedFileEdit[];
+                if (mixed) {
+                    const key = JSON.stringify({ owner: remote.identity, cwd, baseDir, edits: typedParams.edits });
+                    prepared = await applyManagedMixedEdit(cwd, baseDir, key, targets, prepare);
+                } else {
+                    prepared = await prepare();
+                    for (const edit of prepared)
+                        if (!edit.plan?.document) {
+                            await applySourceEdit(cwd, edit);
+                            written.push(edit);
                         }
-                        return result;
-                    };
-                    let prepared: PreparedFileEdit[];
-                    if (mixed) {
-                        const key = JSON.stringify({ owner: remote.identity, cwd, baseDir, edits: typedParams.edits });
-                        prepared = await applyManagedMixedEdit(cwd, baseDir, key, targets, prepare);
-                    } else {
-                        prepared = await prepare();
-                        for (const edit of prepared)
-                            if (!edit.plan?.document) {
-                                await applySourceEdit(cwd, edit);
-                                written.push(edit);
-                            }
-                        const documents = preparedDocuments(prepared);
-                        if (documents.length) await savePlanFileBatch(cwd, documents);
-                    }
-                    const diffSections = [];
-                    let firstChangedLine;
-                    for (const [i, edit] of prepared.entries()) {
-                        const diff = multiFileEdit.diff(edit.original, edit.replacement);
-                        diffSections.push(`--- ${targets[i].label}\n${diff.diff}`);
-                        firstChangedLine ??= diff.firstChangedLine;
-                    }
-                    const replacementCount = typedParams.edits.length;
-                    const fileCount = groupedEdits.size;
-                    const replacementNoun = replacementCount === 1 ? "replacement" : "replacements";
-                    const fileNoun = fileCount === 1 ? "file" : "files";
-                    return {
-                        content: [
-                            {
-                                type: "text" as const,
-                                text: `Successfully applied ${replacementCount} ${replacementNoun} across ${fileCount} ${fileNoun}.`,
-                            },
-                        ],
-                        details: { diff: diffSections.join("\n\n"), firstChangedLine },
-                    };
-                } catch (err) {
-                    for (const edit of written.toReversed()) {
-                        try {
-                            await withFileMutationQueue(edit.path, async () => {
-                                if (edit.plan)
-                                    await operatePlanFile(cwd, {
-                                        path: edit.path,
-                                        mode: "edit",
-                                        oldText: edit.replacement,
-                                        newText: edit.original,
-                                    });
-                                else if ((await fsReadFile(edit.path, "utf8")) === edit.replacement)
-                                    await fsWriteFile(edit.path, edit.original);
-                            });
-                        } catch {
-                            /* Preserve concurrent edits and report the original failure. */
-                        }
-                    }
-                    const message = err instanceof Error ? err.message : String(err);
-                    return {
-                        content: [{ type: "text", text: message }],
-                        details: null,
-                        isError: true,
-                    };
+                    const documents = preparedDocuments(prepared);
+                    if (documents.length) await savePlanFileBatch(cwd, documents);
                 }
-            });
+                const diffSections = [];
+                let firstChangedLine;
+                for (const [i, edit] of prepared.entries()) {
+                    const diff = multiFileEdit.diff(edit.original, edit.replacement);
+                    diffSections.push(`--- ${targets[i].label}\n${diff.diff}`);
+                    firstChangedLine ??= diff.firstChangedLine;
+                }
+                const replacementCount = typedParams.edits.length;
+                const fileCount = groupedEdits.size;
+                const replacementNoun = replacementCount === 1 ? "replacement" : "replacements";
+                const fileNoun = fileCount === 1 ? "file" : "files";
+                return {
+                    content: [
+                        {
+                            type: "text" as const,
+                            text: `Successfully applied ${replacementCount} ${replacementNoun} across ${fileCount} ${fileNoun}.`,
+                        },
+                    ],
+                    details: { diff: diffSections.join("\n\n"), firstChangedLine },
+                };
+            } catch (err) {
+                for (const edit of written.toReversed()) {
+                    try {
+                        await withFileMutationQueue(edit.path, async () => {
+                            if (edit.plan)
+                                await operatePlanFile(cwd, {
+                                    path: edit.path,
+                                    mode: "edit",
+                                    oldText: edit.replacement,
+                                    newText: edit.original,
+                                });
+                            else if ((await fsReadFile(edit.path, "utf8")) === edit.replacement)
+                                await fsWriteFile(edit.path, edit.original);
+                        });
+                    } catch {
+                        /* Preserve concurrent edits and report the original failure. */
+                    }
+                }
+                const message = err instanceof Error ? err.message : String(err);
+                return {
+                    content: [{ type: "text", text: message }],
+                    details: null,
+                    isError: true,
+                };
+            }
         },
     });
 }
