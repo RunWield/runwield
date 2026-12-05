@@ -1583,8 +1583,9 @@ Git candidate when available. Older Plan failure text must not replace that evid
 requires the complete configured validation command.
 
 **Requirement: Validation progress is accurate.** Interrupted validation shows as paused and keeps its continuation.
-Passed checks are recorded, so a restart resumes at the next phase; a code repair runs the checks again. The final
-progress display comes from the confirmed validation and publication results of the current attempt.
+Passed checks are recorded, so a restart resumes at the next phase; a code repair runs the checks again. A stopped
+validation host leaves pending validation and delivery work for a live host to resume. The final progress display
+comes from the confirmed validation and publication results of the current attempt.
 
 **Acceptance scenarios:**
 
@@ -1601,6 +1602,11 @@ progress display comes from the confirmed validation and publication results of 
   execution checkout. If the log cannot be saved, the tail reports why and the command keeps its real result.
 - Given a timeout with no test report, repair guidance treats the report as incomplete evidence, investigates the
   waiting operation, and does not assume an assertion defect or increase the timeout automatically.
+- Given a host that has already stopped, advancing its saved attempt leaves the validation checkpoint, pending
+  cleanup, and in-place recording evidence available for a live host to resume.
+- Given a host that stops after completing checkout cleanup, a live host resumes the same confirmed publication,
+  exports its sealed Delivery Evidence, and then retires the attempt. An obstructed export retains the attempt for
+  retry. A delivery without a sealed Work Record can retire after exporting its publication receipt and approved Plan.
 - Given passed checks and a process restart, the Plan stays implemented and resumes semantic review.
 - Given a Session that shows failed checks from an earlier attempt, a resumed delivery that publishes successfully
   reports completion with current results.
@@ -2877,7 +2883,8 @@ Git history.
 - Given a Plan deliberately closed without verification or an Epic marked done enough without publication,
   retry uses the saved completion evidence and keeps the original record identity.
 - Given delivered code and a failed record, the completion menu offers **Retry Work Record**; a retry regenerates only
-  that record, and repeating a successful retry keeps one record.
+  that record, and repeating a successful retry keeps one record. If the saved attempt predates confirmation,
+  the resumed attempt retains the source from the confirmed publication.
 - Given Recorder returns text without submitting its record, one corrective turn can finish it; if both turns omit it,
   the Plan keeps the failure reason and delivery is labeled with the retry command.
 - Given an Epic completed by its last child, final completion reports the Epic's recording outcome.
@@ -4311,8 +4318,11 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 
 - Given one Plan with a failed validation, a repair round, and confirmed publication, the journal records separate
   validation and repair identities and one confirmed-delivery attempt, including after restart.
-- Given either full cleanup or an attempt already at `cleanup_complete`, when cleanup repeats, its stable publication
-  identity produces no second journal row. Keeping user files does not remove the confirmed-publication observation.
+- Given a canonical Plan package with a confirmed delivery, full cleanup and cleanup resumed at `cleanup_complete`
+  use the sealed Plan classification and delivery attempt identity. Repeated cleanup produces no second journal row.
+  Stalled coverage writes leave Work Record settlement and attempt pruning available. An older observation cannot
+  replace the coverage or delivery evidence for a newer attempt.
+- Given cleanup that keeps user files, the confirmed-publication observation remains available.
 - Given disabled collection or an unwritable journal, publication still completes and prunes. Where controller evidence
   can be retained, coverage is incomplete with a content-free reason. A process death before recording leaves
   incomplete coverage and no invented outcome; restart does not backfill the missed measurement. A death after recording

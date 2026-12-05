@@ -30,7 +30,6 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { createTestWorktreeAttempt, git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
-import { __getRootSessionMetadataForTests } from "../session/session.ts";
 import { runEpicChildContinuation } from "./epic-continuation.ts";
 
 test("publication repair completion never creates a validation checkpoint in either checkout", async () => {
@@ -246,7 +245,7 @@ test("verified Epic-child publication leaves the removed worktree before continu
                 assertEquals(hostedSession.cwd, canonicalProjectRoot);
                 const rootAgentSession = hostedSession.getRootAgentSession() as AgentSession | null;
                 if (!rootAgentSession) throw new Error("Root Agent session was not rebuilt");
-                assertEquals(__getRootSessionMetadataForTests(rootAgentSession)?.cwd, canonicalProjectRoot);
+                assertEquals(hostedSession.rootAgentState.readSelection()?.cwd, canonicalProjectRoot);
                 const events: Array<{ type?: string; output?: string }> = [];
                 hostedSession.setEventSink((event: { type?: string; output?: string }) => events.push(event));
                 setModelResponseFactories([
@@ -299,7 +298,7 @@ test("verified Epic-child publication leaves the removed worktree before continu
                 assertEquals(hostedSession.getActiveExecutionWorkflow()?.executionAgent, "frontend-engineer");
                 const continuationRootSession = hostedSession.getRootAgentSession() as AgentSession | null;
                 if (!continuationRootSession) throw new Error("Continuation root Agent session was not retained");
-                assertEquals(__getRootSessionMetadataForTests(continuationRootSession)?.cwd, nextExecutionCwd);
+                assertEquals(hostedSession.rootAgentState.readSelection()?.cwd, nextExecutionCwd);
                 hostedSession.dispose();
             });
         } finally {
@@ -402,7 +401,7 @@ test("paused validation keeps the execution Agent and worktree cwd", async () =>
             assertEquals(hostedSession.getActiveExecutionWorkflow()?.executionCwd, worktree.path);
             const rootAgentSession = hostedSession.getRootAgentSession() as AgentSession | null;
             if (!rootAgentSession) throw new Error("Root Agent session was not retained");
-            assertEquals(__getRootSessionMetadataForTests(rootAgentSession)?.cwd, worktree.path);
+            assertEquals(hostedSession.rootAgentState.readSelection()?.cwd, worktree.path);
             hostedSession.dispose();
         } finally {
             await fsRm(projectRoot, { recursive: true }).catch(() => {});

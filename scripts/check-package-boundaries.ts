@@ -473,6 +473,7 @@ function checkRootSourceDependencies(
     startingFiles: readonly string[],
     dependencies: ReadonlyMap<string, ModuleDependency[]>,
     shouldFollow: (target: string) => boolean = () => true,
+    sourceLabel = "root src/",
 ): PackageDiagnostic[] {
     const diagnostics: PackageDiagnostic[] = [];
     const queue = [...startingFiles];
@@ -487,7 +488,7 @@ function checkRootSourceDependencies(
                 diagnostics.push({
                     file: relative(root, importer),
                     line: edge.line,
-                    message: `${boundary.name} depends on root src/: ${path
+                    message: `${boundary.name} depends on ${sourceLabel}: ${path
                         .reverse()
                         .map((file) => relative(root, file))
                         .join(" -> ")}.`,
@@ -618,6 +619,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
     const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
+    const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const plans = byName.get("@runwield/plans");
     const projectRuntime = byName.get("@runwield/project-runtime");
     const executionEvidenceFiles = new Set([
@@ -1138,6 +1140,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "publication-runtime.ts",
                     "segment-handoff.ts",
                     "validation-command.ts",
+                    "validation-host-composition.ts",
                     "validation-host-evidence.ts",
                 ].map((entry) => join(boundary.directory, entry));
                 return [
@@ -1148,6 +1151,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => independentEntries.includes(file)),
                         fileDependencies,
                     ),
+                    ...(session && workflowValidationComposition
+                        ? checkRootSourceDependencies(
+                              root,
+                              session.directory,
+                              boundary,
+                              [workflowValidationComposition],
+                              fileDependencies,
+                              undefined,
+                              "Session Runtime",
+                          )
+                        : []),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,

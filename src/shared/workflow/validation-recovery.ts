@@ -29,14 +29,6 @@ export const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.fre
 
 export const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
 
-export function retryValidationLater(
-    code: string,
-    message: string,
-    nextPhase?: ValidationRecoveryResult["nextPhase"],
-): ValidationRecoveryResult {
-    return { kind: "retry_later", code, message, action: "retry_later", ...(nextPhase ? { nextPhase } : {}) };
-}
-
 export function validationNeedsUserChoice(code: string, message: string): ValidationRecoveryResult {
     return { kind: "user_action", code, message, action: "choose" };
 }

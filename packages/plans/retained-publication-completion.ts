@@ -2,11 +2,24 @@ import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import { readControllerRecord, writeControllerState, writeRetainedPublicationCoverage } from "./workflow-controller.ts";
 import { StaleControllerWriteError } from "./store-errors.ts";
 import type { PublicationObservation, WorkflowControllerState } from "./controller-state.ts";
+import type { ProjectStoreIdentity } from "@runwield/projects";
+import { packagePublicationCoverage } from "./package-publication-coverage.ts";
 
 type ObservationIdentity = Pick<PublicationObservation, "eventId" | "historyEpoch">;
 type ObservationSettlement = Omit<PublicationObservation, "attemptId" | "coverage"> & {
     coverage: "complete" | "incomplete";
 };
+
+interface PublicationObservationClaim {
+    historyEpoch?: string;
+    shouldObserve: boolean;
+    settle?(observation: ObservationSettlement, deadline: number): Promise<void>;
+}
+
+interface RetainedPublicationCompletion {
+    historyEpoch?: string;
+    retain(pending: ObservationIdentity, deadline?: number): Promise<PublicationObservationClaim>;
+}
 
 /** Read the receipt for an attempt whose registry entry has already been pruned. */
 export async function hasRetainedPublicationReceipt(
@@ -43,7 +56,12 @@ function samePublicationEvidence(before?: WorkflowControllerState, after?: Workf
 }
 
 /** Bind receipt and first observation coverage to an already verified attempt. */
-export async function openRetainedPublicationCompletion(projectRoot: string, attempt: PublicationAttempt) {
+export async function openRetainedPublicationCompletion(
+    projectRoot: string,
+    attempt: PublicationAttempt,
+    packageOwner?: ProjectStoreIdentity,
+): Promise<RetainedPublicationCompletion | null> {
+    if (attempt.packageInput) return packageOwner ? await packagePublicationCoverage.open(packageOwner, attempt) : null;
     const verifiedAt = attempt.verifiedAt;
     if (!verifiedAt) return null;
     const verificationTime = Date.parse(verifiedAt);
@@ -121,6 +139,7 @@ export async function settleRetainedPublicationObservation(
     observation: ObservationSettlement,
     deadline: number,
 ): Promise<void> {
+    if (attempt.packageInput) return;
     const identity = { planId: attempt.planId, planName: attempt.planName };
     const retained = await readControllerRecord(projectRoot, identity);
     if (Date.now() >= deadline || retained?.state.publicationObservation?.attemptId !== attempt.attemptId) return;

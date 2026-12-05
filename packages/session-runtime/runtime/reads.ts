@@ -12,10 +12,6 @@ import type { RemotePlanSessionQuery } from "../remote/protocol.ts";
 import { agentRegistry } from "@runwield/agents";
 import { hostedValidationAgents } from "../validation-feedback.ts";
 import {
-    getRootSessionContextProjection,
-    getRootSessionStaticContextTokens,
-} from "../../../src/shared/session/session.ts";
-import {
     expandPromptTemplate,
     expandSkillCommand,
     listLoadedAgentMdFiles,
@@ -248,7 +244,7 @@ export class RuntimeReads {
               }
             : null;
         const contextCapacity = getRuntimeContextCapacity(session);
-        const systemContextTokens = getRootSessionStaticContextTokens(session);
+        const systemContextTokens = session.rootAgentState.readStaticContextTokens();
         const activeModelState = session.getActiveModelState();
         const foregroundAgent = session.getActiveAgentInfo();
         const reviewerInfo =
@@ -598,7 +594,7 @@ export class RuntimeReads {
                 contextWindow: null,
             });
         }
-        const projection = getRootSessionContextProjection(session);
+        const projection = session.rootAgentState.readContextProjection();
         if (!projection) return null;
         const rootAgentSession = getRuntimeRootAgentSession(session);
         const snapshot = this.getSessionSnapshot(sessionId);

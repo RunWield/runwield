@@ -960,6 +960,36 @@ test("Workflow validation host evidence cannot reach root src through another pa
     );
 });
 
+test("Workflow validation host composition cannot import application or Session Runtime types", async (context) => {
+    const composition = "packages/workflow/validation-host-composition.ts";
+    const helper = "packages/workflow/worker-dependencies.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-host-composition": "./validation-host-composition.ts" },
+        }),
+        [composition]: [
+            'import type { LiveMetadata } from "../../src/validation.ts";',
+            'import type { Session } from "./worker-dependencies.ts";',
+        ].join("\n"),
+        [helper]: 'export type { Session } from "@runwield/session-runtime/host";',
+        "src/validation.ts": "export type LiveMetadata = string;",
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host": "./host.ts" },
+        }),
+        "packages/session-runtime/host.ts": "export type Session = string;",
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ file, message }) => file === composition && message.includes("root src/")));
+    assert(
+        diagnostics.some(
+            ({ file, message }) =>
+                file === helper && message.includes("Session Runtime") && message.includes(composition),
+        ),
+    );
+});
+
 test("checkout Workflow recovery stays native and cannot reach app helpers", async (context) => {
     const recovery = "packages/session-runtime/execution-workflow-recovery.ts";
     const helper = "packages/session-runtime/recovery-helper.ts";

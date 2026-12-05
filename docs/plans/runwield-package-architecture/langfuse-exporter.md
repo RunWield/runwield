@@ -126,9 +126,14 @@ Publication already holds the confirmed Plan ID, verification instant and retain
 recorder directly with those facts and its deadline. Workflow opens the attempt's retained completion through
 `checkoutPlanPublication.retainedCompletion`. Plans saves the delivery receipt and pending coverage before the
 append. Concurrent opens preserve existing coverage and only the first retention requests an append. A delayed
-retention cannot replace the receipt for a newer attempt. Plans applies settlement only to the current attempt and
-controller revision, checks the deadline after acquiring the controller lock, and checks it again before the
-atomic file replacement. A restart after cleanup can report the last known append status. Implementation
+retention cannot replace the receipt for a newer attempt. Legacy checkout coverage is guarded by the current
+attempt and controller revision. Canonical Plan packages supply classification from the sealed publication manifest
+and store coverage separately under the confirmed receipt. Exclusive directory creation claims the observation.
+The claimant flushes the claim before appending and writes a separate terminal record. An incomplete or malformed
+claim prevents replay. No lock is shared with delivery, the Plan or the catalog. Plans checks the deadline
+immediately before starting each filesystem commit. A commit already handed to the filesystem can finish after
+the deadline. Plans exposes the last known status through
+`checkoutPlanPublication.retainedCompletion.readPackageCoverage(owner, receipt)`. Implementation
 checkpoint still calls native capture from Workflow for committed Session evidence and the checkout fallback.
 [Publication machine](../../../packages/workflow/publication-machine.ts) ·
 [Publication receipts and coverage](../../../packages/plans/retained-publication-completion.ts) ·

@@ -2,7 +2,11 @@
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import { mock } from "bun:test";
+import { rejects } from "node:assert/strict";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const shutdown = new AbortController();
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({
     ...fs,
@@ -37,6 +41,32 @@ mock.module("node:fs", () => ({
     },
 }));
 const move = promises.rename;
+const open = promises.open;
+const coverageFixture = join(config.projectRoot, ".wld", "coverage-fixture");
+let stalledCoveragePath: string | undefined;
+let resumeCoverage: Promise<void> | undefined;
+async function openWithCoverageStall(...args: Parameters<typeof open>) {
+    const file = await open(...args);
+    const path = String(args[0]);
+    if (
+        config.crashAfter === "stall_coverage_flush" &&
+        path.split(/[\\/]/).includes("publication-coverage") &&
+        path.endsWith(".tmp")
+    ) {
+        const sync = file.sync.bind(file);
+        file.sync = async () => {
+            await sync();
+            if (!fs.readFileSync(path, "utf8").includes('"coverage": "complete"')) return;
+            stalledCoveragePath = path;
+            resumeCoverage = (async () => {
+                await promises.writeFile(`${coverageFixture}.flushed`, "");
+                while (!fs.existsSync(`${coverageFixture}.release`)) await sleep(25);
+            })();
+            await resumeCoverage;
+        };
+    }
+    return file;
+}
 const write = promises.writeFile;
 async function writeCopy(...args: Parameters<typeof promises.writeFile>) {
     await write(...args);
@@ -45,7 +75,8 @@ async function writeCopy(...args: Parameters<typeof promises.writeFile>) {
 }
 mock.module("node:fs/promises", () => ({
     ...promises,
-    default: { ...promises, writeFile: writeCopy },
+    default: { ...promises, open: openWithCoverageStall, writeFile: writeCopy },
+    open: openWithCoverageStall,
     writeFile: writeCopy,
     async rename(from: Parameters<typeof promises.rename>[0], to: Parameters<typeof promises.rename>[1]) {
         await move(from, to);
@@ -57,7 +88,23 @@ mock.module("node:fs/promises", () => ({
             if (config.crashAfter === "revalidation_intent" && attempt?.revalidation) process.exit(86);
             if (config.crashAfter === "candidate_receipt" && attempt?.phase === "candidate_sealed") process.exit(86);
             if (config.crashAfter === "artifact_receipt" && attempt?.phase === "artifacts_committed") process.exit(86);
+            if (config.crashAfter === "abort_at_cleanup_receipt" && attempt?.phase === "cleanup_complete")
+                shutdown.abort();
         }
     },
 }));
-await import("./publication-process-driver.ts");
+if (config.crashAfter === "abort_at_cleanup_receipt") {
+    const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
+    const { ValidationHostShutdown } = await import("@runwield/workflow/host-contract");
+    const workflow = await openCheckoutWorkflow({ cwd: config.projectRoot, planName: config.planName });
+    const attempt = await workflow.resumeAttempt({ attemptId: config.attemptId });
+    await rejects(attempt.advanceHostValidation({ signal: shutdown.signal }), ValidationHostShutdown);
+} else {
+    await import("./publication-process-driver.ts");
+    if (config.crashAfter === "stall_coverage_flush") {
+        if (!resumeCoverage || !stalledCoveragePath) throw new Error("The complete coverage file was never flushed");
+        await promises.writeFile(`${coverageFixture}.pruned`, "");
+        await resumeCoverage;
+        while (fs.existsSync(stalledCoveragePath)) await sleep(25);
+    }
+}

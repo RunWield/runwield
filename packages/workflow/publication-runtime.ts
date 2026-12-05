@@ -3,7 +3,6 @@ import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retain
 import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
-import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
@@ -24,6 +23,7 @@ import {
     publicationRootForAttempt,
     readPublicationForResume,
     reconcileStoredPublication,
+    retainFailedPublishedWorkRecord,
     startPublicationAttempt,
     type PublicationCleanupResult,
     type PublicationReconcileOptions,
@@ -84,8 +84,8 @@ export interface RecordedPublicationAttempt {
     commitCopies(): Promise<PublicationAttempt>;
     /** Clean up a verified delivery and report any worktree, branch, or files that were kept. */
     cleanup(workRecordMnemotecaPort?: WorkRecordMnemotecaPort): Promise<PublicationCleanupResult>;
-    /** Read the sealed delivery to check whether Work Record generation failed. */
-    workRecordFailed(): Promise<boolean>;
+    /** Keep the sealed delivery source if Work Record generation failed. */
+    retainFailedWorkRecord(): Promise<boolean>;
 }
 
 /** Manages delivery attempts and checks their Git evidence within one project. */
@@ -198,8 +198,9 @@ export function openPublication(projectRoot: string): Publication {
                     const { record, registered } = await current(true);
                     return await cleanupStoredPublication(projectRoot, record, workRecordMnemotecaPort, registered);
                 },
-                async workRecordFailed() {
-                    return await publishedWorkRecordFailed(projectRoot, (await current(true)).record);
+                async retainFailedWorkRecord() {
+                    const { record } = await current(true);
+                    return await retainFailedPublishedWorkRecord(projectRoot, record);
                 },
             };
         },

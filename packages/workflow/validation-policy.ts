@@ -1,7 +1,17 @@
 import type { PlanStatus } from "@runwield/plans";
+import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
 import type { ValidationPhaseName } from "./state.ts";
 
 export type UserActionChoice = "engineer_follow_up" | "retry" | "stop";
+
+/** Describe a paused validation phase the host can try again. */
+export function retryValidationLater(
+    code: string,
+    message: string,
+    nextPhase?: ValidationRecoveryResult["nextPhase"],
+): ValidationRecoveryResult {
+    return { kind: "retry_later", code, message, action: "retry_later", ...(nextPhase ? { nextPhase } : {}) };
+}
 
 export type UserActionOption = {
     value: UserActionChoice;

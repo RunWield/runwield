@@ -78,7 +78,6 @@ import {
     createSessionRuntime as createDefaultSessionRuntime,
     SessionTurnInProgressError,
 } from "@runwield/session-runtime";
-import { getRootSessionRebuildOptions } from "./session.ts";
 import {
     createRootSessionManager,
     getRunWieldSessionDir,
@@ -1761,7 +1760,7 @@ test("SessionRuntime reload preserves the canonical hidden-agent selection", asy
     });
 
     assertEquals(await runtime.reloadSession(session.id), { ok: true });
-    const rebuilt = getRootSessionRebuildOptions(session);
+    const rebuilt = session.rootAgentState.readRebuildOptions();
     assertEquals(rebuilt?.subAgentDefinition, { id: agentRegistry.ids.isolated.SLICER });
     assertStrictEquals(rebuilt?.customTools?.[0], customTool);
     assertEquals(rebuilt?.toolNames?.includes("slicer_finalize"), true);
@@ -2312,6 +2311,35 @@ test("SessionRuntime projects active Agent Session context without exposing inte
     assertEquals(report?.staticTokens, 0);
     assertEquals(report?.activeMessageTokens, 0);
     assertEquals(JSON.stringify(report).includes("systemPrompt"), false);
+});
+
+test("SessionRuntime snapshots skip the active root conversation rebuilt by context reports", async () => {
+    const sessionHost = new SessionHost();
+    const runtime = makeRuntime({ sessionHost });
+    const cwd = runtimeProjectRoot();
+    const sessionManager = SessionManager.inMemory(cwd);
+    const session = sessionHost.createSession({ cwd, sessionManager });
+    await switchActiveAgent(session, { agentName: "guide", sessionManager });
+
+    let contextBuilds = 0;
+    const buildSessionContext = sessionManager.buildSessionContext;
+    sessionManager.buildSessionContext = (...args) => {
+        contextBuilds++;
+        return buildSessionContext.apply(sessionManager, args);
+    };
+    try {
+        const snapshot = runtime.getSessionSnapshot(session.id);
+        assert(snapshot?.systemContextTokens && snapshot.systemContextTokens > 0);
+        assertEquals(contextBuilds, 0);
+        const report = await runtime.getSessionContextReport(session.id);
+        assert(report && "agentDisplayName" in report);
+        assertEquals(report.agentDisplayName, "Guide");
+        assertEquals(report.staticTokens, snapshot.systemContextTokens);
+        assertEquals(contextBuilds, 1);
+    } finally {
+        sessionManager.buildSessionContext = buildSessionContext;
+        await runtime.closeSession(session.id);
+    }
 });
 
 test("SessionRuntime uses one activation transaction for initial readiness and later switches", async () => {

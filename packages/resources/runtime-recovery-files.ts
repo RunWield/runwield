@@ -23,17 +23,26 @@ export async function syncDirectory(path: string): Promise<void> {
     }
 }
 
-export async function writeAtomic(path: string, bytes: Uint8Array, onlyIfMissing = false): Promise<void> {
+export async function writeAtomic(
+    path: string,
+    bytes: Uint8Array,
+    onlyIfMissing = false,
+    deadline?: number,
+): Promise<void> {
+    if (deadline !== undefined && Date.now() >= deadline) return;
     await fsMkdir(dirname(path), { recursive: true, mode: 0o700 });
     const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-    const file = await fsOpen(temporary, "wx", 0o600);
     try {
-        await file.writeFile(bytes);
-        await file.sync();
-    } finally {
-        await file.close();
-    }
-    try {
+        if (deadline !== undefined && Date.now() >= deadline) return;
+        const file = await fsOpen(temporary, "wx", 0o600);
+        try {
+            await file.writeFile(bytes);
+            await file.sync();
+        } finally {
+            await file.close();
+        }
+        // An asynchronous commit may finish after this deadline. Never start one after it.
+        if (deadline !== undefined && Date.now() >= deadline) return;
         if (onlyIfMissing) {
             try {
                 // Atomic no-replace publication; never overwrite a concurrent writer.
@@ -45,7 +54,8 @@ export async function writeAtomic(path: string, bytes: Uint8Array, onlyIfMissing
             try {
                 await fsPromises.rename(temporary, path);
             } catch (error) {
-                if (!(error instanceof Error && recoverWindowsRename(error, temporary, path))) throw error;
+                if (deadline !== undefined || !(error instanceof Error && recoverWindowsRename(error, temporary, path)))
+                    throw error;
             }
         }
         await syncDirectory(dirname(path));

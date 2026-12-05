@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
 import {
+    AgentSession,
     SessionManager,
     type AgentSessionEventListener,
     type ExtensionToolContext,
@@ -26,7 +27,6 @@ import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import {
-    __getRootSessionMetadataForTests,
     attachSessionEventSubscribers,
     assembleFinalSystemPrompt,
     assembleFinalSystemPromptWithContextProjection,
@@ -43,7 +43,7 @@ import {
 import { readGlobalAgentMd } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes, type ImageAttachment } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
 import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
@@ -731,7 +731,7 @@ function makeHostedRuntimeSession(projectRoot: string, id: string) {
 }
 
 test("ensureRootAgentSession scopes real roots and transcripts to each HostedSession", async () => {
-    await withRuntimeCommandFixture("session-root-scope-", async ({ projectRoot }) => {
+    await withRuntimeCommandFixture("session-root-scope-", async ({ projectRoot, setModelResponse }) => {
         const hostedA = makeHostedRuntimeSession(projectRoot, "root-a");
         const hostedB = makeHostedRuntimeSession(projectRoot, "root-b");
         hostedA.setProjectStateContext("context-a");
@@ -744,13 +744,71 @@ test("ensureRootAgentSession scopes real roots and transcripts to each HostedSes
         assertEquals(hostedB.getRootAgentSession(), rootB);
         assertEquals(hostedA.getRootAgentName(), "guide");
         assertEquals(hostedB.getRootAgentName(), "operator");
-        assertEquals(__getRootSessionMetadataForTests(rootA)!.projectStateContext, "context-a");
-        assertEquals(__getRootSessionMetadataForTests(rootB)!.projectStateContext, "context-b");
+        assertEquals(hostedA.rootAgentState.readRebuildOptions().projectStateContext, "context-a");
+        assertEquals(hostedB.rootAgentState.readRebuildOptions().projectStateContext, "context-b");
         assertEquals(hostedA.getAgentInfoStack()[0].displayName, "Guide");
         assertEquals(hostedB.getAgentInfoStack()[0].displayName, "Operator");
         assertEquals(rootA === rootB, false);
-        hostedA.dispose();
-        hostedB.dispose();
+        const manager = hostedA.getRootSessionManager();
+        assert(manager instanceof SessionManager);
+        const staticTokens = hostedA.rootAgentState.readStaticContextTokens();
+        assert(staticTokens && staticTokens > 0);
+        const initialMessageTokens = hostedA.rootAgentState.readContextProjection()?.activeMessageTokens ?? 0;
+        manager.appendMessage(fauxAssistantMessage(fauxText("New context after the root was installed.")));
+        assertEquals(hostedA.rootAgentState.readStaticContextTokens(), staticTokens);
+        assert((hostedA.rootAgentState.readContextProjection()?.activeMessageTokens ?? 0) > initialMessageTokens);
+
+        let oldRootDisposed = false;
+        const disposeOldRoot = rootA.dispose.bind(rootA);
+        rootA.dispose = () => {
+            oldRootDisposed = true;
+            return disposeOldRoot();
+        };
+        const replacement = await ensureRootAgentSession({ hostedSession: hostedA, agentName: "operator" });
+        assertEquals(hostedA.getActiveSteeringTargetSession(), replacement);
+        assertEquals(hostedA.rootAgentState.readSelection()?.agentName, "operator");
+        assertEquals(hostedA.rootAgentState.readContextProjection()?.agentDisplayName, "Operator");
+        assertEquals(oldRootDisposed, false);
+        await assertRejects(
+            () => runRootTurn({ hostedSession: hostedA, agentName: "guide", userRequest: "Use the outgoing root." }),
+            Error,
+            "The agent activation transaction must rebuild first.",
+        );
+        assert(rootA instanceof AgentSession);
+        const currentSinkEvents: string[] = [];
+        hostedA.setEventSink((event) => currentSinkEvents.push(event.type));
+        let outgoingText = "";
+        const unsubscribe = rootA.subscribe((event) => {
+            if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+                outgoingText += event.assistantMessageEvent.delta;
+            }
+        });
+        setModelResponse("The outgoing root still answered.");
+        try {
+            await rootA.prompt("Run a turn directly on the outgoing backend.");
+        } finally {
+            unsubscribe();
+        }
+        assertEquals(outgoingText, "The outgoing root still answered.");
+        assertEquals(currentSinkEvents, []);
+        await hostedA.dispose();
+        assertEquals(hostedA.rootAgentState.readSelection(), null);
+        assertEquals(hostedA.rootAgentState.readRebuildOptions(), {});
+        assertEquals(hostedA.rootAgentState.readStaticContextTokens(), null);
+        assertEquals(hostedA.rootAgentState.readContextProjection(), null);
+        assertEquals(hostedA.getActiveSteeringTargetSession(), null);
+        assertEquals(hostedB.getRootAgentSession(), rootB);
+
+        hostedB.rootAgentSession = rootA;
+        assertEquals(hostedB.getRootAgentSession(), rootA);
+        assertEquals(hostedB.rootAgentState.readSelection(), null);
+        assertEquals(hostedB.rootAgentState.readContextProjection(), null);
+        assertEquals(hostedB.getActiveSteeringTargetSession(), null);
+        hostedB.setRootAgentSession(null);
+        assertEquals(hostedB.rootAgentSession, null);
+        await rootA.dispose();
+        await rootB.dispose();
+        await hostedB.dispose();
     });
 });
 
@@ -771,7 +829,21 @@ test("runRootTurn completes through the real root prompt machinery", async () =>
     await withRuntimeCommandFixture("session-root-turn-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("The real root turn completed.");
         const hostedSession = makeHostedRuntimeSession(projectRoot, "turn-root");
-        await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        assertEquals(hostedSession.rootAgentSession, null);
+        const root = await ensureRootAgentSession({ hostedSession, agentName: primaryAgentIds.GUIDE });
+        assertEquals(hostedSession.rootAgentSession, root);
+        const steeringTarget = hostedSession.getActiveSteeringTargetSession();
+        assertEquals(steeringTarget, root);
+        const rebuildOptions = hostedSession.rootAgentState.readRebuildOptions();
+        const context = hostedSession.rootAgentState.readContextProjection();
+        assert(context);
+        hostedSession.setRootAgentSession(hostedSession.getRootAgentSession());
+        hostedSession.rootAgentSession = root;
+        assertEquals(hostedSession.rootAgentState.readRebuildOptions(), rebuildOptions);
+        assertEquals(hostedSession.rootAgentState.readContextProjection(), context);
+        assertEquals(hostedSession.getActiveSteeringTargetSession(), steeringTarget);
+        const eventTypes: string[] = [];
+        hostedSession.setEventSink((event) => eventTypes.push(event.type));
 
         const messages = await runRootTurn({
             hostedSession,
@@ -780,7 +852,13 @@ test("runRootTurn completes through the real root prompt machinery", async () =>
         });
 
         assertEquals(JSON.stringify(messages).includes("The real root turn completed."), true);
-        hostedSession.dispose();
+        assert(eventTypes.includes(RuntimeEventTypes.ASSISTANT_TEXT_DELTA));
+        hostedSession.rootAgentSession = null;
+        assertEquals(hostedSession.getRootAgentSession(), null);
+        assertEquals(hostedSession.getActiveSteeringTargetSession(), null);
+        assertEquals(hostedSession.rootAgentState.readContextProjection(), null);
+        await root.dispose();
+        await hostedSession.dispose();
     });
 });
 

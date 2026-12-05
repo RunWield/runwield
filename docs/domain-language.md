@@ -873,11 +873,10 @@ state
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
 on the shared engine (`src/shared/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
-command runner also work without a Session. Core's `validation.ts` builds `ValidationSessionPort` over HostedSession;
-`@runwield/workflow` uses the same supervisor and engine. Host validation returns typed reviewer, repair, and decision
-requests. Request-bound outcomes resume from the Validation Checkpoint through the existing gates.
-Host-turn validation stops at `reviewed`, before delivery. _Avoid_: Second validation implementation, session-coupled
-engine
+command runner also work without a Session. Core binds the live HostedSession. Workflow composes the host that runs
+without a Session and returns typed reviewer, repair, decision, and Recorder requests. Matching reports and answers
+resume from the Validation Checkpoint through the delivery gates. _Avoid_: Second validation implementation,
+session-coupled engine
 
 **Mechanical Validation**: RunWield's automated command validation loop. In no-plan QUICK_FIX work it runs local CI only
 without semantic review or Plan status transitions; inside Workflow Validation for executable Plans it runs the

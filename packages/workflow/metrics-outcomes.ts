@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { publicationConfirmedEventId } from "@runwield/workflow-publication-format/observation-id";
 import { recordWorkflowMetric, type WorkflowMetricV2Input } from "./metrics-recording.ts";
 import type { JournalResult } from "./metrics-journal.ts";
 
@@ -37,6 +38,7 @@ export interface WorkflowOutcome {
 
 /** Same committed operation has the same identity after restart. */
 export function workflowOutcomeEventId(event: string, operationId: string): string {
+    if (event === "publication_confirmed") return publicationConfirmedEventId(operationId);
     const identity = `${event}:${operationId}`;
     return identity.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(identity)
         ? identity

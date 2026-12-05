@@ -41,6 +41,7 @@ import { readLocalHomeStore } from "./local-plan-owner.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import type { PackagePublicationManifest } from "./store.ts";
 import { decodePackageMarkdown } from "./format.ts";
+import { packagePublicationCoverage } from "./package-publication-coverage.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
 import {
     hasRetainedPublicationReceipt,
@@ -753,7 +754,7 @@ async function settlePackageParent(manifest: PackagePublicationManifest, verifie
 }
 
 /** Called only by publication reconciliation after fresh target proof, before registry pruning. */
-async function settlePackagePublication(root: string, attempt: PublicationAttempt): Promise<void> {
+async function settlePackagePublication(root: string, attempt: PublicationAttempt) {
     if (
         !attempt.packageInput ||
         attempt.packageInput.planId !== attempt.planId ||
@@ -771,12 +772,15 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
     )
         throw new Error("Package settlement requires admitted ownership and confirmed publication.");
     const manifest = await readPlanPackagePublicationForCheckout(root, attempt.packageInput);
+    const planKind = manifest.members.find(({ metadata }) => metadata.planId === attempt.planId)?.metadata.definition
+        .classification;
     const plan = await selectedPackage(attempt.planName);
     const prior = plan.metadata.workflow?.delivery;
     const binding = plan.metadata.workflow?.attempt;
     if (
         samePackagePublicationReference(prior?.source, attempt.packageInput) &&
         prior?.publishedCommit === attempt.publishedCommit &&
+        prior.verifiedAt === attempt.verifiedAt &&
         prior.validatedCommit === attempt.validatedCommit &&
         prior.targetBranch === attempt.targetBranch &&
         prior.mode === attempt.publicationMode &&
@@ -785,7 +789,7 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
         !binding
     ) {
         await settlePackageParent(manifest, attempt.verifiedAt);
-        return;
+        return planKind;
     }
     if (prior && (plan.metadata.definition.status !== "reviewed" || binding?.attemptId !== attempt.attemptId)) {
         // Historical receipt proof can settle records, but cannot mutate a reopened/newer Plan attempt.
@@ -828,6 +832,7 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
         },
     );
     await settlePackageParent(manifest, attempt.verifiedAt);
+    return planKind;
 }
 
 interface LocalInPlaceDelivery {
@@ -1035,6 +1040,11 @@ async function preparePlanInPlacePublication(
 }
 
 /** Admitted Plan operations for a checkout host's publication workflow. */
+function packageOwnerForPublication(attempt: PublicationAttempt): ProjectStoreIdentity | undefined {
+    const selection = currentPackageSelection();
+    return selection?.planId === attempt.planId ? selection.identity : undefined;
+}
+
 export const checkoutPlanPublication = {
     withScope: withPlanPublication,
     withReviewedCandidate,
@@ -1053,7 +1063,9 @@ export const checkoutPlanPublication = {
     settleInPlace: settlePackageInPlace,
     retainedCompletion: {
         hasReceipt: hasRetainedPublicationReceipt,
-        open: openRetainedPublicationCompletion,
+        readPackageCoverage: packagePublicationCoverage.read,
+        open: (projectRoot: string, attempt: PublicationAttempt) =>
+            openRetainedPublicationCompletion(projectRoot, attempt, packageOwnerForPublication(attempt)),
         settleObservation: settleRetainedPublicationObservation,
     },
 } as const;
