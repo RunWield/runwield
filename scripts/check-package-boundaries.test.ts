@@ -1392,6 +1392,45 @@ test("Mechanical Validation entries are native-only and the Workflow command rem
     assert(diagnostics.some(({ message }) => message.includes(`${command} -> src/validation.ts`)));
 });
 
+test("Workflow worktree setup stays independent and both setup entries stay native", async (context) => {
+    const setup = "packages/workflow/execution-setup.ts";
+    const helper = "packages/workflow/setup-helper.ts";
+    const workflow = "@runwield/workflow/execution-setup";
+    const runtime = "@runwield/session-runtime/execution-setup";
+    const browser = "src/ui/workspace/browser/setup.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./execution-setup": "./execution-setup.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./execution-setup": "./execution-setup.ts" },
+        }),
+        [setup]:
+            'import "../../src/setup.ts"; import type { SetupHost } from "./setup-helper.ts"; export interface Options {}',
+        [helper]: `export type { SetupHost } from "${runtime}";`,
+        "packages/session-runtime/execution-setup.ts": "export type SetupHost = string;",
+        "src/setup.ts": "export {};",
+        [browser]: `import type { Options } from "${workflow}";\nimport "${workflow}";\nimport "${runtime}";`,
+    });
+    const diagnostics = lintRepository();
+    const message = "Worktree setup and its Session interaction are available only to native hosts.";
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            { file: browser, line: 2, message },
+            { file: browser, line: 3, message },
+        ],
+    );
+    assert(diagnostics.some(({ file, message }) => file === setup && message.includes(`${setup} -> src/setup.ts`)));
+    assert(
+        diagnostics.some(
+            ({ file, message }) => file === helper && message.includes("Session Runtime") && message.includes(setup),
+        ),
+    );
+});
+
 test("native Recorder owns its tool gate outside the root application and Workspace browser", async (context) => {
     const runtime = "packages/session-runtime";
     const recorderEntry = "@runwield/session-runtime/work-record-recorder";

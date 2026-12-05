@@ -120,6 +120,10 @@ and Plan. Project Runtime inspects the worktree registry and Git attachment. The
 and dispatches observations through the same native Plans entry used by local recreation.
 [Managed execution recovery evidence](plans/runwield-package-architecture/managed-execution-recovery-evidence.md)
 
+Workflow owns worktree setup and checks its saved settings, Plan, and Git evidence before execution can retry.
+Session Runtime presents optional command confirmation and status and registers setup with the Session's Stop action.
+[Worktree setup](plans/runwield-package-architecture.md#worktree-setup)
+
 ## Core boundary
 
 | Area                        | Responsibilities                                                                                                     | Primary implementation                                                                                                                                   |

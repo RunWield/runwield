@@ -633,6 +633,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const checkoutTransitionMetric = workflowJournal && join(workflowJournal.directory, "checkout-transition.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
     const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
+    const workflowSetup = workflow && join(workflow.directory, "execution-setup.ts");
+    const nativeExecutionSetup = new Set([workflowSetup, session && join(session.directory, "execution-setup.ts")]);
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
     const plans = byName.get("@runwield/plans");
@@ -960,6 +962,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Workflow validation execution context is available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => nativeExecutionSetup.has(destination))) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Worktree setup and its Session interaction are available only to native hosts.",
+                    });
+                }
                 if (
                     destinations.some(
                         (destination) => destination === workflowMetrics || destination === checkoutTransitionMetric,
@@ -1039,6 +1048,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !nativeSettingsFiles.has(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
+                    !nativeExecutionSetup.has(target) &&
                     fileDependencies.has(target)
                 ) {
                     visited.add(target);
@@ -1227,6 +1237,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             if (boundary.name === "@runwield/workflow") {
                 const independentEntries = [
                     "execution-preferences.ts",
+                    "execution-setup.ts",
                     "metrics.ts",
                     "plan-actions.ts",
                     "publication-runtime.ts",
@@ -1255,6 +1266,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               files.filter(
                                   (file) =>
                                       file === workflowValidationComposition ||
+                                      file === workflowSetup ||
                                       file === workflowValidationContext ||
                                       file === workflowValidationRecovery ||
                                       file === join(boundary.directory, "validation-feedback.ts") ||

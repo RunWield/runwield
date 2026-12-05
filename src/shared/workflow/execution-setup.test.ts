@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { platform } from "node:process";
+import { kill, platform } from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
@@ -16,7 +17,8 @@ import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtu
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { prepareExecutionSetup, readExecutionSetup } from "./execution-setup.ts";
+import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
+import { sessionExecutionSetupInteraction } from "@runwield/session-runtime/execution-setup";
 
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { setExactProjectCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -29,9 +31,26 @@ import {
 const repo = defineCommittedGitFixture();
 const planName = "dependency-hook";
 
+interface SavedSetupFixture {
+    command: string;
+    state: string;
+    lifecyclePlan?: { path: string };
+    checkpointTree?: string;
+}
+
+function setupReceiptPath(cwd: string): string {
+    return join(resolveProjectRuntimeLayout(cwd).selected.internalRoot, "execution-setup.json");
+}
+
+// Recovery fixtures edit the on-disk receipt to recreate an actual interruption.
+async function readSavedSetup(cwd: string): Promise<SavedSetupFixture> {
+    return JSON.parse(await readFile(setupReceiptPath(cwd), "utf8"));
+}
+
 async function fixture(
     options: {
         failure?: boolean;
+        pauseSetup?: boolean;
         mutation?: boolean;
         ignoredPlanMutation?: boolean;
         configured?: boolean;
@@ -43,6 +62,7 @@ async function fixture(
     } = {},
 ) {
     const root = await repo.checkout({ prefix: "execution-setup-" });
+    const setupProcessPrefix = join(root, ".git", "setup-process");
     await mkdir(join(root, ".hooks"));
     await mkdir(join(root, ".wld"), { recursive: true });
     await writeFile(join(root, ".gitignore"), "node_modules/\n" + (options.ignoredSettings ? ".wld/\n" : ""));
@@ -65,6 +85,21 @@ ${options.failure ? "if (!fs.existsSync('node_modules/allow')) { console.error('
 ${options.mutation ? "fs.writeFileSync('unrelated.txt', 'keep this output');" : ""}
 ${options.ignoredPlanMutation ? `fs.mkdirSync('docs/plans', {recursive:true}); fs.appendFileSync('docs/plans/${planName}.md', '\\nSetup changed the Plan');` : ""}
 fs.writeFileSync('node_modules/hook.cjs', "require('node:fs').appendFileSync('node_modules/hook-runs', 'hook\\\\n')");
+${
+    options.pauseSetup
+        ? `const marker = ${JSON.stringify(setupProcessPrefix)};
+fs.writeFileSync(marker + '.started', String(process.pid));
+const deadline = Date.now() + 60_000;
+const waiting = setInterval(() => {
+    if (fs.existsSync(marker + '.release')) {
+        fs.writeFileSync(marker + '.completed', 'setup finished');
+        clearInterval(waiting);
+    } else if (Date.now() >= deadline) {
+        process.exit(93);
+    }
+}, 20);`
+        : ""
+}
 `,
     );
     await writeFile(
@@ -123,7 +158,7 @@ exec bun node_modules/hook.cjs
         }
         await rm(root, { recursive: true, force: true });
     };
-    return { root, session, start, cleanup };
+    return { root, session, start, cleanup, setupProcessPrefix };
 }
 
 test("fresh execution bootstraps dependencies before hooks and never repeats preparation on resume", async () => {
@@ -137,7 +172,7 @@ test("fresh execution bootstraps dependencies before hooks and never repeats pre
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
         assert.equal(await readFile(join(cwd, "node_modules/hook-runs"), "utf8"), "hook\n");
         assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
-        assert.equal((await readExecutionSetup(cwd))?.state, "prepared");
+        assert.equal(await workflowExecutionSetup.readStatus(cwd), "prepared");
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         assert.equal(await git(cwd, ["rev-list", "--count", `${workflow.worktreeBaseCommit}..HEAD`]), "1");
         await f.start();
@@ -152,14 +187,21 @@ test("fresh execution bootstraps dependencies before hooks and never repeats pre
 test("failed bootstrap preserves its worktree and retries before execution or a preparation commit", async () => {
     const f = await fixture({ failure: true });
     try {
+        const statuses: string[] = [];
+        f.session.setEventSink((event) => {
+            if (event.type === "system_status") statuses.push(event.message);
+        });
         await assert.rejects(f.start, /bootstrap fixture failed/);
+        assert(statuses.includes("Preparing worktree dependencies: bun setup.cjs"));
+        assert(statuses.some((message) => message.includes("bootstrap fixture failed")));
+        assert.equal(f.session.getActiveInteractions().size, 0);
         assert.equal(f.session.getActiveExecutionWorkflow(), null);
         const [attempt] = await listEntries(f.root);
         assert(attempt);
         assert.equal(attempt.status, "execution_failed");
         assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
         assert.equal((await checkoutPlanDocuments.open(f.root).load(planName))?.attrs.status, "ready_for_work");
-        assert.equal((await readExecutionSetup(attempt.path))?.state, "pending");
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "pending");
         await writeFile(join(attempt.path, "node_modules/allow"), "retry");
         const workflow = await f.start();
         assert.equal(workflow.executionCwd, attempt.path);
@@ -192,7 +234,7 @@ test("unconfigured hooks require a setup answer and cancellation cannot start ex
         assert.equal((await listEntries(f.root)).length, 0);
         f.session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: "bun setup.cjs" }) });
         const workflow = await f.start();
-        assert.equal((await readExecutionSetup(workflow.executionCwd!))?.state, "prepared");
+        assert.equal(await workflowExecutionSetup.readStatus(workflow.executionCwd!), "prepared");
     } finally {
         await f.cleanup();
     }
@@ -206,11 +248,18 @@ test("a failed command correction is saved and included in the single preparatio
         });
         await assert.rejects(f.start, /Worktree setup failed/);
         const [attempt] = await listEntries(f.root);
-        f.session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: "bun setup.cjs" }) });
+        f.session.setInteractionAdapter({
+            requestInteraction(request) {
+                assert.equal(request.type, "text");
+                assert.equal(request.defaultValue, "bun missing-setup.cjs");
+                assert.equal(request.allowEmpty, true);
+                return { outcome: "text", value: "bun setup.cjs" };
+            },
+        });
         const workflow = await f.start();
         assert.equal(workflow.executionCwd, attempt.path);
         assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
-        assert.equal((await readExecutionSetup(attempt.path))?.command, "bun setup.cjs");
+        assert.equal((await readSavedSetup(attempt.path)).command, "bun setup.cjs");
         assert.equal(getExactProjectCustomSetting("worktree_setup_command", f.root), "bun setup.cjs");
         assert.equal(
             JSON.parse(await git(attempt.path, ["show", "HEAD:.wld/settings.json"])).worktree_setup_command,
@@ -221,12 +270,46 @@ test("a failed command correction is saved and included in the single preparatio
     }
 });
 
+test("an empty retry clears a failed setup command and resumes execution", async () => {
+    const f = await fixture({ failure: true });
+    try {
+        await assert.rejects(f.start, /bootstrap fixture failed/);
+        const [attempt] = await listEntries(f.root);
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "pending");
+        // The hook dependency was supplied outside setup, so the user can skip setup on retry.
+        await writeFile(
+            join(attempt.path, "node_modules/hook.cjs"),
+            "require('node:fs').appendFileSync('node_modules/hook-runs', 'hook\\n');",
+        );
+        f.session.setInteractionAdapter({
+            requestInteraction(request) {
+                assert.equal(request.type, "text");
+                assert.equal(request.defaultValue, "bun setup.cjs");
+                assert.equal(request.allowEmpty, true);
+                return { outcome: "text", value: "" };
+            },
+        });
+
+        const workflow = await f.start();
+
+        assert.equal(workflow.executionCwd, attempt.path);
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "prepared");
+        assert.equal(getExactProjectCustomSetting("worktree_setup_command", f.root), "");
+        assert.equal(getExactProjectCustomSetting("worktree_setup_command", attempt.path), "");
+        assert.equal(await readFile(join(attempt.path, "node_modules/runs"), "utf8"), "run\n");
+        assert.equal(await readFile(join(attempt.path, "node_modules/hook-runs"), "utf8"), "hook\n");
+        assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
+    } finally {
+        await f.cleanup();
+    }
+});
+
 test("a failed hook retries without duplicate commits after successful setup", async () => {
     const f = await fixture({ hookFailure: true });
     try {
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
-        assert.equal((await readExecutionSetup(attempt.path))?.state, "ready");
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "ready");
         await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
         const workflow = await f.start();
         assert(attempt.executionBaselineTree);
@@ -259,15 +342,11 @@ test("an interrupted receipt after a formatting hook commit recovers without rer
     try {
         const workflow = await f.start();
         const cwd = workflow.executionCwd!;
-        const receipt = await readExecutionSetup(cwd);
-        assert(receipt);
-        await writeFile(
-            join(resolveProjectRuntimeLayout(cwd).selected.internalRoot, "execution-setup.json"),
-            JSON.stringify({ ...receipt, state: "ready" }),
-        );
+        const receipt = await readSavedSetup(cwd);
+        await writeFile(setupReceiptPath(cwd), JSON.stringify({ ...receipt, state: "ready" }));
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         await f.start();
-        assert.equal((await readExecutionSetup(cwd))?.state, "prepared");
+        assert.equal(await workflowExecutionSetup.readStatus(cwd), "prepared");
         assert.equal(await git(cwd, ["rev-parse", "HEAD"]), head);
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
     } finally {
@@ -280,13 +359,10 @@ test("an interrupted lifecycle write is recognized without accepting unrelated P
     try {
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
-        const receipt = await readExecutionSetup(attempt.path);
-        assert(receipt?.lifecyclePlan);
+        const receipt = await readSavedSetup(attempt.path);
+        assert(receipt.lifecyclePlan);
         delete receipt.checkpointTree;
-        await writeFile(
-            join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
-            JSON.stringify(receipt),
-        );
+        await writeFile(setupReceiptPath(attempt.path), JSON.stringify(receipt));
         await writeFile(join(attempt.path, "node_modules/allow-hook"), "retry");
         await f.start();
         assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
@@ -301,9 +377,9 @@ test("a ready setup receipt cannot claim a new requirement added after the hook 
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
         const cwd = attempt.path;
-        const receipt = await readExecutionSetup(cwd);
-        assert.equal(receipt?.state, "ready");
-        assert(receipt?.lifecyclePlan);
+        const receipt = await readSavedSetup(cwd);
+        assert.equal(receipt.state, "ready");
+        assert(receipt.lifecyclePlan);
         const file = join(cwd, receipt.lifecyclePlan.path);
         const prose = (await readFile(file, "utf8")) + "\n## New requirement\n\nKeep a local backup after setup.\n";
         const head = await git(cwd, ["rev-parse", "HEAD"]);
@@ -317,7 +393,7 @@ test("a ready setup receipt cannot claim a new requirement added after the hook 
         assert.equal(await git(cwd, ["rev-parse", "HEAD"]), head);
         assert.equal(await git(cwd, ["write-tree"]), index);
         assert.equal(await git(f.root, ["rev-parse", "main"]), target);
-        assert.deepEqual(await readExecutionSetup(cwd), receipt);
+        assert.deepEqual(await readSavedSetup(cwd), receipt);
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
     } finally {
         await f.cleanup();
@@ -329,13 +405,10 @@ test("an old setup receipt cannot accept a linked Plan", async () => {
     try {
         await assert.rejects(f.start, /hook-fixture-failed/);
         const [attempt] = await listEntries(f.root);
-        const receipt = await readExecutionSetup(attempt.path);
-        assert(receipt?.lifecyclePlan);
+        const receipt = await readSavedSetup(attempt.path);
+        assert(receipt.lifecyclePlan);
         delete receipt.checkpointTree;
-        await writeFile(
-            join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
-            JSON.stringify(receipt),
-        );
+        await writeFile(setupReceiptPath(attempt.path), JSON.stringify(receipt));
         const file = join(attempt.path, receipt.lifecyclePlan.path);
         const outside = join(f.root, "read-by-symlink.md");
         await rename(file, outside);
@@ -359,13 +432,10 @@ for (const change of ["staged", "unstaged", "unstaged ignored by Git"]) {
             try {
                 await assert.rejects(f.start, /hook-fixture-failed/);
                 const [attempt] = await listEntries(f.root);
-                const receipt = await readExecutionSetup(attempt.path);
-                assert(receipt?.lifecyclePlan);
+                const receipt = await readSavedSetup(attempt.path);
+                assert(receipt.lifecyclePlan);
                 delete receipt.checkpointTree;
-                await writeFile(
-                    join(resolveProjectRuntimeLayout(attempt.path).selected.internalRoot, "execution-setup.json"),
-                    JSON.stringify(receipt),
-                );
+                await writeFile(setupReceiptPath(attempt.path), JSON.stringify(receipt));
                 const path = receipt.lifecyclePlan.path;
                 const file = join(attempt.path, path);
                 const bytes = await readFile(file, "utf8");
@@ -471,6 +541,66 @@ test("Stop while accepting the setup command cannot launch bootstrap", async () 
     }
 });
 
+async function waitForSetupCondition(check: () => Promise<boolean> | boolean, timeoutMs: number, message: string) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (await check()) return;
+        await sleep(20);
+    }
+    assert.fail(message);
+}
+
+test("Stop terminates running worktree setup before it can finish", async () => {
+    const f = await fixture({ pauseSetup: true });
+    const marker = f.setupProcessPrefix;
+    const started = f.start();
+    const settled = started.catch(() => undefined);
+    try {
+        let setupPid = 0;
+        await waitForSetupCondition(
+            async () => {
+                setupPid = Number(
+                    await Bun.file(`${marker}.started`)
+                        .text()
+                        .catch(() => ""),
+                );
+                return Number.isSafeInteger(setupPid) && setupPid > 0;
+            },
+            60_000,
+            "setup process did not report that it started",
+        );
+        assert.equal(f.session.getActiveInteractions().size, 1);
+        f.session.cancelActiveInteractions();
+        await assert.rejects(started, /Worktree setup canceled/);
+        // A surviving process would finish as soon as the gate opens.
+        await writeFile(`${marker}.release`, "");
+        await waitForSetupCondition(
+            () => {
+                try {
+                    kill(setupPid, 0);
+                    return false;
+                } catch (error) {
+                    if (error instanceof Error && "code" in error && error.code === "ESRCH") return true;
+                    throw error;
+                }
+            },
+            5_000,
+            "setup process stayed alive after Stop",
+        );
+        assert.equal(await Bun.file(`${marker}.completed`).exists(), false);
+        assert.equal(f.session.getActiveInteractions().size, 0);
+        assert.equal(f.session.getActiveExecutionWorkflow(), null);
+        const [attempt] = await listEntries(f.root);
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "pending");
+        assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
+    } finally {
+        f.session.cancelActiveInteractions();
+        await writeFile(`${marker}.release`, "");
+        await settled;
+        await f.cleanup();
+    }
+});
+
 test("declaring existing setup still preserves a failed hook for command-based recovery", async () => {
     const f = await fixture({ configured: false });
     try {
@@ -478,7 +608,7 @@ test("declaring existing setup still preserves a failed hook for command-based r
         await assert.rejects(f.start, /hook.cjs/);
         const [attempt] = await listEntries(f.root);
         assert(attempt);
-        assert.equal((await readExecutionSetup(attempt.path))?.state, "ready");
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "ready");
         f.session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: "bun setup.cjs" }) });
         await f.start();
         assert.equal(await git(attempt.path, ["rev-list", "--count", `${attempt.baseCommit}..HEAD`]), "1");
@@ -503,8 +633,10 @@ test("a confirmed setup command is reused by older and fresh worktrees while pre
             },
         });
         for (const entry of [older, fresh]) {
-            await prepareExecutionSetup(f.session, entry.path);
-            assert.equal((await readExecutionSetup(entry.path))?.command, "bun setup.cjs");
+            await workflowExecutionSetup.prepare(entry.path, {
+                interaction: sessionExecutionSetupInteraction(f.session),
+            });
+            assert.equal((await readSavedSetup(entry.path)).command, "bun setup.cjs");
             assert.equal(await readFile(join(entry.path, "node_modules/runs"), "utf8"), "run\n");
         }
     } finally {
@@ -523,8 +655,8 @@ test("an explicit checkout setup override wins over the saved project default", 
                 throw new Error("Explicit override must not prompt");
             },
         });
-        await prepareExecutionSetup(f.session, entry.path);
-        assert.equal((await readExecutionSetup(entry.path))?.command, "");
+        await workflowExecutionSetup.prepare(entry.path, { interaction: sessionExecutionSetupInteraction(f.session) });
+        assert.equal((await readSavedSetup(entry.path)).command, "");
         assert.equal(getExactProjectCustomSetting("worktree_setup_command", f.root), "bun missing.cjs");
     } finally {
         await f.cleanup();
@@ -537,10 +669,16 @@ test("saving setup cannot adopt unrelated settings edits in an existing worktree
         const entry = await createTestWorktreeAttempt({ projectRoot: f.root, planName: "dirty-settings" });
         setExactProjectCustomSetting("theme", "personal-edit", entry.path);
         const before = await readFile(join(entry.path, ".wld/settings.json"), "utf8");
-        await assert.rejects(() => prepareExecutionSetup(f.session, entry.path), /unrelated edits/);
+        await assert.rejects(
+            () =>
+                workflowExecutionSetup.prepare(entry.path, {
+                    interaction: sessionExecutionSetupInteraction(f.session),
+                }),
+            /unrelated edits/,
+        );
         assert.equal(await readFile(join(entry.path, ".wld/settings.json"), "utf8"), before);
         assert.equal(getExactProjectCustomSetting("worktree_setup_command", f.root), undefined);
-        assert.equal(await readExecutionSetup(entry.path), null);
+        assert.equal(await workflowExecutionSetup.readStatus(entry.path), null);
     } finally {
         await f.cleanup();
     }
@@ -555,8 +693,7 @@ for (const phase of ["intent", "primary", "execution", "provenance", "unrelated-
             });
             await assert.rejects(f.start, /Worktree setup failed/);
             const [entry] = await listEntries(f.root);
-            const receipt = await readExecutionSetup(entry.path);
-            assert(receipt);
+            const receipt = await readSavedSetup(entry.path);
             const command = "bun setup.cjs";
             const ownership = await captureValidationSettingsWrite(entry.path);
             const executionBefore = await readFile(join(entry.path, ".wld/settings.json"), "utf8");
@@ -566,10 +703,7 @@ for (const phase of ["intent", "primary", "execution", "provenance", "unrelated-
                 executionAfter: projectCommandSettingsContent(executionBefore, command, "worktree_setup_command"),
                 primaryAfter: projectCommandSettingsContent(ownership.before, command, "worktree_setup_command"),
             };
-            await writeFile(
-                join(resolveProjectRuntimeLayout(entry.path).selected.internalRoot, "execution-setup.json"),
-                JSON.stringify({ ...receipt, command, settingsWrite }),
-            );
+            await writeFile(setupReceiptPath(entry.path), JSON.stringify({ ...receipt, command, settingsWrite }));
             if (phase !== "intent") setExactProjectCustomSetting("worktree_setup_command", command, f.root);
             if (["execution", "provenance", "unrelated-edit"].includes(phase)) {
                 setExactProjectCustomSetting("worktree_setup_command", command, entry.path);
@@ -584,7 +718,7 @@ for (const phase of ["intent", "primary", "execution", "provenance", "unrelated-
             } else {
                 f.session.setInteractionAdapter({ requestInteraction: () => ({ outcome: "text", value: command }) });
                 await f.start();
-                assert.equal((await readExecutionSetup(entry.path))?.state, "prepared");
+                assert.equal(await workflowExecutionSetup.readStatus(entry.path), "prepared");
                 assert.equal(getExactProjectCustomSetting("worktree_setup_command", f.root), command);
                 assert.equal(await git(entry.path, ["rev-list", "--count", `${entry.baseCommit}..HEAD`]), "1");
             }
@@ -601,8 +735,7 @@ test("ignored Plan and setup settings survive a postcommit receipt interruption 
         await writeFile(join(f.root, ".git", "info", "exclude"), `/${planPath}\n`);
         const workflow = await f.start();
         const cwd = workflow.executionCwd!;
-        const receipt = await readExecutionSetup(cwd);
-        assert(receipt);
+        const receipt = await readSavedSetup(cwd);
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         assert.equal((await checkoutPlanDocuments.open(cwd).load(planName))?.attrs.status, "in_progress");
         assert.equal(await git(cwd, ["ls-tree", "--name-only", "HEAD", planPath]), "");
@@ -610,10 +743,7 @@ test("ignored Plan and setup settings survive a postcommit receipt interruption 
             JSON.parse(await git(cwd, ["show", "HEAD:.wld/settings.json"])).worktree_setup_command,
             "bun setup.cjs",
         );
-        await writeFile(
-            join(resolveProjectRuntimeLayout(cwd).selected.internalRoot, "execution-setup.json"),
-            JSON.stringify({ ...receipt, state: "ready" }),
-        );
+        await writeFile(setupReceiptPath(cwd), JSON.stringify({ ...receipt, state: "ready" }));
         f.session.setInteractionAdapter({
             requestInteraction: () => {
                 throw new Error("A committed preparation must not rerun setup");
@@ -621,7 +751,7 @@ test("ignored Plan and setup settings survive a postcommit receipt interruption 
         });
         await f.start();
         assert.equal(await git(cwd, ["rev-parse", "HEAD"]), head);
-        assert.equal((await readExecutionSetup(cwd))?.state, "prepared");
+        assert.equal(await workflowExecutionSetup.readStatus(cwd), "prepared");
         assert.equal(await readFile(join(cwd, "node_modules/runs"), "utf8"), "run\n");
     } finally {
         await f.cleanup();
@@ -645,20 +775,50 @@ test("setup writing ignored legacy Markdown preserves the canonical Plan", async
     }
 });
 
+function startWithoutSession(cwd: string) {
+    return startActiveExecutionWorkflow({
+        cwd,
+        planName,
+        triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
+        currentStatus: "ready_for_work",
+        ports: createExecutionStartPorts(),
+    });
+}
+
 test("host-neutral execution prepares configured dependencies before commit hooks", async () => {
     const f = await fixture();
     try {
-        const workflow = await startActiveExecutionWorkflow({
-            cwd: f.root,
-            planName,
-            triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
-            currentStatus: "ready_for_work",
-            ports: createExecutionStartPorts(),
-        });
+        const workflow = await startWithoutSession(f.root);
         assert(workflow.executionCwd);
         assert.equal(await readFile(join(workflow.executionCwd, "node_modules/runs"), "utf8"), "run\n");
         assert.equal(await readFile(join(workflow.executionCwd, "node_modules/hook-runs"), "utf8"), "hook\n");
-        assert.equal((await readExecutionSetup(workflow.executionCwd))?.state, "prepared");
+        assert.equal(await workflowExecutionSetup.readStatus(workflow.executionCwd), "prepared");
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("host-neutral execution pauses for an unconfigured hook prerequisite", async () => {
+    const f = await fixture({ configured: false });
+    try {
+        await assert.rejects(() => startWithoutSession(f.root), /Git hooks require an approved worktree_setup_command/);
+        assert.deepEqual(await listEntries(f.root), []);
+        assert.equal((await checkoutPlanDocuments.open(f.root).load(planName))?.attrs.status, "ready_for_work");
+    } finally {
+        await f.cleanup();
+    }
+});
+
+test("host-neutral execution cannot retry a failed command without confirmation", async () => {
+    const f = await fixture({ failure: true });
+    try {
+        await assert.rejects(() => startWithoutSession(f.root), /bootstrap fixture failed/);
+        const [attempt] = await listEntries(f.root);
+        await writeFile(join(attempt.path, "node_modules/allow"), "retry");
+        await assert.rejects(() => startWithoutSession(f.root), /Worktree setup retry needs confirmation/);
+        assert.equal(await workflowExecutionSetup.readStatus(attempt.path), "pending");
+        assert.equal(await readFile(join(attempt.path, "node_modules/runs"), "utf8"), "run\n");
+        assert.equal(await git(attempt.path, ["rev-parse", "HEAD"]), attempt.baseCommit);
     } finally {
         await f.cleanup();
     }
