@@ -411,17 +411,6 @@ export async function runLoadPlanCommand(
         if (discovered && !discovered.missingExecutionCheckout && !(await confirmProjectDirectory(discovered.path)))
             return;
         const plan = resolved.plan;
-        if (resolved.recoveredWorktree?.recovered) {
-            uiAPI.appendSystemMessage(
-                buildValidationRecoveryNotice({
-                    kind: "worktree_restored",
-                    planName: plan.planName,
-                    branch: resolved.recoveredWorktree.branch || plan.attrs.worktreeBranch || "recovered source",
-                }),
-                false,
-                "RunWield",
-            );
-        }
         if (resolved.recoveredStatus) {
             uiAPI.appendSystemMessage(
                 buildValidationRecoveryNotice({

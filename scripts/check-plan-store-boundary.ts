@@ -441,10 +441,17 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
-        [checkoutPlanLocations]: ["requiresTargetCheckout", "resolveRetainedPlanLocation"],
+        [checkoutPlanLocations]: [
+            "MissingExecutionCheckoutAttempt",
+            "MissingExecutionCheckoutRecovery",
+            "readMissingExecutionPlan",
+            "recoverMissingExecutionCheckout",
+            "recoverMissingExecutionCheckoutForPlanning",
+            "requiresTargetCheckout",
+            "resolveRetainedPlanLocation",
+        ],
         [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
         [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
-        "src/cmd/load-plan/plan-recovery-flow.ts": ["readMissingExecutionPlan"],
         "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
@@ -452,7 +459,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         [workflowObservations]: ["resolveRetainedPlanLocation"],
         "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
-        "src/shared/workflow/planning-worktree-inspection.test.ts": ["readMissingExecutionPlan"],
     },
     [managedRetainedFiles]: {
         [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
@@ -1040,7 +1046,7 @@ function importsNamedMember(specifier: ts.Node, members: ReadonlySet<string>): b
     );
 }
 
-/** The existing Git repair and planning paths consume one named operation each. */
+/** The existing planning paths consume a named snapshot error. */
 function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.Node): boolean {
     if (target !== "packages/plans/retained-checkout.ts") return false;
     const statement = specifier.parent;
@@ -1050,12 +1056,11 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     const member = bindings.elements[0];
     const name = (member.propertyName ?? member.name).text;
     return (
-        (file === "src/shared/workflow/execution-worktree-rescue.ts" && name === "findMissingExecutionSnapshot") ||
-        ((file === "src/cmd/load-plan/plan-epic-flow.ts" ||
+        name === "TargetBranchSnapshotUnavailableError" &&
+        (file === "src/cmd/load-plan/plan-epic-flow.ts" ||
             file === "src/shared/workflow/epic-branch.ts" ||
             file === "src/shared/workflow/planning-target.ts" ||
-            file === "src/shared/workflow/planning-worktree-inspection.test.ts") &&
-            name === "TargetBranchSnapshotUnavailableError")
+            file === "src/shared/workflow/planning-worktree-inspection.test.ts")
     );
 }
 

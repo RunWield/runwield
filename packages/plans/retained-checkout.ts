@@ -77,5 +77,4 @@ export function withoutRetainedCheckoutSource<T>(run: () => Promise<T>): Promise
 
 export { projectCheckoutControllerView, readControllerRecordAtPath } from "./checkout-controller.ts";
 export type { PendingControllerRepair, WorkflowIdentity } from "./checkout-controller.ts";
-export { findMissingExecutionSnapshot } from "./execution-git-snapshot.ts";
 export { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";

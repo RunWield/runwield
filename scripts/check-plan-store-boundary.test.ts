@@ -580,22 +580,28 @@ test("only Plan owners and exact qualifications can select the retained checkout
         equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, source);
         equal(inspectPlanStoreImports("src/tools/example.test.ts", source).length, 1, source);
     }
-    for (const [file, operation] of [
-        ["src/shared/workflow/execution-worktree-rescue.ts", "findMissingExecutionSnapshot"],
-        ["src/cmd/load-plan/plan-epic-flow.ts", "TargetBranchSnapshotUnavailableError"],
-        ["src/shared/workflow/epic-branch.ts", "TargetBranchSnapshotUnavailableError"],
-        ["src/shared/workflow/planning-target.ts", "TargetBranchSnapshotUnavailableError"],
-        ["src/shared/workflow/planning-worktree-inspection.test.ts", "TargetBranchSnapshotUnavailableError"],
+    for (const file of [
+        "src/cmd/load-plan/plan-epic-flow.ts",
+        "src/shared/workflow/epic-branch.ts",
+        "src/shared/workflow/planning-target.ts",
+        "src/shared/workflow/planning-worktree-inspection.test.ts",
     ]) {
-        equal(inspectPlanStoreImports(file, `import { ${operation} } from "${entry}";`).length, 0);
-        const unrelated =
-            operation === "findMissingExecutionSnapshot"
-                ? "TargetBranchSnapshotUnavailableError"
-                : "findMissingExecutionSnapshot";
-        equal(inspectPlanStoreImports(file, `import { ${unrelated} } from "${entry}";`).length, 1);
+        equal(
+            inspectPlanStoreImports(file, `import { TargetBranchSnapshotUnavailableError } from "${entry}";`).length,
+            0,
+        );
         equal(inspectPlanStoreImports(file, `import { readRetainedExecutionPlan } from "${entry}";`).length, 1);
         equal(inspectPlanStoreImports(file, `const driver = await import("${entry}");`).length, 1);
     }
+    const host = "src/shared/workflow/execution-context.ts";
+    equal(inspectPlanStoreImports(host, `import { findMissingExecutionSnapshot } from "${entry}";`).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            host,
+            'import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";',
+        ).length,
+        0,
+    );
     const specifier = `import.meta.resolve("${entry}");`;
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", specifier).length, 0);
     equal(inspectPlanStoreImports("src/shared/project-runtime-read-denial.test.ts", specifier).length, 0);

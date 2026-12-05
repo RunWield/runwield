@@ -2,7 +2,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { parsePlanFrontMatter, parsePlanTextStrict, type PlanTextLoaded } from "./format.ts";
 import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 
-interface RecordedExecutionPlan {
+export interface ExecutionPlanSnapshotSource {
     planName: string;
     planId?: string;
     baseCommit: string;
@@ -51,7 +51,7 @@ async function readCommittedPlanMarkdown(
 
 async function commitContainsExecutionPlan(
     projectRoot: string,
-    attempt: RecordedExecutionPlan,
+    attempt: ExecutionPlanSnapshotSource,
     commit: string,
     requireExecutionStatus: boolean,
 ): Promise<boolean> {
@@ -73,7 +73,7 @@ async function commitContainsExecutionPlan(
 
 async function findUniqueRescueCandidate(
     projectRoot: string,
-    attempt: RecordedExecutionPlan,
+    attempt: ExecutionPlanSnapshotSource,
 ): Promise<RescueCandidate | null> {
     const refsResult = await readGit(projectRoot, [
         "for-each-ref",
@@ -116,7 +116,7 @@ async function findUniqueRescueCandidate(
 /** Resolve local execution evidence. Repair also checks rescue refs to explain a conflicting recorded branch. */
 export async function findMissingExecutionSnapshot(
     projectRoot: string,
-    attempt: RecordedExecutionPlan,
+    attempt: ExecutionPlanSnapshotSource,
     purpose: "read" | "repair",
 ): Promise<ExecutionSnapshotSelection> {
     const recordedRef = `refs/heads/${attempt.branch}`;
@@ -135,16 +135,23 @@ export async function findMissingExecutionSnapshot(
 }
 
 /** Read recoverable execution evidence without recreating its checkout or changing refs. */
-export async function readMissingExecutionPlan(
-    projectRoot: string,
-    attempt: RecordedExecutionPlan,
-): Promise<PlanTextLoaded | null> {
+export async function readMissingExecutionSnapshot(projectRoot: string, attempt: ExecutionPlanSnapshotSource) {
     const snapshot = await findMissingExecutionSnapshot(projectRoot, attempt, "read");
     if (snapshot.kind !== "recorded" && snapshot.kind !== "rescue") return null;
     const relativePath = `docs/plans/${attempt.planName}.md`;
     const markdown = await readCommittedPlanMarkdown(projectRoot, snapshot.commit, relativePath);
     if (markdown === null) return null;
-    const parsed = await parsePlanTextStrict(markdown, `${snapshot.commit}:${relativePath}`);
+    return { markdown, relativePath, filePath: `${snapshot.commit}:${relativePath}` };
+}
+
+/** Read the original imported execution evidence without projecting any checkout controller state. */
+export async function readImportedExecutionPlanSnapshot(
+    projectRoot: string,
+    attempt: ExecutionPlanSnapshotSource,
+): Promise<PlanTextLoaded | null> {
+    const source = await readMissingExecutionSnapshot(projectRoot, attempt);
+    if (!source) return null;
+    const parsed = await parsePlanTextStrict(source.markdown, source.filePath);
     if (parsed.kind === "malformed") throw parsed.error;
     return parsed;
 }

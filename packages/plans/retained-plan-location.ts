@@ -1,22 +1,28 @@
 import { PlanAccessMismatchError } from "./store-errors.ts";
-import { projects } from "@runwield/projects";
+import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow-publication-format";
 import {
     executionWorktreePathExists,
     readLegacyActiveCheckoutWorktree,
+    recoverDetachedCheckout,
+    requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";
+import { enterProjectRuntime, inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";
 import { canonicalizeStoredPlanName, isCompletedPlanStatus, isSequencePlan } from "./format.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import { loadPlan } from "./checkout-plan-read.ts";
+import { inspectPlanTextStrict, loadPlan, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
 import {
     assertControllerDocumentAvailable,
     inspectControllerDocumentWorktrees,
     listControllerDocumentWorktrees,
 } from "./workflow-controller.ts";
-import { findMissingExecutionSnapshot } from "./execution-git-snapshot.ts";
-import { findTargetBranchPlan, loadTargetPlan } from "./target-plan-read.ts";
+import {
+    findMissingExecutionSnapshot,
+    readMissingExecutionSnapshot,
+    type ExecutionPlanSnapshotSource,
+} from "./execution-git-snapshot.ts";
+import { findTargetBranchPlan } from "./target-plan-read.ts";
 import { readLegacyEpicBranch } from "./epic-branch.ts";
 
 interface RetainedPlanLocationOptions {
@@ -215,11 +221,65 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
     return { registryRoot, documentRoot: cwd, plan };
 }
 
-/** Read recoverable execution evidence without recreating its checkout or changing refs. */
-type MissingExecutionPlanSource = Parameters<typeof findMissingExecutionSnapshot>[1];
+/** Read a Git snapshot as a checkout Plan, including its local controller projection. */
+export async function readMissingExecutionPlan(projectRoot: string, attempt: ExecutionPlanSnapshotSource) {
+    const source = await readMissingExecutionSnapshot(projectRoot, attempt);
+    if (!source) return null;
+    const plan = await inspectPlanTextStrict(
+        source.markdown,
+        source.filePath,
+        storedCheckoutPlanPath(projectRoot, source.relativePath),
+    );
+    if (plan.kind === "malformed") throw plan.error;
+    return plan;
+}
 
-export async function readMissingExecutionPlan(projectRoot: string, attempt: MissingExecutionPlanSource) {
-    const source = await findMissingExecutionSnapshot(projectRoot, attempt, "read");
-    if (source.kind !== "recorded" && source.kind !== "rescue") return null;
-    return await loadTargetPlan(projectRoot, attempt.planName, source.commit);
+export interface MissingExecutionCheckoutAttempt extends ExecutionPlanSnapshotSource {
+    id: string;
+    path: string;
+}
+
+export type MissingExecutionCheckoutRecovery =
+    { recovered: true; sourceRef: string } | { recovered: false; reason: string };
+
+/** Select the missing checkout's Git source and let Runtime verify and reattach the recorded attempt. */
+export async function recoverMissingExecutionCheckout(
+    projectRoot: string,
+    attempt: MissingExecutionCheckoutAttempt,
+): Promise<MissingExecutionCheckoutRecovery> {
+    if (await executionWorktreePathExists(attempt.path)) {
+        return { recovered: false, reason: "recorded path still exists" };
+    }
+
+    const source = await findMissingExecutionSnapshot(projectRoot, attempt, "repair");
+    const matchingSource = source.kind === "recorded" || source.kind === "rescue" ? source : null;
+    // Runtime can prove a stale Plan ID from the canonical backpointer only on the recorded branch.
+    const sourceRef = matchingSource?.sourceRef ?? `refs/heads/${attempt.branch}`;
+    try {
+        const checkout = await projects.checkout.admit(projectRoot);
+        if (checkout.kind !== "existing") throw new ProjectIdentityEntryRequired(checkout);
+        await recoverDetachedCheckout(checkout.identity, {
+            attemptId: attempt.id,
+            planId: requireWorktreePlanId(attempt.planId),
+            planName: attempt.planName,
+            path: attempt.path,
+            branch: attempt.branch,
+            baseCommit: attempt.baseCommit,
+            sourceCommit: matchingSource?.commit,
+            sourceRef,
+            sourceKind: matchingSource?.kind ?? "recorded",
+        });
+        await enterProjectRuntime(attempt.path);
+        return { recovered: true, sourceRef };
+    } catch (error) {
+        return { recovered: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+}
+
+/** Try to recover the existing retained document before Session planning selects its location. */
+export async function recoverMissingExecutionCheckoutForPlanning(cwd: string, planName: string): Promise<void> {
+    const registryRoot = projects.checkout.primaryRoot(cwd);
+    const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);
+    if (attempt && !isPublicationCleanupPending(attempt.publication))
+        await recoverMissingExecutionCheckout(registryRoot, attempt);
 }

@@ -9,7 +9,6 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
  */
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { readMissingExecutionPlan } from "@runwield/plans/retained-plan-location";
 import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { createGitPort } from "@runwield/project-runtime/git-port";
@@ -282,7 +281,7 @@ async function isAttemptPhysicallyLost(
     if (branchExists) return false;
     if (
         worktree.baseCommit &&
-        (await readMissingExecutionPlan(projectRoot, {
+        (await checkoutPlanLocations.readMissingExecutionPlan(projectRoot, {
             branch: worktree.branch,
             baseCommit: worktree.baseCommit,
             planName: plan.planName,

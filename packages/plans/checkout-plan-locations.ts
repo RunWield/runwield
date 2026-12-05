@@ -16,7 +16,18 @@ import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { requiresTargetCheckout, resolveRetainedPlanLocation } from "./retained-plan-location.ts";
+import {
+    readMissingExecutionPlan,
+    recoverMissingExecutionCheckout,
+    recoverMissingExecutionCheckoutForPlanning,
+    requiresTargetCheckout,
+    resolveRetainedPlanLocation,
+    type MissingExecutionCheckoutAttempt,
+    type MissingExecutionCheckoutRecovery,
+} from "./retained-plan-location.ts";
+
+export type { ExecutionPlanSnapshotSource } from "./execution-git-snapshot.ts";
+export type { MissingExecutionCheckoutAttempt, MissingExecutionCheckoutRecovery };
 
 export interface CheckoutPlanLocationOptions {
     /** Read the published child family when the parent names a target branch. */
@@ -213,6 +224,9 @@ export const checkoutPlanLocations = {
     resolve(cwd: string, planName: string, options: CheckoutPlanLocationOptions = {}) {
         return findCheckoutPlanLocation(cwd, planName, { ...options, readOnly: false });
     },
+    readMissingExecutionPlan,
+    recoverMissingExecutionCheckout,
+    recoverMissingExecutionCheckoutForPlanning,
     hasActiveExecutionCheckout,
     planningPreparation,
     withPlanningWorkflow,

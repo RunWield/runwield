@@ -4,33 +4,54 @@ Workflow, Session Runtime, and checkout hosts use `checkoutPlanLocations` from
 `@runwield/plans/checkout-plan-locations`. A location identifies the Workflow Plan document and the checkout that
 owns its worktree records. [Implementation](../../../packages/plans/checkout-plan-locations.ts)
 
-| Operation | Contract |
-| --- | --- |
-| `inspect(cwd, planName, options?)` | Passively selects the current document. It can return an unstarted planning document, a published child snapshot, or Git evidence from a missing execution checkout. On SSH it inspects the execution host's checkout. |
-| `resolve(cwd, planName, options?)` | Selects the document for an existing action. It admits the execution checkout when needed. Retained Plans that require a new planning checkout report that planning must start first. |
-| `hasActiveExecutionCheckout(location)` | Matches an active worktree through the recorded worktree ID or verified document directory. A recorded attempt uses its own verified registry, including when the Plan was opened from a different linked clone. |
-| `planningPreparation(location)` | Tells the host whether to prepare planning through a session or through the admitted workflow. An absent result means no further checkout preparation is needed. |
-| `withPlanningWorkflow(cwd, planName, location, prepare)` | Admits the inspected local Plan and checks the same name, identity, and revision under workflow locks before the host prepares its checkout. |
-| `needsSessionPlanningWorktree(attrs)` | Reports whether a target-backed retained Plan needs an isolated planning checkout when its session starts. |
+| Operation                                                   | Contract                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inspect(cwd, planName, options?)`                          | Passively selects the current document. It can return an unstarted planning document, a published child snapshot, or Git evidence from a missing execution checkout. On SSH it inspects the execution host's checkout.                                                 |
+| `resolve(cwd, planName, options?)`                          | Selects the document for an existing action. It admits the execution checkout when needed. Retained Plans that require a new planning checkout report that planning must start first.                                                                                  |
+| `readMissingExecutionPlan(projectRoot, source)`             | Passively reads the recorded branch or a single provable rescue tip, with the local checkout controller projection. Returns `null` when no source qualifies.                                                                                                           |
+| `recoverMissingExecutionCheckout(projectRoot, attempt)`     | Reattaches the validated attempt to its recorded path and enters its Runtime. Returns the selected Git source ref on success or the reason recovery could not finish. Validation uses the ref to report whether it restored the branch as well as the checkout.        |
+| `recoverMissingExecutionCheckoutForPlanning(cwd, planName)` | Resolves the primary registry and attempts recovery for the selected retained Plan before Session planning. Skips attempts with publication cleanup evidence and leaves existing paths intact. The subsequent location lookup determines whether planning can proceed. |
+| `hasActiveExecutionCheckout(location)`                      | Matches an active worktree through the recorded worktree ID or verified document directory. A recorded attempt uses its own verified registry, including when the Plan was opened from a different linked clone.                                                       |
+| `planningPreparation(location)`                             | Tells the host whether to prepare planning through a session or through the admitted workflow. An absent result means no further checkout preparation is needed.                                                                                                       |
+| `withPlanningWorkflow(cwd, planName, location, prepare)`    | Admits the inspected local Plan and checks the same name, identity, and revision under workflow locks before the host prepares its checkout.                                                                                                                           |
+| `needsSessionPlanningWorktree(attrs)`                       | Reports whether a target-backed retained Plan needs an isolated planning checkout when its session starts.                                                                                                                                                             |
 
 `CheckoutPlanLocationOptions.loadFromTarget` selects the published child family, even when a sibling copy is present
 in its parent's planning checkout. Existing registered child documents and their verified identity retain priority.
 
-| Location property | Meaning |
-| --- | --- |
-| `registryRoot` | The original checkout associated with the selected Plan location. |
-| `documentRoot` | The checkout or logical document directory returned for this lookup. |
-| `plan` | The loaded Plan, or `null` when absent or archived under the selected authority. |
-| `archived` | The selected authority holds an archived Plan. |
-| `missingExecutionCheckout` | A passive read found a Git snapshot for the recorded checkout that is missing on disk. |
-| `access` | An opaque local Plan access handle. It preserves the selected identity and document generation for later admission. |
-| `parentDocument` | The Sequence child was read from its parent's registered document checkout. |
-| `planningNotStarted` | The Plan still needs an isolated planning checkout. |
-| `publishedSnapshot` | The selected document is a target-branch snapshot. |
-| `resumeInterruptedPreparation` | The selected authority recorded execution evidence that the action can check for resumption. |
+| Location property              | Meaning                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `registryRoot`                 | The original checkout associated with the selected Plan location.                                                   |
+| `documentRoot`                 | The checkout or logical document directory returned for this lookup.                                                |
+| `plan`                         | The loaded Plan, or `null` when absent or archived under the selected authority.                                    |
+| `archived`                     | The selected authority holds an archived Plan.                                                                      |
+| `missingExecutionCheckout`     | A passive read found a Git snapshot for the recorded checkout that is missing on disk.                              |
+| `access`                       | An opaque local Plan access handle. It preserves the selected identity and document generation for later admission. |
+| `parentDocument`               | The Sequence child was read from its parent's registered document checkout.                                         |
+| `planningNotStarted`           | The Plan still needs an isolated planning checkout.                                                                 |
+| `publishedSnapshot`            | The selected document is a target-branch snapshot.                                                                  |
+| `resumeInterruptedPreparation` | The selected authority recorded execution evidence that the action can check for resumption.                        |
 
 The local catalog lookup checks name, identity and revision under its read lock. Ambiguous worktrees, conflicting
-identities, and missing registered documents retain their errors. The lookup leaves retained Git and checkout files
-untouched. Host actions still prepare worktrees and repair missing execution directories.
-[Checkout Plan access](checkout-plan-access.md) · [Checkout Plan documents](checkout-plan-documents.md) ·
-[Execution worktree rescue](../../../src/shared/workflow/execution-worktree-rescue.ts)
+identities, and missing registered documents retain their errors. Location inspection leaves Git refs, checkout
+files, and controller state untouched.
+
+## Missing execution checkouts
+
+`ExecutionPlanSnapshotSource` carries `planName`, optional `planId`, `branch`, and `baseCommit`.
+`MissingExecutionCheckoutAttempt` adds the observed attempt `id` and recorded checkout `path`.
+`MissingExecutionCheckoutRecovery` is `{ recovered: true, sourceRef: string }` or
+`{ recovered: false, reason: string }`. Git evidence lookup errors that prevent reading a snapshot still propagate.
+A Runtime failure or existing checkout path produces a recovery reason. The planning method returns `void` and
+continues to normal Plan selection after a recovery result. Ambiguous registry selection and unavailable Git
+evidence still surface through the action.
+
+Plans examines local refs and commits without fetching missing objects. The recorded branch takes precedence.
+Rescue requires a single tip after grouping refs that name the same commit and excluding ancestor tips. The rescue
+commit must contain the matching Plan ID and execution status and descend from the recorded base. Project Runtime
+rechecks the observed attempt and source under its mutation lock, owns the reattachment journal and Git writes,
+and can prove a stale Plan ID only on the recorded branch using the canonical backpointer. Passive reads never
+reattach a checkout. Canonical Session planning still follows managed Plan preparation and its existing original
+execution admission. [Checkout Plan access](checkout-plan-access.md) ·
+[Checkout Plan documents](checkout-plan-documents.md) ·
+[Project Runtime reattachment](../../../packages/project-runtime/worktree-reattach.ts)

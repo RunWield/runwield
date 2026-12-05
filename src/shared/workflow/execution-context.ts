@@ -9,7 +9,7 @@ import {
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
 import { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "../../plan-store/index.ts";
-import { recoverMissingExecutionWorktree } from "./execution-worktree-rescue.ts";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { preparePlanController } from "../../plan-store/index.ts";
 import { resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -649,7 +649,7 @@ async function resolveValidationExecutionContextInScope({
         return blocked("worktree_path_mismatch", "Git does not attach the recorded branch at the recorded path.");
     }
     if (!canonicalRegistryPath && !canonicalWorktreePath) {
-        const restored = await recoverMissingExecutionWorktree(projectRoot, registryEntry);
+        const restored = await checkoutPlanLocations.recoverMissingExecutionCheckout(projectRoot, registryEntry);
         if (restored.recovered) {
             canonicalRegistryPath = await findExistingProjectPath(registryEntry.path);
             canonicalWorktreePath = canonicalRegistryPath;
