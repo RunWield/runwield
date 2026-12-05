@@ -14,7 +14,6 @@ import { git } from "../git-test-fixture.ts";
 import {
     editCheckoutPlanBody,
     importPlans,
-    loadPlanDetail,
     openProjectPlanLifecycle,
     savePlanBodyById,
 } from "../../plan-store/index.ts";
@@ -191,7 +190,17 @@ test("project body edits and resumed workflow share the original imported Plan",
         notEqual(live.revision, canonical.revision);
         equal(live.body, "# Live execution\n");
         const liveHash = await hashPlanBody(live.body);
-        const { path: packagePath } = await read(identity, planId);
+        const { path: packagePath, documents } = await read(identity, planId);
+        const validation = documents.find((document) => document.name === "validation.md");
+        ok(validation);
+        const preview = await checkoutPlanAccess.captureReadContext({ preserveSelection: false })(root, () =>
+            checkoutPlanDocuments.readReviewPresentation(planId),
+        );
+        ok(preview);
+        equal(preview.plan, live.body);
+        equal(preview.linkedFiles["context.md"], live.body);
+        equal(preview.linkedFiles["validation.md"], new TextDecoder().decode(validation.bytes));
+
         const packageBytes = await tree(packagePath);
         const refs = await git(root, ["show-ref"]);
         const body = "# Browser replacement\n";
@@ -263,7 +272,7 @@ test("project body edits and resumed workflow share the original imported Plan",
 
         const workflowBody = "# Resumed workflow replacement\n";
         const retained = await checkoutPlanAccess.withWorkflow(root, live.name, async () => {
-            const current = (await loadPlanDetail(root, planId)).resource;
+            const current = (await checkoutPlanDocuments.readDetail(root, planId)).resource;
             equal(current.body, winningBody);
             return await editCheckoutPlanBody(root, planId, {
                 body: workflowBody,
@@ -307,7 +316,7 @@ test("the Project editor preserves original delimiters and exact body whitespace
         equal(await fs.readFile(checkoutPath, "utf8"), header + secondBody);
         equal((await store.read(planId)).body, secondBody);
         await checkoutPlanAccess.withWorkflow(root, observed.name, async () => {
-            equal((await loadPlanDetail(root, planId)).resource.body, secondBody);
+            equal((await checkoutPlanDocuments.readDetail(root, planId)).resource.body, secondBody);
             equal((await checkoutPlanDocuments.open(fixture.execution).load(observed.name))?.body, secondBody);
         });
     } finally {

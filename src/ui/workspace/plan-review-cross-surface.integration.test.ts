@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { join } from "node:path";
@@ -188,7 +189,6 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
     const { packageFixture, create, read } = await import("../../shared/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { submitPlanForReview } = await import("../review/plan-review.ts");
-    const { savePlanDocument } = await import("../../plan-store/index.ts");
     const { equal } = await import("node:assert/strict");
     const f = await packageFixture();
     const abort = new AbortController();
@@ -250,7 +250,12 @@ test("ordinary Core browser review rejects a concurrent package edit and reloads
             async () => (await checkoutPlanDocuments.open(f.root).load("one"))!,
         );
         await checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
-            savePlanDocument("plan-one", "validation.md", first.revision, "# Changed validation\n"),
+            checkoutPlanUpdates.savePackageDocument(
+                "plan-one",
+                "validation.md",
+                first.revision,
+                "# Changed validation\n",
+            ),
         );
         const url = new URL(surface.url);
         url.pathname = "/api/review/decision";

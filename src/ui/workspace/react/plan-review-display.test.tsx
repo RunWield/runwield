@@ -1,5 +1,6 @@
 // @ts-nocheck: Browser tests install happy-dom globals around the real review surface.
 import { test } from "node:test";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { act } from "react";
 import { assertEquals, assertStringIncludes } from "../../../testing/assertions.ts";
 import { withReview } from "./plan-review-test-dom.tsx";
@@ -133,3 +134,203 @@ test("package evidence links open canonical context in the shared reader without
         packagePayload,
     );
 });
+
+for (const [surface, mode] of [
+    ["Standalone", "workflow"],
+    ["Workspace", "workspace"],
+] as const) {
+    test(`${surface} Sequence child links resolve their own documents before and after a review refresh`, async () => {
+        const { packageFixture, create } = await import("../../../shared/testing/plan-package-fixture.ts");
+        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
+        const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
+        const { createOwnerWorkspaceApp, createReviewWorkspaceApp } = await import("../server.ts");
+        const { openOwnerCoordinationStore } = await import("../../../shared/owner-coordination/index.ts");
+        const fixture = await packageFixture();
+        const parentContext = "# Sequence overview\n\nParent context.\n";
+        const childContext =
+            "# Child Plan\n\nChild context.\n\n[Context](context.md) and [Validation](validation.md).\n";
+        const parentValidation = "# Parent validation\n";
+        const childValidation = "# Child validation\n";
+        const linkedFiles = { "context.md": parentContext, "validation.md": parentValidation };
+        const sequenceDocuments = [
+            {
+                planId: "overview",
+                planName: "sequence",
+                plan: parentContext,
+                frontmatter: { classification: "PROJECT", type: "sequence" },
+            },
+            {
+                planId: "child",
+                planName: "sequence/child",
+                plan: childContext,
+                frontmatter: { classification: "PLANNED_CHANGE" },
+            },
+        ];
+        const payload = {
+            ...packagePayload,
+            mode,
+            projectId: fixture.identity.projectId,
+            token: "sequence-links",
+            linkedFiles,
+            sequenceDocuments,
+            savedConversation: true,
+            reviewRevision: 0,
+            reviewRevisionUrl: "/revision",
+        };
+        let snapshot = { revision: 0, reviewRevision: 0, pending: false, events: [], turns: [], sequenceDocuments };
+        const nativeFetch = globalThis.fetch;
+        const origin = "http://127.0.0.1:8787";
+        let ownerApp;
+        let ownerStore;
+        try {
+            const parent = await create(fixture.identity, {
+                planId: "overview",
+                name: "sequence",
+                definition: { classification: "PROJECT", type: "sequence", status: "draft" },
+                documents: linkedFiles,
+            });
+            await create(fixture.identity, {
+                planId: "child",
+                name: "sequence/child",
+                parentPlanId: parent.metadata.planId,
+                documents: { "context.md": childContext, "validation.md": childValidation },
+            });
+            const access = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+            await access(fixture.root, async () => {
+                for (const document of sequenceDocuments) {
+                    document.revision = (await checkoutPlanDocuments.readPackageDocument(document.planId)).revision;
+                }
+            });
+            let cookie;
+            if (mode === "workspace") {
+                ownerStore = openOwnerCoordinationStore({ dbPath: ":memory:" });
+                assertEquals(ownerStore.projects.register({ root: fixture.root }).projectId, payload.projectId);
+                const pairing = ownerStore.createPairingRequest();
+                ownerStore.approvePairingRequest(pairing.code);
+                const device = ownerStore.claimPairingRequest(pairing.proof);
+                cookie = `rw_owner_device=${encodeURIComponent(device.credential)}`;
+                ownerApp = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store: ownerStore });
+            }
+            const handler = (
+                ownerApp ??
+                createReviewWorkspaceApp({
+                    cwd: fixture.root,
+                    token: payload.token,
+                    reviewType: "plan",
+                    reviewPayload: { ...payload, plan: parentContext },
+                })
+            ).handler();
+            await withReview(
+                async ({ container, button }) => {
+                    const browserFetch = globalThis.fetch;
+                    let pendingRead;
+                    globalThis.fetch = async (url, options) => {
+                        let response;
+                        if (
+                            String(url).startsWith("/api/file-content") ||
+                            String(url).startsWith("/api/owner/projects/")
+                        ) {
+                            response = await handler(
+                                new Request(new URL(url, origin), {
+                                    ...options,
+                                    headers: cookie ? { ...options?.headers, cookie } : options?.headers,
+                                }),
+                            );
+                        } else if (String(url).startsWith("data:")) {
+                            response = await nativeFetch(url, options);
+                        } else {
+                            return await browserFetch(url, options);
+                        }
+                        pendingRead?.resolve({
+                            path: String(url),
+                            status: response.status,
+                            body: await response.json(),
+                        });
+                        // This test exercises link requests and the handler, independent of the file viewer's renderer.
+                        return Response.json({ codeFile: false });
+                    };
+                    const panel = () => container.querySelector('[role="tabpanel"]:not([hidden])');
+                    const open = async (label) => {
+                        const link = [...panel().querySelectorAll("a")].find((node) => node.textContent === label);
+                        pendingRead = Promise.withResolvers();
+                        let result;
+                        await act(async () => {
+                            link.click();
+                            result = await Promise.race([
+                                pendingRead.promise,
+                                new Promise((resolve) => setTimeout(resolve, 1500)),
+                            ]);
+                        });
+                        return result;
+                    };
+                    const openContext = async (expected) => {
+                        const result = await open("Context");
+                        assertEquals(result?.body.contents, expected);
+                        assertEquals(result.path.startsWith("data:"), true);
+                    };
+                    const openValidation = async (revision, expected) => {
+                        const result = await open("Validation");
+                        const target = new URL(result.path, origin);
+                        assertEquals(
+                            target.pathname,
+                            mode === "workspace"
+                                ? `/api/owner/projects/${payload.projectId}/files/content`
+                                : "/api/file-content",
+                        );
+                        const params = target.searchParams;
+                        assertEquals(params.get("planId"), "child");
+                        assertEquals(params.get("planRevision"), revision);
+                        assertEquals(result.status, expected ? 200 : 409);
+                        if (expected) assertEquals(result.body.contents, expected);
+                        else assertStringIncludes(result.body.error, "Refresh the review");
+                    };
+                    await act(() => button("1. Child Plan").focus());
+                    const originalRevision = sequenceDocuments[1].revision;
+                    await openContext(childContext);
+                    await openValidation(originalRevision, childValidation);
+
+                    const revisedContext = childContext.replace("Child context.", "Refreshed child context.");
+                    const refreshedRevision = await access(fixture.root, async () => {
+                        const saved = await checkoutPlanUpdates.savePackageDocument(
+                            "child",
+                            "context.md",
+                            originalRevision,
+                            revisedContext,
+                        );
+                        const validated = await checkoutPlanUpdates.savePackageDocument(
+                            "child",
+                            "validation.md",
+                            saved.revision,
+                            "# Refreshed child validation\n",
+                        );
+                        return validated.revision;
+                    });
+                    await openContext(childContext);
+                    await openValidation(originalRevision);
+                    snapshot = {
+                        ...snapshot,
+                        revision: 1,
+                        reviewRevision: 1,
+                        sequenceDocuments: [
+                            sequenceDocuments[0],
+                            { ...sequenceDocuments[1], plan: revisedContext, revision: refreshedRevision },
+                        ],
+                    };
+                    await act(async () => {
+                        await new Promise((resolve) => setTimeout(resolve, 800));
+                    });
+                    assertStringIncludes(panel().textContent, "Refreshed child context.");
+                    await act(() => button("View").click());
+                    await openContext(revisedContext);
+                    await openValidation(refreshedRevision, "# Refreshed child validation\n");
+                },
+                parentContext,
+                { payload, conversation: () => snapshot },
+            );
+        } finally {
+            await ownerApp?.close();
+            ownerStore?.close();
+            await fixture.cleanup();
+        }
+    });
+}

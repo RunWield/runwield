@@ -19,7 +19,7 @@ import {
 } from "@runwield/workflow/state";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
-import { planControllerRoot } from "../../plan-store/index.ts";
+
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
@@ -224,7 +224,7 @@ async function settleValidation(
 ): Promise<void> {
     // Publication can remove the execution checkout before controller settlement.
     // Canonical controller state remains owned by the admitted Project.
-    planCwd = planControllerRoot(result.kind === "verified" ? args.projectRoot : planCwd);
+    planCwd = checkoutPlanAccess.controllerRoot(result.kind === "verified" ? args.projectRoot : planCwd);
     const decision =
         args.hostResume?.kind === "decision" && (result.kind === "paused" || result.kind === "failed")
             ? {

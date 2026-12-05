@@ -1,11 +1,14 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import {
+    checkoutPlanDocuments,
+    type CheckoutPlanDetail,
+    type PlanDocumentView,
+} from "@runwield/plans/checkout-plan-documents";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { PlanActionName } from "@runwield/workflow/plan-actions";
-import { loadPlanDetail as readPlanDetail } from "../../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
@@ -274,7 +277,7 @@ interface PlanSummaryResource extends Partial<Pick<PlanResource, "readAvailabili
 }
 
 export interface PlanDetailResource extends PlanSummaryResource, Partial<Pick<PlanResource, "body" | "markdown">> {
-    packageDocument?: Awaited<ReturnType<typeof import("../../../plan-store/index.ts").readPlanDocuments>>;
+    packageDocument?: PlanDocumentView;
     bodyHash?: string;
     workspaceKey?: string;
     capabilities?: PlanDetailCapabilities;
@@ -600,23 +603,20 @@ async function loadWorkspaceDetailInProject(cwd: string, planId: string, options
             (candidate) => !candidate.planId && candidate.planName === options.documentName,
         );
         if (!resource) throw new Error("Plan document not found.");
-        const { assertReadablePlanResource } = await import("./project-artifacts.ts");
-        await assertReadablePlanResource(cwd, resource);
+        await checkoutPlanDocuments.assertReadableResource(cwd, resource);
         return serializePlanDetail({ ...resource, capabilities: { bodyEditing: false } });
     }
-    const detail = await readPlanDetail(cwd, planId, options.reviewOnly);
+    const detail = await checkoutPlanDocuments.readDetail(cwd, planId, options.reviewOnly);
     if (options.reviewOnly) return serializeReviewDetail(detail);
     return serializeEditableDetail(detail, await checkoutPlanDocuments.open(cwd).resources(), cwd);
 }
 
-type LoadedPlanDetail = Awaited<ReturnType<typeof readPlanDetail>>;
-
-function serializeReviewDetail({ resource, document: packageDocument }: LoadedPlanDetail) {
+function serializeReviewDetail({ resource, document: packageDocument }: CheckoutPlanDetail) {
     return { ...serializePlanDetail({ ...resource, packageDocument }), path: resource.path };
 }
 
 async function serializeEditableDetail(
-    { resource, document: packageDocument, bodyEditing }: LoadedPlanDetail,
+    { resource, document: packageDocument, bodyEditing }: CheckoutPlanDetail,
     resources: PlanSummaryResource[],
     workspaceRoot: string,
 ) {

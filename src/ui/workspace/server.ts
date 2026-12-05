@@ -1,3 +1,5 @@
+import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecords } from "@runwield/plans/work-records";
 import { parseProjectId } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -14,10 +16,9 @@ import type { ReviewPayload, ReviewRequestState } from "./routes/api/review-hand
 import type { ReviewAgentPayload } from "./routes/api/review-agent-handlers.ts";
 import type { CodeReviewStatus } from "../review/review-launcher.ts";
 import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectParams } from "./routes/owner-api.ts";
-import { readPlanReviewPresentation, planControllerRoot } from "../../plan-store/index.ts";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { readPlanDocumentLink } from "../../plan-store/index.ts";
+
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "../../shared/http-server.ts";
 import { env, versions } from "node:process";
@@ -324,7 +325,7 @@ export function createRemoteWorkspaceApp(options: RemoteWorkspaceAppOptions = { 
 }
 
 export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
-    const admissionRoot = planControllerRoot("") || undefined;
+    const admissionRoot = checkoutPlanAccess.controllerRoot("") || undefined;
     const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const app = createWorkspaceRouter<OwnerWorkspaceRouterState>();
     const store = options.store;
@@ -757,20 +758,30 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                         if (typeof reviewPayload.planId === "string") {
                             try {
                                 const planId = url.searchParams.get("planId") || reviewPayload.planId;
-                                const allowedIds = new Set([
-                                    reviewPayload.planId,
-                                    ...(reviewPayload.sequenceDocuments || []).map((document) => document.planId),
-                                ]);
-                                if (!allowedIds.has(planId))
+                                const sequenceDocument = reviewPayload.sequenceDocuments?.find(
+                                    (document) => document.planId === planId,
+                                );
+                                if (planId !== reviewPayload.planId && !sequenceDocument)
                                     return Response.json({ error: "Plan is outside this review." }, { status: 403 });
-                                const document = await readPlanDocumentLink(planId, url.searchParams.get("path") || "");
-                                if (document)
+                                const document = await checkoutPlanDocuments.readLink(
+                                    planId,
+                                    url.searchParams.get("path") || "",
+                                    {
+                                        expectedRevision: sequenceDocument
+                                            ? url.searchParams.get("planRevision") || undefined
+                                            : undefined,
+                                    },
+                                );
+                                if (document) {
                                     return Response.json({
                                         codeFile: true,
                                         contents: document.body,
                                         filepath: document.resource,
                                     });
-                            } catch {
+                                }
+                            } catch (error) {
+                                if (error instanceof ProjectStorePreconditionError)
+                                    return Response.json({ error: error.message }, { status: 409 });
                                 return Response.json(
                                     { error: "Document link is outside this Project." },
                                     { status: 403 },
@@ -961,7 +972,7 @@ async function currentReviewPagePayload({
     refreshPlanPresentation,
 }: CurrentReviewPagePayloadOptions) {
     if (reviewType === "plan" && refreshPlanPresentation && typeof reviewPayload.planId === "string") {
-        const presentation = await readPlanReviewPresentation(reviewPayload.planId);
+        const presentation = await checkoutPlanDocuments.readReviewPresentation(reviewPayload.planId);
         if (presentation) Object.assign(reviewPayload, presentation);
     }
     const payload: WorkspaceReviewPayload = { ...reviewPayload, token, mode: "workflow" };

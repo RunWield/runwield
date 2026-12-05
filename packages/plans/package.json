@@ -36,6 +36,7 @@
         "./checkout-workflow-reference": "./checkout-workflow-reference.ts",
         "./checkout-plan-identity": "./checkout-plan-identity.ts",
         "./checkout-plan-documents": "./checkout-plan-documents.ts",
+        "./session-artifacts": "./session-artifacts.ts",
         "./checkout-plan-locations": "./checkout-plan-locations.ts",
         "./checkout-publication": "./checkout-publication.ts",
         "./checkout-access": "./checkout-access.ts",

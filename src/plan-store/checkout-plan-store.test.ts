@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
@@ -18,13 +19,7 @@ import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-    openPlanLifecycleForCheckout,
-    readPlanDocuments,
-    savePlanProse,
-    withPlanSubmission,
-    type PlanSubmissionDocument,
-} from "./index.ts";
+import { openPlanLifecycleForCheckout, withPlanSubmission, type PlanSubmissionDocument } from "./index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
@@ -439,7 +434,7 @@ test("local Plan ID operations stay exact when another Plan has that name", asyn
         const validation = await checkoutPlanAccess.withWorkflow(
             fixture.root,
             created.name,
-            () => readPlanDocuments(created.planId, "validation.md"),
+            () => checkoutPlanDocuments.readPackageDocument(created.planId, "validation.md"),
             created.planId,
         );
         equal(validation.body, "# Updated validation\n");
@@ -572,7 +567,7 @@ test("an admitted submodule and its linked checkout select their own Plan instea
             const current = await checkoutPlanDocuments.open(child).load(own.name);
             equal(current?.attrs.planId, own.planId);
             ok(current);
-            await savePlanProse(child, own.name, newBody, current.revision);
+            await checkoutPlanUpdates.saveProse(child, own.name, newBody, current.revision);
         });
         equal((await childStore.read(own.planId)).body, newBody);
         equal((await parentStore.read(parent.planId)).body, parent.body);
@@ -648,7 +643,7 @@ test("a prose save rechecks its checkout when another Project has the same Plan"
 
         await owner.withWorkflow(planId, name, async () => {
             await rejects(
-                savePlanProse(second.root, name, "# Wrong Project\n", before[1].revision),
+                checkoutPlanUpdates.saveProse(second.root, name, "# Wrong Project\n", before[1].revision),
                 /different Project/,
             );
         });
@@ -661,11 +656,11 @@ test("a prose save rechecks its checkout when another Project has the same Plan"
         equal(linkedOwner.identity.projectId, first.identity.projectId);
         equal(linkedOwner.identity.repositoryId, first.identity.repositoryId);
         await owner.withWorkflow(planId, name, async () => {
-            await savePlanProse(linked, name, "# Right Project\n", before[0].revision);
+            await checkoutPlanUpdates.saveProse(linked, name, "# Right Project\n", before[0].revision);
         });
         equal((await owner.read(planId)).body, "# Right Project\n");
         deepEqual(await other.read(planId), before[1]);
-        await savePlanProse(second.root, name, "# Independent Project\n", before[1].revision);
+        await checkoutPlanUpdates.saveProse(second.root, name, "# Independent Project\n", before[1].revision);
         equal((await other.read(planId)).body, "# Independent Project\n");
     } finally {
         await Promise.all([first.cleanup(), second.cleanup()]);

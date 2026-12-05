@@ -15,6 +15,7 @@ import { operationHash } from "./operation-receipts.ts";
 import { checkoutPlanIdentity, PlanAccessMismatchError } from "./project-store-binding.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog, withPackageWorkflow } from "./project-workflow-access.ts";
 import {
+    currentPackageProject,
     currentPackageSelection,
     preparePackageWorkflow,
     samePackageWorkflowOwner,
@@ -407,12 +408,25 @@ async function discoverDocumentRoot(projectRoot: string, planArg: string): Promi
     return undefined;
 }
 
+/** Check whether the admitted Workflow selects this durable Plan ID. */
+function selectsPlan(planId: string | undefined): boolean {
+    return Boolean(planId && currentPackageSelection()?.planId === planId);
+}
+
+/** Choose the controller root that survives cleanup of an admitted execution checkout. */
+function controllerRoot(fallback: string): string {
+    const owner = currentPackageProject();
+    return owner ? projects.home.storeLocation(owner) : fallback;
+}
+
 /** Checkout-bound Plan admission, saved continuations, and passive reads. */
 export const checkoutPlanAccess = {
     select: selectPlanAccess,
     capture: capturePlanAccess,
     withAccess: withPlanAccess,
     hasCanonicalAccess: hasCanonicalPlanAccess,
+    selectsPlan,
+    controllerRoot,
     withWorkflow: withLocalPlanWorkflow,
     requiresWorkflow: requiresPlanWorkflow,
     captureExecutionContext: capturePlanExecutionContext,

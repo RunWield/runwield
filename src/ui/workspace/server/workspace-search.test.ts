@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { workRecords } from "@runwield/plans/work-records";
@@ -26,7 +27,6 @@ import { platform, tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../../testing/assertions.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "../../../shared/sqlite.ts";
-import { savePlanProse } from "../../../plan-store/index.ts";
 
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import { defineCommittedGitFixture, git } from "../../../shared/git-test-fixture.ts";
@@ -405,13 +405,13 @@ test("nested and execution-worktree Plan writes refresh searchable content befor
         assertEquals(await found("Fallow refresh"), true);
         const first = await checkoutPlanDocuments.open(fixture.root).load(name);
         if (!first) throw new Error("Missing authored child Plan.");
-        await savePlanProse(fixture.root, name, "# Marigold refresh\n", first.revision);
+        await checkoutPlanUpdates.saveProse(fixture.root, name, "# Marigold refresh\n", first.revision);
         assertEquals(await found("Marigold refresh"), true);
         await git(fixture.root, ["worktree", "add", "--detach", executionRoot, "HEAD"]);
         assertEquals((await projects.checkout.admit(executionRoot)).kind, "existing");
         const current = await checkoutPlanDocuments.open(executionRoot).load(name);
         if (!current) throw new Error("The linked worktree could not resolve the child Plan.");
-        await savePlanProse(executionRoot, name, "# Mica refresh\n", current.revision);
+        await checkoutPlanUpdates.saveProse(executionRoot, name, "# Mica refresh\n", current.revision);
         assertEquals(await found("Mica refresh"), true);
     } finally {
         await fixture.close();
@@ -933,7 +933,7 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
         const current = await checkoutPlanDocuments.open(dir).load("epic/child");
-        await savePlanProse(dir, "epic/child", "# Updated child\n", current!.revision);
+        await checkoutPlanUpdates.saveProse(dir, "epic/child", "# Updated child\n", current!.revision);
         assertEquals((await fsStat(marker)).isFile(), true);
         await fsRm(marker);
         const executionRoot = join(dir, "execution-worktree");

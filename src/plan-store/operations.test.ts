@@ -8,7 +8,7 @@ import { plans } from "@runwield/plans";
 import { assertPlanFixtureInput, capturePlanFixtureInput } from "../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import { readPlanDocuments, operatePlanFile } from "./index.ts";
+import { operatePlanFile } from "./index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
@@ -47,7 +47,7 @@ test("competing authoring commands preserve one complete context and validation 
         equal(results.filter((result) => result.status === "rejected").length, 1);
         const saved = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "proposal", () =>
-            readPlanDocuments(saved.attrs.planId!, "validation.md"),
+            checkoutPlanDocuments.readPackageDocument(saved.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${saved.markdown.slice(2).trim()} checks\n`);
         equal(saved.attrs.status, "draft");
@@ -444,8 +444,6 @@ test("execution reservation binds the target once and resumes frozen documents a
     }
 });
 
-import { savePlanProse } from "./index.ts";
-
 test("public prose and definition writes enforce revisions while long-lived reads refresh", async () => {
     const fixture = await packageFixture();
     try {
@@ -461,14 +459,14 @@ test("public prose and definition writes enforce revisions while long-lived read
             { expectedRevision: before.revision },
         );
         await rejects(
-            savePlanProse(fixture.root, "proposal", "# Lost update\n", before.revision),
+            checkoutPlanUpdates.saveProse(fixture.root, "proposal", "# Lost update\n", before.revision),
             /changed|stale|revision/i,
         );
         const current = await readContext(fixture.root, () =>
             checkoutPlanDocuments.open(fixture.root).load("proposal"),
         );
         equal(current!.attrs.summary, "New title");
-        await savePlanProse(fixture.root, "proposal", "# Current prose\n", current!.revision);
+        await checkoutPlanUpdates.saveProse(fixture.root, "proposal", "# Current prose\n", current!.revision);
         const after = (await checkoutPlanDocuments.open(fixture.root).load("proposal"))!;
         equal(after.markdown, "# Current prose\n");
         equal(after.attrs.status, "draft");
@@ -504,7 +502,7 @@ test("simultaneous first creation serializes catalog discovery and keeps complet
         equal(raced.filter((entry) => entry.status === "rejected").length, 1);
         const first = (await checkoutPlanDocuments.open(fixture.root).load("first"))!;
         const validation = await checkoutPlanAccess.withWorkflow(fixture.root, "first", () =>
-            readPlanDocuments(first.attrs.planId!, "validation.md"),
+            checkoutPlanDocuments.readPackageDocument(first.attrs.planId!, "validation.md"),
         );
         equal(validation.body, `${first.body.slice(2).trim()} checks\n`);
         await Promise.all(

@@ -22,7 +22,6 @@ const checkoutPlanStoreHosts = new Set([
     "src/plan-store/checkout-presentation.ts",
     "src/plan-store/project-lifecycle.ts",
     "src/plan-store/sequence-review.test.ts",
-    "src/plan-store/session-artifacts.ts",
     "src/shared/testing/plan-query-fixture.ts",
     "src/shared/workflow/package-generated-artifact.test.ts",
     "src/shared/workflow/plan-executor.integration.test.ts",
@@ -156,6 +155,7 @@ const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
         "withPackageProject",
     ],
     [checkoutWorkflowAccess]: [
+        "currentPackageProject",
         "currentPackageSelection",
         "preparePackageWorkflow",
         "samePackageWorkflowOwner",
@@ -232,6 +232,7 @@ const checkoutPlanReadAccess = "packages/plans/project-plan-read-access.ts";
 const transitionRecovery = "packages/plans/transition-recovery.ts";
 const localPlanOwner = "packages/plans/local-plan-owner.ts";
 const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
+const planSessionArtifacts = "packages/plans/session-artifacts.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
 const checkoutMutations = "src/plan-store/checkout-mutations.ts";
@@ -300,8 +301,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
         "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
-        [checkoutPlanUpdates]: ["updatePlanFrontMatter"],
-        "src/plan-store/documents.ts": ["saveRetainedCheckoutProse", "writePlanMarkdownWithRevisionLocked"],
+        [checkoutPlanUpdates]: ["savePlanProse", "updatePlanFrontMatter"],
+        [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
         [checkoutExecution]: ["updatePlanFrontMatter"],
@@ -342,7 +343,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutDocumentCatalog]: ["checkoutPlanDocumentFiles"],
         "src/plan-store.ts": ["checkoutPlanDocumentFiles"],
         "src/plan-store/doctor.ts": ["checkoutPlanDocumentFiles"],
-        "src/plan-store/resources.ts": ["checkoutPlanDocumentFiles"],
         [reviewSnapshots]: ["checkoutPlanDocumentFiles"],
         "src/plan-store.test.ts": ["checkoutPlanDocumentFiles"],
     },
@@ -362,7 +362,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/doctor.ts": ["inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
         [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
-        "src/plan-store/resources.ts": ["loadTargetPlan"],
         "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
         "src/shared/workflow/planning-target.ts": ["resolveExistingTargetSnapshot"],
         "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
@@ -389,6 +388,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "listPlans",
             "listPlansWithTargetChildren",
             "listPlanResources",
+            "loadTargetPlan",
             "readLocalArchivedPlan",
             "readPlanResourceCatalog",
         ],
@@ -549,6 +549,7 @@ const privateMembers = new Set([
     checkoutPlanLocations,
     checkoutWorkflowPreparation,
     checkoutPlanUpdates,
+    planSessionArtifacts,
     checkoutAccessHost,
     publishedSources,
     checkoutPlanRead,
@@ -670,10 +671,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
     "src/plan-store/archive-retention.ts": ["readLocalHomeStore"],
     [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
-    "src/plan-store/documents.ts": ["readLocalHomeStore"],
-    "src/plan-store/resources.ts": ["readLocalHomeStore"],
     "src/plan-store/retention.ts": ["readLocalHomeStore"],
-    "src/plan-store/session-artifacts.ts": ["readLocalHomeStore"],
+    [planSessionArtifacts]: ["readLocalHomeStore"],
     [projectStoreCollections]: ["readLocalHomeStore"],
     [workRecordIndexStorage]: ["readLocalHomeStore"],
     [workRecordSearch]: ["readLocalHomeStore"],
@@ -684,7 +683,8 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/sequence-review.ts": ["projectPlanDocuments"],
     "src/plan-store.ts": ["projectPlanDocuments"],
     "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
-    "src/plan-store/documents.ts": ["projectPlanDocuments", "PlanDocumentView"],
+    [checkoutDocumentCatalog]: ["projectPlanDocuments", "PlanDocumentView", "PlanEditorDocument"],
+    [checkoutPlanUpdates]: ["projectPlanDocuments", "PlanDocumentView"],
     [projectPlanAuthoring]: ["projectPlanDocuments"],
     "src/plan-store/registered-documents.ts": ["projectPlanDocuments"],
 };
@@ -713,7 +713,31 @@ const movedPublicationMembers = new Set([
     "settlePackageInPlace",
     "settlePlanPublicationRecording",
 ]);
+const retiredDocumentFacades = new Set([
+    "src/plan-store/documents.ts",
+    "src/plan-store/resources.ts",
+    "src/plan-store/session-artifacts.ts",
+]);
 const movedCheckoutDocumentMembers = new Set([
+    "assertAuthorizedPlanPath",
+    "assertReadablePlanResource",
+    "isCurrentPlan",
+    "isPlanSessionArtifactReference",
+    "loadPlanDetail",
+    "loadReviewPlanDocument",
+    "planControllerRoot",
+    "planSessionArtifactAlias",
+    "PlanDocumentIdentity",
+    "preparePlanRepairDraft",
+    "readLocalPlanEditor",
+    "readPlanDocumentLink",
+    "readPlanDocuments",
+    "readPlanResource",
+    "readPlanReviewPresentation",
+    "readPlanSessionArtifact",
+    "RegisteredPlanSessionProject",
+    "savePlanDocument",
+    "savePlanProse",
     "PlanBodyResource",
     "listSelectablePlanDocuments",
     "planDocumentReference",
@@ -1052,6 +1076,16 @@ function importsNamedMember(specifier: ts.Node, members: ReadonlySet<string>): b
         const { qualifier } = statement.parent;
         return Boolean(qualifier && ts.isIdentifier(qualifier) && members.has(qualifier.text));
     }
+    if (ts.isCallExpression(statement) && statement.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const awaited = statement.parent;
+        if (!ts.isAwaitExpression(awaited)) return false;
+        const declaration = awaited.parent;
+        if (!ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name)) return false;
+        return declaration.name.elements.some((binding) => {
+            const name = binding.propertyName ?? binding.name;
+            return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && members.has(name.text);
+        });
+    }
     const bindings =
         ts.isImportDeclaration(statement) || ts.isJSDocImportTag(statement)
             ? statement.importClause?.namedBindings
@@ -1197,11 +1231,14 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             });
             return;
         }
-        if (target === publicSurface && importsNamedMember(node, movedCheckoutDocumentMembers)) {
+        if (
+            retiredDocumentFacades.has(target) ||
+            (target === publicSurface && importsNamedMember(node, movedCheckoutDocumentMembers))
+        ) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                message: "This checkout document member moved to @runwield/plans/checkout-plan-documents.",
+                message: "Import checkout documents and Plan Session artifacts directly from their Plans entry points.",
             });
             return;
         }
@@ -1360,6 +1397,25 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                     message: "Only named checkout hosts can import the checkout Plan store.",
                 });
+            return;
+        }
+        if (target === planSessionArtifacts) {
+            if (
+                !file.startsWith("packages/plans/") &&
+                (specifier !== "@runwield/plans/session-artifacts" ||
+                    !isAllowedNamedImport(node, [
+                        "planSessionArtifacts",
+                        "PlanSessionArtifact",
+                        "PlanSessionArtifactKind",
+                        "RegisteredPlanSessionProject",
+                    ]))
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import Plan Session artifacts directly from the Plans entry point.",
+                });
+            }
             return;
         }
         if (target === checkoutPlanLocations || target === checkoutDocumentCatalog) {

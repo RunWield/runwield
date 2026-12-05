@@ -12,6 +12,7 @@ import {
 import { Buffer } from "node:buffer";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 import { loadOwnerUsage } from "../server/owner-usage.ts";
 import {
@@ -590,7 +591,11 @@ export async function ownerProjectFileContentApi(ctx: OwnerRouteContext<OwnerSto
             const document = await openRegisteredPlanDocuments(
                 ctx.params.projectId,
                 ctx.state.store.projects,
-            ).documentLink(planId, url.searchParams.get("path") || "");
+            ).documentLink(
+                planId,
+                url.searchParams.get("path") || "",
+                url.searchParams.get("planRevision") || undefined,
+            );
             if (document)
                 return ownerJson({
                     codeFile: true,
@@ -602,7 +607,7 @@ export async function ownerProjectFileContentApi(ctx: OwnerRouteContext<OwnerSto
         const root = requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
         return await reviewFileContentApi(ctx.req, { cwd: root });
     } catch (error) {
-        return ownerErrorJson(error, 404);
+        return ownerErrorJson(error, error instanceof ProjectStorePreconditionError ? 409 : 404);
     }
 }
 

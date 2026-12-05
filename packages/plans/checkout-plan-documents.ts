@@ -1,9 +1,15 @@
+import { realpath } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import type { FrontMatterValue } from "@runwield/parsing/front-matter";
 import { CLI_BIN } from "@runwield/resources/cli-name";
-import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
+import {
+    inspectProjectRuntimeReadAccess,
+    ProjectRuntimeEntryRefusedError,
+    withProjectRuntimeReadScope,
+} from "@runwield/project-runtime/layout";
 import {
     findPlanById as findLocalPlanById,
+    loadTargetPlan,
     listLocalArchivedPlans,
     listLocalPlanDocuments,
     listPlans as listLocalPlans,
@@ -21,11 +27,12 @@ import type {
     PlanResource,
     ReadPlanResourceCatalogResult,
 } from "./project-plan-catalog.ts";
-import { loadPlan as loadLocalPlan, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
+import { assertContainedProjectPath, loadPlan as loadLocalPlan, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
 import {
     canonicalizeStoredPlanName,
     compareChildPlansByOrder,
     hashPlanBody,
+    isPlanId,
     isProjectPlan,
     mergeFrontMatterText,
     normalizePlanId,
@@ -40,15 +47,21 @@ import { listPlanPackages, packageDocumentContent, readPlanPackage } from "./pac
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { checkoutPlanDocumentFiles } from "./checkout-plan-document-files.ts";
 import { bindCheckoutPlanRead, readWorkflowPlanStrict } from "./project-plan-read-access.ts";
-import { checkoutPlanIdentity } from "./project-store-binding.ts";
-import { currentPackageProject } from "./project-workflow-scope.ts";
+import { checkoutPlanIdentity, planStorePreconditions } from "./project-store-binding.ts";
+import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
 import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
-import { PlanAccessMismatchError, PlanNotFoundError } from "./store-errors.ts";
+import { PlanAccessMismatchError, PlanNotFoundError, ProjectStorePreconditionError } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
+import { isSharedPlanLocked } from "./collaboration-lock.ts";
+import type { PlanReviewPresentation } from "./lifecycle.ts";
+import { projectPlanDocuments, type PlanDocumentView, type PlanEditorDocument } from "./project-plan-documents.ts";
+import { assertControllerDocumentAvailable, listControllerDocumentWorktrees } from "./workflow-controller.ts";
 import type { PlanFrontMatter } from "./document.ts";
 import { projects, type ProjectId, type ProjectIdentity } from "@runwield/projects";
 import type { ProjectPlanReadAvailability as PlanReadAvailability } from "./store.ts";
+
+export type { PlanDocumentView, PlanEditorDocument };
 
 export type ResolvedCheckoutPlan = {
     path: string;
@@ -60,6 +73,32 @@ export type ResolvedCheckoutPlan = {
     hasFrontMatter?: boolean;
     readAvailability?: PlanReadAvailability;
 };
+
+/** A Plan selected by its durable ID and, for a retained document, its saved name. */
+export interface PlanDocumentIdentity {
+    planId: string;
+    planName: string;
+}
+
+interface PlanResourceReference {
+    path: string;
+    planName: string;
+    planId?: string;
+}
+
+interface RetainedPlanDocumentView extends Omit<PlanDocumentView, "metadataRevision"> {
+    metadataRevision?: never;
+}
+
+/** A named document from the admitted Plan package or retained checkout. */
+export type CheckoutPlanDocumentView = PlanDocumentView | RetainedPlanDocumentView;
+
+/** The browser resource and the edit capability resolved from the same source. */
+export interface CheckoutPlanDetail {
+    resource: PlanResource | PlanBodyResource;
+    document: PlanEditorDocument | undefined;
+    bodyEditing: boolean;
+}
 
 export type PlanBodyResource = PlanResource & { bodyHash: string };
 
@@ -182,6 +221,185 @@ function listSaved(cwd: string) {
     return listLocalPlanDocuments(cwd);
 }
 
+/** Read package Markdown through the current admitted Project, including archived packages. */
+async function readPackageDocument(planId: string, name = "context.md"): Promise<PlanDocumentView> {
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Package authority requires explicit admission.");
+    return await projectPlanDocuments.forOwner(owner).readPlanDocuments(planId, name);
+}
+
+/** Read a registered editor document, with the checked body hash and revision for context. */
+async function readEditorDocument(planId: string, name: string): Promise<PlanDocumentView | PlanEditorDocument> {
+    const owner = currentPackageProject();
+    if (!owner || name !== "context.md") return await readPackageDocument(planId, name);
+    return (
+        await projectPlanDocuments
+            .forOwner(owner)
+            .readEditor(planStorePreconditions.requireId(planId), { activeOnly: false })
+    ).document;
+}
+
+interface PlanDocumentLinkOptions {
+    context?: "package" | "editor";
+    expectedRevision?: string;
+}
+
+/** Follow a link within the admitted Project and check the displayed revision for this Plan's documents. */
+async function readLink(
+    planId: string,
+    target: string,
+    { context = "package", expectedRevision }: PlanDocumentLinkOptions = {},
+): Promise<PlanDocumentView | PlanEditorDocument | null> {
+    const owner = currentPackageProject();
+    if (!owner) return null;
+    const link = await projectPlanDocuments.forOwner(owner).resolvePlanDocumentLink(planId, target);
+    if (!link) return null;
+    const editorContext = context === "editor" && link.resource === "context.md";
+    if (editorContext && !isPlanId(link.planId)) throw new Error("Linked Plan is missing its durable ID.");
+    const document = editorContext
+        ? await readEditorDocument(link.planId, link.resource)
+        : await readPackageDocument(link.planId, link.resource);
+    if (expectedRevision && document.planId === planId && document.revision !== expectedRevision)
+        throw new ProjectStorePreconditionError("Plan documents changed. Refresh the review.");
+    return document;
+}
+
+/** Read one Plan resource through its admitted source, including retained execution documents. */
+async function readResource(
+    cwd: string,
+    identity: PlanDocumentIdentity,
+    resource = "context.md",
+): Promise<CheckoutPlanDocumentView> {
+    return await readLocalHomeStore<CheckoutPlanDocumentView>(
+        cwd,
+        async () => {
+            if (currentPackageProject()) return await readPackageDocument(identity.planId, resource);
+            if (resource !== "context.md") throw new Error("This Plan has no separate document.");
+
+            const plan = await checkoutPlanDocuments.open(cwd).load(identity.planName);
+            if (!plan || plan.attrs.planId !== identity.planId) throw new Error("The selected Plan is unavailable.");
+            return {
+                planId: identity.planId,
+                planName: identity.planName,
+                resource: "context.md",
+                revision: plan.revision,
+                body: plan.body,
+                writable: !isSharedPlanLocked(plan.attrs),
+                documents: [{ name: "context.md", role: "context" }],
+            };
+        },
+        () => {
+            throw new Error("The selected Plan is unavailable.");
+        },
+    );
+}
+
+async function assertRetainedPlanPath(root: string, path: string, planName: string): Promise<string> {
+    const access = await inspectProjectRuntimeReadAccess(root);
+    if (access.kind === "blocked") throw new ProjectRuntimeEntryRefusedError(access);
+    const attempts =
+        access.kind === "pending"
+            ? []
+            : (await listControllerDocumentWorktrees(root)).filter((entry) => entry.planName === planName);
+    if (!attempts.length) return await assertContainedProjectPath(root, path);
+    if (attempts.length !== 1) throw new Error("Plan document authority is ambiguous.");
+    const attempt = attempts[0];
+    assertControllerDocumentAvailable(attempt);
+    const canonicalPath = await realpath(path);
+    for (const prefix of ["", "archived/"]) {
+        const expectedPath = join(attempt.path, "docs", "plans", `${prefix}${planName}.md`);
+        try {
+            const containedPath = await assertContainedProjectPath(attempt.path, expectedPath);
+            if (containedPath === canonicalPath) return canonicalPath;
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        }
+    }
+    throw new Error("Plan path is not the registered document authority.");
+}
+
+/** Authorize browsing the exact resource, including a checked local Git snapshot. */
+async function assertReadableResource(root: string, resource: PlanResourceReference): Promise<string> {
+    const selection = currentPackageProject();
+    if (selection) {
+        if ((await realpath(root)) !== (await realpath(projects.home.storeLocation(selection))))
+            throw new Error("Plan resource belongs to another Project.");
+        if (!resource.planId) throw new Error("Plan resource identity is missing.");
+        const plan = await selectedPackage({ planId: resource.planId });
+        if (!plan.documents.some((document) => join(plan.path, document.name) === resource.path))
+            throw new Error("Plan resource is not an admitted document.");
+        return resource.path;
+    }
+
+    const snapshot = resource.path.match(/^([a-f0-9]{40,64}):(.+)$/);
+    if (!snapshot) return await assertRetainedPlanPath(root, resource.path, resource.planName);
+    const access = await inspectProjectRuntimeReadAccess(root);
+    if (access.kind === "blocked") throw new ProjectRuntimeEntryRefusedError(access);
+    if (snapshot[2] !== `docs/plans/${resource.planName}.md`) throw new Error("Plan snapshot identity is invalid.");
+    const plan = await loadTargetPlan(root, resource.planName, snapshot[1]);
+    if (!plan || plan.path !== resource.path) throw new Error("Plan snapshot is unavailable.");
+    return resource.path;
+}
+
+/** Present a coherent selected review document without exposing package metadata or bytes. */
+async function readReviewPresentation(planId?: string): Promise<PlanReviewPresentation | undefined> {
+    const selection = currentPackageSelection();
+    const owner = currentPackageProject();
+    planId ||= selection?.planId;
+    if (!owner || !planId) return undefined;
+
+    const { loaded: plan, selected } = await projectPlanFiles
+        .forOwner(owner)
+        .readWorkflowGeneration({ planId }, selection);
+    return {
+        planId,
+        plan: plan.body,
+        planName: selected.metadata.name,
+        frontmatter: plan.attrs,
+        classification: plan.attrs.classification,
+        documentRevision: plan.revision,
+        linkedFiles: Object.fromEntries(
+            selected.documents.map((entry) => [
+                entry.name,
+                entry.name === "context.md" ? plan.body : new TextDecoder().decode(entry.bytes),
+            ]),
+        ),
+    };
+}
+
+/** Read document and edit capability together, without requiring a surface to select a storage kind. */
+async function readDetail(cwd: string, planId: string, reviewOnly = false): Promise<CheckoutPlanDetail> {
+    return await readLocalHomeStore(
+        cwd,
+        async () => {
+            const owner = currentPackageProject();
+            if (owner) {
+                const id = normalizePlanId(planId);
+                if (!id) throw new Error("Plan not found.");
+                return await projectPlanDocuments.forOwner(owner).readEditor(id, { reviewOnly });
+            }
+            const base = reviewOnly
+                ? await checkoutPlanDocuments.open(cwd).evidenceById(planId)
+                : await checkoutPlanDocuments.open(cwd).byId(planId);
+            if (!base) throw new Error("Plan not found.");
+            await assertReadableResource(cwd, { ...base, planName: base.planName || base.name });
+            const resource =
+                reviewOnly || isProjectPlan(base.attrs) ? base : await checkoutPlanDocuments.open(cwd).bodyById(planId);
+            return {
+                resource,
+                document: undefined,
+                bodyEditing:
+                    resource.readAvailability?.kind !== "pending" &&
+                    !/^[a-f0-9]{40,64}:/.test(resource.path) &&
+                    !isProjectPlan(resource.attrs),
+            };
+        },
+        () => {
+            throw new Error("Plan not found.");
+        },
+    );
+}
+
 /** Passive operational reads for checkout and host consumers. */
 export const checkoutPlanDocuments = {
     /** Hold the admitted owner and retained execution across reads. */
@@ -192,6 +410,13 @@ export const checkoutPlanDocuments = {
             return bindDocuments(() => Promise.reject(error));
         }
     },
+    readPackageDocument,
+    readResource,
+    readDetail,
+    assertReadableResource,
+    readEditorDocument,
+    readLink,
+    readReviewPresentation,
 };
 
 async function findLocalPlanEvidenceById(cwd: string, planId: string): Promise<PlanResource> {

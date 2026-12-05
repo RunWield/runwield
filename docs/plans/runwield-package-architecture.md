@@ -502,9 +502,9 @@ validation. Workflow runs checkout preparation and verification using those reco
 
 Plans owns [checkout Epic branch preparation and child delivery routing](runwield-package-architecture/checkout-epic-branches.md).
 
-Plans owns checkout-bound operational catalog and document reads for native, managed and retained sources.
-`checkoutPlanUpdates` owns checked definition edits, validation checkpoints, Epic integration reviews and confirmed
-deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
+Plans owns checkout-bound document reads, editor and review evidence, linked documents, and Session artifact
+resolution for native, managed and retained sources. `checkoutPlanUpdates` owns checked document and definition
+edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
 Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
 It matches the observed Plan generation to the accepted approval and the Project Runtime registry. The named app Plan Store operation
@@ -747,7 +747,7 @@ settlement it checks the canonical checklist and its durable child-ID section. L
 and Git refs untouched. The workflow supplies the generated Markdown. [Artifact operations](../../packages/plans/project-plan-artifacts.ts) ·
 [Selected Plan access](../../packages/plans/project-workflow-access.ts)
 
-Sessions that register a Plan document keep its stable Plan ID and resource so the TUI and Workspace can reopen it after a rename or archive. Older references that contain only a name still resolve that name through the admitted store. If a different Plan later takes that name, the old reference alone cannot identify the original. Workspace document editing and Attached document reads use the same package content and revision while retaining their existing permissions and response formats.
+Sessions that register a Plan document keep its stable Plan ID and resource so the TUI and Workspace can reopen it after a rename or archive. Older references that contain only a name still resolve that name through the admitted store. If a different Plan later takes that name, the old reference alone cannot identify the original. Workspace document editing and Attached document reads use the same package content and revision with their existing permissions and response formats. [Plan artifacts in Sessions](runwield-package-architecture/checkout-plan-documents.md#plan-artifacts-in-sessions)
 
 The Plans document driver reads canonical documents and owns edits to `context.md`. The local store, Workspace body
 editor, and legacy canonical write adapters use the same owner. Plans checks the selected document and its observed

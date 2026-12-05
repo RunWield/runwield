@@ -4,10 +4,9 @@ import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readPlanRecordingContinuation } from "./continuation.ts";
-import { readPlanDocumentLink, readPlanDocuments, savePlanDocument } from "./documents.ts";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { bindProjectPlanStore, planStorePreconditions } from "@runwield/plans/project-store-binding";
 
-import { assertReadablePlanResource, loadPlanDetail, readLocalPlanEditor } from "./resources.ts";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 
 interface RegisteredDocumentEdit {
@@ -16,22 +15,13 @@ interface RegisteredDocumentEdit {
     body: string;
 }
 
-async function readRegisteredDocument(planId: string, name: string) {
-    const owner = currentPackageProject();
-    if (owner && name === "context.md") {
-        return (await readLocalPlanEditor(owner, planStorePreconditions.requireId(planId), { activeOnly: false }))
-            .document;
-    }
-    return await readPlanDocuments(planId, name);
-}
-
 async function saveRegisteredDocument(planId: string, name: string, edit: RegisteredDocumentEdit) {
     const owner = currentPackageProject();
     if (owner && name === "context.md") {
         const id = planStorePreconditions.requireId(planId);
         return (await projectPlanDocuments.forOwner(owner).editBody(id, edit, edit.expectedBodyHash)).document;
     }
-    return await savePlanDocument(planId, name, edit.expectedRevision, edit.body);
+    return await checkoutPlanUpdates.savePackageDocument(planId, name, edit.expectedRevision, edit.body);
 }
 
 /** Core's registered document operations for consumers that need richer Plan evidence. */
@@ -49,20 +39,21 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
                     (candidate) => !candidate.planId && candidate.planName === name,
                 );
                 if (!resource) throw new Error("Plan document not found.");
-                await assertReadablePlanResource(cwd, resource);
+                await checkoutPlanDocuments.assertReadableResource(cwd, resource);
                 return resource;
             }, "read"),
         detail: (planId: string, reviewOnly = false) =>
             run(
                 async (cwd) => ({
-                    ...(await loadPlanDetail(cwd, planId, reviewOnly)),
+                    ...(await checkoutPlanDocuments.readDetail(cwd, planId, reviewOnly)),
                     resources: reviewOnly ? [] : await checkoutPlanDocuments.open(cwd).resources(),
                 }),
                 "read",
             ),
-        document: (planId: string, name: string) => run(() => readRegisteredDocument(planId, name), "read"),
-        documentLink: (planId: string, target: string) =>
-            run(() => readPlanDocumentLink(planId, target, "editor"), "read"),
+        document: (planId: string, name: string) =>
+            run(() => checkoutPlanDocuments.readEditorDocument(planId, name), "read"),
+        documentLink: (planId: string, target: string, expectedRevision?: string) =>
+            run(() => checkoutPlanDocuments.readLink(planId, target, { context: "editor", expectedRevision }), "read"),
         saveDocument: (planId: string, name: string, edit: RegisteredDocumentEdit) =>
             run(() => saveRegisteredDocument(planId, name, edit)),
         recordingContinuation: (planId: string) => run((cwd) => readPlanRecordingContinuation(cwd, planId), "read"),
@@ -84,7 +75,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
                 const resources = (await checkoutPlanDocuments.open(cwd).resources()).filter((plan) => plan.planId);
                 for (const plan of resources) {
                     if (plan.readAvailability?.kind === "pending") throw new Error(plan.readAvailability.message);
-                    await assertReadablePlanResource(cwd, plan);
+                    await checkoutPlanDocuments.assertReadableResource(cwd, plan);
                 }
                 return resources;
             }, "read"),
@@ -96,7 +87,7 @@ export function openRegisteredPlanDocuments(reference: string, registry: Project
                     run(async (cwd) => {
                         const plan = catalog.resources.find((candidate) => candidate.planId === planId);
                         if (plan?.readAvailability?.kind === "pending") throw new Error(plan.readAvailability.message);
-                        if (plan) await assertReadablePlanResource(cwd, plan);
+                        if (plan) await checkoutPlanDocuments.assertReadableResource(cwd, plan);
                         return plan;
                     }, "read"),
             };

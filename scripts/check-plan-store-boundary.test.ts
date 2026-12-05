@@ -278,8 +278,14 @@ test("the application facade keeps child receipts private and exposes the child 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
-    for (const file of ["agent-files.ts", "documents.ts", "registered-documents.ts"])
-        equal(inspectPlanStoreImports(`src/plan-store/${file}`, driver).length, 0, file);
+    for (const file of [
+        "src/plan-store/agent-files.ts",
+        "src/plan-store/registered-documents.ts",
+        "packages/plans/checkout-plan-documents.ts",
+        "packages/plans/checkout-plan-updates.ts",
+    ])
+        equal(inspectPlanStoreImports(file, driver).length, 0, file);
+    equal(inspectPlanStoreImports("src/plan-store/documents.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", driver).length, 0);
@@ -831,7 +837,16 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     equal(inspectPlanStoreImports(consumer, files).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/doctor.ts", files).length, 0);
     const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
-    deepEqual(Object.keys(checkoutPlanDocuments), ["open"]);
+    deepEqual(Object.keys(checkoutPlanDocuments), [
+        "open",
+        "readPackageDocument",
+        "readResource",
+        "readDetail",
+        "assertReadableResource",
+        "readEditorDocument",
+        "readLink",
+        "readReviewPresentation",
+    ]);
 });
 
 test("Workspace consumers import moved checkout document types from the Plans owner", () => {
@@ -843,12 +858,29 @@ test("Workspace consumers import moved checkout document types from the Plans ow
         `type Body = import("${oldEntry}").PlanBodyResource;`,
         `export type { PlanBodyResource as Body } from "${oldEntry}";`,
         `import { readPlanMenuDocument } from "${oldEntry}";`,
+        `import { readPlanDocuments, PlanDocumentIdentity } from "${oldEntry}";`,
+        `export { savePlanProse } from "${oldEntry}";`,
+        `const { readPlanSessionArtifact } = await import("${oldEntry}");`,
+        `import * as resources from "../../../plan-store/resources.ts";`,
+        `type Registration = import("../../../plan-store/session-artifacts.ts").RegisteredPlanSessionProject;`,
     ]) {
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
     }
     const ownerType = 'import type { PlanBodyResource } from "@runwield/plans/checkout-plan-documents";';
     equal(inspectPlanStoreImports(consumer, ownerType).length, 0);
-    equal(inspectPlanStoreImports(consumer, `import { readPlanDocuments } from "${oldEntry}";`).length, 0);
+    const artifactEntry = 'import { planSessionArtifacts } from "@runwield/plans/session-artifacts";';
+    equal(inspectPlanStoreImports(consumer, artifactEntry).length, 0);
+    equal(inspectPlanStoreImports(consumer, artifactEntry.replace("import", "export")).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            consumer,
+            artifactEntry.replace(
+                "@runwield/plans/session-artifacts",
+                "../../../../packages/plans/session-artifacts.ts",
+            ),
+        ).length,
+        1,
+    );
 });
 
 test("private Session review restoration is qualified by caller and operation", () => {
@@ -917,6 +949,8 @@ test("checked checkout Plan updates expose only the named operation group", asyn
     const { checkoutPlanUpdates } = await import("@runwield/plans/checkout-plan-updates");
     deepEqual(Object.keys(checkoutPlanUpdates), [
         "saveDefinition",
+        "saveProse",
+        "savePackageDocument",
         "saveValidationCheckpoint",
         "saveEpicIntegrationReview",
         "recordDeviation",

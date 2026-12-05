@@ -1,3 +1,4 @@
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
@@ -14,7 +15,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { savePlanProse } from "../../plan-store/index.ts";
+
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -226,7 +227,12 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
         ok(sealed.delivered.body.includes("Sealed sentinel scope"));
         const current = await checkoutPlanDocuments.open(root).load("delivery");
         ok(current);
-        await savePlanProse(root, "delivery", "# Later live prose must not be recorded\n", current.revision);
+        await checkoutPlanUpdates.saveProse(
+            root,
+            "delivery",
+            "# Later live prose must not be recorded\n",
+            current.revision,
+        );
         const result = await checkoutPlanAccess.withWorkflow(root, "delivery", () =>
             openWorkRecordRecording(root, {
                 localIndexProcess: createWorkRecordMnemotecaFixture(),

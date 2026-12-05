@@ -1000,8 +1000,11 @@ keeps the full Markdown, including editable front matter, regardless of the card
 actions sit above the title, not beside its first lines.
 
 **Requirement: Plan-relative links.** Plan Review resolves relative document links from the reviewed Plan's directory,
-including nested child Plans and each Sequence tab. Project-root source references remain project-root references.
-Linked-file reads stay inside the reviewed Project.
+including nested child Plans and each Sequence tab. In a live Sequence review, a tab's context link reopens the
+Markdown shown in that tab, and links to its saved companion documents use the same Plan and revision. If the
+saved Plan changed, the owner can refresh the review and reopen its companions. This applies in Workspace and
+standalone Plan Review. Project-root source references remain project-root references, and linked-file reads stay
+inside the reviewed Project.
 
 **Requirement: Contained working-file reads.** Code Review validates the OS-resolved path of the opened file before
 reading response bytes from that same file object. A concurrent directory replacement cannot redirect the read outside
@@ -1154,6 +1157,10 @@ Workspace preserves the draft and shows the current review.
   stays in review.
 - Given standalone Plan Review tabs open for different Projects, each tab loads and reloads its own Plan. Approving
   either Plan leaves the other Plan's status unchanged and its review available.
+- Given two Sequence tabs with a `context.md` and `validation.md` of their own, each link opens the selected Plan's
+  document. If the selected Plan changes while the review is open, its context link still shows the displayed
+  Markdown and its validation link asks for a refresh. After refresh, reopening the link shows that Plan's saved
+  validation.
 - Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
   offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
   recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.

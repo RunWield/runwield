@@ -32,6 +32,7 @@ import { projectPlanDocumentFields, projectPlanFiles, type PackageReadSelection 
 import { withRetainedCheckoutSource } from "./retained-checkout.ts";
 import { StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type { EditProjectPlanBody, ProjectPlanDocument } from "./store.ts";
+import type { PlanResource } from "./project-plan-catalog.ts";
 
 export interface PlanDocumentView {
     planId: string;
@@ -42,6 +43,22 @@ export interface PlanDocumentView {
     body: string;
     writable: boolean;
     documents: Array<{ name: string; role: PackageResourceRole }>;
+}
+
+/** The canonical context document and body hash shown in the editor. */
+export interface PlanEditorDocument extends PlanDocumentView {
+    bodyHash: string;
+}
+
+interface PlanEditorOptions {
+    reviewOnly?: boolean;
+    activeOnly?: boolean;
+}
+
+interface PlanEditorDetail {
+    resource: PlanResource & { bodyHash: string };
+    document: PlanEditorDocument;
+    bodyEditing: boolean;
 }
 
 export interface PreparedPlanDocumentEdit {
@@ -388,6 +405,49 @@ function forOwner(owner: ProjectStoreIdentity) {
         );
     }
 
+    /** Present the body and observed revision from the same verified Plan source. */
+    async function readEditor(planId: PlanId, options: PlanEditorOptions = {}): Promise<PlanEditorDetail> {
+        const activeOnly = options.activeOnly ?? !options.reviewOnly;
+        const { resource, retained, selected } = await files.readEditorResource(planId, activeOnly);
+        const { body } = resource;
+        const revision = retained?.projectRevision ?? resource.revision;
+        const bodyHash = await hashPlanBody(body);
+        const bodyEditing =
+            (!retained || (Boolean(retained.checkout) && !options.reviewOnly)) &&
+            (!selected.metadata.archive || Boolean(selected.metadata.archive.restoredAt)) &&
+            resource.readAvailability?.kind !== "pending" &&
+            !isSharedPlanLocked(resource.attrs) &&
+            (!retained || !isSharedPlanLocked(await files.readController(selected)));
+        const document: PlanEditorDocument = {
+            planId,
+            planName: resource.planName,
+            resource: "context.md",
+            body,
+            revision,
+            bodyHash,
+            writable: bodyEditing,
+            metadataRevision: selected.metadata.revision,
+            documents: selected.documents.map(({ name, role }) => ({ name, role })),
+        };
+        return {
+            resource: {
+                planId,
+                name: resource.name,
+                planName: resource.planName,
+                relativePath: resource.relativePath,
+                path: retained ? resource.relativePath : resource.path,
+                attrs: resource.attrs,
+                body,
+                markdown: body,
+                revision,
+                bodyHash,
+                readAvailability: resource.readAvailability,
+            },
+            document,
+            bodyEditing,
+        };
+    }
+
     /** Resolve a Markdown link against its admitted document, preserving repository containment for other files. */
     async function resolvePlanDocumentLink(planId: string, target: string) {
         const plan = await files.select({ planId });
@@ -404,6 +464,7 @@ function forOwner(owner: ProjectStoreIdentity) {
 
     return {
         readPlanDocuments,
+        readEditor,
         savePlanDocument,
         editBody,
         saveBodyById,
