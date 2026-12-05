@@ -1091,6 +1091,29 @@ test("native Session transcript rollover is independent of application code and 
     assert(diagnostics.some(({ message }) => message.includes(`${rollover} -> ${helper} -> src/writer.ts`)));
 });
 
+test("native Pi request guards stay out of the browser and independent of application code", async (context) => {
+    const entry = "@runwield/session-runtime/host/native-request-guards";
+    const guards = "packages/session-runtime/native-request-guards.ts";
+    const earlySteering = "packages/session-runtime/native-request-guards/early-steering.ts";
+    const browser = "src/ui/workspace/browser/request-guards.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-request-guards": "./native-request-guards.ts" },
+        }),
+        [guards]: 'import "./native-request-guards/early-steering.ts";',
+        [earlySteering]: 'import "../../../src/native.ts";',
+        "src/native.ts": `import type { RunawayLoopGuard } from "${entry}";`,
+        [browser]: `import type { RunawayLoopGuard } from "${entry}";\nimport "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${guards} -> ${earlySteering} -> src/native.ts`)));
+});
+
 test("native Session command discovery does not depend on root host or enter the Workspace browser graph", async (context) => {
     const entry = "@runwield/session-runtime/native-commands";
     const settings = "@runwield/pi-ai/settings";

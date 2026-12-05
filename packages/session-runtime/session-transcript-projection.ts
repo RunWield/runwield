@@ -24,6 +24,7 @@ import {
 import { agentRegistry } from "@runwield/agents";
 import { RuntimeUsageTotals } from "./runtime-usage-totals.ts";
 import { REQUEST_ATTEMPT_CUSTOM_TYPE } from "./request-attempts.ts";
+import { LOOP_GUARD_STOP_CUSTOM_TYPE, describeLoopGuardStop } from "./native-request-guards/stop-marker.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
 import type { TranscriptRecord } from "./transcript-records.ts";
@@ -703,22 +704,14 @@ export function createReplayEvents(
             });
             continue;
         }
-        if (value.type === "custom" && value.customType === "runwield.loop_guard_stop") {
+        if (value.type === "custom" && value.customType === LOOP_GUARD_STOP_CUSTOM_TYPE) {
             const reason = typeof value.data?.reason === "string" ? value.data.reason : "";
-            const message =
-                reason === "model_turn_limit"
-                    ? "Stopped this request after its model request limit. Your Session is saved; send a new instruction to continue."
-                    : reason === "repeated_tool_result"
-                      ? "Stopped this request after the same tool call and result repeated. Your Session is saved; send a new instruction to continue."
-                      : reason === "repeating_tool_cycle"
-                        ? "Stopped this request after a tool call and result cycle repeated. Your Session is saved; send a new instruction to continue."
-                        : "Stopped this request to prevent an unbounded tool loop.";
             events.push({
                 ...common,
                 type: RuntimeEventTypes.SYSTEM_STATUS,
                 eventId: makeEventId(value, RuntimeEventTypes.SYSTEM_STATUS, 0, segmentId),
                 messageId: entryMessageId(value, `${sessionId}:loop-guard`, segmentId),
-                message,
+                message: describeLoopGuardStop(reason),
                 level: "warning",
                 header: "RunWield",
             });

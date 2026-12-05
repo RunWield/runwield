@@ -21,7 +21,6 @@ import {
     type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import type { EarlySteeringSession } from "./early-steering.ts";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
 import type {
     ToolDefinition,
@@ -126,10 +125,12 @@ import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { recordToolCallFinished, recordToolCallStarted } from "../workflow/tool-call-metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
-import { installEarlySteeringInterruption } from "./early-steering.ts";
 import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
 import { toolRegistry } from "@runwield/tools";
-import { attachRunawayLoopGuard, RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
+import {
+    nativePiRequestGuards,
+    RunawayLoopGuardStoppedError,
+} from "@runwield/session-runtime/host/native-request-guards";
 
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
@@ -1293,7 +1294,7 @@ export async function buildAgentSession({
     }
     (session as SessionModelContext).runWieldModelRegistry = modelRegistry;
     (session as SessionModelContext).runWieldProjectRoot = sessionCwd;
-    installEarlySteeringInterruption(session as AgentSession & EarlySteeringSession);
+    nativePiRequestGuards.preserveToolCallHook(session);
     installEngineerAutoCompactionThreshold(session, agentName);
     installTaskCompletedAutoCompactionExclusion(session);
     installPairCheckpointAutoCompactionPreservation(session, targetHostedSession);
@@ -2725,7 +2726,7 @@ export async function runPrompt({
             // Cancellation is best effort; the active prompt still observes the AbortSignal check below.
         }
     };
-    const loopGuard = attachRunawayLoopGuard({ session, requestId, hostedSession });
+    const loopGuard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession });
 
     try {
         signal?.throwIfAborted();

@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import type { AgentSession, AgentSessionEvent, CustomEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
+import { emitSystemStatus } from "../event-publication.ts";
+import type { HostedSession } from "../hosted-session.ts";
+import { LOOP_GUARD_STOP_CUSTOM_TYPE } from "./stop-marker.ts";
 
-export const LOOP_GUARD_MAX_MODEL_TURNS = 100;
-export const LOOP_GUARD_REPEAT_CYCLES = 3;
-export const LOOP_GUARD_MAX_CYCLE_LENGTH = 3;
+const LOOP_GUARD_MAX_MODEL_TURNS = 100;
+const LOOP_GUARD_REPEAT_CYCLES = 3;
+const LOOP_GUARD_MAX_CYCLE_LENGTH = 3;
 
 const LOOP_GUARD_TURN_CUSTOM_TYPE = "runwield.loop_guard_turn";
 const LOOP_GUARD_TOOL_CUSTOM_TYPE = "runwield.loop_guard_tool";
-const LOOP_GUARD_STOP_CUSTOM_TYPE = "runwield.loop_guard_stop";
 
 type GuardEntryData = {
     requestId?: string;
@@ -17,25 +18,34 @@ type GuardEntryData = {
     reason?: string;
 };
 
-type RunawayLoopGuardOptions = {
+/** The native Pi session and request identity tracked by one guard. */
+export interface RunawayLoopGuardOptions {
+    /** Active Pi session, whose current transcript branch supplies prior guard history. */
     session: AgentSession;
+    /** Reuse this identity when retrying or resuming the same request. */
     requestId: string;
+    /** Optional hosted session that receives a warning when the guard first stops the request. */
     hostedSession?: HostedSession;
-};
+}
 
-export type GuardCustomEntry = CustomEntry<GuardEntryData>;
+type GuardCustomEntry = CustomEntry<GuardEntryData>;
 
+/** A native Pi request reached a guard limit on this run or an earlier run. */
 export class RunawayLoopGuardStoppedError extends Error {
+    /** Create the user-readable error for the recorded stop reason. */
     constructor(reason: string) {
         super(`RunWield stopped this request (${reason}). Send a new instruction to continue.`);
         this.name = "RunawayLoopGuardStoppedError";
     }
 }
 
-export type RunawayLoopGuard = {
-    dispose: () => void;
-    throwIfStopped: () => void;
-};
+/** The live guard subscription and stop check for one request. */
+export interface RunawayLoopGuard {
+    /** Remove both listeners when the request settles, including when it fails. */
+    dispose(): void;
+    /** Throw RunawayLoopGuardStoppedError if the current branch records a stop or this guard has stopped the request. */
+    throwIfStopped(): void;
+}
 
 /**
  * Attach a persistent guard to one Pi request. Only fingerprints and counters

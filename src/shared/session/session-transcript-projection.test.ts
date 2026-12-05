@@ -156,6 +156,7 @@ test("committed projection replays Agy backend status as display-only system sta
 });
 
 test("committed projection replays loop-guard stops without exposing fingerprints", () => {
+    const stopData = { version: 1, stoppedAt: "2026-10-16T14:00:00.000Z" };
     const events = createReplayEvents("synthetic-loop-guard", [
         {
             type: "custom",
@@ -173,26 +174,27 @@ test("committed projection replays loop-guard stops without exposing fingerprint
                 signature: "private-fingerprint",
             },
         },
-        {
+        ...[
+            { requestId: "cycle", reason: "repeating_tool_cycle" },
+            { requestId: "budget", reason: "model_turn_limit" },
+            { requestId: "historical", reason: "unknown_historical_reason" },
+            { requestId: "missing" },
+        ].map((data) => ({
             type: "custom",
-            id: "synthetic-loop-stop",
+            id: `synthetic-loop-stop-${data.requestId}`,
             customType: "runwield.loop_guard_stop",
-            data: {
-                version: 1,
-                requestId: "synthetic-request",
-                reason: "repeating_tool_cycle",
-                stoppedAt: "2026-10-16T14:00:00.000Z",
-            },
-        },
+            data: { ...stopData, ...data },
+        })),
     ]);
 
     assertEquals(
-        events.map((event) => ({ type: event.type, level: event.level, header: event.header })),
-        [{ type: "system_status", level: "warning", header: "RunWield" }],
-    );
-    assertEquals(
-        events[0].message,
-        "Stopped this request after a tool call and result cycle repeated. Your Session is saved; send a new instruction to continue.",
+        events.map((event) => ({ type: event.type, level: event.level, header: event.header, message: event.message })),
+        [
+            "Stopped this request after a tool call and result cycle repeated. Your Session is saved; send a new instruction to continue.",
+            "Stopped this request after its model request limit. Your Session is saved; send a new instruction to continue.",
+            "Stopped this request to prevent an unbounded tool loop.",
+            "Stopped this request to prevent an unbounded tool loop.",
+        ].map((message) => ({ type: "system_status", level: "warning", header: "RunWield", message })),
     );
     assertEquals(JSON.stringify(events).includes("private-fingerprint"), false);
 });

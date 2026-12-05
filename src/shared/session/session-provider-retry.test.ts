@@ -6,6 +6,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
     AgentSessionEvent,
     CompactionSettings,
+    CustomEntry,
     RetrySettings,
     SessionEntry,
 } from "@earendil-works/pi-coding-agent";
@@ -21,9 +22,11 @@ import {
 } from "./session.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
-import { attachRunawayLoopGuard, RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
+import {
+    nativePiRequestGuards,
+    RunawayLoopGuardStoppedError,
+} from "@runwield/session-runtime/host/native-request-guards";
 
-import type { GuardCustomEntry } from "./runaway-loop-guard.ts";
 import type { AgentDefinition } from "@runwield/agents";
 
 interface SessionEventKind<Kind extends AgentSessionEvent["type"]> {
@@ -35,6 +38,13 @@ type RetryEnded = Extract<AgentSessionEvent, SessionEventKind<"auto_retry_end">>
 type SummaryRetryScheduled = Extract<AgentSessionEvent, SessionEventKind<"summarization_retry_scheduled">>;
 type RetryDiagnostic = [message: string, shouldRetry: boolean];
 type GuideSettings = Pick<AgentDefinition, "temperature">;
+
+interface GuardMarkerEvidence {
+    reason?: string;
+    signature?: string;
+}
+
+type GuardCustomEntry = CustomEntry<GuardMarkerEvidence>;
 
 interface ProviderNotice {
     type: string;
@@ -86,7 +96,7 @@ test("an interrupted provider response retries the same request and completes", 
             sessionManager: manager,
         });
         const retryEvents: RetryStarted[] = [];
-        const guard = attachRunawayLoopGuard({ session, requestId: "synthetic-provider-retry" });
+        const guard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId: "synthetic-provider-retry" });
         const unsubscribe = session.subscribe((event) => {
             if (event.type === "auto_retry_start") retryEvents.push(event);
         });

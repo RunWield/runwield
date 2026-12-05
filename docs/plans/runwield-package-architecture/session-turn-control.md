@@ -86,6 +86,55 @@ Session event and metrics observers. In-flight work keeps its original backend. 
 TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
 [Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
 
+## Native Pi request guards
+
+Native hosts use `nativePiRequestGuards` from `@runwield/session-runtime/host/native-request-guards` when
+they build a Pi `AgentSession` or run a request through it. Session Runtime owns these guards because they
+observe Pi turn and tool events, write request evidence into Pi's active transcript branch, and preserve Pi's
+tool-call hook. The host still selects the backend and binds the request identity. [Native host entry](../../../packages/session-runtime/native-request-guards.ts) ·
+[Request attempt identity](session-request-attempts-and-pair-checkpoints.md#request-attempts)
+
+```ts
+const nativePiRequestGuards: {
+    attachRunawayLoopGuard(options: RunawayLoopGuardOptions): RunawayLoopGuard;
+    preserveToolCallHook(session: AgentSession): void;
+};
+
+interface RunawayLoopGuardOptions {
+    session: AgentSession;
+    requestId: string;
+    hostedSession?: HostedSession;
+}
+
+interface RunawayLoopGuard {
+    dispose(): void;
+    throwIfStopped(): void;
+}
+
+class RunawayLoopGuardStoppedError extends Error {
+    constructor(reason: string);
+}
+```
+
+- `attachRunawayLoopGuard` subscribes to model turns and completed tool calls. On the first stop, it records
+  the reason, publishes a warning when the host supplied a `HostedSession`, and asks Pi to abort. Hosts call
+  `throwIfStopped()` before dispatch and after Pi settles. It throws the exported
+  `RunawayLoopGuardStoppedError` for a stop recorded on this run or restored when the guard attached.
+  `dispose()` removes both event subscriptions when the request settles.
+- `preserveToolCallHook` wraps the installed SDK hook once per Pi session, forwarding its receiver, arguments,
+  and outcome. Pi finishes the tool group before delivering queued steering. The existing hook can still block
+  individual calls. Pi controls when steering enters the next model turn. Claude CLI uses its separate live
+  steering and recall behavior. Pi Durable also runs through its own dispatch path.
+
+The guard restores counters, recent tool fingerprints, and a prior stop from records for the same request ID
+on the active transcript branch. Provider retries through the same Pi request count toward the same budget.
+An independent request starts with its own history. The guard writes turn counts, fingerprints derived from
+tool name, arguments, result, and error status, and a stop reason with its time. Tool arguments and results
+stay in their ordinary transcript records. Committed replay emits a warning for a stop and keeps the guard
+counters and fingerprints out of the event stream. [Guard implementation](../../../packages/session-runtime/native-request-guards/runaway-loop-guard.ts) ·
+[Committed replay](../../../packages/session-runtime/session-transcript-projection.ts) ·
+[Native Pi fixtures](../../../packages/session-runtime/native-request-guards.test.ts)
+
 ## Delivery and recall
 
 `RuntimeQueues` retains the Session queue, submission order, and backend subscriptions. Steering is tracked before

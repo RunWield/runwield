@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "./session.ts";
-import { RunawayLoopGuardStoppedError } from "./runaway-loop-guard.ts";
+import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
 import {
     failRequestDispatch,
