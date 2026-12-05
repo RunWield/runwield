@@ -1,7 +1,7 @@
 import { codingAgent, type ToolCallModel } from "@runwield/pi-ai/coding-agent";
 import { normalizeToolResult, type ToolContentBlock } from "@runwield/pi-ai/turn";
 import type { JsonRecord as JsonObject, JsonValue } from "@runwield/parsing/jsonc";
-import { serveHttp } from "../../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 /**
  * @module shared/session/bridged-tools/mcp-bridge
  *

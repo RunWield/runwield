@@ -1,4 +1,4 @@
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";

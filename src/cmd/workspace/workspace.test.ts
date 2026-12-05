@@ -1,4 +1,4 @@
-import { serveHttp } from "../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import {
     type NativeSpawnOptions,
     spawnNativeProcess,

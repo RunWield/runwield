@@ -1,4 +1,4 @@
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readdir as fsReaddir, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";

@@ -1,5 +1,5 @@
 import process from "node:process";
-import { serveHttp } from "../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { type NativeProcess, spawnNativeProcess } from "@runwield/resources/process";
 import { readableStdin } from "../../shared/stdin-stream.ts";

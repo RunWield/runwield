@@ -1,4 +1,4 @@
-import { serveHttp } from "../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "../../constants.ts";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";

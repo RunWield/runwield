@@ -8,7 +8,7 @@ import {
     writeWorkflowBinaryFixtures,
     assertWorkflowBinaryCallsSupported,
 } from "../testing/workflow-binary-fixtures.ts";
-import { serveHttp } from "../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { writeFileSync as fsWriteFileSync } from "node:fs";
 import { test } from "node:test";
 import {

@@ -1,4 +1,4 @@
-import { serveHttp } from "../src/shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { captureScriptProcess } from "./script-process.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";

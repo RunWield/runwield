@@ -87,6 +87,9 @@ and wires local search. [Boundary check](../../scripts/check-package-boundaries.
 [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md) ·
 [Published delivery sources](runwield-package-architecture/published-delivery-sources.md)
 
+Resources owns the [native HTTP listener](runwield-package-architecture/native-http-server.md). Workspace, remote
+commands, the native Agent MCP bridge, and package smoke checks import its public entry point.
+
 Pi-AI owns model selection for an invocation. Session Runtime owns native Session persistence and live transport.
 Its native hosts still import root code for Pi Session construction, agent switching, validation and execution
 composition, and Plan lifecycle operations. Workflow still imports root validation, execution start, publication

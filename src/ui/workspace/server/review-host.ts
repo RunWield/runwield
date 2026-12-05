@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { unlinkSync } from "node:fs";
 import { PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "../../../constants.ts";
-import { type HttpHandler, type HttpServer, serveHttp } from "../../../shared/http-server.ts";
+import { type HttpHandler, type HttpServer, serveHttp } from "@runwield/resources/http-server";
 import { isPublicWorkspaceAsset } from "./public-workspace-assets.ts";
 
 export interface ReviewHostRegistration {

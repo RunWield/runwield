@@ -164,7 +164,7 @@ test("workspace static assets bypass token checks for tokenized pages", async ()
 
 test("review request forwarding does not inherit Deno.serve's legacy abort signal", async () => {
     const script = `
-        import { serveHttp } from "./src/shared/http-server.ts";
+        import { serveHttp } from "@runwield/resources/http-server";
         import { rebuildRequestWithHeaders } from "./src/ui/workspace/server.ts";
         const server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
             rebuildRequestWithHeaders(request, new Headers(request.headers));

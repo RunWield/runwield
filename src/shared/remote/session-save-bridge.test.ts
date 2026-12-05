@@ -1,6 +1,6 @@
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { PhotonImage } from "@silvia-odwyer/photon-node";

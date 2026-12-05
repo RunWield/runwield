@@ -36,7 +36,7 @@ import {
     writeWorkflowBinaryFixtures,
     assertWorkflowBinaryCallsSupported,
 } from "../../testing/workflow-binary-fixtures.ts";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { makeTempFile } from "../../testing/temp-file.ts";
 import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";

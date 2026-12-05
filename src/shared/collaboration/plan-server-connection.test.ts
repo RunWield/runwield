@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { notEqual } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import {
     hashCapability,
     MAINTAINER_SCOPE,

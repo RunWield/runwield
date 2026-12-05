@@ -1,4 +1,4 @@
-import { serveHttp, type HttpHandler } from "../../shared/http-server.ts";
+import { serveHttp, type HttpHandler } from "@runwield/resources/http-server";
 import { createRemoteWorkspaceApp } from "../../ui/workspace/server.ts";
 import { createRemoteWorkspaceAdapter } from "../../ui/workspace/server/remote-adapter.ts";
 

@@ -2,7 +2,7 @@ import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { getCwd } from "../../constants.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { createRemoteClipboardReader, MAX_CLIPBOARD_BODY_BYTES } from "./clipboard-bridge.ts";
