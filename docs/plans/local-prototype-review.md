@@ -6,7 +6,7 @@ affectedPaths:
     - "packages/plans/"
     - "src/plan-store/index.ts"
     - "src/plan-store/packages.ts"
-    - "src/plan-store/publication.ts"
+    - "packages/plans/checkout-publication.ts"
     - "src/plan-store/prototypes.ts"
     - "src/plan-store/README.md"
     - "packages/tools/definitions/"
@@ -218,7 +218,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `packages/plans` package format and `src/plan-store/packages.ts` — the new `prototypes` metadata key with a format
   version change; rename, prune, and recovery carry the `prototypes/` folder.
 - `src/plan-store/prototypes.ts` (private), `src/plan-store/index.ts` — sealed revisions in the package.
-- `src/plan-store/publication.ts` and delivery-copy code — copy only Markdown documents; never `prototypes/`.
+- `packages/plans/checkout-publication.ts` and delivery-copy code copy only Markdown documents. Prototypes stay in the Plan store.
 - `src/plan-store/README.md` and `scripts/plan-store-boundary-qualification.ts` if needed — document the new artifact
   kind; keep `bun run plan-store:check` passing without new private-import exemptions.
 - `packages/tools/definitions/plan-prototype.ts`, `src/tools/registry.ts` — submit/retire/read through the store; no

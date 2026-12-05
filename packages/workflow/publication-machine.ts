@@ -1,6 +1,7 @@
 import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 /**
  * The worktree registry entry is the only mutable publication authority. Plan
@@ -20,7 +21,6 @@ import {
     recordPublicationObservation,
     retainPublicationCompletion,
     type RetainedPublicationCompletion,
-    settlePlanPublicationRecording,
 } from "../../src/plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -785,7 +785,7 @@ export async function cleanupStoredPublication(
         if (!(await publishedEvidence(projectRoot, attempt)))
             throw new Error("Package delivery cannot be confirmed on its target.");
         await checkoutPlanPublication.settle(projectRoot, attempt);
-        const warning = await settlePlanPublicationRecording(projectRoot, attempt, workRecordMnemotecaPort);
+        const warning = await checkoutWorkRecords.settlePublished(projectRoot, attempt, workRecordMnemotecaPort);
         if (warning)
             return {
                 complete: false,

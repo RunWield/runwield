@@ -2,7 +2,9 @@ import type { NonGitDeliveryEvidence } from "./controller-state.ts";
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { withOrderedTransitionResources } from "./checkout-locks.ts";
+import { readPlanPackagePublicationForCheckout } from "./package-storage.ts";
 import { settlePreparedRecord } from "./prepared-work-record.ts";
+import type { DeliverySourceAttempt } from "./published-source-evidence.ts";
 import { readPublishedDeliverySources } from "./published-sources.ts";
 import {
     inspectPublishedWorkRecordSource,
@@ -220,6 +222,17 @@ async function settleInPlaceWorkRecord(
     );
 }
 
+async function settlePublishedWorkRecord(
+    cwd: string,
+    attempt: DeliverySourceAttempt,
+    mnemotecaPort: WorkRecordMnemotecaPort,
+): Promise<string | undefined> {
+    if (!attempt.packageInput) return undefined;
+    await retainPublishedWorkRecordSource(cwd, attempt);
+    const manifest = await readPlanPackagePublicationForCheckout(cwd, attempt.packageInput);
+    return await settlePreparedRecord(cwd, manifest, mnemotecaPort);
+}
+
 async function settleOwnedInPlaceWorkRecord(
     cwd: string,
     planName: string,
@@ -276,6 +289,8 @@ export const checkoutWorkRecords = {
     preparePublishedSource: preparePublishedWorkRecordSource,
     /** Retain the proven publication source for future recording retries. */
     retainPublishedSource: retainPublishedWorkRecordSource,
+    /** Retain the proven package source before settling its canonical Work Record and retrying the index. */
+    settlePublished: settlePublishedWorkRecord,
     /** Capture the original Epic identity before retained non-Git verification. */
     bindRetainedInPlaceSource,
     /** Settle the Work Record through the admitted delivery owner and retry its derived index write. */

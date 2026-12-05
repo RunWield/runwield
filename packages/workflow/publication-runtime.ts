@@ -1,11 +1,13 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { publishedWorkRecordFailed } from "@runwield/plans/published-sources";
 import type { PublicationCopyEvidence } from "@runwield/plans/publication-copies";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import type {
     PublicationAttempt,
     PublicationFailureInput,
@@ -36,6 +38,11 @@ export type PublicationStart = Omit<StartPublicationAttemptInput, "projectRoot" 
 
 export type PublicationEffectPhase = Exclude<PublicationPhase, "publication_verified" | "cleanup_complete">;
 export type PublicationEffectEvidence = Omit<PublicationPhaseEvidence, "verifiedAt" | "cleanedAt">;
+
+interface InPlacePublicationPreparation {
+    policy: Readonly<ExecutionPublicationPolicy>;
+    recordingPending: boolean;
+}
 
 const EFFECT_FIELDS: Record<PublicationEffectPhase, ReadonlySet<string>> = {
     candidate_sealed: new Set(),
@@ -89,6 +96,8 @@ export interface Publication {
     resume(record: PublicationAttempt): RecordedPublicationAttempt;
     /** Read the current retained Plan's frozen policy before preparing its publication artifacts. */
     retainedRecordingPolicy(planName: string): Promise<Readonly<ExecutionPublicationPolicy> | undefined>;
+    /** Resolve execution-host preferences and prepare recording for an admitted in-place package delivery. */
+    prepareInPlace(planName: string): Promise<InPlacePublicationPreparation | undefined>;
     /** Restart validation for a changed candidate before integration. Return its archive path, or null if no reset ran. */
     revalidate(planName: string): Promise<string | null>;
     /** Restart validation if the reviewed candidate changed before publication. Return true when validation restarts. */
@@ -122,6 +131,12 @@ export function openPublication(projectRoot: string): Publication {
             };
         },
         retainedRecordingPolicy: (planName) => readRetainedRecordingPolicy(projectRoot, planName),
+        async prepareInPlace(planName) {
+            if (!checkoutPlanAccess.hasCanonicalAccess()) return undefined;
+            const policy = workflowExecutionPreferences.read(projectRoot).publication;
+            const prepared = await checkoutPlanPublication.prepareInPlace(planName, policy);
+            return prepared && { policy, recordingPending: prepared.recordingPending };
+        },
         resume(snapshot) {
             const current = (allowRetained = false) => readPublicationForResume(projectRoot, snapshot, allowRetained);
             const prepareCopies = async () => {

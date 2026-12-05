@@ -19,6 +19,7 @@ import { seedPlanState } from "../testing/plan-state-fixture.ts";
 import { packageFixture, create, read } from "../testing/plan-package-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
+import { reservePreparedPackageRecord } from "@runwield/plans/prepared-work-record";
 
 import {
     restoreWorkRecordDocument,
@@ -597,7 +598,6 @@ test("retention prunes records exactly at and before the cutoff while preserving
 test("the personal store reserves one Work Record identity for each recording attempt", async () => {
     const f = await packageFixture();
     try {
-        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const [first, replay] = await Promise.all([
                 reservePreparedPackageRecord("concurrent-attempt"),
@@ -637,7 +637,6 @@ test("a new Recorder pin survives earlier confirmation and its release restores 
     try {
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
-        const { reservePreparedPackageRecord } = await import("@runwield/plans/prepared-work-record");
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
             const reserved = {

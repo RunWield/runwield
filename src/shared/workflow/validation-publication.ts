@@ -6,9 +6,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
-import { preparePlanInPlacePublication } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { settlePackageInPlace } from "../../plan-store/index.ts";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
@@ -369,19 +367,17 @@ async function runLockedPublicationPhase(
             pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),
             ...humanReviewMetadata,
         });
-        const inPlace = await preparePlanInPlacePublication(context.executionCwd || context.projectRoot, args.planName);
+        const inPlace = await openPublication(context.executionCwd || context.projectRoot).prepareInPlace(
+            args.planName,
+        );
         if (inPlace) {
             if (inPlace.recordingPending)
                 await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
             if (!args.triageMeta.planId) throw new Error("In-place delivery requires its selected Plan ID.");
-            await settlePackageInPlace(
-                context.projectRoot,
-                args.planName,
-                args.workRecordMnemotecaPort,
-                args.triageMeta.planId,
-                undefined,
-                inPlace.policy,
-            );
+            await checkoutWorkRecords.settleInPlace(context.projectRoot, args.planName, args.workRecordMnemotecaPort, {
+                expectedPlanId: args.triageMeta.planId,
+                publicationPolicy: inPlace.policy,
+            });
             return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
         }
         if (args.hostTurn) {

@@ -52,6 +52,10 @@ const checkoutWorkRecordExports = [
 const checkoutWorktreeRegistry = "packages/plans/checkout-worktree-registry.ts";
 const workRecordStore = "packages/plans/work-record-store.ts";
 const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
+const preparedWorkRecordImports: Readonly<Record<string, readonly string[]>> = {
+    "src/plan-store/retention.ts": ["unfinishedRecordingPins"],
+    "src/shared/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
+};
 const workRecordSupersession = "packages/plans/work-record-supersession.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
 const projectStoreCollections = "packages/plans/project-store-collections.ts";
@@ -678,6 +682,12 @@ const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = 
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";
 const publicSurface = "src/plan-store/index.ts";
+const retiredPublicationFacade = "src/plan-store/publication.ts";
+const movedPublicationMembers = new Set([
+    "preparePlanInPlacePublication",
+    "settlePackageInPlace",
+    "settlePlanPublicationRecording",
+]);
 const movedCheckoutDocumentMembers = new Set([
     "PlanBodyResource",
     "listSelectablePlanDocuments",
@@ -1011,11 +1021,11 @@ function isAllowedNamedTypeImport(specifier: ts.Node, allowed: readonly string[]
     );
 }
 
-function importsMovedCheckoutDocumentMember(specifier: ts.Node): boolean {
+function importsNamedMember(specifier: ts.Node, members: ReadonlySet<string>): boolean {
     const statement = specifier.parent;
     if (ts.isLiteralTypeNode(statement) && ts.isImportTypeNode(statement.parent)) {
         const { qualifier } = statement.parent;
-        return Boolean(qualifier && ts.isIdentifier(qualifier) && movedCheckoutDocumentMembers.has(qualifier.text));
+        return Boolean(qualifier && ts.isIdentifier(qualifier) && members.has(qualifier.text));
     }
     const bindings =
         ts.isImportDeclaration(statement) || ts.isJSDocImportTag(statement)
@@ -1026,7 +1036,7 @@ function importsMovedCheckoutDocumentMember(specifier: ts.Node): boolean {
     return Boolean(
         bindings &&
         (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)) &&
-        bindings.elements.some((member) => movedCheckoutDocumentMembers.has((member.propertyName ?? member.name).text)),
+        bindings.elements.some((member) => members.has((member.propertyName ?? member.name).text)),
     );
 }
 
@@ -1153,7 +1163,18 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
-        if (target === publicSurface && importsMovedCheckoutDocumentMember(node)) {
+        if (
+            target === retiredPublicationFacade ||
+            (target === publicSurface && importsNamedMember(node, movedPublicationMembers))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Use Workflow publication or checkout Work Record operations for delivery.",
+            });
+            return;
+        }
+        if (target === publicSurface && importsNamedMember(node, movedCheckoutDocumentMembers)) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
@@ -1342,6 +1363,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 !file.startsWith("packages/plans/") &&
                 (specifier !== `@runwield/plans/${entry}` ||
+                    (target === preparedWorkRecord && !isAllowedNamedImport(node, preparedWorkRecordImports[file])) ||
                     (target === checkoutWorkRecords &&
                         !isAllowedNamedImport(node, checkoutWorkRecordExports) &&
                         !isWorkRecordProcessFixtureImport(file, node, "checkoutWorkRecords")))
