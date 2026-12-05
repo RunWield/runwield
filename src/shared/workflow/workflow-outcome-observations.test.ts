@@ -1,7 +1,8 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { readFile as fsReadFile } from "node:fs/promises";
+import { mkdir, readFile as fsReadFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
@@ -10,11 +11,14 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 
 import { git } from "../git-test-fixture.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { HostedSession } from "@runwield/session-runtime/host";
+import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
+import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { ensureRootAgentSession } from "../session/session.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, runValidationPhase } from "./validation-test-helpers.ts";
@@ -99,6 +103,8 @@ for (const completeRepair of [true, false]) {
                     if (completeRepair) {
                         assertEquals(completed[0].outcome, "succeeded");
                         assertEquals(completed[0].roundId, repairs[0].roundId);
+                        assertEquals(completed[0].planId, "plan-demo");
+                        assertEquals(completed[0].attemptId, "attempt-demo");
                     }
                     assertEquals(repairs[0].roundId, repairs[0].operationId);
                     assert(repairs[0].eventId !== validations[0].eventId);
@@ -155,7 +161,7 @@ test("interrupted non-Plan work stays ongoing and tool fan-out creates no model 
             result: { details: { results: [{ status: "success" }] } },
         });
         await recorder.settleExecution("canceled");
-        await recordWorkflowOutcome(projectRoot, {
+        await workflowMetrics.outcomes.capture(projectRoot, {
             category: "execution",
             event: "plan_execution_result",
             operationId: "discussion-turn",
@@ -177,7 +183,70 @@ test("interrupted non-Plan work stays ongoing and tool fan-out creates no model 
     });
 });
 
-test("a missing validation command records incomplete checks rather than a failed verdict", async () => {
+async function commitManagedPlanAssociation(projectRoot: string, planId: string, planName: string) {
+    const store = openLocalFileSessionStore();
+    try {
+        const project = store.ensureRuntimeProject({ root: projectRoot });
+        const directory = getRunWieldSessionDir(projectRoot);
+        await mkdir(directory, { recursive: true });
+        const piSessionId = crypto.randomUUID();
+        const ts = "2026-01-01T00:00:00.000Z";
+        const transcriptPath = join(directory, `2026-01-01T00-00-00-000Z_${piSessionId}.jsonl`);
+        await writeFile(
+            transcriptPath,
+            JSON.stringify({ type: "session", id: piSessionId, version: 3, timestamp: ts, cwd: projectRoot }) + "\n",
+        );
+        const { session, segment, proof } = await store.ensureSessionCatalogRecordAndAcquire({
+            locator: {
+                projectId: project.projectId,
+                piSessionId,
+                transcriptPath,
+                transcriptCwd: projectRoot,
+                source: "created",
+            },
+            activation: { ownerInstanceId: "workflow-metrics-fixture", ownerProcessKind: "test", phase: "preparing" },
+        });
+        const data = {
+            planId,
+            planName,
+            purpose: "execution" as const,
+            segmentId: segment.segmentId,
+            segmentKind: segment.kind,
+            recordedAt: "2026-01-01T00:00:01.000Z",
+        };
+        await writeFile(
+            transcriptPath,
+            JSON.stringify({
+                type: "custom",
+                customType: "runwield.plan_association",
+                id: "committed-association",
+                timestamp: data.recordedAt,
+                data,
+            }) + "\n",
+            { flag: "a" },
+        );
+        store.stagePlanAssociation(proof, data);
+        const hydrated = store.changeSessionActivationPhase(proof, "hydrated");
+        const checkpoint = store.changeSessionActivationPhase(hydrated, "checkpointing");
+        const evidence = await captureTranscriptEvidence({ transcriptPath, transcriptCwd: projectRoot });
+        store.publishGenerationAndRelease(checkpoint, { ...evidence, generation: 0 });
+        return {
+            runwieldSessionId: session.runwieldSessionId,
+            projectId: project.projectId,
+            piSessionId,
+            transcriptPath,
+            currentSegmentId: segment.segmentId,
+            generation: 0,
+            name: null,
+            activeAgent: null,
+            workflowContext: null,
+        } satisfies ManagedSessionMetadata;
+    } finally {
+        store.close();
+    }
+}
+
+test("a missing validation command records an incomplete attempt against the committed Session Plan", async () => {
     await withRuntimeCommandFixture("workflow-operational-outcome-", async (runtime) => {
         const fixture = await makePublicationOutcomeFixture(runtime.projectRoot);
         return await withRetainedPlanFixture(runtime.projectRoot, async () => {
@@ -189,7 +258,12 @@ test("a missing validation command records incomplete checks rather than a faile
             );
             try {
                 await setCustomSetting("workflowMetrics", true, "project", runtime.projectRoot);
-                await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: fixture.executionCwd });
+                const committedPlanId = "plan-committed-in-session";
+                const attemptId = "attempt-demo";
+                const registeredAttempt = await readCheckoutWorktree(runtime.projectRoot, attemptId);
+                assertEquals(registeredAttempt?.planId, "plan-demo");
+                const managed = await commitManagedPlanAssociation(runtime.projectRoot, committedPlanId, "demo");
+                hostedSession.setManagedMetadata(managed);
                 const plan = await checkoutPlanDocuments.open(fixture.executionCwd).load("demo");
                 assert(plan);
                 hostedSession.setActiveExecutionWorkflow({
@@ -199,7 +273,7 @@ test("a missing validation command records incomplete checks rather than a faile
                     projectRoot: runtime.projectRoot,
                     executionCwd: fixture.executionCwd,
                     executionMode: "worktree",
-                    worktreeId: "attempt-demo",
+                    worktreeId: attemptId,
                     worktreeBranch: "worktree/demo",
                     worktreeBaseBranch: "main",
                     baselineTree: await git(fixture.executionCwd, ["rev-parse", "HEAD^{tree}"]),
@@ -214,13 +288,19 @@ test("a missing validation command records incomplete checks rather than a faile
                         run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }),
                     },
                 });
-                const attempts = (await readRows(runtime.projectRoot)).filter(
-                    (row) => row.event === "validation_attempt",
-                );
-                assertEquals(
-                    attempts.map((row) => row.outcome),
-                    ["incomplete"],
-                );
+                const rows = await readRows(runtime.projectRoot);
+                const attempts = rows.filter((row) => row.event === "validation_attempt");
+                const recovery = rows.filter((row) => row.event === "operational_recovery");
+                assertEquals(recovery.length, 1);
+                assertEquals(recovery[0].outcome, "ongoing");
+                assertEquals(attempts.length, 1);
+                assertEquals(attempts[0].outcome, "incomplete");
+                for (const row of [attempts[0], recovery[0]]) {
+                    assertEquals(row.planId, committedPlanId);
+                    assertEquals(row.managedSessionId, managed.runwieldSessionId);
+                    assertEquals(row.segmentId, managed.currentSegmentId);
+                    assertEquals(row.attemptId, attemptId);
+                }
                 assertEquals(ui.toolCalls.length, 0);
             } finally {
                 hostedSession.dispose();

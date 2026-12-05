@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { publicationConfirmedEventId } from "@runwield/workflow-publication-format/observation-id";
 import { recordWorkflowMetric, type WorkflowMetricV2Input } from "./metrics-recording.ts";
+import { normalizeObservedTime } from "./metrics-export-record.ts";
 import type { JournalResult } from "./metrics-journal.ts";
 
 /** Content-free outcome facts and already resolved attribution. */
@@ -46,9 +47,15 @@ export function workflowOutcomeEventId(event: string, operationId: string): stri
         : `${event}:${createHash("sha256").update(operationId).digest("hex")}`;
 }
 
+/** Capture the clock only when the caller omitted the observation time. */
+export function captureWorkflowOutcomeTime(ts?: string): string | null {
+    return ts === undefined ? new Date().toISOString() : normalizeObservedTime(ts);
+}
+
 /** Record a Workflow outcome under the existing Project consent and history rules. */
 export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOutcome): Promise<JournalResult> {
-    const ts = observation.ts || new Date().toISOString();
+    const ts = captureWorkflowOutcomeTime(observation.ts);
+    if (!ts) return { persisted: false, reason: "invalid_record" };
     if (observation.persistenceDeadline && Date.now() >= observation.persistenceDeadline) {
         return { persisted: false, reason: "lock_timeout" };
     }
@@ -78,7 +85,8 @@ export async function recordWorkflowOutcomeWithAttempt(
     cwd: string,
     observation: AttemptWorkflowOutcome,
 ): Promise<JournalResult> {
-    const ts = observation.ts || new Date().toISOString();
+    const ts = captureWorkflowOutcomeTime(observation.ts);
+    if (!ts) return { persisted: false, reason: "invalid_record" };
     const { planName, ...fields } = observation;
     let planId = fields.planId;
     if (!planId && fields.attemptId) {

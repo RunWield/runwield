@@ -1,5 +1,5 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { agentRegistry } from "@runwield/agents";
 
 import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
@@ -528,7 +528,7 @@ export async function abandonRecoveryPlan(context: RecoveryActionContext): Promi
         await context.recordRecoveryResult("abandon", "blocked");
         return { kind: "menu" };
     }
-    await recordWorkflowOutcome(projectRoot, {
+    await workflowMetrics.outcomes.capture(projectRoot, {
         event: "workflow_abandoned",
         category: "recovery",
         operationId: transition.transitionId,

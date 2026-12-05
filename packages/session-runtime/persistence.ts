@@ -9,19 +9,15 @@ export const openLocalFileSessionStore: (options?: OpenFileSessionStoreOptions) 
 export function readCommittedSessionPlanIdAtTime(
     runwieldSessionId: string,
     scope: AssociationTimeScope,
-    projectId?: string,
+    projectId: string,
 ): string | undefined {
+    if (!scope.planName || !Number.isFinite(Date.parse(scope.ts))) return undefined;
     try {
         const store = openLocalFileSessionStore();
         try {
-            const associations = store.listSessionPlanAssociations(runwieldSessionId, projectId);
-            if (associations.length > 0) {
-                return planAssociationAtTime(
-                    associations,
-                    store.listSessionTranscriptSegments(runwieldSessionId),
-                    scope,
-                )?.planId;
-            }
+            const manifest = store.readSessionManifest(runwieldSessionId, projectId);
+            if (manifest)
+                return planAssociationAtTime(manifest.planAssociations ?? [], manifest.segments, scope)?.planId;
         } finally {
             store.close();
         }

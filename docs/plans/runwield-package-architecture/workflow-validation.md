@@ -80,7 +80,7 @@ Native validation uses `validationRecovery` from `@runwield/workflow/validation-
 | `validationRecovery.retryLater(code, message, nextPhase?)` | Builds a paused recovery result for a phase the host can try again. |
 | `validationRecovery.waitForRetry(context, delayMs, operation)` | `ValidationRetryWaitContext` carries the Plan name and the host's interaction registration methods. A zero or negative delay completes immediately. For a positive delay, Workflow registers a cancellable wait with the host and clears it on completion or cancellation. The result reports which happened. |
 
-When Project workflow metrics are enabled, the native phase caller records one operational recovery row per decision, including a pause, with the current attempt and Session attribution. Mechanical Validation and Semantic Review save the retry count and return a resumable result when a saved host turn reaches an operational retry. A live phase can wait and retry in the same call. [Outcome observations](../../../src/shared/workflow/outcome-observations.ts) · [Host operations](#interactive-host-operations)
+When Project workflow metrics are enabled, the native phase caller records one operational recovery row per decision, including a pause, with the current attempt and Session attribution. Mechanical Validation and Semantic Review save the retry count and return a resumable result when a saved host turn reaches an operational retry. A live phase can wait and retry in the same call. [Outcome observations](langfuse-exporter.md#workflow-outcomes) · [Host operations](#interactive-host-operations)
 
 ## Progress
 
@@ -111,7 +111,7 @@ The validation phases use `@runwield/workflow/validation-feedback` to send statu
 
 | Member | Inputs and results |
 | --- | --- |
-| `cwd`, `assertLive()`, `metricsSession` | Provide the host checkout, reject new effects after operation ownership is lost, and optionally identify the Session and segment for metrics. |
+| `cwd`, `assertLive()`, `metricsSession` | Provide the host checkout, reject new effects after operation ownership is lost, and optionally resolve committed Session attribution for metrics. |
 | `getActiveWorkflow()`, `setActiveWorkflow(workflow)`, `releaseActiveAgent()` | Read or update the active validation state and release the selected Agent before publication. The interactive adapter writes working state to the live Session. |
 | `rememberPosition(planName, position)`, `clearPosition(planName)` | Report or clear the live position for this Plan. |
 | `getCurrentProgress()`, `setCurrentProgress(progress)`, `emitStatus(message, level, progress?)` | Read, remember or publish the display record. Before emitting a delivery report, the interactive host can register its artifact references. |

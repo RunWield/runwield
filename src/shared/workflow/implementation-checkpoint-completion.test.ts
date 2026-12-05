@@ -1,3 +1,7 @@
+import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { workflowMetrics } from "@runwield/workflow/metrics";
+import { readFile } from "node:fs/promises";
+import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { equal, ok, rejects } from "node:assert/strict";
@@ -21,6 +25,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         status: "in_progress",
         executionMode: "non_git_in_place",
     });
+    await setCustomSetting("workflowMetrics", true, "project", projectRoot);
     const before = await checkoutPlanDocuments.open(projectRoot).load("p");
     ok(before?.attrs.planId);
     const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName: "p", planId: before.attrs.planId });
@@ -115,6 +120,21 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         await attempt.acceptCompletion({ executionReport: fresh.report });
         equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
         equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.executionReport, fresh.report);
+        await attempt.acceptCompletion({ executionReport: fresh.report });
+        await workflowMetrics.recording.drain();
+        const journal = await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
+        const observations = journal
+            .trim()
+            .split("\n")
+            .map((line): WorkflowMetricFixtureRecord => JSON.parse(line))
+            .filter((row) => row.event === "implementation_finished");
+        equal(observations.length, 1);
+        const [observation] = observations;
+        ok(typeof observation.transitionId === "string");
+        equal(observation.operationId, observation.transitionId);
+        equal(observation.eventId, workflowMetrics.outcomes.eventId(observation.event, observation.transitionId));
+        equal(observation.planId, before.attrs.planId);
+        equal(observation.outcome, "succeeded");
         const replay = new HostedSession({
             id: "verified-report-replay",
             cwd: projectRoot,

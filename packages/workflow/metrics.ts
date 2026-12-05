@@ -1,3 +1,4 @@
+import { captureWorkflowOutcome, recordOperationalRecoveryMetric } from "./outcome-observations.ts";
 import { recordSlashCommandObservation, trackSlashCommand } from "./command-observations.ts";
 import {
     appendWorkflowMetric,
@@ -59,6 +60,10 @@ export const workflowMetrics = {
         readLegacy: readLegacyWorkflowMetric,
     },
     outcomes: {
+        /** Capture an outcome using committed Session evidence or the retained checkout attempt. */
+        capture: captureWorkflowOutcome,
+        /** Record a validation recovery decision against the active attempt. */
+        recordOperationalRecovery: recordOperationalRecoveryMetric,
         /** Record outcome facts and any already resolved Plan or Session attribution. */
         record: recordWorkflowOutcome,
         /** Without a Session segment, resolve missing Plan attribution from the recorded attempt. */
@@ -189,3 +194,5 @@ export type {
     SlashCommandOutcome,
     SlashCommandSettlement,
 } from "./command-observations.ts";
+
+export type { OperationalRecoveryContext, WorkflowOutcomeCapture } from "./outcome-observations.ts";

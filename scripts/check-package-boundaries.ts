@@ -631,7 +631,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflow = byName.get("@runwield/workflow");
     const workflowCheckout = workflow && join(workflow.directory, "checkout.ts");
     const workflowSegmentHandoff = workflow && join(workflow.directory, "segment-handoff.ts");
-    const workflowMetrics = workflow && join(workflow.directory, "metrics.ts");
+    const workflowMetricsFiles = new Set(
+        workflow && ["metrics.ts", "outcome-observations.ts"].map((file) => join(workflow.directory, file)),
+    );
     const workflowJournal = byName.get("@runwield/workflow-metrics-journal");
     const checkoutTransitionMetric = workflowJournal && join(workflowJournal.directory, "checkout-transition.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
@@ -982,7 +984,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 }
                 if (
                     destinations.some(
-                        (destination) => destination === workflowMetrics || destination === checkoutTransitionMetric,
+                        (destination) =>
+                            workflowMetricsFiles.has(destination) || destination === checkoutTransitionMetric,
                     )
                 ) {
                     nativeImports.push({
@@ -1250,6 +1253,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 const independentEntries = [
                     "execution-preferences.ts",
                     "execution-setup.ts",
+                    "implementation-checkpoint.ts",
                     "metrics.ts",
                     "plan-actions.ts",
                     "publication-runtime.ts",
@@ -1277,6 +1281,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               boundary,
                               files.filter(
                                   (file) =>
+                                      workflowMetricsFiles.has(file) ||
+                                      file === join(boundary.directory, "implementation-checkpoint.ts") ||
                                       file === workflowValidationComposition ||
                                       file === workflowSetup ||
                                       file === workflowValidationContext ||

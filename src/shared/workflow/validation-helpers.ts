@@ -32,7 +32,6 @@ import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switchin
 import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 
 import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
@@ -436,7 +435,7 @@ export async function runMechanicalValidation(
     function recordWorkflowMetricImpl(metric: WorkflowMetricV1Input) {
         if (metric.event === "mechanical_validation_finished") {
             const details = metric.details;
-            return recordWorkflowOutcome(metricProjectRoot, {
+            return workflowMetrics.outcomes.capture(metricProjectRoot, {
                 category: "validation",
                 event: "mechanical_validation_finished",
                 operationId: validationOperationId,
@@ -444,7 +443,7 @@ export async function runMechanicalValidation(
                     details && typeof details === "object" && "passed" in details && details.passed === true
                         ? "succeeded"
                         : "ongoing",
-                session: hostedSession?.getManagedMetadata(),
+                session: hostedSession,
             });
         }
         return workflowMetrics.recording.record(metric, metricProjectRoot);
@@ -498,7 +497,7 @@ export async function runMechanicalValidation(
         const ciOperationId = crypto.randomUUID();
         const ciResult = await localCI.run({ hostedSession, cwd: validationCwd });
 
-        await recordWorkflowOutcome(metricProjectRoot, {
+        await workflowMetrics.outcomes.capture(metricProjectRoot, {
             category: "validation",
             event: "validation_attempt",
             operationId: ciOperationId,
@@ -658,7 +657,7 @@ export async function runMechanicalValidation(
             cwd: validationCwd,
             hostedSession,
         });
-        await recordWorkflowOutcome(metricProjectRoot, {
+        await workflowMetrics.outcomes.capture(metricProjectRoot, {
             category: "recovery",
             event: "repair_round",
             operationId: roundId,

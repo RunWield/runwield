@@ -10,7 +10,6 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
-import { recordWorkflowOutcome } from "../shared/workflow/outcome-observations.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
@@ -56,12 +55,12 @@ export function createReviewCompletedTool({
             const result = normalizeReviewOutcome(params, ledger);
             if (!result.accepted) {
                 if (result.reason === "approved_with_open_findings") {
-                    await recordWorkflowOutcome(hostedSession.cwd, {
+                    await workflowMetrics.outcomes.capture(hostedSession.cwd, {
                         category: "validation",
                         event: "review_complete",
                         operationId: crypto.randomUUID(),
                         outcome: "rejected",
-                        session: hostedSession.getManagedMetadata(),
+                        session: hostedSession,
                         planName: hostedSession.getActiveExecutionWorkflow()?.planName,
                     });
                 }
@@ -80,14 +79,14 @@ export function createReviewCompletedTool({
                 kind: "review_complete",
                 payload: details,
             });
-            await recordWorkflowOutcome(hostedSession.cwd, {
+            await workflowMetrics.outcomes.capture(hostedSession.cwd, {
                 category: "validation",
                 event: "review_complete",
                 operationId: workflowMetrics.outcomes.eventId("review", `${hostedSession.id}:${event.eventId}`),
                 outcome,
                 findingCount: findings.length,
                 advisoryCount: advisories.length,
-                session: hostedSession.getManagedMetadata(),
+                session: hostedSession,
                 planName: event.workflow?.planName,
             });
             return {

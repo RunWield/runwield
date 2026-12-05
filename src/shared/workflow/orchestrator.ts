@@ -48,7 +48,6 @@ import {
     shouldRunWorkflowValidation,
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { buildPostTriageRequest } from "./workflow-prompts.ts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
@@ -298,13 +297,13 @@ export async function dispatchPostTriage({
                 typeof details === "object" &&
                 "taskCompletedObserved" in details &&
                 details.taskCompletedObserved === true;
-            return recordWorkflowOutcome(projectRoot, {
+            return workflowMetrics.outcomes.capture(projectRoot, {
                 category: "execution",
                 event: metric.event,
                 operationId: crypto.randomUUID(),
                 planName: typeof metric.planName === "string" ? metric.planName : undefined,
                 attemptId: hostedSession.getActiveExecutionWorkflow()?.worktreeId,
-                session: hostedSession.getManagedMetadata(),
+                session: hostedSession,
                 outcome: completed ? "succeeded" : "ongoing",
             });
         }

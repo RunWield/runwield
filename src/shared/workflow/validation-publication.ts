@@ -67,7 +67,7 @@ import {
     type PublicationStage,
 } from "./validation-merge-repair.ts";
 import { recordLifecycleEvent } from "./validation-context.ts";
-import { recordOperationalRecoveryMetric } from "./outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
 import { emitProgress, emitStatus } from "@runwield/workflow/validation-feedback";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
@@ -203,7 +203,7 @@ async function prepareEpicChildManualQaArtifact(
                 policy: validationRecovery.readRetryPolicy(projectRoot),
                 nextPhase: "delivery",
             });
-            await recordOperationalRecoveryMetric(args, projectRoot);
+            await workflowMetrics.outcomes.recordOperationalRecovery(args, projectRoot);
             if (decision.action === "retry") {
                 emitStatus(args, decision.result.message, "warning");
                 const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "publication");
@@ -269,7 +269,7 @@ export async function runPublicationPhase(
                 policy: validationRecovery.readRetryPolicy(context.projectRoot),
                 nextPhase: "delivery",
             });
-            await recordOperationalRecoveryMetric(args, context.projectRoot);
+            await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
             if (
                 decision.action === "retry" &&
                 (await validationRecovery.waitForRetry(args, decision.delayMs, "publication")) === "completed"
@@ -372,7 +372,7 @@ async function runLockedPublicationPhase(
         });
         const outcome = operationalPhaseResult(args, context.projectRoot, failure, 1);
         if (outcome.result.recovery) {
-            await recordOperationalRecoveryMetric(args, context.projectRoot);
+            await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
         }
         return outcome;
     }
@@ -462,7 +462,7 @@ async function runLockedPublicationPhase(
             policy: validationRecovery.readRetryPolicy(context.projectRoot),
             nextPhase: "delivery",
         });
-        await recordOperationalRecoveryMetric(args, context.projectRoot);
+        await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
 
         if (decision.action === "retry") {
             emitStatus(args, decision.result.message, "warning");

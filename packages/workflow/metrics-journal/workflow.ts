@@ -2,6 +2,7 @@
 export {
     type AttemptWorkflowOutcome,
     type WorkflowOutcome,
+    captureWorkflowOutcomeTime,
     recordWorkflowOutcome,
     recordWorkflowOutcomeWithAttempt,
     workflowOutcomeEventId,

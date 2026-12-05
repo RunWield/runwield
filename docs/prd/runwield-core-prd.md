@@ -4285,8 +4285,9 @@ when its committed Plan Association covers the observation time and transcript s
 previous scope in that segment; a sealed segment ends its scope. General discussion has no Plan link. A Session that
 touches multiple Plans does not assign each observation to every Plan. Model usage uses the known workflow Plan scope
 and observed model time, not delayed reconciliation time. A later association cannot claim an earlier model call.
-A delivery attempt's committed registry
-association identifies its Plan independently of Session ownership. Missing attribution stays absent. Outcome records
+A checked implementation checkpoint or a delivery attempt's committed registry association can identify its Plan
+independently of Session ownership. Missing attribution stays absent. Workflow outcomes use the observation time
+supplied by the caller, or the capture time when omitted. The journal rejects an explicitly invalid time. Outcome records
 retain operation, transition, or confirmed delivery identity and exclude free-form errors.
 [Native Session recording](../plans/runwield-package-architecture/session-execution-recording.md) reads this committed
 Session evidence and sends observations to the Workflow journal.
@@ -4380,6 +4381,8 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
   classification reaches append without another Git metadata read.
 - Given disjoint committed Plan Association time scopes in one Session, observations link only to the matching Plan at
   that time. Unassigned discussion and uncommitted associations do not create Plan links.
+- Given a completed in-place implementation without a managed Session, the implementation outcome links to the checked
+  Plan. Given a workflow outcome with an empty or invalid observation time, the journal adds no outcome row.
 - Given a model call before a Plan association and delayed usage reconciliation after it, the earlier call stays
   unlinked. A call in committed implementation links to its observed workflow Plan, even if reconciliation follows
   a later Plan association.

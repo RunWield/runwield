@@ -26,7 +26,7 @@ import {
 } from "@runwield/session-runtime/agent-workflow-step";
 import { logValidationFailure } from "./validation-state-errors.ts";
 
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
@@ -277,7 +277,7 @@ async function acceptedRepairOutcome(
             planName: workflow.planName,
             repairGeneration: workflow.validationRepairGeneration,
             report: payload.message,
-            session: hostedSession.getManagedMetadata(),
+            session: hostedSession,
             owner: { pid: process.pid, hostname: getLockHostname() },
         }).catch((error) => {
             workflowEvents(hostedSession).release(event);
@@ -330,7 +330,7 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
         expectedControllerRevision: plan.controllerRevision,
     });
     hostedSession.setActiveExecutionWorkflow({ ...workflow, validationRepairGeneration: repairGeneration });
-    await recordWorkflowOutcome(cwd, {
+    await workflowMetrics.outcomes.capture(cwd, {
         category: "recovery",
         event: "repair_round",
         operationId: repairGeneration,
@@ -340,7 +340,7 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
         round: checkpoint.repairKind === "semantic" ? reviewState?.semanticRound : plan.attrs.validationCiAttempts,
         phase: checkpoint.repairKind === "semantic" ? "semantic" : "mechanical",
         outcome: "ongoing",
-        session: hostedSession.getManagedMetadata(),
+        session: hostedSession,
     });
 }
 
@@ -366,9 +366,7 @@ export function createValidationSessionPort(
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,
-        get metricsSession() {
-            return hostedSession.getManagedMetadata();
-        },
+        metricsSession: hostedSession,
         getActiveWorkflow: () => hostedSession.getActiveExecutionWorkflow?.() || null,
         setActiveWorkflow: (workflow) => hostedSession.setActiveExecutionWorkflow?.(workflow),
         releaseActiveAgent: () => releaseActiveAgent(hostedSession),

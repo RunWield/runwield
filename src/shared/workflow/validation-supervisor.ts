@@ -22,7 +22,7 @@ import { projects } from "@runwield/projects";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { planDoctor } from "@runwield/plans/maintenance";
@@ -52,7 +52,7 @@ import {
     ValidationHostRejected,
     ValidationHostShutdown,
     ValidationHostWait,
-    type OutcomeSession,
+    type WorkflowOutcomeSession,
     type ValidationHostResume,
     type ValidationTrigger,
     type WorkflowValidationResult,
@@ -305,7 +305,7 @@ type ValidationRepairCompletionOwner = {
 };
 
 type ValidationRepairCompletionArgs = {
-    session?: OutcomeSession | null;
+    session?: WorkflowOutcomeSession | null;
     projectRoot: string;
     planName: string;
     repairGeneration: string;
@@ -374,7 +374,7 @@ export async function recordValidationRepairCompletion(args: ValidationRepairCom
                 expectedRevision: plan.revision,
                 expectedControllerRevision: plan.controllerRevision,
             });
-            await recordWorkflowOutcome(args.projectRoot, {
+            await workflowMetrics.outcomes.capture(args.projectRoot, {
                 category: "recovery",
                 event: "repair_round_finished",
                 operationId: args.repairGeneration,
