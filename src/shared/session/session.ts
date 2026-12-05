@@ -78,9 +78,9 @@ import {
 } from "@runwield/session-runtime/host/native-system-prompt";
 import {
     getPackagePromptTemplatePaths,
+    packageCodeExtensions,
     resolveInstalledPackagePromptResources,
 } from "@runwield/pi-ai/package-resources";
-import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { sessionExecutionRecording, type ExecutionOutcome } from "@runwield/session-runtime/execution-recording";
 import { toolRegistry } from "@runwield/tools";
@@ -721,7 +721,7 @@ export async function buildAgentSession({
         if (error instanceof PersonalResourcePathError) throw error;
         return [];
     });
-    const packageExtensionResources = await resolveInstalledWldExtensionResources({ cwd: sessionCwd }).catch(() => []);
+    const packageExtensionResources = await packageCodeExtensions.resolveInstalled({ cwd: sessionCwd }).catch(() => []);
     const mcpRootBinding = effectiveMcpIntegration?.bindRoot(tools);
     const extensionFactories = createNativePiExtensions({
         sessionManager: effectiveSessionManager,
@@ -736,7 +736,7 @@ export async function buildAgentSession({
         agentDir: getSettingsDir("global"),
         systemPromptOverride: () => promptState.text,
         extensionFactories,
-        additionalExtensionPaths: getWldExtensionPaths(packageExtensionResources),
+        additionalExtensionPaths: packageExtensionResources.map((resource) => resource.path),
         additionalPromptTemplatePaths: [
             ...getPromptTemplatePaths(sessionCwd),
             ...getPackagePromptTemplatePaths(packagePromptResources),

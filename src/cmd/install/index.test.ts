@@ -21,9 +21,11 @@ import {
     listInstalledMetricsExporters,
     resolveApprovedMetricsExporters,
 } from "../../shared/extensions/metrics-exporter.ts";
+import { buildAgentSession } from "../../shared/session/session.ts";
+import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runRemoveCommand } from "../remove/index.ts";
-import { resolveInstalledWldExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
 import {
+    packageCodeExtensions,
     resolveConfiguredUserPackageSource,
     resolveInstalledPackagePromptResources,
 } from "@runwield/pi-ai/package-resources";
@@ -218,29 +220,42 @@ test("runInstallCommand installs and reports real local package resources", asyn
     );
 });
 
-test("runInstallCommand enables a compatible local extension after consent", async () => {
-    await withInstallCommandFixture({ extension: "compatible" }, async ({ packageDir, source }) => {
+test("runInstallCommand enables a compatible local extension for native Session startup after consent", async () => {
+    await withRuntimeCommandFixture("install-extension-session-", async ({ homeDir, projectRoot }) => {
+        const packageDir = join(homeDir, "fixture-package");
+        await fsMkdir(packageDir);
+        await writeFixturePackage(packageDir, { extension: "compatible" });
+        process.chdir(projectRoot);
+
         const prompts: string[] = [];
+        const previousPrompt = globalThis.prompt;
         globalThis.prompt = (message = "") => {
             const saved = JSON.parse(readFileSync(join(getSettingsDir("global"), "settings.json"), "utf8"));
             assertEquals(saved.packages[0].extensions, []);
             prompts.push(message);
             return "yes";
         };
-
-        const output = await captureConsole(() => runInstallCommand([source]));
+        const output = await captureConsole(() => runInstallCommand([packageDir])).finally(() => {
+            globalThis.prompt = previousPrompt;
+        });
 
         assertEquals(output.errors, []);
-        assertEquals(prompts, [`Enable extensions from ${source} for loading? [y/N] `]);
+        assertEquals(prompts, [`Enable extensions from ${packageDir} for loading? [y/N] `]);
         assert(output.logs.includes("  WLD-compatible code extensions enabled: 1"));
-        const installed = await resolveInstalledWldExtensionResources();
-        assertEquals(
-            installed.map((resource) => resource.path),
-            [join(packageDir, "extensions", "index.js")],
-        );
-        assertEquals(await markerExists(join(packageDir, "loaded")), false);
-        await freshSessionLoader();
-        assertEquals(await markerExists(join(packageDir, "loaded")), true);
+        const extensionPath = join(packageDir, "extensions", "index.js");
+        const marker = join(packageDir, "loaded");
+        assertEquals(await markerExists(marker), false);
+
+        __resetSettingsForTests();
+        const { session } = await buildAgentSession({ agentName: "router", cwd: projectRoot });
+        try {
+            const { extensions, errors } = session.resourceLoader.getExtensions();
+            assertEquals(errors, []);
+            assertEquals(await markerExists(marker), true, "Native Session startup executes the approved extension");
+            assert(extensions.some(({ resolvedPath }) => resolvedPath === extensionPath));
+        } finally {
+            session.dispose();
+        }
     });
 });
 
@@ -279,7 +294,7 @@ async function markerExists(path: string): Promise<boolean> {
 // Match Session startup: Pi autoloading off, only RunWield-approved resource paths supplied.
 async function freshSessionLoader(): Promise<DefaultResourceLoader> {
     __resetSettingsForTests();
-    const extensions = await resolveInstalledWldExtensionResources();
+    const extensions = await packageCodeExtensions.resolveInstalled();
     const prompts = await resolveInstalledPackagePromptResources();
     const loader = new DefaultResourceLoader({
         cwd: getCwd(),
@@ -548,7 +563,7 @@ test("Session loader ignores exporter-only code in a Pi auto-discovered extensio
         };
         await runInstallCommand([packageDir]);
         assertEquals(prompts, 0);
-        assertEquals(await resolveInstalledWldExtensionResources(), []);
+        assertEquals(await packageCodeExtensions.resolveInstalled(), []);
         await freshSessionLoader();
         assertEquals(await markerExists(join(packageDir, "exporter-loaded")), false);
     });
@@ -612,13 +627,44 @@ test("exporter approval accepts a trimmed single-letter yes", async () => {
     });
 });
 
-test("package matching keeps saved npm choices even when its installed directory is absent", async () => {
-    await withInstallCommandFixture({ extension: "none" }, async () => {
+test("installed extension discovery skips a missing npm package without installing or changing its settings", async () => {
+    await withInstallCommandFixture({ extension: "none" }, async ({ homeDir }) => {
+        const npmScript = join(homeDir, "fixture-npm.cjs");
+        const commandLog = join(homeDir, "npm-commands");
+        const globalRoot = join(homeDir, "fake-global-npm");
+        await fsWriteFile(commandLog, "");
+        await fsWriteFile(
+            npmScript,
+            `const { appendFileSync } = require("node:fs");
+const command = process.argv.slice(2).join(" ");
+appendFileSync(${JSON.stringify(commandLog)}, command + "\\n");
+if (command === "root -g" || command === "pm bin -g") {
+    console.log(${JSON.stringify(join(globalRoot, "bin"))});
+} else {
+    process.exitCode = 1;
+}
+`,
+        );
+
         const settings = getSettingsManager();
-        const entry = { source: "npm:fixture-not-installed@1.0.0", extensions: [], prompts: ["prompts/*.md"] };
+        const entry = {
+            source: "npm:fixture-not-installed@1.0.0",
+            extensions: ["extensions/index.js"],
+            prompts: ["prompts/*.md"],
+        };
+        settings.setNpmCommand([process.execPath, npmScript]);
         settings.setPackages([entry]);
         await settings.flush();
+
         assertEquals(resolveConfiguredUserPackageSource("npm:fixture-not-installed@2.0.0"), entry.source);
+        assertEquals(await packageCodeExtensions.resolveInstalled(), []);
         assertEquals(settings.getGlobalSettings().packages, [entry]);
+
+        const commands = (await fsReadFile(commandLog, "utf8")).trim().split("\n").filter(Boolean);
+        assert(commands.length > 0, "The configured package manager handles passive lookup");
+        assertEquals(
+            commands.filter((command) => command !== "root -g" && command !== "pm bin -g"),
+            [],
+        );
     });
 });
