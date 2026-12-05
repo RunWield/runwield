@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import process from "node:process";
 import { realpath as fsRealpath, mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { setCustomSetting } from "../shared/settings.ts";
-import { drainWorkflowMetrics, inspectMeasurementProject } from "../shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../shared/workflow/metrics.ts";
 import { withProcessGlobalTestLock } from "./process-global-lock.ts";
 
 export type WorkflowMetricFixtureValue =
@@ -60,7 +61,7 @@ export async function withWorkflowMetricsFixture(
                 async readMetrics() {
                     await drainWorkflowMetrics();
                     try {
-                        const project = inspectMeasurementProject(projectRoot);
+                        const project = workflowMetrics.projects.inspect(projectRoot);
                         if (!project) return [];
                         const contents = await fsReadFile(project.journalPath, "utf8");
                         return contents

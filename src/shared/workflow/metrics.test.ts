@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile as fsReadFile, realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { WorkflowMetricCategory, WorkflowMetricRecord } from "./metrics.ts";
@@ -7,12 +8,7 @@ import { join } from "node:path";
 import { setCustomSetting } from "../settings.ts";
 import { git } from "../git-test-fixture.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import {
-    getWorkflowMetricsFilePath,
-    recordToolCallFinished,
-    recordToolCallStarted,
-    recordWorkflowMetric,
-} from "./metrics.ts";
+import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "./metrics.ts";
 
 type SanitizedPathDetails = {
     path: string;
@@ -61,7 +57,7 @@ test("recordWorkflowMetric writes worktree events under the primary project", as
             await setCustomSetting("workflowMetrics", true, "project", primaryRoot);
             await recordWorkflowMetric({ category: "execution", event: "task_completed" }, worktreePath);
 
-            const contents = await fsReadFile(getWorkflowMetricsFilePath(primaryRoot), "utf8");
+            const contents = await fsReadFile(workflowMetrics.projects.journalPath(primaryRoot), "utf8");
             const metrics = contents
                 .trim()
                 .split("\n")

@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile } from "node:fs/promises";
@@ -14,7 +15,7 @@ import { ensureRootAgentSession } from "../session/session.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, runValidationPhase } from "./validation-test-helpers.ts";
@@ -23,7 +24,7 @@ import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics
 
 async function readRows(root: string): Promise<WorkflowMetricFixtureRecord[]> {
     await drainWorkflowMetrics();
-    return (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+    return (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));

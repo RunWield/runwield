@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
@@ -24,7 +25,6 @@ import { setCustomSetting } from "../settings.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, workflowEvents } from "@runwield/workflow/events";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
@@ -211,7 +211,7 @@ test("dispatchPostTriage routes conversational intents through real Agent sessio
             ["guide", "ideator"],
         );
         assertEquals(ci.calls, []);
-        const metrics = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+        const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));

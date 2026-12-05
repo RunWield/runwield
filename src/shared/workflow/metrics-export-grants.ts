@@ -1,20 +1,12 @@
-import { existsSync, statSync, readFileSync } from "node:fs";
+import { workflowMetrics, type MeasurementProject } from "@runwield/workflow/metrics";
+import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { ProjectId } from "@runwield/projects";
-/** Owner consent, transport credentials, and host-local reference identity. */
-import { join } from "node:path";
+/** Owner consent for a specific approved exporter and set of Projects. */
 import { type InstalledMetricsExporter, resolveApprovedMetricsExporters } from "../extensions/metrics-exporter.ts";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import { setCustomSetting } from "../settings.ts";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import { admitMeasurementProject, inspectMeasurementProject, type MeasurementProject } from "./metrics.ts";
-import {
-    readWorkflowMetricLegacyAdoption,
-    readWorkflowMetricLegacySource,
-    withWorkflowMetricJournalLock,
-} from "./metrics-journal.ts";
-import { metricsDeliveryInFlight } from "./metrics-export-ledger.ts";
-import { metricsExportDirectory, replaceExportFile, withExportConfigurationLock } from "./metrics-export-storage.ts";
 
 export type MetricsExportProjectStart = {
     projectRoot: string;
@@ -45,20 +37,6 @@ export interface MetricsExportGrantInput {
     allowInsecureLocalEndpoint?: boolean;
     projectRoots: string[];
 }
-export interface MetricsExportCredentials {
-    [key: string]: string;
-}
-export interface MetricsExportCredentialRecord {
-    revision: string;
-    credentials: MetricsExportCredentials;
-}
-interface CredentialFile {
-    [destinationId: string]: MetricsExportCredentialRecord;
-}
-export interface MetricsExportHostIdentity {
-    ownerRef: string;
-    referenceKey: string;
-}
 interface ExportSettings {
     destinations: MetricsExportDestinationGrant[];
 }
@@ -67,10 +45,10 @@ const materializedHistoryEpoch = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0
 
 /** Legacy path grants require a surviving journal boundary before they can deliver. */
 export function measurementProjectForExport(start: MetricsExportProjectStart): MeasurementProject | undefined {
-    const project = inspectMeasurementProject(start.projectRoot, start.projectId);
+    const project = workflowMetrics.projects.inspect(start.projectRoot, start.projectId);
     if (!project || start.projectId) return project;
     const rootHash = createHash("sha256").update(start.projectRoot).digest("hex");
-    const fence = readWorkflowMetricLegacyAdoption(project.journalPath);
+    const fence = workflowMetrics.journal.legacyAdoption(project.journalPath);
     if (
         fence &&
         fence.sourceRootHash === rootHash &&
@@ -80,7 +58,7 @@ export function measurementProjectForExport(start: MetricsExportProjectStart): M
     )
         return project;
     if (!materializedHistoryEpoch.test(start.historyEpoch)) return undefined;
-    const source = readWorkflowMetricLegacySource(project.journalPath);
+    const source = workflowMetrics.journal.legacySource(project.journalPath);
     if (
         source?.rootHash === rootHash &&
         source.historyEpoch === start.historyEpoch &&
@@ -97,7 +75,7 @@ export function readMetricsExportGrants(): MetricsExportDestinationGrant[] {
         projects: grant.projects.map((start) => {
             const project = measurementProjectForExport(start);
             if (!project) return start;
-            const fence = readWorkflowMetricLegacyAdoption(project.journalPath);
+            const fence = workflowMetrics.journal.legacyAdoption(project.journalPath);
             return {
                 ...start,
                 projectRoot: project.root,
@@ -148,23 +126,9 @@ function validateEndpoint(input: MetricsExportGrantInput): string {
     return url.href;
 }
 async function projectStart(project: MeasurementProject): Promise<MetricsExportProjectStart> {
-    const { root: projectRoot, projectId, journalPath: path } = project;
-    return await withWorkflowMetricJournalLock(path, (historyEpoch) => {
-        let offset = 0;
-        try {
-            offset = statSync(path).size;
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-        const adoption = readWorkflowMetricLegacyAdoption(path);
-        return {
-            projectRoot,
-            projectId,
-            historyEpoch,
-            offset,
-            ...(adoption ? { legacyAdoptionEpoch: adoption.historyEpoch } : {}),
-        };
-    });
+    const { root: projectRoot, projectId, journalPath } = project;
+    const start = await workflowMetrics.journal.captureExportStart(journalPath);
+    return { projectRoot, projectId, ...start };
 }
 
 /** Create or update consent. Transport or identity changes reset all start boundaries. */
@@ -172,7 +136,7 @@ export async function grantMetricsExportDestination(
     input: MetricsExportGrantInput,
 ): Promise<MetricsExportDestinationGrant> {
     requireLocal();
-    return await withExportConfigurationLock(() => saveDestinationGrant(input));
+    return await workflowMetrics.export.withConfigurationLock(() => saveDestinationGrant(input));
 }
 
 /** Caller holds the configuration lock through reading consent and capturing starts. */
@@ -200,7 +164,7 @@ async function saveDestinationGrant(input: MetricsExportGrantInput): Promise<Met
                 continue;
             }
         }
-        const project = await admitMeasurementProject(root);
+        const project = await workflowMetrics.projects.admit(root);
         if (projects.some((p) => p.projectId === project.projectId)) continue;
         const prior =
             preserve &&
@@ -232,7 +196,7 @@ export async function updateMetricsExportProjects(
     projectRoots: string[],
 ): Promise<MetricsExportDestinationGrant> {
     requireLocal();
-    return await withExportConfigurationLock(async () => {
+    return await workflowMetrics.export.withConfigurationLock(async () => {
         const grant = readMetricsExportGrants().find((g) => g.destinationId === destinationId);
         if (!grant) throw new Error("Export grant does not exist");
         return await saveDestinationGrant({ ...grant, projectRoots });
@@ -240,59 +204,8 @@ export async function updateMetricsExportProjects(
 }
 export async function revokeMetricsExportDestination(destinationId: string): Promise<{ deliveryInFlight: boolean }> {
     requireLocal();
-    return await withExportConfigurationLock(async () => {
+    return await workflowMetrics.export.withConfigurationLock(async () => {
         await saveGrants(readMetricsExportGrants().filter((g) => g.destinationId !== destinationId));
-        return { deliveryInFlight: metricsDeliveryInFlight(destinationId) };
-    });
-}
-function readCredentialFile(): CredentialFile {
-    try {
-        return JSON.parse(readFileSync(join(metricsExportDirectory(), "credentials.json"), "utf8"));
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
-        throw new Error("Export credentials are unavailable");
-    }
-}
-export function readMetricsExportCredentials(destinationId: string): MetricsExportCredentialRecord {
-    const saved = readCredentialFile();
-    return Object.hasOwn(saved, destinationId) ? saved[destinationId] : { revision: "initial", credentials: {} };
-}
-export async function setMetricsExportCredentials(
-    destinationId: string,
-    credentials: MetricsExportCredentials,
-): Promise<void> {
-    requireLocal();
-    await withExportConfigurationLock(() => {
-        const saved: CredentialFile = {
-            ...readCredentialFile(),
-            [destinationId]: { revision: crypto.randomUUID(), credentials: { ...credentials } },
-        };
-        replaceExportFile(join(metricsExportDirectory(), "credentials.json"), JSON.stringify(saved));
-        if (readCredentialFile()[destinationId]?.revision !== saved[destinationId].revision) {
-            throw new Error("Export credentials write was not saved");
-        }
-    });
-}
-export async function clearMetricsExportCredentials(destinationId: string): Promise<void> {
-    await setMetricsExportCredentials(destinationId, {});
-}
-export async function readMetricsExportHostIdentity(): Promise<MetricsExportHostIdentity> {
-    requireLocal();
-    return await withExportConfigurationLock(() => {
-        const path = join(metricsExportDirectory(), "host.json");
-        try {
-            return JSON.parse(readFileSync(path, "utf8"));
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-                throw new Error("Export identity is unavailable");
-        }
-        const identity = {
-            ownerRef: crypto.randomUUID(),
-            referenceKey: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
-                b.toString(16).padStart(2, "0"),
-            ).join(""),
-        };
-        replaceExportFile(path, JSON.stringify(identity));
-        return identity;
+        return { deliveryInFlight: workflowMetrics.export.deliveryInFlight(destinationId) };
     });
 }

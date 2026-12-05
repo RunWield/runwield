@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { writeRuntimeExecutableFixture } from "../../../../testing/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,7 @@ import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "../../../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../../workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../../../workflow/metrics.ts";
 import { readLatestTaskCompletedOutcome } from "../../../workflow/workflow-results.ts";
 import { prepareClaudeCliCommand, removeClaudeCliPromptFile } from "./command.ts";
 import { ClaudeCliExecutionSession } from "./execution-session.ts";
@@ -561,7 +562,7 @@ test("captured Claude Code 2.1.284 Read stream reaches the execution owner's JSO
         });
         await session.runTurn({ userRequest: "Read the disposable file." });
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
@@ -612,7 +613,7 @@ test("truncated Claude stream preserves observed assistant usage on failure", as
         });
         await assertRejects(() => session.runTurn({ userRequest: "truncated" }));
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
@@ -736,7 +737,7 @@ test("^Claude CLI MCP config is additive authenticated and ephemeral$", async ()
         });
         const messages = await session.runTurn({ userRequest: "execute" });
         await drainWorkflowMetrics();
-        const metricRows = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+        const metricRows = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
@@ -1126,7 +1127,7 @@ test("Claude owner counts an MCP bridge call once when its alias also appears in
         });
         await session.runTurn({ userRequest: "Read fixture." });
         await drainWorkflowMetrics();
-        const rows = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));

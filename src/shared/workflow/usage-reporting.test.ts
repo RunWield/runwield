@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
 import { getCwd } from "../../constants.ts";
@@ -18,12 +19,11 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
 import { withCollidingMetricProjects, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { getWorkflowMetricsFilePath, hashMetricCwd, recordWorkflowMetric } from "./metrics.ts";
+import { recordWorkflowMetric } from "./metrics.ts";
 import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { UsageReporter, usageProjectIdentityForRoot } from "./usage-reporting.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
 import { setCustomSetting } from "../settings.ts";
-import { setWorkflowMetricsRecording } from "./metrics-journal.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 
 interface FixtureRow {
@@ -55,7 +55,7 @@ function usage(ts: string, fields: Record<string, string | number | boolean | nu
     });
 }
 async function journal(root: string, rows: FixtureRow[]) {
-    const path = getWorkflowMetricsFilePath(root);
+    const path = workflowMetrics.projects.journalPath(root);
     await fsMkdir(dirname(path), { recursive: true });
     await fsWriteFile(path, rows.map((item) => JSON.stringify(item)).join("\n") + "\n");
     return path;
@@ -324,7 +324,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
         const other = join(projectRoot, "other");
         await fsMkdir(other);
         await journal(other, [enabled, usage("2026-11-01T16:00:00Z")]);
-        const otherBytes = await fsReadFile(getWorkflowMetricsFilePath(other));
+        const otherBytes = await fsReadFile(workflowMetrics.projects.journalPath(other));
         const artifact = join(projectRoot, "plan.md");
         await fsWriteFile(artifact, "Plan and Session survive");
         const metric = {
@@ -337,7 +337,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
             eventId: "command_started:old",
         };
         assert((await recordWorkflowMetric(metric, projectRoot)).persisted);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await fsWriteFile(path, JSON.stringify(row("old", "1999-01-01T00:00:00Z", { v: 1 })) + "\n", {
             flag: "a",
         });
@@ -345,7 +345,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
         reporter.query([projectRoot], { start: "1998-01-01", end: "2000-01-01" }, zone);
         const result = await reporter.clear([projectRoot]);
         assertEquals(result[0].persisted, true);
-        assertEquals(await fsReadFile(getWorkflowMetricsFilePath(other)), otherBytes);
+        assertEquals(await fsReadFile(workflowMetrics.projects.journalPath(other)), otherBytes);
         assertEquals(await fsReadFile(artifact, "utf8"), "Plan and Session survive");
         const cleared = (await fsReadFile(path, "utf8"))
             .trim()
@@ -380,17 +380,15 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
 test("a real paused second process cannot settle into cleared history", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
         await recordWorkflowMetric({ category: "command", event: "first" }, projectRoot);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const script = join(projectRoot, "paused.ts");
         await fsWriteFile(
             script,
-            `import { appendWorkflowMetric, resolveCollectionEpoch } from ${JSON.stringify(
-                new URL("./metrics-journal.ts", import.meta.url).href,
-            )};
-const state = resolveCollectionEpoch((await import("node:process")).argv.slice(2)[0], true);
+            `import { workflowMetrics } from ${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))};
+const state = workflowMetrics.journal.resolveEpoch((await import("node:process")).argv.slice(2)[0], true);
 const invocation = { enabled:true, epoch:state.collectionEpoch.id, historyEpoch:state.historyEpoch, deadline:Date.now()+30000 };
 console.log("ready"); await (await import("node:events")).once((await import("node:process")).stdin, "data");
-console.log(JSON.stringify(await appendWorkflowMetric((await import("node:process")).argv.slice(2)[0], (await import("node:process")).argv.slice(2)[1], {v:2,event:"model_usage", eventId:"stale"}, invocation)));`,
+console.log(JSON.stringify(await workflowMetrics.journal.append((await import("node:process")).argv.slice(2)[0], (await import("node:process")).argv.slice(2)[1], {v:2,event:"model_usage", eventId:"stale"}, invocation)));`,
         );
         const child = spawnNativeProcess(process.execPath, {
             args: runtimeSourceArgs([
@@ -441,7 +439,7 @@ test("an execution recorder cannot restore late usage after clear", async () => 
         });
         await recorder.settleExecution();
         assertEquals(
-            (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8")).includes("model_usage"),
+            (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8")).includes("model_usage"),
             false,
         );
     });
@@ -512,7 +510,7 @@ test("interrupted clear hides old rows and the next writer completes deletion", 
             projectRoot,
         );
         assert(first.persisted);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         const state = JSON.parse(await fsReadFile(join(dirname(path), "state.json"), "utf8"));
         const marker =
             JSON.stringify({
@@ -968,7 +966,7 @@ test("R2-1: lossy-name Projects keep separate reports and clear histories", asyn
                     ).persisted,
                 );
             }
-            const paths = roots.map(getWorkflowMetricsFilePath);
+            const paths = roots.map(workflowMetrics.projects.journalPath);
             assert(paths[0] !== paths[1], "different roots must not share a journal");
             const reporter = new UsageReporter();
             const wide = { start: "2020-01-01", end: "2030-01-01" };
@@ -992,7 +990,7 @@ test("R2-1: legacy adoption preserves journal and checkpoint bytes and report ro
             [
                 enabled,
                 usage("2026-11-01T16:00:00Z", {
-                    cwdHash: await hashMetricCwd(projectRoot),
+                    cwdHash: await workflowMetrics.projects.hashRoot(projectRoot),
                     historyEpoch,
                 }),
                 watermark,
@@ -1009,12 +1007,12 @@ test("R2-1: legacy adoption preserves journal and checkpoint bytes and report ro
             }) + "\n";
         await fsWriteFile(join(legacy, "metrics.jsonl"), bytes);
         await fsWriteFile(join(legacy, "state.json"), state);
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         assert(dirname(path) !== legacy, "legacy directory must be adopted, not retained");
         assertEquals(await fsReadFile(path, "utf8"), bytes);
         assertEquals(await fsReadFile(join(dirname(path), "state.json"), "utf8"), state);
         assertEquals(new UsageReporter().query([projectRoot], period, zone).totals.tokens.value, 19);
-        assertEquals(getWorkflowMetricsFilePath(projectRoot), path);
+        assertEquals(workflowMetrics.projects.journalPath(projectRoot), path);
     });
 });
 
@@ -1025,7 +1023,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
         const moved = `${canonical}-moved`;
         try {
             const original = projects.checkout.admitForStorage(canonical);
-            const hash = await hashMetricCwd(canonical);
+            const hash = await workflowMetrics.projects.hashRoot(canonical);
             const label = basename(canonical)
                 .replace(/[^a-zA-Z0-9_-]/g, "_")
                 .slice(0, 40);
@@ -1045,7 +1043,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
                 [original.projectId],
             );
             assertEquals(report.totals.tokens.value, 19);
-            assertEquals(await fsReadFile(getWorkflowMetricsFilePath(moved), "utf8"), bytes);
+            assertEquals(await fsReadFile(workflowMetrics.projects.journalPath(moved), "utf8"), bytes);
         } finally {
             await fsRm(moved, { recursive: true, force: true });
             await fsRm(canonical, { recursive: true, force: true });
@@ -1086,7 +1084,7 @@ test("R2-1: collided legacy history reports only attributable rows and keeps the
             const data = await Promise.all(
                 roots.map(async (root, index) =>
                     usage("2026-11-01T16:00:00Z", {
-                        cwdHash: await hashMetricCwd(root),
+                        cwdHash: await workflowMetrics.projects.hashRoot(root),
                         historyEpoch: "shared",
                         inputTokens: index ? 30 : 10,
                     }),
@@ -1101,7 +1099,7 @@ test("R2-1: collided legacy history reports only attributable rows and keeps the
             );
             assert(reports[0].projects[0].projectId !== reports[1].projects[0].projectId);
             for (const root of roots) {
-                const saved = await fsReadFile(getWorkflowMetricsFilePath(root), "utf8");
+                const saved = await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8");
                 assert(saved.includes('"reason":"legacy_shared_journal"'));
                 assert(!saved.includes('"historyEpoch":"shared"'));
             }
@@ -1116,9 +1114,9 @@ test("R2-1: real-root and symlink spellings share the canonical Project ID and j
         await fsSymlink(projectRoot, alias, process.platform === "win32" ? "junction" : "dir");
         try {
             const canonical = await fsRealpath(projectRoot);
-            const key = await hashMetricCwd(canonical);
-            const path = getWorkflowMetricsFilePath(alias);
-            assertEquals(path, getWorkflowMetricsFilePath(projectRoot));
+            const key = await workflowMetrics.projects.hashRoot(canonical);
+            const path = workflowMetrics.projects.journalPath(alias);
+            assertEquals(path, workflowMetrics.projects.journalPath(projectRoot));
             const id = projects.checkout.inspect(projectRoot);
             if (id.kind !== "existing") throw new Error("Expected admitted Project");
             assertEquals(basename(dirname(path)), id.identity.projectId);
@@ -1141,7 +1139,9 @@ test("R2-1: busy legacy adoption withholds history and retries without changing 
         const legacy = join(homeDir, ".wld", "workflow-metrics", projects.directory.sessionKey(projectRoot));
         await fsMkdir(legacy, { recursive: true });
         const bytes =
-            JSON.stringify(usage("2026-11-01T16:00:00Z", { cwdHash: await hashMetricCwd(projectRoot) })) + "\n";
+            JSON.stringify(
+                usage("2026-11-01T16:00:00Z", { cwdHash: await workflowMetrics.projects.hashRoot(projectRoot) }),
+            ) + "\n";
         await fsWriteFile(join(legacy, "metrics.jsonl"), bytes);
         const guard = openNativeFileLock(join(legacy, ".journal.guard"));
         assert(guard.tryLockSync(true));
@@ -1159,7 +1159,7 @@ test("R2-1: busy legacy adoption withholds history and retries without changing 
             guard.close();
         }
         assertEquals(reporter.query([projectRoot], period, zone).totals.tokens.value, 19);
-        assertEquals(await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"), bytes);
+        assertEquals(await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"), bytes);
     });
 });
 
@@ -1199,12 +1199,12 @@ for (const priorRecordingCycle of [false, true]) {
             await fsRm(join(projectRoot, ".wld", "settings.json"));
             try {
                 setSystemTime(new Date("2026-11-01T00:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 if (priorRecordingCycle) {
                     setSystemTime(new Date("2026-11-02T00:00:00Z"));
-                    await setWorkflowMetricsRecording(false);
+                    await workflowMetrics.journal.setRecording(false);
                     setSystemTime(new Date("2026-11-03T00:00:00Z"));
-                    await setWorkflowMetricsRecording(true);
+                    await workflowMetrics.journal.setRecording(true);
                 }
                 setSystemTime(new Date("2026-11-04T00:00:00Z"));
                 assert(
@@ -1244,7 +1244,7 @@ for (const priorRecordingCycle of [false, true]) {
                     [null, null, null, 0],
                 );
                 // Recovery and later writes must retain the same collection start.
-                await fsRm(join(dirname(getWorkflowMetricsFilePath(projectRoot)), "state.json"));
+                await fsRm(join(dirname(workflowMetrics.projects.journalPath(projectRoot)), "state.json"));
                 setSystemTime(new Date("2026-11-05T00:00:00Z"));
                 assert(
                     (
@@ -1272,7 +1272,7 @@ for (const rebuildCheckpoint of [false, true]) {
             await fsRm(join(projectRoot, ".wld", "settings.json"));
             try {
                 setSystemTime(new Date("2026-11-01T00:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 assert(
                     (
                         await recordWorkflowMetric(
@@ -1289,15 +1289,15 @@ for (const rebuildCheckpoint of [false, true]) {
                 const range = { start: "2026-11-01", end: "2026-11-06" };
                 reporter.query([projectRoot], range, "UTC");
                 setSystemTime(new Date("2026-11-02T00:00:00Z"));
-                await setWorkflowMetricsRecording(false);
+                await workflowMetrics.journal.setRecording(false);
                 setSystemTime(new Date("2026-11-03T00:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 setSystemTime(new Date("2026-11-04T12:00:00Z"));
-                await setWorkflowMetricsRecording(false);
+                await workflowMetrics.journal.setRecording(false);
                 setSystemTime(new Date("2026-11-04T13:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 setSystemTime(new Date("2026-11-06T00:00:00Z"));
-                const path = getWorkflowMetricsFilePath(projectRoot);
+                const path = workflowMetrics.projects.journalPath(projectRoot);
                 if (rebuildCheckpoint) await fsRm(join(dirname(path), "state.json"));
                 assert(
                     (
@@ -1364,11 +1364,11 @@ for (const rebuildCheckpoint of [false, true]) {
                 const range = { start: "2026-11-01", end: "2026-11-04" };
                 reporter.query([projectRoot], range, "UTC");
                 setSystemTime(new Date("2026-11-02T00:00:00Z"));
-                await setWorkflowMetricsRecording(false);
+                await workflowMetrics.journal.setRecording(false);
                 setSystemTime(new Date("2026-11-03T00:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 setSystemTime(new Date("2026-11-04T00:00:00Z"));
-                const path = getWorkflowMetricsFilePath(projectRoot);
+                const path = workflowMetrics.projects.journalPath(projectRoot);
                 if (rebuildCheckpoint) await fsRm(join(dirname(path), "state.json"));
                 assert(
                     (
@@ -1419,19 +1419,19 @@ for (const clearWhileDisabled of [false, true]) {
             await fsRm(join(projectRoot, ".wld", "settings.json"));
             try {
                 setSystemTime(new Date("2026-11-01T00:00:00Z"));
-                await setWorkflowMetricsRecording(true);
+                await workflowMetrics.journal.setRecording(true);
                 assert((await recordWorkflowMetric({ category: "command", event: "before" }, projectRoot)).persisted);
                 setSystemTime(new Date("2026-11-02T00:00:00Z"));
-                await setWorkflowMetricsRecording(false);
+                await workflowMetrics.journal.setRecording(false);
                 if (!clearWhileDisabled) {
                     setSystemTime(new Date("2026-11-03T00:00:00Z"));
-                    await setWorkflowMetricsRecording(true);
+                    await workflowMetrics.journal.setRecording(true);
                 }
                 setSystemTime(new Date("2026-11-04T00:00:00Z"));
                 const reporter = new UsageReporter();
                 assert((await reporter.clear([projectRoot]))[0].persisted);
                 setSystemTime(new Date("2026-11-05T00:00:00Z"));
-                if (clearWhileDisabled) await setWorkflowMetricsRecording(true);
+                if (clearWhileDisabled) await workflowMetrics.journal.setRecording(true);
                 setSystemTime(new Date("2026-11-06T00:00:00Z"));
                 assert((await recordWorkflowMetric({ category: "command", event: "after" }, projectRoot)).persisted);
                 const report = reporter.query([projectRoot], { start: "2026-11-04", end: "2026-11-06" }, "UTC");

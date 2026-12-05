@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -24,7 +25,6 @@ import { resolvePhaseContext } from "./validation-context.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
 import { type ReviewLedger } from "@runwield/plans/controller-state";
 import { createLedger, type TriageMeta } from "@runwield/workflow/state";
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import {
     git,
     makeRecordedSession,
@@ -986,7 +986,9 @@ test("round-two origin metrics are recorded separately from durable repair state
                 ),
         }),
     });
-    const records: HostValidationMetric[] = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+    const records: HostValidationMetric[] = (
+        await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8")
+    )
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));

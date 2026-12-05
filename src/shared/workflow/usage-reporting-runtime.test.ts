@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -5,7 +6,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setCustomSetting } from "../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 
 test("a real managed text prompt records human activity independently of presentation events", async () => {
@@ -24,7 +25,7 @@ test("a real managed text prompt records human activity independently of present
             });
             assertEquals(result.ok, true);
             await drainWorkflowMetrics();
-            const contents = await fsReadFile(getWorkflowMetricsFilePath(fixture.projectRoot), "utf8");
+            const contents = await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8");
             const rows = contents
                 .trim()
                 .split("\n")

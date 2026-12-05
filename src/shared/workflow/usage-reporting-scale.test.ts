@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -5,12 +6,11 @@ import { dirname } from "node:path";
 import process from "node:process";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 
 test("a long report period handles retained legacy rows without repeated daily scans", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const path = getWorkflowMetricsFilePath(projectRoot);
+        const path = workflowMetrics.projects.journalPath(projectRoot);
         await mkdir(dirname(path), { recursive: true });
         const legacy = JSON.stringify({ v: 1, event: "tool_call_started", ts: "2026-09-30T23:30:00Z" }) + "\n";
         const usage = {

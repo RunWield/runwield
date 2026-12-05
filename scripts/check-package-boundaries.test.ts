@@ -1100,6 +1100,30 @@ test("native Session command discovery does not depend on root host or enter the
     ]);
 });
 
+test("Workflow metrics stay independent through private storage modules and out of the Workspace browser", async (context) => {
+    const entry = "@runwield/workflow/metrics";
+    const metrics = "packages/workflow/metrics.ts";
+    const journal = "packages/workflow/metrics-journal.ts";
+    const browser = "src/ui/workspace/browser/usage.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./metrics": "./metrics.ts" },
+        }),
+        [metrics]: 'export { writeMetric } from "./metrics-journal.ts"; export interface JournalResult {}',
+        [journal]: 'import "../../src/settings.ts"; export const writeMetric = 1;',
+        "src/settings.ts": "export {};",
+        "src/native.ts": `import "${entry}";`,
+        [browser]: `import type { JournalResult } from "${entry}";\nimport "${entry}";`,
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [{ file: browser, line: 2, message: "Workflow metrics storage is available only to native hosts." }],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${metrics} -> ${journal} -> src/settings.ts`)));
+});
+
 test("Workflow execution preferences are independent and stay in native hosts", async (context) => {
     const entry = "@runwield/workflow/execution-preferences";
     const preferences = "packages/workflow/execution-preferences.ts";

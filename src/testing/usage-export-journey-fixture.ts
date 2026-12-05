@@ -1,3 +1,4 @@
+import { workflowMetrics, type MetricsJournalRow } from "@runwield/workflow/metrics";
 import process from "node:process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,8 +17,7 @@ import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "../shared/session/backends/claude-cli/execution-session.ts";
 import { ExecutionMetricsRecorder } from "../shared/workflow/execution-metrics.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../shared/workflow/metrics.ts";
-import type { MetricsJournalRow } from "../shared/workflow/metrics-export-record.ts";
+import { drainWorkflowMetrics } from "../shared/workflow/metrics.ts";
 import {
     cleanupReviewAgentState,
     createReviewAgentState,
@@ -220,7 +220,7 @@ export async function runJourneyGuide(root: string) {
 
 export async function journeyRows(root: string): Promise<MetricsJournalRow[]> {
     await drainWorkflowMetrics();
-    return (await readFile(getWorkflowMetricsFilePath(root), "utf8"))
+    return (await readFile(workflowMetrics.projects.journalPath(root), "utf8"))
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));

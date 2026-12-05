@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -6,8 +7,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../workflow/metrics.ts";
-import { withWorkflowMetricJournalLock } from "../workflow/metrics-journal.ts";
+import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -20,7 +20,7 @@ import {
 
 async function readMetrics(projectRoot: string) {
     await drainWorkflowMetrics();
-    return (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+    return (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
@@ -36,7 +36,7 @@ test("disabled recording leaves no Project JSONL after a real Agent turn", async
             await runtime.switchAgent(sessionId, { agentName: "guide" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Answer briefly." })).ok, true);
             await drainWorkflowMetrics();
-            await assertRejects(() => fsStat(getWorkflowMetricsFilePath(projectRoot)), Error, "ENOENT");
+            await assertRejects(() => fsStat(workflowMetrics.projects.journalPath(projectRoot)), Error, "ENOENT");
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }
@@ -346,11 +346,14 @@ test("manual compaction outside a model turn links context and auxiliary usage t
                 try {
                     // Hold real storage briefly: an unawaited measurement start must not
                     // let manual compaction dispatch while its start is still waiting.
-                    await withWorkflowMetricJournalLock(getWorkflowMetricsFilePath(projectRoot), async () => {
-                        compacted = root.compact();
-                        await new Promise((resolve) => setTimeout(resolve, 50));
-                        dispatchedBeforeStartPersisted = started;
-                    });
+                    await workflowMetrics.journal.withLock(
+                        workflowMetrics.projects.journalPath(projectRoot),
+                        async () => {
+                            compacted = root.compact();
+                            await new Promise((resolve) => setTimeout(resolve, 50));
+                            dispatchedBeforeStartPersisted = started;
+                        },
+                    );
                     await compacted;
                     assertEquals(dispatchedBeforeStartPersisted, false);
                 } finally {

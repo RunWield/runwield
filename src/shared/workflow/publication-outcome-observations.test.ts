@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { inspectPlanFixtureController, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import lockfile from "proper-lockfile";
@@ -22,7 +23,6 @@ import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixtu
 import { setCustomSetting } from "../settings.ts";
 import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 import { workflowOutcomeEventId } from "./outcome-observations.ts";
 import { openPublication, type PublicationCleanupResult } from "@runwield/workflow/publication-runtime";
@@ -228,9 +228,12 @@ for (const early of [false, true]) {
                         workflowOutcomeEventId("publication_confirmed", attempt.attemptId),
                     );
                     assertEquals(publications[0].planId, "plan-demo");
-                    const before = await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8");
+                    const before = await fsReadFile(workflowMetrics.projects.journalPath(metrics.projectRoot), "utf8");
                     assert((await openPublication(metrics.projectRoot).resume(cleanup.attempt).cleanup()).complete);
-                    assertEquals(await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8"), before);
+                    assertEquals(
+                        await fsReadFile(workflowMetrics.projects.journalPath(metrics.projectRoot), "utf8"),
+                        before,
+                    );
                 } finally {
                     await fixture.dispose();
                 }
@@ -253,7 +256,7 @@ for (const early of [false, true]) {
                         if (failure === "disabled") {
                             await setCustomSetting("workflowMetrics", false, "project", metrics.projectRoot);
                         } else {
-                            const file = getWorkflowMetricsFilePath(metrics.projectRoot);
+                            const file = workflowMetrics.projects.journalPath(metrics.projectRoot);
                             await fsMkdir(dirname(file), { recursive: true });
                             await fsMkdir(file); // A directory at the file path fails on every host, including root.
                         }
@@ -274,7 +277,7 @@ for (const early of [false, true]) {
                             assertEquals((await metrics.readMetrics()).length, 0);
                             await setCustomSetting("workflowMetrics", true, "project", metrics.projectRoot);
                         } else {
-                            await fsRm(getWorkflowMetricsFilePath(metrics.projectRoot), { recursive: true });
+                            await fsRm(workflowMetrics.projects.journalPath(metrics.projectRoot), { recursive: true });
                         }
                         assert((await runCleanupProcess(metrics.projectRoot, cleanup.attempt)).success);
                         assertEquals(
@@ -400,7 +403,7 @@ test("a lost journal checkpoint cannot replay retained publication", async () =>
                 const cleanup = await openPublication(metrics.projectRoot)
                     .resume(await fixture.confirm())
                     .cleanup();
-                const file = getWorkflowMetricsFilePath(metrics.projectRoot);
+                const file = workflowMetrics.projects.journalPath(metrics.projectRoot);
                 const before = await fsReadFile(file, "utf8");
                 await fsRm(join(dirname(file), "state.json"));
                 assert((await openPublication(metrics.projectRoot).resume(cleanup.attempt).cleanup()).complete);
@@ -423,7 +426,7 @@ test("restart cleanup cannot restore a publication removed by clear", async () =
                 assert(cleanup.complete);
                 const reporter = new UsageReporter();
                 assert((await reporter.clear([projectRoot]))[0].persisted);
-                const path = getWorkflowMetricsFilePath(projectRoot);
+                const path = workflowMetrics.projects.journalPath(projectRoot);
                 const cleared = await fsReadFile(path, "utf8");
                 const script = join(projectRoot, "restart-cleanup.ts");
                 await fsWriteFile(
@@ -497,9 +500,15 @@ for (const early of [false, true]) {
                             planName: "demo",
                         });
                         assertEquals(record?.state.publicationObservation?.coverage, "complete");
-                        const before = await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8");
+                        const before = await fsReadFile(
+                            workflowMetrics.projects.journalPath(metrics.projectRoot),
+                            "utf8",
+                        );
                         assert((await runCleanupProcess(metrics.projectRoot, result.attempt)).success);
-                        assertEquals(await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8"), before);
+                        assertEquals(
+                            await fsReadFile(workflowMetrics.projects.journalPath(metrics.projectRoot), "utf8"),
+                            before,
+                        );
                     } finally {
                         await fixture.dispose();
                     }
@@ -517,7 +526,7 @@ for (const early of [false, true]) {
                     if (early) {
                         attempt = await fixture.interruptAfterCleanup(attempt);
                     }
-                    const directory = dirname(getWorkflowMetricsFilePath(metrics.projectRoot));
+                    const directory = dirname(workflowMetrics.projects.journalPath(metrics.projectRoot));
                     await fsMkdir(directory, { recursive: true });
                     const release = lockfile.lockSync(join(directory, ".journal.lock"), { realpath: false });
                     const started = Date.now();
@@ -586,9 +595,15 @@ for (const early of [false, true]) {
                             (await metrics.readMetrics()).filter((row) => row.event === "publication_confirmed").length,
                             1,
                         );
-                        const before = await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8");
+                        const before = await fsReadFile(
+                            workflowMetrics.projects.journalPath(metrics.projectRoot),
+                            "utf8",
+                        );
                         assert((await runCleanupProcess(metrics.projectRoot, result.attempt)).success);
-                        assertEquals(await fsReadFile(getWorkflowMetricsFilePath(metrics.projectRoot), "utf8"), before);
+                        assertEquals(
+                            await fsReadFile(workflowMetrics.projects.journalPath(metrics.projectRoot), "utf8"),
+                            before,
+                        );
                         assertEquals(await findById(metrics.projectRoot, attempt.attemptId), null);
                     } finally {
                         await fixture.dispose();

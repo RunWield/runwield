@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { assertEquals } from "../../testing/assertions.ts";
 import { makeTempFile } from "../../testing/temp-file.ts";
@@ -12,7 +13,7 @@ import {
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../../shared/workflow/metrics.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { basename, join } from "node:path";
@@ -119,7 +120,7 @@ test("Owner command observations require authentication, catalog names, and a re
                 200,
             );
             await drainWorkflowMetrics();
-            const contents = await fsReadFile(getWorkflowMetricsFilePath(canonicalRoot), "utf8");
+            const contents = await fsReadFile(workflowMetrics.projects.journalPath(canonicalRoot), "utf8");
             const records = contents
                 .trim()
                 .split("\n")
@@ -148,7 +149,7 @@ test("Owner command observations require authentication, catalog names, and a re
                 200,
             );
             await drainWorkflowMetrics();
-            const aliased = (await fsReadFile(getWorkflowMetricsFilePath(canonicalRoot), "utf8"))
+            const aliased = (await fsReadFile(workflowMetrics.projects.journalPath(canonicalRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line))

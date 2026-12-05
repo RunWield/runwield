@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import process from "node:process";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -6,7 +7,6 @@ import { dirname, join } from "node:path";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
-import { getWorkflowMetricsFilePath } from "../../shared/workflow/metrics.ts";
 import { loadOwnerUsageReport } from "./server/owner-usage.ts";
 
 function usageRow(sessionId: string, index: number) {
@@ -40,7 +40,9 @@ test("large reports preserve available and missing Session links within a bounde
             const rows = Array.from({ length: count }, (_, index) =>
                 usageRow(index % 2 ? "missing-session" : fixture.session.runwieldSessionId, index),
             );
-            const path = getWorkflowMetricsFilePath(fixture.store.projects.requireActiveRoot(fixture.project.projectId));
+            const path = workflowMetrics.projects.journalPath(
+                fixture.store.projects.requireActiveRoot(fixture.project.projectId),
+            );
             await mkdir(dirname(path), { recursive: true });
             await writeFile(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
             const before = process.cpuUsage();
@@ -98,7 +100,9 @@ test("many distinct missing Session links do not rescan the retained Session cat
             fixture.store.archiveSession(available[1], fixture.project.projectId);
             const missing = Array.from({ length: 1000 }, (_, index) => `missing-${index}`);
             const rows = [...available, ...missing].map(usageRow);
-            const path = getWorkflowMetricsFilePath(fixture.store.projects.requireActiveRoot(fixture.project.projectId));
+            const path = workflowMetrics.projects.journalPath(
+                fixture.store.projects.requireActiveRoot(fixture.project.projectId),
+            );
             await mkdir(dirname(path), { recursive: true });
             await writeFile(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
             const before = process.cpuUsage();

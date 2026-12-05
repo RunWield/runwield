@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import lockfile from "proper-lockfile";
 import { test } from "node:test";
@@ -17,11 +18,10 @@ import { setCustomSetting } from "../../shared/settings.ts";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
-import { getWorkflowMetricsFilePath, recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
+import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import { ExecutionMetricsRecorder } from "../../shared/workflow/execution-metrics.ts";
 import { openNativeFileLock } from "../../shared/native-file-lock.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
-import { resolveCollectionEpoch, setWorkflowMetricsRecording } from "../../shared/workflow/metrics-journal.ts";
 import { queryUsageReport } from "../../shared/workflow/usage-reporting.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import type { UsageSettingsRequest, UsageSettingsResponse, UsageSettingsView } from "./server/owner-usage-settings.ts";
@@ -402,7 +402,7 @@ test("owner recording control fences captures across off and on without an inter
         await mkdir(root);
         f.store.projects.register({ root, displayName: "Ordinary" });
         assertEquals((await f.post("recording", { enabled: true })).status, 200);
-        const path = getWorkflowMetricsFilePath(root);
+        const path = workflowMetrics.projects.journalPath(root);
         const metric = {
             v: 2,
             category: "command",
@@ -412,7 +412,7 @@ test("owner recording control fences captures across off and on without an inter
             command: "help",
         };
         assertEquals((await recordWorkflowMetric(metric, root)).persisted, true);
-        const state = resolveCollectionEpoch(path, true);
+        const state = workflowMetrics.journal.resolveEpoch(path, true);
         const capture = {
             collectionEnabledAtCall: true,
             collectionEpoch: state.collectionEpoch.id,
@@ -436,7 +436,7 @@ for (const surface of ["report", "settings"]) {
             await f.record();
             const exporterKey = (await f.get()).exporters[0].exporterKey;
             const consent = getCustomSetting("metricsExport", "global");
-            const path = getWorkflowMetricsFilePath(f.project);
+            const path = workflowMetrics.projects.journalPath(f.project);
             const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
             await rename(dirname(path), legacy);
             const guard = openNativeFileLock(join(legacy, ".journal.guard"));
@@ -551,14 +551,14 @@ test("a failed settings write after generation commit rejects old captures witho
     await withSettingsFixture(async (f) => {
         const root = join(f.home, "ordinary");
         await mkdir(root);
-        await setWorkflowMetricsRecording(true);
+        await workflowMetrics.journal.setRecording(true);
         const stale = new ExecutionMetricsRecorder({ projectRoot: root });
         await stale.recordExecutionStart();
         const generationPath = join(f.home, ".wld", "workflow-metrics", "recording.json");
         const before = await readFile(generationPath, "utf8");
         const release = lockfile.lockSync(join(f.home, ".wld", "settings.json"), { realpath: false });
         try {
-            await rejects(() => setWorkflowMetricsRecording(false), /already being held/);
+            await rejects(() => workflowMetrics.journal.setRecording(false), /already being held/);
         } finally {
             release();
         }

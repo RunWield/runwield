@@ -132,7 +132,7 @@ and dispatches observations through the same native Plans entry used by local re
 | Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `src/plan-store.ts`, `packages/plans/lifecycle.ts`, `@runwield/plans/plan-server`                                                             |
 | Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
 | Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `packages/agents/registry.ts`, `src/shared/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                  |
-| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, binary preflight                   | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `src/shared/workflow/metrics.ts`, `src/shared/collaboration/`, `src/shared/runtime-preflight.ts` |
+| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, binary preflight                   | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, `src/shared/runtime-preflight.ts` |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -934,12 +934,13 @@ after the rebuild succeeds.
 
 ### Metrics and fail-open services
 
-Workflow metrics are opt-in JSONL under `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`. The
-basename is sanitized and limited to 40 characters; the key is the full SHA-256 of the primary checkout's real path.
-Linked execution worktrees share that Project identity. Core adopts legacy journals under their guard, separating
+Workflow records opt-in metrics as JSONL under `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`. Linked execution
+worktrees share the primary checkout's Project identity. Workflow adopts legacy journals under their guard, separating
 attributable rows and fencing copied rows from existing export grants when legacy paths collide. The Workspace Usage
-report reads these journals; clear removes selected histories. Optional export requires separate package approval and
-destination consent. Records exclude prompts, output, secrets, and paths, and fail open so metrics cannot stop a workflow.
+report reads these journals, and the Workflow journal clears selected histories. Workflow owns export positions, delivery
+fences, and private credentials under `~/.wld/metrics-export/`. The host requires package approval and destination
+consent before sending. Records exclude prompts, output, secrets, and paths, and fail open so metrics cannot stop a
+workflow. [Workflow metrics interface](plans/runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 Session footer-context markers, event listeners, extension warnings, and selected cleanup paths are also fail-open. In contrast, missing Mnemoteca or Cymbal is a hard
 agent-construction failure, and invalid lifecycle/worktree gates are hard workflow failures.
 
@@ -959,7 +960,7 @@ map for Core persistence.
 | Archived Plans                            | `<project>/docs/plans/archived/`                                                                    | Plan store archive/restore operations                |
 | Worktree registry                         | `<primary-project>/.wld/internal/worktrees.json`                                                    | Worktree registry under a local lock file            |
 | Execution worktrees                       | `~/.wld/worktrees/<encoded-worktree-root>/` by default                                              | Git worktree service                                 |
-| Workflow metrics                          | `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`                            | Optional, sanitized, fail-open append                |
+| Workflow metrics                          | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`                                                                          | Optional, sanitized, fail-open append                |
 | Collaboration secrets                     | `~/.wld/collaboration-secrets.json` or `<primary-project>/.wld/internal/collaboration-secrets.json` | Atomic temp-file/rename with restrictive permissions |
 
 ## Adapters over Core

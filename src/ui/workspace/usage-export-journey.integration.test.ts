@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import process from "node:process";
 import { test } from "node:test";
@@ -12,13 +13,7 @@ import { runInstallCommand } from "../../cmd/install/index.ts";
 import { resolveApprovedMetricsExporters } from "../../shared/extensions/metrics-exporter.ts";
 import { setCustomSetting } from "../../shared/settings.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import {
-    readMetricsExportHostIdentity,
-    grantMetricsExportDestination,
-    setMetricsExportCredentials,
-} from "../../shared/workflow/metrics-export-grants.ts";
-import { buildMetricsExportObservation } from "../../shared/workflow/metrics-export-record.ts";
-import { readMetricsExportLedger } from "../../shared/workflow/metrics-export-ledger.ts";
+import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import {
@@ -111,7 +106,7 @@ test("collected producer evidence agrees with the owner report and Langfuse acro
                             projectRoots: [root],
                         });
                         assert(grant.projects[0].offset > 0);
-                        await setMetricsExportCredentials("journey", context.credentials);
+                        await workflowMetrics.export.setCredentials("journey", context.credentials);
                         await onDay(1, async () => {
                             await pi();
                             await runJourneyCli(home, root);
@@ -302,12 +297,12 @@ console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stri
                             usages.reduce((sum, s) => sum + (native(s, "cost_details")?.total || 0), 0),
                             6 * 0.125 + 0.0594932 + agyCost,
                         );
-                        const ledger = [...readMetricsExportLedger("journey").values()];
+                        const ledger = workflowMetrics.export.readDeliveries("journey");
                         assertEquals(
                             ledger.some((item) => beforeGrant.has(item.eventId)),
                             false,
                         );
-                        const identity = await readMetricsExportHostIdentity();
+                        const identity = await workflowMetrics.export.hostIdentity();
                         const eligible = rows.filter(
                             (row) =>
                                 row.v === 2 &&
@@ -330,7 +325,7 @@ console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stri
                         const expectedIds = await Promise.all(
                             eligible.map(
                                 async (row) =>
-                                    (await buildMetricsExportObservation(row, root, identity))!.observationId,
+                                    (await workflowMetrics.export.buildObservation(row, root, identity))!.observationId,
                             ),
                         );
                         assertEquals(spans.map((s) => metadata(s).observationId).sort(), expectedIds.sort());

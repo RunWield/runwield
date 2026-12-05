@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { __resetSettingsForTests, getMergedCustomSetting, setCustomSetting } from "./settings.ts";
+import { __resetSettingsForTests, setCustomSetting } from "./settings.ts";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import {
     getCustomSetting,
     getSettingsManager,

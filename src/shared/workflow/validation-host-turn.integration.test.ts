@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import {
     planFixtureEvidenceDirectory,
@@ -19,7 +20,6 @@ import { getHomeDir } from "../../constants.ts";
 
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
-import { getWorkflowMetricsFilePath } from "./metrics.ts";
 import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { complete, coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { type ValidationHostResume } from "@runwield/workflow/host-contract";
@@ -74,7 +74,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
         const controllerEvidenceRoot = await canonicalPath(planFixtureEvidenceDirectory(identity.identity));
         const metadataPath = await canonicalPath(join(dirname(plan.path), "plan.wld.json"));
         const continuityPath = await canonicalPath(planFixtureReviewContinuityPath(identity.identity, planId));
-        const metricsPath = await canonicalPath(getWorkflowMetricsFilePath(fixture.root));
+        const metricsPath = await canonicalPath(workflowMetrics.projects.journalPath(fixture.root));
         const metricsFiles = new Set([
             metricsPath,
             metricsPath + ".lock",

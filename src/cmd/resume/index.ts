@@ -12,7 +12,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
-import { getMergedCustomSetting } from "../../shared/settings.ts";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "../../constants.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";

@@ -1,3 +1,4 @@
+import { workflowMetrics, MeasurementProjectUnavailableError } from "@runwield/workflow/metrics";
 import { isProjectAvailable } from "../project-availability.ts";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -7,21 +8,13 @@ import type {
     InstalledMetricsExporter,
     MetricsExporterCredentialField,
 } from "../../../shared/extensions/metrics-exporter.ts";
-import { MeasurementProjectUnavailableError } from "../../../shared/workflow/metrics.ts";
 import { remotePersonalResourcesActive } from "../../../shared/remote/personal-resources.ts";
-import { getMergedCustomSetting } from "../../../shared/settings.ts";
-import { getCustomSetting } from "@runwield/pi-ai/settings";
+import { clearMascotEnabledCache } from "../../../shared/settings.ts";
+import { getCustomSetting, getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import {
-    hasWorkflowMetricsEnablementOverride,
-    isWorkflowMetricsEnabled,
-    setWorkflowMetricsRecording,
-} from "../../../shared/workflow/metrics-journal.ts";
-import {
-    clearMetricsExportCredentials,
     grantMetricsExportDestination,
     readMetricsExportGrants,
     revokeMetricsExportDestination,
-    setMetricsExportCredentials,
     updateMetricsExportProjects,
 } from "../../../shared/workflow/metrics-export-grants.ts";
 import type { MetricsExportDestinationGrant } from "../../../shared/workflow/metrics-export-grants.ts";
@@ -145,14 +138,16 @@ function credentialFields(exporter: InstalledMetricsExporter | undefined) {
 export function loadUsageRecording(store: OwnerProjectStore): UsageRecording {
     const globalValue = getCustomSetting("workflowMetrics", "global");
     return {
-        globalEnabled: isWorkflowMetricsEnabled(globalValue),
+        globalEnabled: workflowMetrics.journal.isEnabled(globalValue),
         projects: availableProjects(store).map((project) => ({
             projectId: project.projectId,
             label: project.label,
-            enabled: isWorkflowMetricsEnabled(getMergedCustomSetting("workflowMetrics", project.root)),
-            setBy: hasWorkflowMetricsEnablementOverride(getCustomSetting("workflowMetrics", "project", project.root))
+            enabled: workflowMetrics.journal.isEnabled(getMergedCustomSetting("workflowMetrics", project.root)),
+            setBy: workflowMetrics.journal.hasEnablementOverride(
+                getCustomSetting("workflowMetrics", "project", project.root),
+            )
                 ? "project"
-                : hasWorkflowMetricsEnablementOverride(globalValue)
+                : workflowMetrics.journal.hasEnablementOverride(globalValue)
                   ? "global"
                   : "default",
         })),
@@ -282,8 +277,8 @@ function validateCredentials(fields: MetricsExporterCredentialField[], credentia
 }
 async function saveCredentials(destinationId: string, credentials: Record<string, string>, clear = false) {
     try {
-        if (clear) await clearMetricsExportCredentials(destinationId);
-        else await setMetricsExportCredentials(destinationId, credentials);
+        if (clear) await workflowMetrics.export.clearCredentials(destinationId);
+        else await workflowMetrics.export.setCredentials(destinationId, credentials);
     } catch {
         throw new UsageSettingsError(
             "Credentials could not be saved. Refresh the destination and try saving credentials again.",
@@ -302,7 +297,9 @@ export async function mutateUsageSettings(
     if (action === "recording") {
         if (typeof body.enabled !== "boolean") throw new UsageSettingsError("Choose recording on or off.");
         try {
-            await setWorkflowMetricsRecording(body.enabled);
+            clearMascotEnabledCache();
+            await workflowMetrics.journal.setRecording(body.enabled);
+            clearMascotEnabledCache();
         } catch {
             throw new UsageSettingsError("Recording could not be saved. Try changing recording again.", 409);
         }

@@ -1,6 +1,17 @@
 /** The only owner of export payload contents. Never copy a journal row. */
-import type { MetricsExportHostIdentity } from "./metrics-export-grants.ts";
-import { normalizeObservedTime } from "./metrics.ts";
+import type { MetricsExportHostIdentity } from "./metrics-export-storage.ts";
+
+export function normalizeObservedTime(value: string): string | null {
+    const parts =
+        /^(\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,3}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
+            value,
+        );
+    if (!parts) return null;
+    const local = `${parts[1]}.${(parts[2] ?? "").padEnd(3, "0")}Z`;
+    if (!Number.isFinite(Date.parse(local)) || new Date(local).toISOString() !== local) return null;
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
 
 export interface MetricsJournalRow {
     v: number;

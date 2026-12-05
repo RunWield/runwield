@@ -33,18 +33,59 @@ structural contract so a copied installation can load independently of the host 
   the boundary for unchanged admitted Projects. Revocation stops future authorization and reports delivery already in
   flight. [Grants](../../../src/shared/workflow/metrics-export-grants.ts) ·
   [Core requirements](../../prd/runwield-core-prd.md#usage-measurement-and-export)
-- Core owns credentials separately from grants. Workspace writes credentials through Core, which persists their values
+- Workflow owns credentials separately from grants. Workspace writes credentials through Workflow, which persists their values
   and revision in private `~/.wld/metrics-export/credentials.json`. The browser receives declared field descriptors and
   configuration status. The worker gets that destination's credential values for the current request. Replacing or
   clearing keys changes the credential revision. Code approval, consent, and credential storage serve separate controls.
-  [Credential storage](../../../src/shared/workflow/metrics-export-grants.ts) ·
+  [Credential storage](../../../packages/workflow/metrics-export-storage.ts) ·
   [Workspace settings](../../../src/ui/workspace/server/owner-usage-settings.ts)
-- Core owns journal eligibility, pseudonymous references, positions, dispatch, the delivery ledger, and recovery after
-  uncertain sends. Its journal conversion keeps overlapping alternative measurements local. The scheduler and Workspace
-  project destination state as pending, accepted, confirmed, unconfirmed, or rejected with recent codes and the last
-  attempt time. The personal usage report reads the Core journal. [Observation builder](../../../src/shared/workflow/metrics-export-record.ts) ·
+- Workflow owns journal eligibility, pseudonymous references, positions, the delivery ledger, and recovery after a
+  process loses its send lock. Journal conversion keeps overlapping alternative measurements local. The host authorizes
+  and dispatches each worker request and determines the next action from the driver's response. The scheduler and Workspace
+  report pending, accepted, confirmed, unconfirmed, or rejected deliveries, with recent codes and the last attempt time.
+  The personal usage report reads the journal. [Observation builder](../../../packages/workflow/metrics-export-record.ts) ·
   [Scheduler](../../../src/shared/workflow/metrics-export-scheduler.ts) ·
   [Workspace requirements](../../prd/runwield-workspace-prd.md#personal-usage-and-outcomes)
+
+## Workflow metrics
+
+`@runwield/workflow/metrics` exports `workflowMetrics` and the types used by its callers. Append accepts
+`(filePath, projectRoot, observation, invocation)`. `JournalObservation` requires a v1 or v2 version and an event name,
+with optional event ID and observed timestamp. `JournalInvocation` carries the captured consent, epoch, optional history
+epoch, and write deadline. Append returns the observation and `JournalResult`, including the failure reason or settlement
+identity. `resolveEpoch(filePath, enabledAtCall?, projectOverride?)` returns `JournalEpochState`.
+`readReportEpoch(filePath)` returns the saved epoch, and `captureExportStart(filePath)` returns `MetricsExportJournalStart`.
+
+Both `destination.scanProject(source, signal?)` and `snapshot.inspectProject(source)` accept
+`MetricsExportProjectSource` with the journal path, Project reference, grant ID, starting history epoch, and byte offset.
+The locked scan returns a `MetricsExportProject` handle. The passive read returns a `MetricsExportProjectSnapshot`.
+
+The native entry depends on Projects for checkout identity, Resources for private files and native locks, and the
+Pi-AI settings entry for layered consent. It can load without a Session or an installed exporter. [Public entry](../../../packages/workflow/metrics.ts)
+
+| Interface | Responsibility |
+| --- | --- |
+| `projects.inspect`, `admit`, `capturePath`, `journalPath`, `hashRoot` | Resolve a primary checkout to its admitted Project and journal, recognize historical paths during adoption, and hash a root for local record compatibility. Inspection of an admitted Project can adopt existing history. Capture can start before admission. |
+| `journal.isEnabled`, `hasEnablementOverride`, `setRecording` | Interpret explicit recording consent and save a host-wide recording boundary with the global setting. |
+| `journal.resolveEpoch`, `append`, `clear`, `withLock` | Capture collection and history epochs before queueing. Append under both journal and recording guards, preserve retry identity, repair journals in bounded steps, and clear the selected history under the journal lock. Use `withLock` to authorize synchronous dispatch against the guarded history epoch. |
+| `journal.readReportEpoch`, `captureExportStart` | Report reads use the saved checkpoint and withhold rows while a clear is pending. Grant capture takes the journal lock, finishes pending recovery, and returns the current history epoch, byte offset, and adoption epoch if present. |
+| `journal.legacyAdoption`, `legacySource` | Read the durable journal proofs used to decide whether a grant for a legacy path remains valid after adoption. |
+| `export.normalizeObservedTime`, `buildObservation`, `isExportable`, `reference`, `readRow` | Normalize observed times, build allowlisted and pseudonymous contract-1 observations, and look up a journal position only when its event and history still match. |
+| `export.hostIdentity`, `readCredentials`, `setCredentials`, `clearCredentials`, `withConfigurationLock` | Maintain the host's reference key and private per-destination credentials. Use the configuration lock to serialize grant edits and final authorization. |
+| `export.tryOpenDestination`, `recoverDestinations` | Acquire exclusive send ownership without waiting. The handle repairs abandoned delivery fences with `recover`, scans under the journal lock with `scanProject`, appends durable delivery transitions with `appendDelivery`, and releases ownership with `close`. The Project handle supplies `historyEpoch`, `pending`, `delivery`, and `deliveries`. Its `acknowledge` and `saveAcknowledgements` methods update and persist cursor positions. |
+| `export.readDestination`, `readDeliveries`, `deliveryInFlight`, `projectDeliveryInFlight` | Inspect Project candidates and current delivery facts without advancing durable cursors. Report whether a destination or a Project has a send or confirmation protected by a live sender. |
+
+A cursor scan saves the discovered positions before any send. The host settles deliveries in the ledger as they finish.
+It saves cursor acknowledgements together after the send pass. If a process exits before that save, the next pass reads
+the durable ledger before deciding which positions to keep. Closing a destination releases its send guard and invalidates its
+write handles. Rescanning a Project invalidates the earlier cursor handle.
+
+The journal stays under `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl` with its existing state and adoption files.
+Export keeps its private layout under `~/.wld/metrics-export/`. Send ownership precedes configuration and journal
+authorization. The host appends the delivery intent before dispatch and waits for worker I/O after releasing the
+configuration and journal locks. Cursor and ledger files store positions and delivery facts. The next owner can detect
+a process lost during delivery without treating the in-flight attempt as eligible for another send. The journal's clear
+operation can report an attempt protected by live send ownership without blocking on that owner.
 
 ## Driver scope and evidence
 

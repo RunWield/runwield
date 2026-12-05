@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { projects } from "@runwield/projects";
 import {
@@ -22,12 +23,9 @@ import {
     grantMetricsExportDestination,
     readMetricsExportGrants,
     revokeMetricsExportDestination,
-    setMetricsExportCredentials,
     updateMetricsExportProjects,
 } from "./metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "./metrics-export-scheduler.ts";
-import { getWorkflowMetricsFilePath, hashMetricCwd } from "./metrics.ts";
-import { readWorkflowMetricLegacyAdoption } from "./metrics-journal.ts";
 import { clearUsageHistory } from "./usage-reporting.ts";
 import { SessionContextMetricsRecorder } from "./execution-metrics.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -111,7 +109,7 @@ test("endpoint and re-enable reset consent; credential rotation preserves it", a
         const grant = await f.grant("/503");
         await f.record();
         await runMetricsExportCycle();
-        await setMetricsExportCredentials("fixture", { secretKey: "credential-secret" });
+        await workflowMetrics.export.setCredentials("fixture", { secretKey: "credential-secret" });
         assertEquals(readMetricsExportGrants()[0].grantId, grant.grantId);
         const changed = await f.grant("/accept");
         assert(changed.grantId !== grant.grantId);
@@ -155,8 +153,11 @@ for (const populated of [true, false]) {
             if (populated) await f.record();
             const grant = await f.grant();
             if (populated) await f.record();
-            const path = getWorkflowMetricsFilePath(f.project);
-            const legacy = join(dirname(dirname(path)), `${basename(f.project)}-${await hashMetricCwd(f.project)}`);
+            const path = workflowMetrics.projects.journalPath(f.project);
+            const legacy = join(
+                dirname(dirname(path)),
+                `${basename(f.project)}-${await workflowMetrics.projects.hashRoot(f.project)}`,
+            );
             await fsRename(dirname(path), legacy);
             const { projectId: _projectId, ...legacyStart } = grant.projects[0];
             await setCustomSetting(
@@ -196,14 +197,14 @@ test("a legacy path-based grant cannot use a replacement Project's collision fen
                 eventId: `legacy-${index}`,
                 ts: new Date().toISOString(),
                 historyEpoch: legacyStart.historyEpoch,
-                cwdHash: await hashMetricCwd(root),
+                cwdHash: await workflowMetrics.projects.hashRoot(root),
                 inputTokens: 1,
             })),
         );
         await fsWriteFile(join(legacy, "metrics.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
-        const fence = readWorkflowMetricLegacyAdoption(getWorkflowMetricsFilePath(replacement));
+        const fence = workflowMetrics.journal.legacyAdoption(workflowMetrics.projects.journalPath(replacement));
         assertEquals(fence?.legacyHistoryEpoch, legacyStart.historyEpoch);
-        assertEquals(fence?.sourceRootHash, await hashMetricCwd(replacement));
+        assertEquals(fence?.sourceRootHash, await workflowMetrics.projects.hashRoot(replacement));
 
         await fsRename(f.project, `${f.project}-moved`);
         await fsRename(replacement, f.project);

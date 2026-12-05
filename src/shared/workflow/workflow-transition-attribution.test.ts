@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "./metrics.ts";
+import { drainWorkflowMetrics } from "./metrics.ts";
 import { git } from "../git-test-fixture.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import {
@@ -151,7 +152,7 @@ for (const transition of transitions) {
                     // Archive transitions use the Plan document root as their observation directory.
                     await drainWorkflowMetrics();
                     const observationRoot = transition.name === "archive" ? fixture.executionCwd : metrics.projectRoot;
-                    const contents = await fsReadFile(getWorkflowMetricsFilePath(observationRoot), "utf8");
+                    const contents = await fsReadFile(workflowMetrics.projects.journalPath(observationRoot), "utf8");
                     const records: WorkflowMetricFixtureRecord[] = contents
                         .trim()
                         .split("\n")

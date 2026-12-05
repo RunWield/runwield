@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { open as fsOpen } from "node:fs/promises";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
@@ -8,7 +9,7 @@ import { getCwd } from "../../constants.ts";
 import { readFile as fsReadFile, rename as fsRename, rm as fsRm, symlink as fsSymlink } from "node:fs/promises";
 import process from "node:process";
 import { test } from "node:test";
-import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
+import { appendFile as fsAppendFile, mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
@@ -16,27 +17,13 @@ import { dirname, join } from "node:path";
 import { type MetricsExportFixture, withMetricsExportFixture } from "../../testing/metrics-export-fixture.ts";
 import { withCollidingMetricProjects } from "../../testing/workflow-metrics-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { getWorkflowMetricsFilePath, hashMetricCwd } from "./metrics.ts";
-import { metricsExportReference } from "./metrics-export-record.ts";
-import {
-    readMetricsExportGrants,
-    readMetricsExportHostIdentity,
-    revokeMetricsExportDestination,
-} from "./metrics-export-grants.ts";
+import { readMetricsExportGrants, revokeMetricsExportDestination } from "./metrics-export-grants.ts";
 import { clearUsageHistory, UsageReporter } from "./usage-reporting.ts";
-import { withWorkflowMetricJournalLock } from "./metrics-journal.ts";
-import {
-    appendMetricsExportLedger,
-    readMetricsExportLedger,
-    metricsDeliveryInFlight,
-    metricsDeliveryInFlightForJournal,
-} from "./metrics-export-ledger.ts";
 import {
     readMetricsExportStatus,
     runMetricsExportCycle,
     startMetricsExportScheduler,
 } from "./metrics-export-scheduler.ts";
-import { exportDestinationDirectory, tryExportLock } from "./metrics-export-storage.ts";
 
 function startCycle(f: MetricsExportFixture, clockAdvance = 0) {
     const module = new URL("./metrics-export-scheduler.ts", import.meta.url).href;
@@ -79,9 +66,9 @@ test("process loss becomes unconfirmed and restart never duplicates the request"
         child.kill((process.platform === "win32" ? "windows" : process.platform) === "windows" ? "SIGTERM" : "SIGKILL");
         await collectProcessOutput(child);
         f.release();
-        assertEquals([...readMetricsExportLedger("fixture").values()][0].state, "sending");
+        assertEquals(workflowMetrics.export.readDeliveries("fixture")[0].state, "sending");
         await runMetricsExportCycle();
-        const item = [...readMetricsExportLedger("fixture").values()][0];
+        const item = workflowMetrics.export.readDeliveries("fixture")[0];
         assertEquals(item.state, "unconfirmed");
         assertEquals(item.code, "process_lost");
         await f.record();
@@ -106,7 +93,7 @@ test("held journal guard prevents authorization and releases without network wor
     await withMetricsExportFixture(async (f) => {
         await f.grant();
         await f.record();
-        await withWorkflowMetricJournalLock(getWorkflowMetricsFilePath(f.project), async () => {
+        await workflowMetrics.journal.withLock(workflowMetrics.projects.journalPath(f.project), async () => {
             await runMetricsExportCycle();
             assertEquals(f.requests, []);
         });
@@ -138,12 +125,12 @@ test("retryable payload survives restart and resumes only after its saved backof
         await runMetricsExportCycle();
         assert((await collectProcessOutput(startCycle(f))).success);
         assertEquals(f.requests.length, 1);
-        const item = [...readMetricsExportLedger("fixture").values()][0];
+        const item = workflowMetrics.export.readDeliveries("fixture")[0];
         const advance = item.nextAttemptAt! - Date.now() + 1000;
         assert((await collectProcessOutput(startCycle(f, advance))).success);
         assertEquals(f.requests.length, 2);
         assertEquals(f.requests[0], f.requests[1]);
-        assertEquals([...readMetricsExportLedger("fixture").values()][0].attempts, 2);
+        assertEquals(workflowMetrics.export.readDeliveries("fixture")[0].attempts, 2);
     });
 });
 test("restart retains eligible open executions across incremental journal scans", async () => {
@@ -183,7 +170,7 @@ test(
                 const start = Date.now();
                 await stop();
                 assert(Date.now() - start < 2200);
-                const lock = tryExportLock(join(exportDestinationDirectory("fixture"), ".send.lock"));
+                const lock = workflowMetrics.export.tryOpenDestination("fixture");
                 assert(lock, "shutdown must release destination ownership before returning");
                 lock.close();
                 assertEquals(f.requests, []);
@@ -215,7 +202,11 @@ test("R2-1: a grant for a-b never exports a/b measurements", async () => {
             assertEquals(f.requests.length, 1);
             assertEquals(
                 f.requests[0].projectRef,
-                await metricsExportReference(await readMetricsExportHostIdentity(), "project", roots[0]),
+                await workflowMetrics.export.reference(
+                    await workflowMetrics.export.hostIdentity(),
+                    "project",
+                    roots[0],
+                ),
             );
         });
     });
@@ -226,7 +217,7 @@ test("R2-1: a busy legacy adopter defers export and restart retries without losi
         await f.record();
         const grant = await f.grant();
         await f.record();
-        const path = getWorkflowMetricsFilePath(f.project);
+        const path = workflowMetrics.projects.journalPath(f.project);
         const bytes = await fsReadFile(path);
         const state = await fsReadFile(join(dirname(path), "state.json"));
         const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
@@ -239,7 +230,7 @@ test("R2-1: a busy legacy adopter defers export and restart retries without losi
                 assert(result.success, new TextDecoder().decode(result.stderr));
             }
             assertEquals(f.requests, []);
-            assertEquals([...readMetricsExportLedger("fixture").values()], []);
+            assertEquals(workflowMetrics.export.readDeliveries("fixture"), []);
             assertEquals(await fsReadFile(join(legacy, "metrics.jsonl")), bytes);
         } finally {
             guard.close();
@@ -262,7 +253,7 @@ test("R2-1: export still rejects a corrupt legacy adoption fence", async () => {
     await withMetricsExportFixture(async (f) => {
         await f.grant();
         await f.record();
-        const path = getWorkflowMetricsFilePath(f.project);
+        const path = workflowMetrics.projects.journalPath(f.project);
         await fsWriteFile(join(dirname(path), "legacy-adoption.json"), '{"partial":');
         const result = await collectProcessOutput(startCycle(f));
         assertEquals(result.success, false);
@@ -278,7 +269,7 @@ test("R2-1: legacy rename retains the grant offset through restart without a dup
         await f.record();
         await runMetricsExportCycle();
         assertEquals(f.requests.length, 1);
-        const path = getWorkflowMetricsFilePath(f.project);
+        const path = workflowMetrics.projects.journalPath(f.project);
         const bytes = await fsReadFile(path);
         const state = await fsReadFile(join(dirname(path), "state.json"));
         const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
@@ -313,7 +304,7 @@ test("R2-1: collided legacy grants exclude copied rows and export only fresh obs
             const grant = await f.grant("/accept", roots);
             const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(roots[0]));
             for (const root of roots) {
-                const directory = dirname(getWorkflowMetricsFilePath(root));
+                const directory = dirname(workflowMetrics.projects.journalPath(root));
                 if (directory !== legacy) await fsRm(directory, { recursive: true });
             }
             await fsMkdir(legacy, { recursive: true });
@@ -328,7 +319,7 @@ test("R2-1: collided legacy grants exclude copied rows and export only fresh obs
                                 eventId: `old-${index}`,
                                 ts: new Date().toISOString(),
                                 historyEpoch: "shared-history",
-                                cwdHash: await hashMetricCwd(root),
+                                cwdHash: await workflowMetrics.projects.hashRoot(root),
                                 inputTokens: index ? 9 : 4,
                                 outputTokens: 0,
                                 aggregationBasis: "turn",
@@ -366,7 +357,7 @@ test("R2-1: collided legacy grants exclude copied rows and export only fresh obs
             for (const project of readMetricsExportGrants()[0].projects) {
                 assertEquals(
                     project.offset,
-                    (await fsReadFile(getWorkflowMetricsFilePath(project.projectRoot))).length,
+                    (await fsReadFile(workflowMetrics.projects.journalPath(project.projectRoot))).length,
                 );
                 assert(project.historyEpoch !== "shared-history");
             }
@@ -387,8 +378,8 @@ test("R2-1: clear finds live delivery evidence written with a legacy journal ref
         const child = startCycle(f);
         try {
             await f.waitForRequest();
-            const identity = await readMetricsExportHostIdentity();
-            const item = [...readMetricsExportLedger("fixture").values()][0];
+            const identity = await workflowMetrics.export.hostIdentity();
+            const item = workflowMetrics.export.readDeliveries("fixture")[0];
             const alias = `${f.project}-alias`;
             await fsSymlink(f.project, alias, process.platform === "win32" ? "junction" : "dir");
             const legacy = join(
@@ -399,11 +390,15 @@ test("R2-1: clear finds live delivery evidence written with a legacy journal ref
                 "metrics.jsonl",
             );
             await fsMkdir(dirname(legacy), { recursive: true });
-            await fsWriteFile(legacy, await fsReadFile(getWorkflowMetricsFilePath(f.project)));
-            appendMetricsExportLedger("fixture", {
-                ...item,
-                journalRef: await metricsExportReference(identity, "journal", legacy),
-            });
+            await fsWriteFile(legacy, await fsReadFile(workflowMetrics.projects.journalPath(f.project)));
+            // Simulate a ledger row written by an older process while the live worker holds the send lock.
+            await fsAppendFile(
+                join(f.home, ".wld", "metrics-export", "destinations", "fixture", "ledger.jsonl"),
+                JSON.stringify({
+                    ...item,
+                    journalRef: await workflowMetrics.export.reference(identity, "journal", legacy),
+                }) + "\n",
+            );
             const cleared = await new UsageReporter().clear([f.project]);
             assertEquals(cleared[0].persisted, true);
             assertEquals(cleared[0].deliveryInFlight, true);
@@ -425,18 +420,18 @@ for (const method of ["deliver", "confirm"] as const) {
             try {
                 if (method === "confirm") await f.waitForConfirmation();
                 else await f.waitForRequest();
-                assertEquals(await metricsDeliveryInFlightForJournal(f.project), true);
-                assertEquals(metricsDeliveryInFlight("fixture"), true);
+                assertEquals(await workflowMetrics.export.projectDeliveryInFlight(f.project), true);
+                assertEquals(workflowMetrics.export.deliveryInFlight("fixture"), true);
                 child.kill(process.platform === "win32" ? "SIGTERM" : "SIGKILL");
                 await collectProcessOutput(child);
                 assertEquals((await revokeMetricsExportDestination("fixture")).deliveryInFlight, false);
                 f.release();
                 assertEquals((await new UsageReporter().clear([f.project]))[0].deliveryInFlight, false);
-                assertEquals(metricsDeliveryInFlight("fixture"), false);
-                const abandoned = [...readMetricsExportLedger("fixture").values()][0];
+                assertEquals(workflowMetrics.export.deliveryInFlight("fixture"), false);
+                const abandoned = workflowMetrics.export.readDeliveries("fixture")[0];
                 assert(method === "deliver" ? abandoned.state === "sending" : abandoned.confirming === true);
                 await runMetricsExportCycle();
-                const recovered = [...readMetricsExportLedger("fixture").values()][0];
+                const recovered = workflowMetrics.export.readDeliveries("fixture")[0];
                 if (method === "deliver") {
                     assertEquals(recovered.state, "unconfirmed");
                     assertEquals(recovered.code, "process_lost");
@@ -471,7 +466,7 @@ test("collision adoption fences H0 grants after a legacy clear and preserves lat
             assertEquals((await clearUsageHistory([roots[0]]))[0].persisted, true);
             await f.record("execution_started", "copied", roots[0]);
             await f.record("model_usage", "copied", roots[0]);
-            const path = getWorkflowMetricsFilePath(roots[0]);
+            const path = workflowMetrics.projects.journalPath(roots[0]);
             const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(roots[0]));
             await fsRename(dirname(path), legacy);
             await fsWriteFile(
@@ -481,7 +476,7 @@ test("collision adoption fences H0 grants after a legacy clear and preserves lat
                     category: "model_usage",
                     event: "model_usage",
                     eventId: "other",
-                    cwdHash: await hashMetricCwd(roots[1]),
+                    cwdHash: await workflowMetrics.projects.hashRoot(roots[1]),
                     historyEpoch: "h1",
                     ts: new Date().toISOString(),
                 }) + "\n",

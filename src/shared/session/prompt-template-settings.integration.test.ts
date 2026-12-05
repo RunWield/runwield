@@ -1,3 +1,4 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, type FauxResponseFactory, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "../settings.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../workflow/metrics.ts";
+import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { openFileSessionStore } from "./file-session-store.ts";
@@ -174,7 +175,7 @@ test("a conflicting template can be canceled without changing planning or sendin
             );
             assertEquals(requests.length, 1);
             await drainWorkflowMetrics();
-            const commandRows = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+            const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line))
@@ -243,7 +244,7 @@ test("a conflicting template opens an ordinary new Session and preserves plannin
             assertEquals(runtime.getSessionSnapshot(id)?.workflowContext, before?.workflowContext);
             assertEquals(runtime.getSessionSnapshot(result.replacementSessionId)?.activeAgent, "engineer");
             await drainWorkflowMetrics();
-            const metrics = (await fsReadFile(getWorkflowMetricsFilePath(projectRoot), "utf8"))
+            const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line));
@@ -333,7 +334,10 @@ test("changing Agent through a template uses that Agent defaults, while a manual
                     thinkingLevel: "low",
                 });
                 await writeTemplate(projectRoot);
-                const { sessionId: router } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+                const { sessionId: router } = await runtime.createSession({
+                    cwd: projectRoot,
+                    selectDefaultAgent: true,
+                });
                 await runtime.switchAgent(router, { agentName: "router", releaseActiveWorkflow: true });
                 const selected = await runtime.promptUserTurn(router, { initialRequest: "/fixture" });
                 assertEquals(selected.namedInvocation?.profile.agentName, "router");

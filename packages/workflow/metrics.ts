@@ -1,0 +1,144 @@
+import {
+    appendWorkflowMetric,
+    captureMetricsExportJournalStart,
+    clearWorkflowMetricJournal,
+    hasWorkflowMetricsEnablementOverride,
+    isWorkflowMetricsEnabled,
+    readWorkflowMetricLegacyAdoption,
+    readWorkflowMetricLegacySource,
+    readWorkflowMetricReportEpoch,
+    resolveCollectionEpoch,
+    setWorkflowMetricsRecording,
+    withWorkflowMetricJournalLock,
+} from "./metrics-journal.ts";
+import {
+    admitMeasurementProject,
+    getWorkflowMetricsCapturePath,
+    getWorkflowMetricsFilePath,
+    hashMetricCwd,
+    inspectMeasurementProject,
+} from "./metrics-measurement-project.ts";
+import {
+    buildMetricsExportObservation,
+    isExportableMetric,
+    metricsExportReference,
+    normalizeObservedTime,
+} from "./metrics-export-record.ts";
+import { readMetricsExportRow } from "./metrics-export-cursor.ts";
+import {
+    metricsDeliveryInFlight,
+    metricsDeliveryInFlightForJournal,
+    readMetricsExportLedger,
+    recoverMetricsExportDestinations,
+    type MetricsDeliveryItem,
+} from "./metrics-export-ledger.ts";
+import {
+    clearMetricsExportCredentials,
+    readMetricsExportCredentials,
+    readMetricsExportHostIdentity,
+    setMetricsExportCredentials,
+    withExportConfigurationLock,
+} from "./metrics-export-storage.ts";
+import { MetricsExportDestination, readMetricsExportDestination } from "./metrics-export-destination.ts";
+
+/** Native owner of Project journals and local metrics export bookkeeping. */
+export const workflowMetrics = {
+    projects: {
+        /** Admit a checkout and find its Project journal. */
+        admit: admitMeasurementProject,
+        /** Inspect an admitted checkout and its journal without admitting a new Project. */
+        inspect: inspectMeasurementProject,
+        /** Find the journal path available to a recorder before its first write. */
+        capturePath: getWorkflowMetricsCapturePath,
+        /** Resolve the journal path, admitting the checkout when required. */
+        journalPath: getWorkflowMetricsFilePath,
+        /** Hash a checkout root for local record compatibility. */
+        hashRoot: hashMetricCwd,
+    },
+    journal: {
+        /** Append a sanitized observation under the captured consent and history epochs. */
+        append: appendWorkflowMetric,
+        /** Capture the locked history and byte offset for a new export grant. */
+        captureExportStart: captureMetricsExportJournalStart,
+        /** Clear a Project history and report delivery already in flight. */
+        clear: clearWorkflowMetricJournal,
+        /** Read opt-in recording from a scalar or layered setting. */
+        isEnabled: isWorkflowMetricsEnabled,
+        /** Check whether the Project specified its own recording consent. */
+        hasEnablementOverride: hasWorkflowMetricsEnablementOverride,
+        /** Read retained proof of legacy journal adoption. */
+        legacyAdoption: readWorkflowMetricLegacyAdoption,
+        /** Read the original boundary of a renamed journal. */
+        legacySource: readWorkflowMetricLegacySource,
+        /** Resolve current collection and history epochs for capture and retry. */
+        resolveEpoch: resolveCollectionEpoch,
+        /** Read the saved history epoch and withhold it while a clear is pending. */
+        readReportEpoch: readWorkflowMetricReportEpoch,
+        /** Save recording consent and a global boundary for queued work. */
+        setRecording: setWorkflowMetricsRecording,
+        /** Run bounded local work against a stable history epoch. */
+        withLock: withWorkflowMetricJournalLock,
+    },
+    export: {
+        /** Normalize an observed ISO instant to UTC. */
+        normalizeObservedTime,
+        /** Project an eligible row onto the contract-1 field allowlist. */
+        buildObservation: buildMetricsExportObservation,
+        /** Check whether the journal row is eligible for export. */
+        isExportable: isExportableMetric,
+        /** Derive a host-local pseudonymous reference. */
+        reference: metricsExportReference,
+        /** Find a record by byte position, event identity, and history epoch. */
+        readRow: readMetricsExportRow,
+        /** Recover abandoned sends on destinations without a live sender. */
+        recoverDestinations: recoverMetricsExportDestinations,
+        /** Try to acquire the exclusive destination send handle. */
+        tryOpenDestination: MetricsExportDestination.tryOpen,
+        /** Read a passive snapshot of destination state. */
+        readDestination: readMetricsExportDestination,
+        /** Read the latest delivery facts across the destination. */
+        readDeliveries: (destinationId: string): readonly MetricsDeliveryItem[] => [
+            ...readMetricsExportLedger(destinationId).values(),
+        ],
+        /** Check whether a live sender holds a delivery for a destination. */
+        deliveryInFlight: metricsDeliveryInFlight,
+        /** Check whether a live sender holds a delivery for a Project. */
+        projectDeliveryInFlight: metricsDeliveryInFlightForJournal,
+        /** Load or create the local reference identity. */
+        hostIdentity: readMetricsExportHostIdentity,
+        /** Read transport credentials and their current revision. */
+        readCredentials: readMetricsExportCredentials,
+        /** Replace transport credentials and create a new revision. */
+        setCredentials: setMetricsExportCredentials,
+        /** Clear transport credentials and create a new revision. */
+        clearCredentials: clearMetricsExportCredentials,
+        /** Serialize configuration changes and final export authorization. */
+        withConfigurationLock: withExportConfigurationLock,
+    },
+} as const;
+
+export type { MetricsDeliveryItem } from "./metrics-export-ledger.ts";
+export type {
+    JournalEpochState,
+    JournalInvocation,
+    JournalObservation,
+    JournalResult,
+    MetricsExportJournalStart,
+    WorkflowMetricLegacyAdoption,
+    WorkflowMetricLegacySource,
+} from "./metrics-journal.ts";
+export { MeasurementProjectUnavailableError, type MeasurementProject } from "./metrics-measurement-project.ts";
+export type { MetricsExportKind, MetricsExportObservation, MetricsJournalRow } from "./metrics-export-record.ts";
+export type { MetricsExportPosition } from "./metrics-export-cursor.ts";
+export type {
+    MetricsExportCredentials,
+    MetricsExportCredentialRecord,
+    MetricsExportHostIdentity,
+} from "./metrics-export-storage.ts";
+export type {
+    MetricsExportDestination,
+    MetricsExportDestinationSnapshot,
+    MetricsExportProject,
+    MetricsExportProjectSnapshot,
+    MetricsExportProjectSource,
+} from "./metrics-export-destination.ts";

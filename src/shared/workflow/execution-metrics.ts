@@ -7,6 +7,7 @@
  * usage reconciliation, context snapshots, and execution settlement.
  */
 
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
@@ -14,21 +15,10 @@ import {
     planAssociationAtTime,
     type AssociationTimeScope,
 } from "@runwield/session-runtime/transcript";
-import {
-    classifyToolSubUsage,
-    drainWorkflowMetrics,
-    getWorkflowMetricsCapturePath,
-    normalizeObservedTime,
-    recordWorkflowMetric,
-} from "./metrics.ts";
+import { classifyToolSubUsage, drainWorkflowMetrics, recordWorkflowMetric } from "./metrics.ts";
 
-import { getMergedCustomSetting } from "../settings.ts";
+import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import {
-    hasWorkflowMetricsEnablementOverride,
-    isWorkflowMetricsEnabled,
-    resolveCollectionEpoch,
-} from "./metrics-journal.ts";
 
 export type ExecutionKind = "root" | "isolated" | "delegated";
 export type ExecutionMode = "foreground" | "background";
@@ -700,13 +690,13 @@ export class ExecutionMetricsRecorder {
         this.sourceSurface = options.sourceSurface || "cli";
         this.userInitiated = options.userInitiated === true;
         try {
-            this.collectionEnabledAtCall = isWorkflowMetricsEnabled(
+            this.collectionEnabledAtCall = workflowMetrics.journal.isEnabled(
                 getMergedCustomSetting("workflowMetrics", options.projectRoot),
             );
-            const state = resolveCollectionEpoch(
-                getWorkflowMetricsCapturePath(options.projectRoot),
+            const state = workflowMetrics.journal.resolveEpoch(
+                workflowMetrics.projects.capturePath(options.projectRoot),
                 this.collectionEnabledAtCall,
-                hasWorkflowMetricsEnablementOverride(
+                workflowMetrics.journal.hasEnablementOverride(
                     getCustomSetting("workflowMetrics", "project", options.projectRoot),
                 ),
             );
@@ -1148,7 +1138,7 @@ export class ExecutionMetricsRecorder {
                     ? this.piMessageTiming.get(entry.message)
                     : undefined;
             // Pi's message timestamp is request start. The persisted entry is written at completion.
-            const observedAt = normalizeObservedTime(timing?.endedAt ?? entry.timestamp);
+            const observedAt = workflowMetrics.export.normalizeObservedTime(timing?.endedAt ?? entry.timestamp);
             await this.recordModelUsage(
                 {
                     observedAt,
@@ -1195,7 +1185,9 @@ export class ExecutionMetricsRecorder {
         usage: ModelUsageObservation,
         scope: AssociationTimeScope | null = this.modelUsageScope(
             usage.startedAt ??
-                (usage.observedAt === undefined ? undefined : (normalizeObservedTime(usage.observedAt ?? "") ?? "")) ??
+                (usage.observedAt === undefined
+                    ? undefined
+                    : (workflowMetrics.export.normalizeObservedTime(usage.observedAt ?? "") ?? "")) ??
                 this.getObservedTurnStartedAt() ??
                 usage.endedAt ??
                 new Date().toISOString(),
@@ -1251,7 +1243,7 @@ export class ExecutionMetricsRecorder {
                 ...this.baseLinks(),
                 category: "model_usage",
                 event: "model_usage",
-                ts: normalizeObservedTime(usage.observedAt ?? usage.endedAt ?? "") ?? undefined,
+                ts: workflowMetrics.export.normalizeObservedTime(usage.observedAt ?? usage.endedAt ?? "") ?? undefined,
                 ...(planId ? { planId } : {}),
                 seq: this.nextSeq(),
                 sourceId,

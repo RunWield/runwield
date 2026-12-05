@@ -1,3 +1,4 @@
+import { workflowMetrics, type MetricsJournalRow } from "@runwield/workflow/metrics";
 import { writeRuntimeExecutableFixture } from "../../../../testing/runtime-executable-fixture.ts";
 import {
     writeFile as fsWriteFile,
@@ -15,12 +16,6 @@ import { withProcessGlobalTestLock } from "../../../../testing/process-global-lo
 import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { setCustomSetting } from "../../../settings.ts";
-import { getWorkflowMetricsFilePath } from "../../../workflow/metrics.ts";
-import {
-    buildMetricsExportObservation,
-    isExportableMetric,
-    type MetricsJournalRow,
-} from "../../../workflow/metrics-export-record.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "./execution-session.ts";
@@ -85,7 +80,7 @@ await new Promise((resolve) => setTimeout(resolve, 30));
             } finally {
                 await session.dispose();
             }
-            const rows: MetricsJournalRow[] = (await fsReadFile(getWorkflowMetricsFilePath(root), "utf8"))
+            const rows: MetricsJournalRow[] = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line));
@@ -102,8 +97,8 @@ await new Promise((resolve) => setTimeout(resolve, 30));
             );
             const identity = { ownerRef: "owner", referenceKey: "ab".repeat(32) };
             await withServer(async ({ context, requests }) => {
-                for (const row of rows.filter(isExportableMetric)) {
-                    const observation = await buildMetricsExportObservation(row, root, identity);
+                for (const row of rows.filter(workflowMetrics.export.isExportable)) {
+                    const observation = await workflowMetrics.export.buildObservation(row, root, identity);
                     assert(observation);
                     assertEquals((await deliver(observation, context)).outcome, "accepted");
                 }

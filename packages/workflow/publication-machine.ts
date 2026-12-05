@@ -38,7 +38,7 @@ import {
 } from "@runwield/project-runtime/publication-registry";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
-import type { JournalResult } from "../../src/shared/workflow/metrics-journal.ts";
+import type { JournalResult } from "./metrics.ts";
 import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
 
 import {
