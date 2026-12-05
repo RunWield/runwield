@@ -1,3 +1,4 @@
+import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { projects } from "@runwield/projects";
 import { ok as assert } from "node:assert/strict";
 import { getCwd } from "../../constants.ts";
@@ -26,7 +27,6 @@ import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import {
-    attachSessionEventSubscribers,
     assembleFinalSystemPrompt,
     assembleFinalSystemPromptWithContextProjection,
     buildAgentSession,
@@ -530,7 +530,7 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
                 sessionManager: manager,
             });
             assertEquals(built.session.model?.contextWindow, 100);
-            const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+            const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
             let tokens = 60;
             const unsubscribeCompactionEvents = built.session.subscribe((event) => {
                 if (event.type === "compaction_start") observations.push(`compact:${event.reason}`);
@@ -544,7 +544,7 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
                     agentName: "engineer",
                     userRequest: "next task",
                     finalSystemPrompt: "system",
-                    subscriberState: subscriber,
+                    nativeEvents: subscriber,
                 });
 
                 const thresholdCompactionIndex = observations.indexOf("compact:threshold");
@@ -593,7 +593,7 @@ test("runPrompt sends fallback image markers without raw image content to text-o
                 sessionManager: manager,
             });
             assertEquals(built.session.model?.input, ["text"]);
-            const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+            const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
 
             const images: ImageAttachment[] = [{ base64: "abc", mimeType: "image/png", ref: "attachment:123" }];
 
@@ -604,7 +604,7 @@ test("runPrompt sends fallback image markers without raw image content to text-o
                     userRequest: "please inspect",
                     finalSystemPrompt: "system",
                     images,
-                    subscriberState: subscriber,
+                    nativeEvents: subscriber,
                 });
 
                 assertStringIncludes(modelRequest, "please inspect\\n\\n[Image attached: attachment:123 image/png]");

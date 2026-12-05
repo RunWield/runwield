@@ -1,3 +1,4 @@
+import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
@@ -14,13 +15,15 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import type { TextContent, TranscriptContext } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import {
-    attachSessionEventSubscribers,
     buildAgentSession,
-    runPrompt,
+    ensureRootAgentSession,
     runIsolatedAgentSession,
     runNonInteractiveAgentPrompt,
+    runPrompt,
+    runRootTurn,
 } from "./session.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import type { RuntimeTerminalErrorEvent } from "@runwield/session-runtime/events";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
 import {
     nativePiRequestGuards,
@@ -341,6 +344,60 @@ test("cancel an active provider response without retrying and continue later", a
     });
 });
 
+test("a native root reports cancellation before a late provider error and still reports later failures", async () => {
+    await withRuntimeCommandFixture("provider-root-cancel-", async (fixture) => {
+        const settings: FixtureSettings = JSON.parse(await fsReadFile(fixture.settingsPath, "utf8"));
+        settings.retry = { enabled: false, maxRetries: 0, baseDelayMs: 1 };
+        await fsWriteFile(fixture.settingsPath, JSON.stringify(settings));
+        const agentName = "guide";
+        const hostedSession = new HostedSession({ id: "root-provider-cancel", cwd: fixture.projectRoot });
+        const root = await ensureRootAgentSession({ hostedSession, agentName, toolNames: [] });
+        if (!("agent" in root)) throw new Error("Expected a native Pi root");
+        const cancellation = new AbortController();
+        const terminalErrors: RuntimeTerminalErrorEvent["error"][] = [];
+        hostedSession.setEventSink((event) => {
+            if (event.type === "terminal_error") terminalErrors.push(event.error);
+        });
+        const abort = root.abort.bind(root);
+        // Simulate a backend which delivers a provider error even after cancellation was requested.
+        root.abort = () => Promise.resolve();
+        fixture.setModelResponseFactories([
+            () => {
+                cancellation.abort(new Error("User canceled"));
+                return fauxAssistantMessage(fauxText("Late provider result"), {
+                    stopReason: "error",
+                    errorMessage: "Unexpected EOF",
+                });
+            },
+            () =>
+                fauxAssistantMessage(fauxText("Independent provider failure"), {
+                    stopReason: "error",
+                    errorMessage: "401 Unauthorized",
+                }),
+        ]);
+        try {
+            await assertRejects(
+                () =>
+                    runRootTurn({
+                        hostedSession,
+                        agentName,
+                        userRequest: "Cancel this turn",
+                        signal: cancellation.signal,
+                    }),
+                Error,
+                "User canceled",
+            );
+            assertEquals(terminalErrors, []);
+
+            await runRootTurn({ hostedSession, agentName, userRequest: "Start a new turn" });
+            assertEquals(terminalErrors, ["401 Unauthorized"]);
+        } finally {
+            root.abort = abort;
+            await hostedSession.dispose();
+        }
+    });
+});
+
 test("Pi summary retry recovers from EOF without a second policy", async () => {
     await withRuntimeCommandFixture("provider-summary-retry-", async (fixture) => {
         const settings: FixtureSettings = JSON.parse(await fsReadFile(fixture.settingsPath, "utf8"));
@@ -386,7 +443,7 @@ test("Pi summary retry recovers from EOF without a second policy", async () => {
             toolNames: [],
             sessionManager: manager,
         });
-        const subscriber = attachSessionEventSubscribers(session, agentDef, undefined, hostedSession);
+        const subscriber = nativePiSessionEvents.attach({ session, agent: agentDef, hostedSession });
         const scheduled: SummaryRetryScheduled[] = [];
         const unsubscribe = session.subscribe((event) => {
             if (event.type === "summarization_retry_scheduled") scheduled.push(event);
@@ -548,7 +605,7 @@ test("a repeated tool call and result stops before another model request", async
                         agentName: "guide",
                         userRequest: "Use the synthetic tool",
                         finalSystemPrompt: built.promptState.text,
-                        subscriberState: attachSessionEventSubscribers(built.session, built.agentDef),
+                        nativeEvents: nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef }),
                         requestId: "synthetic-repeat-request",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -648,7 +705,7 @@ test("different tool calls with shared or changing results do not stop the reque
                     agentName: "guide",
                     userRequest: `Exercise ${scenario.name}`,
                     finalSystemPrompt: built.promptState.text,
-                    subscriberState: attachSessionEventSubscribers(built.session, built.agentDef),
+                    nativeEvents: nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef }),
                     requestId: `synthetic-distinct-call-${scenarioIndex}`,
                 });
                 assertEquals(executions, 3, scenario.name);
@@ -750,7 +807,7 @@ test("a repeated two-tool cycle stops after three cycles", async () => {
                         agentName: "guide",
                         userRequest: "Use the synthetic tools",
                         finalSystemPrompt: built.promptState.text,
-                        subscriberState: attachSessionEventSubscribers(built.session, built.agentDef),
+                        nativeEvents: nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef }),
                         requestId: "synthetic-cycle-request",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -816,7 +873,7 @@ test("a repeated three-tool cycle stops after three cycles", async () => {
                         agentName: "guide",
                         userRequest: "Use the three synthetic tools in a cycle",
                         finalSystemPrompt: built.promptState.text,
-                        subscriberState: attachSessionEventSubscribers(built.session, built.agentDef),
+                        nativeEvents: nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef }),
                         requestId: "synthetic-three-tool-cycle-request",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -883,7 +940,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                 agentName: "guide",
                 userRequest: "Use the synthetic counter, first segment",
                 finalSystemPrompt: firstBuilt.promptState.text,
-                subscriberState: attachSessionEventSubscribers(firstBuilt.session, firstBuilt.agentDef),
+                nativeEvents: nativePiSessionEvents.attach({ session: firstBuilt.session, agent: firstBuilt.agentDef }),
                 requestId: "synthetic-budget-request",
             });
         } finally {
@@ -920,7 +977,10 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                         agentName: "guide",
                         userRequest: "Continue the synthetic counter request",
                         finalSystemPrompt: secondBuilt.promptState.text,
-                        subscriberState: attachSessionEventSubscribers(secondBuilt.session, secondBuilt.agentDef),
+                        nativeEvents: nativePiSessionEvents.attach({
+                            session: secondBuilt.session,
+                            agent: secondBuilt.agentDef,
+                        }),
                         requestId: "synthetic-budget-request",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -972,7 +1032,10 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                         agentName: "guide",
                         userRequest: "Continue the stopped synthetic request",
                         finalSystemPrompt: stoppedBuilt.promptState.text,
-                        subscriberState: attachSessionEventSubscribers(stoppedBuilt.session, stoppedBuilt.agentDef),
+                        nativeEvents: nativePiSessionEvents.attach({
+                            session: stoppedBuilt.session,
+                            agent: stoppedBuilt.agentDef,
+                        }),
                         requestId: "synthetic-budget-request",
                     }),
                 RunawayLoopGuardStoppedError,
@@ -1003,7 +1066,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                 agentName: "guide",
                 userRequest: "Start a new synthetic request",
                 finalSystemPrompt: freshBuilt.promptState.text,
-                subscriberState: attachSessionEventSubscribers(freshBuilt.session, freshBuilt.agentDef),
+                nativeEvents: nativePiSessionEvents.attach({ session: freshBuilt.session, agent: freshBuilt.agentDef }),
                 requestId: "synthetic-fresh-request",
             });
             assertStringIncludes(JSON.stringify(freshBuilt.session.messages.at(-1)), "New instruction answered");

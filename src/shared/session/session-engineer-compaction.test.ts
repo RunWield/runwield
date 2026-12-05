@@ -1,3 +1,4 @@
+import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { assertEquals } from "../../testing/assertions.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { createAssistantMessageEventStream, fauxAssistantMessage, fauxText, faux
 import { estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "./session.ts";
+import { buildAgentSession, runPrompt } from "./session.ts";
 
 const { primary } = agentRegistry.ids;
 
@@ -44,7 +45,7 @@ test("Engineer retry below 120K does not compact accumulated Agent instructions"
                 toolNames: [],
                 sessionManager: manager,
             });
-            const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+            const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
             try {
                 assertEquals(built.session.model?.contextWindow, 272_000);
                 assertEquals(built.session.getContextUsage()?.tokens, 61_124);
@@ -57,7 +58,7 @@ test("Engineer retry below 120K does not compact accumulated Agent instructions"
                     ...built,
                     agentName: "engineer",
                     userRequest: "Retry the benchmark",
-                    subscriberState: subscriber,
+                    nativeEvents: subscriber,
                     finalSystemPrompt: built.agentDef.systemPrompt,
                 });
                 assertEquals(manager.getEntries().filter((entry) => entry.type === "compaction").length, 0);
@@ -111,7 +112,7 @@ for (const { agentName, contextWindow, threshold } of [
                         toolNames: [],
                         sessionManager: manager,
                     });
-                    const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+                    const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
                     const events: string[] = [];
                     const unsubscribe = built.session.subscribe((event) => {
                         if (event.type === "compaction_start") events.push(event.reason);
@@ -133,7 +134,7 @@ for (const { agentName, contextWindow, threshold } of [
                             ...built,
                             agentName,
                             userRequest,
-                            subscriberState: subscriber,
+                            nativeEvents: subscriber,
                             finalSystemPrompt: built.agentDef.systemPrompt,
                         });
                         assertEquals(events, expectedCompactions ? ["threshold", "user"] : ["user"]);
@@ -172,7 +173,7 @@ for (const { agentName, contextWindow, threshold, growthTokens } of engineerComp
                     toolNames: [],
                     sessionManager: manager,
                 });
-                const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+                const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
                 const firstEvents: string[] = [];
                 const unsubscribe = built.session.subscribe((event) => {
                     if (event.type === "compaction_start") firstEvents.push(event.reason);
@@ -202,7 +203,7 @@ for (const { agentName, contextWindow, threshold, growthTokens } of engineerComp
                             ...built,
                             agentName,
                             userRequest,
-                            subscriberState: subscriber,
+                            nativeEvents: subscriber,
                             finalSystemPrompt: built.agentDef.systemPrompt,
                         });
                         assertEquals(
@@ -239,13 +240,13 @@ test("Engineer includes the incoming prompt in the 120K threshold", async () => 
                 toolNames: [],
                 sessionManager: manager,
             });
-            const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+            const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
             try {
                 await runPrompt({
                     ...built,
                     agentName: "engineer",
                     userRequest: "x".repeat(240_000),
-                    subscriberState: subscriber,
+                    nativeEvents: subscriber,
                     finalSystemPrompt: built.agentDef.systemPrompt,
                 });
                 assertEquals(manager.getEntries().filter((entry) => entry.type === "compaction").length, 1);
@@ -274,7 +275,7 @@ test("Engineer can resume while context usage is unknown after compaction", asyn
                 toolNames: [],
                 sessionManager: manager,
             });
-            const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+            const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
             try {
                 await built.session.compact();
                 assertEquals(built.session.getContextUsage()?.tokens, null);
@@ -282,7 +283,7 @@ test("Engineer can resume while context usage is unknown after compaction", asyn
                     ...built,
                     agentName: "engineer",
                     userRequest: "Continue",
-                    subscriberState: subscriber,
+                    nativeEvents: subscriber,
                     finalSystemPrompt: built.agentDef.systemPrompt,
                 });
                 assertEquals(manager.getEntries().filter((entry) => entry.type === "compaction").length, 1);
@@ -346,13 +347,13 @@ for (const { toolName, enabled, expectedCompactions } of [
                     });
                     return stream;
                 };
-                const subscriber = attachSessionEventSubscribers(built.session, built.agentDef);
+                const subscriber = nativePiSessionEvents.attach({ session: built.session, agent: built.agentDef });
                 try {
                     await runPrompt({
                         ...built,
                         agentName: "engineer",
                         userRequest: "Finish the task",
-                        subscriberState: subscriber,
+                        nativeEvents: subscriber,
                         finalSystemPrompt: built.agentDef.systemPrompt,
                     });
                     assertEquals(calls, 1);

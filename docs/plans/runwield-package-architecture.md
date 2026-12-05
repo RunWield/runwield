@@ -1003,6 +1003,8 @@ Session Runtime owns [live turn control and queue delivery](runwield-package-arc
 
 Native Pi hosts use a separate entry to preserve the SDK's tool-call hook and enforce request-scoped loop limits. [Native Pi request guards](runwield-package-architecture/session-turn-control.md#native-pi-request-guards)
 
+Session Runtime owns the [native Pi Session event subscription](runwield-package-architecture/session-turn-control.md#native-pi-session-events), including message and tool correlation, prompt cancellation state, and observer cleanup for root and isolated invocations.
+
 Session Runtime also owns the checks that run before native Pi prompt dispatch and the transcript records preserved after automatic compaction. [Native prompt compaction](runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
 
 Session Runtime owns [live transport and Session availability](runwield-package-architecture/session-live-transport.md).

@@ -3,18 +3,13 @@
  * Adapter-neutral active Agent switch transaction.
  */
 
+import { appendDebugLog } from "@runwield/session-runtime/host/debug-log";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
 import { createAgentHandler } from "./agent-handler.ts";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import {
-    appendDebugLog,
-    ensureRootAgentSession,
-    markRootAgentSwitch,
-    runRootTurn,
-    shouldReuseExistingRootSession,
-} from "./session.ts";
+import { ensureRootAgentSession, markRootAgentSwitch, runRootTurn, shouldReuseExistingRootSession } from "./session.ts";
 import {
     emitHostedSessionRuntimeEvent,
     type AgentHandler,

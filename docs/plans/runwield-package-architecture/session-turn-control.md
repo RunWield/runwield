@@ -86,6 +86,57 @@ Session event and metrics observers. In-flight work keeps its original backend. 
 TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
 [Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
 
+## Native Pi Session events
+
+Native hosts call `nativePiSessionEvents.attach(options: AttachNativePiSessionEventsOptions): NativePiSessionEventSubscription`
+from `@runwield/session-runtime/host/native-session-events`. Attach once to each native Pi `AgentSession`.
+Root replacement detaches the previous subscription. An isolated invocation detaches its subscription before
+disposing its backend. This entry point is separate from the durable worker's Session Runtime entry.
+[Native host entry](../../../packages/session-runtime/native-session-events.ts) · [Native host composition](../../../src/shared/session/session.ts)
+
+```ts
+interface AttachNativePiSessionEventsOptions {
+    session: AgentSession;
+    agent: Pick<AgentDefinition, "name" | "displayName">;
+    debugLogPath?: string;
+    hostedSession?: HostedSession;
+}
+
+interface NativePiSessionEventSubscription {
+    resetTurn(signal?: AbortSignal): void;
+    drainInvokedToolNames(): string[];
+    endTurn(): void;
+    unsubscribe(): void;
+}
+```
+
+| Operation | Behavior |
+| --- | --- |
+| `attach` | Observe Pi turns, assistant messages and thinking, usage, tools, provider retries, and automatic compaction. When a `HostedSession` is supplied, publish semantic event drafts to it and record the existing v1 tool observations for its project. Isolated background invocations omit the host for this subscriber. The observer still tracks invoked tools and can log to the debug path. |
+| `resetTurn` | Clear the invoked tool list and associate the current prompt's cancellation signal. A prompt can include several Pi turns. |
+| `drainInvokedToolNames` | Return and clear the ordered names, including repeated calls, for the native invocation log. |
+| `endTurn` | Close an open thinking stream if Pi leaves one pending on settlement and release the prompt's cancellation signal. The host calls this on success, cancellation, and failure. |
+| `unsubscribe` | Remove the Pi listener and clear its pending correlation state. |
+
+The observer adds an initial turn ID for events before Pi starts its first turn. Each Pi turn begins its own
+message ID sequences and ends with the same turn ID. Assistant and thinking deltas stay grouped by message ID.
+Tool events preserve the call ID and optional parent call ID, share the same tool identity from start through
+completion, normalize output and details, and report elapsed time when the call start was seen. `plan_written`
+closes pending thinking before publishing attention for Plan review. `user_interview` also publishes attention.
+
+The subscriber publishes safe provider notices while retaining the diagnostic on a terminal error. Aborted
+prompts suppress provider error and retry notices. A subsequent root prompt gets its own cancellation signal.
+Automatic compaction publishes start and outcome notices. The manual compaction command owns its messages.
+Session Runtime installs the hosted sink and handles validation and fanout to clients.
+[Event contract](../../../packages/session-runtime/events.ts) · [Publication](../../../packages/session-runtime/event-publication.ts) ·
+[Execution recording](session-execution-recording.md#pi-and-auxiliary-calls) · [Observer tests](../../../packages/session-runtime/native-session-events.test.ts)
+
+Native Session setup, activation, and invocation share `appendDebugLog(path, text)` and `shouldWriteDebugLog(path)`
+from `@runwield/session-runtime/host/debug-log`. The writer appends newline-terminated entries when a path is
+configured and tolerates filesystem errors. The enabled check also honors `DEBUG=1`. Stream details are written
+only when a path is supplied.
+[Debug log helpers](../../../packages/session-runtime/session-debug-log.ts)
+
 ## Native Pi request guards
 
 Native hosts use `nativePiRequestGuards` from `@runwield/session-runtime/host/native-request-guards` when

@@ -3977,6 +3977,15 @@ successful write confirms only that RunWield sent the request, not that a deskto
 **Acceptance scenario:** Given a Warp or unidentified TUI terminal that is not known to have focus, an enabled
 Agent-stop event sends an OSC 777 notification with the Session name, plus a bell when enabled.
 
+#### Native turn cancellation
+
+**Requirement: Preserve the canceled outcome.** A canceled native Agent prompt ends any open thinking stream
+and suppresses provider error and retry notices arriving after the prompt is canceled. A later prompt can
+report its own provider failures. [Native Pi Session events](../plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
+
+**Acceptance scenario:** Given a canceled Pi turn, a provider error arriving during settlement leaves the turn
+canceled. A later turn in the same Session reports an independent provider failure.
+
 #### Bounded model and tool loops
 
 **Requirement: Stop runaway model and tool loops.** Each Pi-backed request has a durable budget of 100 model

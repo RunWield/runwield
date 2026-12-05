@@ -10,7 +10,7 @@ affectedPaths:
     - "src/shared/session/session-context-resilience.test.js"
     - "src/shared/session/session.ts"
     - "src/shared/session/session-prompt.test.ts"
-    - "src/shared/session/session-subscribers.test.ts"
+    - "packages/session-runtime/native-session-events.test.ts"
     - "packages/session-runtime/hosted-session.ts"
     - "src/shared/session/hosted-session.test.ts"
     - "src/shared/session/abort-active-session.test.ts"
@@ -304,7 +304,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   estimation. Classify pause before backend-failure recording; leave non-Pi backend dispatch unchanged.
 - `src/shared/session/session-prompt.test.ts` — verify pre-request estimation, fail-before-provider behavior, internal
   continuation, no duplicate User Request/routing, and ordinary behavior below threshold.
-- `src/shared/session/session-subscribers.test.ts` — verify completed-turn observation and canonical context-resilience
+- `packages/session-runtime/native-session-events.test.ts` — verify completed-turn observation and canonical context-resilience
   emission without duplicate generic compaction statuses.
 - `packages/session-runtime/hosted-session.ts` — retain the coordinator and current-segment root health across Pi Session
   disposal, plus isolated-child health and cancellation. All compaction shares one arbiter per Hosted Session.
@@ -455,7 +455,7 @@ unless the complete public AgentSession contract has been verified; a partial ga
   `withProcessGlobalTestLock`; production reads use `getCwd()`/`getHomeDir()`. No new owned injection seam is allowed.
 - Automated focused tests: run
   `bun scripts/run-tests.ts src/shared/session/session-context-resilience.test.js
-src/shared/session/session-prompt.test.ts src/shared/session/session-subscribers.test.ts
+src/shared/session/session-prompt.test.ts packages/session-runtime/native-session-events.test.ts
 src/shared/session/hosted-session.test.ts src/shared/session/abort-active-session.test.ts
 src/shared/session/session-runtime-events.test.ts src/shared/session/session-runtime.test.ts
 src/shared/session/agent-handler.test.ts packages/session-runtime/request-attempts.test.ts src/shared/session/request-dispatch.integration.test.ts

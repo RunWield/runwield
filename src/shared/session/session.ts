@@ -8,7 +8,7 @@ import {
     type SessionContextProjection,
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
-import type { ImageAttachment, RuntimeEventDraft, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
+import type { ImageAttachment, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import {
@@ -32,11 +32,9 @@ import type { ManagedOperationCapability } from "@runwield/session-runtime/host"
 import type { ExecutionSession } from "./execution-backend.ts";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
-import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
+import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel, AgentMessage } from "@earendil-works/pi-agent-core";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { env } from "node:process";
 
 import { requestRemoteMemory } from "../remote/memory-bridge.ts";
 import { inspectMemoryCollection } from "../memory-collection.ts";
@@ -54,7 +52,6 @@ import {
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
-import { normalizeToolResult, formatProviderError, formatProviderRetryExhaustion } from "@runwield/pi-ai/turn";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
@@ -65,10 +62,9 @@ import { createRunWieldGrepToolDefinition } from "../../tools/grep.ts";
 import { createRunWieldReadToolDefinition } from "../../tools/read.ts";
 import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
-import { basename, dirname } from "node:path";
+import { basename } from "node:path";
 import { getHomeDir } from "../../constants.ts";
-import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
-import { describeRuntimeTool, RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import mnemotecaExtension from "../../extensions/mnemoteca/index.ts";
 import cymbalExtension from "../../extensions/cymbal/index.ts";
 import ketchExtension from "../../extensions/ketch/index.ts";
@@ -119,6 +115,11 @@ import {
     RunawayLoopGuardStoppedError,
 } from "@runwield/session-runtime/host/native-request-guards";
 import { nativePiPromptCompaction } from "@runwield/session-runtime/host/native-prompt-compaction";
+import {
+    nativePiSessionEvents,
+    type NativePiSessionEventSubscription,
+} from "@runwield/session-runtime/host/native-session-events";
+import { appendDebugLog, shouldWriteDebugLog } from "@runwield/session-runtime/host/debug-log";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -132,24 +133,8 @@ interface SessionModelContext {
     runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
     modelRegistry?: ReturnType<typeof getNativeModelRegistry>;
 }
-interface LegacyMessageId {
-    id?: string;
-}
 interface LegacyTextBlock {
     text?: string;
-}
-interface LegacyUsageMessage {
-    usage?: AssistantMessage["usage"];
-}
-interface LegacyAssistantDiagnostics {
-    stopReason?: string;
-    errorMessage?: string;
-}
-interface LegacyCallId {
-    callId: string;
-}
-interface LegacyTurnId {
-    turnId?: string;
 }
 
 interface AssembleFinalSystemPromptWithContextProjectionResult {
@@ -241,7 +226,7 @@ interface RunPromptOptions {
     /** Used only for debug log. */
     finalSystemPrompt: string;
     images?: SessionImageInput[];
-    subscriberState: SubscriberState;
+    nativeEvents: NativePiSessionEventSubscription;
     resolvedModel?: RunWieldModel;
     resolvedThinkingLevel?: string;
     cwd?: string;
@@ -378,36 +363,6 @@ function requireHostedSession(hostedSession: HostedSession | string | null | und
         throw new Error(`${caller}: hostedSession must be a HostedSession`);
     }
     return candidate;
-}
-
-function isAbortSignalMessage(msg: string | undefined): boolean {
-    return (
-        String(msg || "")
-            .trim()
-            .toLowerCase() === "the signal has been aborted"
-    );
-}
-
-export function appendDebugLog(debugLogPath: string | undefined, text: string) {
-    if (!debugLogPath) return;
-    try {
-        mkdirSync(dirname(debugLogPath), { recursive: true });
-        writeFileSync(debugLogPath, text.endsWith("\n") ? text : `${text}\n`, { flag: "a" });
-    } catch (_e) {
-        // Debug logging must never affect agent execution.
-    }
-}
-
-function shouldWriteDebugLog(debugLogPath: string | undefined): boolean {
-    return Boolean(debugLogPath) || env.DEBUG === "1";
-}
-
-function formatDebugJson(value: unknown): string {
-    try {
-        return JSON.stringify(value, null, 2);
-    } catch {
-        return String(value);
-    }
 }
 
 /** Resolve the effective tool list for a session. */
@@ -1597,424 +1552,6 @@ export async function buildExecutionSession(
     };
 }
 
-/**
- * Per-session subscriber state. Lives alongside the AgentSession and is reset
- * at the start of each prompt via resetTurn().
- */
-export interface SubscriberState {
-    /** Clear turn-scoped fields (invokedToolNames, currentMarkdownBlock). */
-    resetTurn: () => void;
-    /** Snapshot of tools used this turn; clears the list. */
-    drainInvokedToolNames: () => string[];
-    /** End any in-progress thinking stream (defensive cleanup). */
-    endThinking: () => void;
-    /** Detach the subscription. */
-    unsubscribe: () => void;
-}
-
-/**
- * Attach semantic event subscribers to an AgentSession. Called once per AgentSession lifetime
- * (whether root or transient). Returns lifecycle handles for the caller to reset turn-scoped
- * state between prompts.
- */
-export function attachSessionEventSubscribers(
-    session: AgentSession,
-    agentDef: AgentDefinition,
-    debugLogPath: string | undefined = undefined,
-    hostedSession: HostedSession | undefined = undefined,
-    cancellationSignal: AbortSignal | undefined = undefined,
-): SubscriberState {
-    let invokedToolNames: string[] = [];
-    let thinkingActive = false;
-    let currentRuntimeTurnId: string = crypto.randomUUID();
-    let assistantMessageSequence = 0;
-    let thinkingMessageSequence = 0;
-    let currentAssistantMessageId: string | null = null;
-    let currentThinkingMessageId: string | null = null;
-    const toolStartedAt: Map<string, number> = new Map();
-    const runtimeTools: Map<string, ReturnType<typeof describeRuntimeTool>> = new Map();
-    const runtimeAgentName = agentDef.displayName || agentDef.name;
-
-    const nextAssistantMessageId = () => `${currentRuntimeTurnId}:assistant:${++assistantMessageSequence}`;
-    const nextThinkingMessageId = () => `${currentRuntimeTurnId}:thinking:${++thinkingMessageSequence}`;
-
-    const emitRuntimeEvent = (runtimeEvent: RuntimeEventDraft) => {
-        const eventWithTurnId = runtimeEvent.turnId ? runtimeEvent : { turnId: currentRuntimeTurnId, ...runtimeEvent };
-        return emitHostedSessionRuntimeEvent(hostedSession, eventWithTurnId);
-    };
-
-    const endThinking = () => {
-        if (!thinkingActive || !currentThinkingMessageId) return;
-        emitRuntimeEvent({
-            type: RuntimeEventTypes.ASSISTANT_THINKING_END,
-            messageId: currentThinkingMessageId,
-            agentName: runtimeAgentName,
-        });
-        thinkingActive = false;
-    };
-
-    const unsubscribe = session.subscribe((event) => {
-        switch (event.type) {
-            case "message_start": {
-                if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                    appendDebugLog(
-                        debugLogPath,
-                        [
-                            `Event: MESSAGE START`,
-                            `Timestamp: ${new Date().toISOString()}`,
-                            `Role: ${event.message.role}`,
-                            "",
-                        ].join("\n"),
-                    );
-                }
-                if (event.message.role === "assistant") {
-                    endThinking();
-                    currentAssistantMessageId = (event.message as LegacyMessageId).id || nextAssistantMessageId();
-                    currentThinkingMessageId = null;
-                }
-                break;
-            }
-            case "message_update": {
-                if (event.assistantMessageEvent.type === "thinking_delta") {
-                    currentThinkingMessageId = currentThinkingMessageId || nextThinkingMessageId();
-                    thinkingActive = true;
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.ASSISTANT_THINKING_DELTA,
-                        messageId: currentThinkingMessageId,
-                        delta: event.assistantMessageEvent.delta,
-                        agentName: runtimeAgentName,
-                    });
-                    if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                        appendDebugLog(
-                            debugLogPath,
-                            [
-                                `Event: ASSISTANT THINKING DELTA`,
-                                `Timestamp: ${new Date().toISOString()}`,
-                                `Delta:`,
-                                event.assistantMessageEvent.delta,
-                                "",
-                            ].join("\n"),
-                        );
-                    }
-                    break;
-                }
-
-                if (event.assistantMessageEvent.type === "thinking_end") {
-                    if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                        appendDebugLog(
-                            debugLogPath,
-                            [`Event: ASSISTANT THINKING END`, `Timestamp: ${new Date().toISOString()}`, ""].join("\n"),
-                        );
-                    }
-                    endThinking();
-                    break;
-                }
-
-                if (event.assistantMessageEvent.type === "text_delta") {
-                    currentAssistantMessageId = currentAssistantMessageId || nextAssistantMessageId();
-                    endThinking();
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.ASSISTANT_TEXT_DELTA,
-                        messageId: currentAssistantMessageId,
-                        delta: event.assistantMessageEvent.delta,
-                        agentName: runtimeAgentName,
-                        messageKind: "assistant",
-                    });
-                    if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                        appendDebugLog(
-                            debugLogPath,
-                            [
-                                `Event: ASSISTANT TEXT DELTA`,
-                                `Timestamp: ${new Date().toISOString()}`,
-                                `Delta:`,
-                                event.assistantMessageEvent.delta,
-                                "",
-                            ].join("\n"),
-                        );
-                    }
-                }
-                break;
-            }
-            case "message_end": {
-                if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                    const message = event.message as AgentMessage & LegacyAssistantDiagnostics;
-                    appendDebugLog(
-                        debugLogPath,
-                        [
-                            `Event: MESSAGE END`,
-                            `Timestamp: ${new Date().toISOString()}`,
-                            `Role: ${message.role}`,
-                            message.stopReason ? `Stop Reason: ${message.stopReason}` : "",
-                            message.errorMessage ? `Error: ${message.errorMessage}` : "",
-                            "",
-                        ]
-                            .filter((line) => line !== "")
-                            .join("\n"),
-                    );
-                }
-                if (event.message.role === "assistant") {
-                    endThinking();
-                }
-
-                const endedMessage = event.message as LegacyUsageMessage;
-                if (endedMessage?.usage) {
-                    const norm = normalizeRuntimeUsage(endedMessage.usage);
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.USAGE,
-                        usage: norm,
-                    });
-                }
-
-                if (
-                    event.message.role === "assistant" &&
-                    event.message.stopReason === "error" &&
-                    !cancellationSignal?.aborted &&
-                    !isAbortSignalMessage(event.message.errorMessage)
-                ) {
-                    const message = formatProviderError(event.message.errorMessage);
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.TERMINAL_ERROR,
-                        message,
-                        error: event.message.errorMessage,
-                    });
-                }
-
-                break;
-            }
-            case "auto_retry_start": {
-                if (cancellationSignal?.aborted) break;
-                const seconds = event.delayMs / 1000;
-                const message = `${formatProviderError(event.errorMessage)} Retrying in ${seconds} ${
-                    seconds === 1 ? "second" : "seconds"
-                } (${event.attempt} of ${event.maxAttempts}).`;
-                emitRuntimeEvent({
-                    type: RuntimeEventTypes.SYSTEM_STATUS,
-                    level: "warning",
-                    message,
-                });
-                break;
-            }
-            case "auto_retry_end": {
-                if (!event.success && !cancellationSignal?.aborted && event.finalError !== "Retry cancelled") {
-                    const message = formatProviderRetryExhaustion(event.finalError, event.attempt);
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.SYSTEM_STATUS,
-                        level: "error",
-                        message,
-                    });
-                }
-                break;
-            }
-            case "summarization_retry_scheduled": {
-                if (cancellationSignal?.aborted) break;
-                const seconds = event.delayMs / 1000;
-                emitRuntimeEvent({
-                    type: RuntimeEventTypes.SYSTEM_STATUS,
-                    level: "warning",
-                    message: `${formatProviderError(event.errorMessage)} Retrying summary in ${seconds} ${
-                        seconds === 1 ? "second" : "seconds"
-                    } (${event.attempt} of ${event.maxAttempts}).`,
-                });
-                break;
-            }
-            case "summarization_retry_attempt_start":
-            case "summarization_retry_finished":
-                // Pi reports summary progress without a success/failure outcome here.
-                break;
-            case "tool_execution_start": {
-                const callId = event.toolCallId || (event as typeof event & LegacyCallId).callId;
-                invokedToolNames.push(event.toolName);
-                toolStartedAt.set(callId, Date.now());
-                const runtimeTool = describeRuntimeTool(event.toolName, event.args);
-                runtimeTools.set(event.toolCallId, runtimeTool);
-                if (hostedSession?.cwd) {
-                    void sessionExecutionRecording.legacyTools.start(
-                        event.toolCallId,
-                        event.toolName,
-                        event.args,
-                        hostedSession.cwd,
-                        agentDef.displayName || agentDef.name,
-                    );
-                }
-
-                if (event.toolName === "plan_written") {
-                    endThinking();
-                }
-
-                if (event.toolName === "plan_written" || event.toolName === "user_interview") {
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.ATTENTION_REQUESTED,
-                        reason: event.toolName === "plan_written" ? "planWritten" : "userInterview",
-                        agentName: agentDef.displayName,
-                    });
-                }
-
-                if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                    appendDebugLog(
-                        debugLogPath,
-                        [
-                            `Event: TOOL START`,
-                            `Timestamp: ${new Date().toISOString()}`,
-                            `Tool Call ID: ${event.toolCallId}`,
-                            `Tool: ${event.toolName}`,
-                            `Args:`,
-                            formatDebugJson(event.args),
-                            "",
-                        ].join("\n"),
-                    );
-                }
-
-                emitRuntimeEvent({
-                    type: RuntimeEventTypes.TOOL_START,
-                    toolCallId: event.toolCallId,
-                    ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...runtimeTool,
-                    args: event.args,
-                });
-
-                break;
-            }
-            case "tool_execution_update": {
-                if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                    appendDebugLog(
-                        debugLogPath,
-                        [
-                            `Event: TOOL UPDATE`,
-                            `Timestamp: ${new Date().toISOString()}`,
-                            `Tool Call ID: ${event.toolCallId}`,
-                            `Tool: ${event.toolName}`,
-                            `Partial Result:`,
-                            formatDebugJson(event.partialResult),
-                            "",
-                        ].join("\n"),
-                    );
-                }
-                emitRuntimeEvent({
-                    type: RuntimeEventTypes.TOOL_UPDATE,
-                    toolCallId: event.toolCallId,
-                    ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, event.args)),
-                    ...normalizeToolResult(event.partialResult),
-                });
-                break;
-            }
-            case "tool_execution_end": {
-                const callId = event.toolCallId || (event as typeof event & LegacyCallId).callId;
-                const durationMs = toolStartedAt.has(callId)
-                    ? Date.now() - (toolStartedAt.get(callId) as number)
-                    : null;
-                if (hostedSession?.cwd) {
-                    void sessionExecutionRecording.legacyTools.finish(
-                        callId,
-                        event.toolName,
-                        Boolean(event.isError),
-                        hostedSession.cwd,
-                        agentDef.displayName || agentDef.name,
-                    );
-                }
-                if (shouldWriteDebugLog(debugLogPath) && debugLogPath) {
-                    appendDebugLog(
-                        debugLogPath,
-                        [
-                            `Event: TOOL END`,
-                            `Timestamp: ${new Date().toISOString()}`,
-                            `Tool Call ID: ${event.toolCallId}`,
-                            `Tool: ${event.toolName}`,
-                            `Status: ${event.isError ? "ERROR" : "OK"}`,
-                            `Result:`,
-                            formatDebugJson(event.result),
-                            "",
-                        ].join("\n"),
-                    );
-                }
-                emitRuntimeEvent({
-                    type: RuntimeEventTypes.TOOL_END,
-                    toolCallId: event.toolCallId,
-                    ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-                    ...(runtimeTools.get(event.toolCallId) || describeRuntimeTool(event.toolName, undefined)),
-                    isError: Boolean(event.isError),
-                    ...normalizeToolResult(event.result),
-                    durationMs,
-                });
-                toolStartedAt.delete(event.toolCallId);
-                runtimeTools.delete(event.toolCallId);
-                break;
-            }
-            case "turn_start": {
-                currentRuntimeTurnId = (event as LegacyTurnId).turnId || crypto.randomUUID();
-                assistantMessageSequence = 0;
-                thinkingMessageSequence = 0;
-                currentAssistantMessageId = null;
-                currentThinkingMessageId = null;
-                emitRuntimeEvent({ type: RuntimeEventTypes.TURN_START, turnId: currentRuntimeTurnId });
-                break;
-            }
-            case "turn_end": {
-                emitRuntimeEvent({ type: RuntimeEventTypes.TURN_END, turnId: currentRuntimeTurnId, ok: true });
-                currentAssistantMessageId = null;
-                currentThinkingMessageId = null;
-                break;
-            }
-            case "compaction_start": {
-                // Manual /compact has its own UI in cmd/compact/index.ts — avoid duplicate status.
-                if (event.reason !== "manual") {
-                    const label =
-                        event.reason === "overflow"
-                            ? "Context overflow detected, auto-compacting..."
-                            : "Auto-compacting context...";
-                    emitRuntimeEvent({
-                        type: RuntimeEventTypes.SYSTEM_STATUS,
-                        level: "info",
-                        message: label,
-                    });
-                }
-                break;
-            }
-            case "compaction_end": {
-                // Manual /compact's success/failure is reported by the slash command itself
-                // (which awaits session.compact()). Only emit a UI message for auto runs.
-                if (event.reason !== "manual") {
-                    if (event.aborted) {
-                        emitRuntimeEvent({
-                            type: RuntimeEventTypes.SYSTEM_STATUS,
-                            level: "warning",
-                            message: "Auto-compaction cancelled.",
-                        });
-                    } else if (event.result) {
-                        const message = `Auto-compacted. Tokens before: ${event.result.tokensBefore.toLocaleString()}`;
-                        emitRuntimeEvent({
-                            type: RuntimeEventTypes.SYSTEM_STATUS,
-                            level: "info",
-                            message,
-                        });
-                    } else if (event.errorMessage) {
-                        const message = `Auto-compaction failed: ${formatProviderError(event.errorMessage)}`;
-                        emitRuntimeEvent({
-                            type: RuntimeEventTypes.SYSTEM_STATUS,
-                            level: "error",
-                            message,
-                        });
-                    }
-                }
-                break;
-            }
-        }
-    });
-
-    return {
-        resetTurn: () => {
-            invokedToolNames = [];
-        },
-        drainInvokedToolNames: () => {
-            const snapshot = invokedToolNames.slice();
-            invokedToolNames = [];
-            return snapshot;
-        },
-        endThinking,
-        unsubscribe,
-    };
-}
-
 export interface AgentTransitionSteeringEntry {
     text: string;
     images: ImageAttachment[];
@@ -2059,7 +1596,7 @@ export async function runPrompt({
     userRequest,
     finalSystemPrompt,
     images,
-    subscriberState,
+    nativeEvents,
     resolvedModel,
     resolvedThinkingLevel,
     cwd,
@@ -2071,8 +1608,6 @@ export async function runPrompt({
     onTransitionSteeringConsumed,
     requestId = `prompt:${crypto.randomUUID()}`,
 }: RunPromptOptions): Promise<AgentMessage[]> {
-    subscriberState.resetTurn();
-
     const projectRoot = cwd || (session as SessionModelContext).runWieldProjectRoot;
     const baseImages = images || [];
     let transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
@@ -2129,6 +1664,7 @@ export async function runPrompt({
     };
     const loopGuard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession });
 
+    nativeEvents.resetTurn(signal);
     try {
         signal?.throwIfAborted();
         loopGuard.throwIfStopped();
@@ -2208,12 +1744,12 @@ export async function runPrompt({
         loopGuard.dispose();
         signal?.removeEventListener("abort", abortPrompt);
         // Defensive cleanup handles abort/error paths where thinking_end may never fire.
-        subscriberState.endThinking();
+        nativeEvents.endTurn();
 
         if (debugEnabled) {
             const messages = session.agent.state.messages;
             const summary = extractAssistantSummary(messages);
-            const invokedToolNames = subscriberState.drainInvokedToolNames();
+            const invokedToolNames = nativeEvents.drainInvokedToolNames();
             const logEntry =
                 agentName === primaryAgentIds.ROUTER
                     ? [
@@ -2248,7 +1784,7 @@ export async function runPrompt({
 interface RootBackendState {
     agentDef: AgentDefinition;
     promptState: SessionPromptState;
-    subscriberState: SubscriberState;
+    nativeEvents?: NativePiSessionEventSubscription;
     finalCustomTools: ToolDefinition[];
     effectiveToolDefinitions: PromptToolDefinition[];
     resolvedModel?: RunWieldModel;
@@ -2317,15 +1853,15 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         executionSession && executionSession.kind !== "pi"
             ? () => {}
             : sessionExecutionRecording.pi.attach(session as AgentSession, hostedSession, contextProjection);
-    const subscriberState =
+    const nativeEvents =
         executionSession && executionSession.kind !== "pi"
-            ? {
-                  resetTurn: () => {},
-                  drainInvokedToolNames: () => [],
-                  endThinking: () => {},
-                  unsubscribe: () => {},
-              }
-            : attachSessionEventSubscribers(session as AgentSession, agentDef, opts.debugLogPath, hostedSession);
+            ? undefined
+            : nativePiSessionEvents.attach({
+                  session: session as AgentSession,
+                  agent: agentDef,
+                  debugLogPath: opts.debugLogPath,
+                  hostedSession,
+              });
 
     const finalModelForUi = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
     hostedSession.resetAgentInfoStack(
@@ -2338,7 +1874,7 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     rootSession[rootBackendState] = {
         agentDef,
         promptState,
-        subscriberState,
+        nativeEvents,
         finalCustomTools,
         effectiveToolDefinitions,
         resolvedModel,
@@ -2363,7 +1899,7 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         detachObservers() {
             delete rootSession[rootBackendState];
             try {
-                subscriberState.unsubscribe();
+                nativeEvents?.unsubscribe();
             } finally {
                 unsubscribeMetrics();
             }
@@ -2537,6 +2073,7 @@ export async function runRootTurn({
                 taskId: targetHostedSession.generatedTaskTurnId || undefined,
             });
         } else {
+            if (!meta.nativeEvents) throw new Error("runRootTurn: native Pi Session is missing its event subscription");
             const piSession = isExecutionSession(session) ? session.session : session;
             const recorder = sessionExecutionRecording.create({
                 projectRoot: configuration.cwd || targetHostedSession.cwd,
@@ -2576,7 +2113,7 @@ export async function runRootTurn({
                     userRequest: finalRequest,
                     finalSystemPrompt: meta.promptState.text,
                     images: effectiveImages,
-                    subscriberState: meta.subscriberState,
+                    nativeEvents: meta.nativeEvents,
                     signal,
                     disableAutoCompaction,
                     hostedSession: targetHostedSession,
@@ -2712,7 +2249,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
     const executionSession = built.executionSession || null;
     const executionRoot = executionSession || session;
     const steeringTarget = executionSession ? getExecutionSteeringTarget(executionSession) : session;
-    let subscriberState: SubscriberState | undefined;
+    let nativeEvents: NativePiSessionEventSubscription | undefined;
     let unsubscribeMetrics = () => {};
     let agentInfoId = "";
     let steeringTargetId = "";
@@ -2731,21 +2268,15 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
             executionSession && executionSession.kind !== "pi"
                 ? () => {}
                 : sessionExecutionRecording.pi.attach(session as AgentSession, hostedSession, contextProjection);
-        subscriberState =
+        nativeEvents =
             executionSession && executionSession.kind !== "pi"
-                ? {
-                      resetTurn: () => {},
-                      drainInvokedToolNames: () => [],
-                      endThinking: () => {},
-                      unsubscribe: () => {},
-                  }
-                : attachSessionEventSubscribers(
-                      session as AgentSession,
-                      agentDef,
-                      opts.debugLogPath,
-                      opts.background ? undefined : hostedSession,
-                      opts.signal,
-                  );
+                ? undefined
+                : nativePiSessionEvents.attach({
+                      session: session as AgentSession,
+                      agent: agentDef,
+                      debugLogPath: opts.debugLogPath,
+                      hostedSession: opts.background ? undefined : hostedSession,
+                  });
         if (!opts.background) {
             hostedSession.addSubAgentSession(steeringTarget, managedOperationCapability);
             registeredSubAgent = true;
@@ -2793,7 +2324,9 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                     }),
                 );
             } else {
-                const turnSubscribers = subscriberState;
+                if (!nativeEvents)
+                    throw new Error("runIsolatedAgent: native Pi Session is missing its event subscription");
+                const turnEvents = nativeEvents;
                 const recorder = sessionExecutionRecording.create({
                     projectRoot: opts.cwd || hostedSession.cwd,
                     sessionId: session.sessionManager?.getSessionId?.(),
@@ -2831,7 +2364,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
                             userRequest: dispatch.userRequest,
                             finalSystemPrompt: promptState.text,
                             images: opts.images,
-                            subscriberState: turnSubscribers,
+                            nativeEvents: turnEvents,
                             resolvedModel,
                             resolvedThinkingLevel,
                             cwd: opts.cwd || hostedSession.cwd,
@@ -2898,7 +2431,7 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
             }
         }
         try {
-            subscriberState?.unsubscribe();
+            nativeEvents?.unsubscribe();
             unsubscribeMetrics();
         } catch (_e) {
             /* ignore */
