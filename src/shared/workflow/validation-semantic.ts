@@ -60,7 +60,7 @@ import {
 import { requestInteraction } from "@runwield/workflow/interactions";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
-import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
 import { validationRecovery } from "@runwield/workflow/validation-recovery";
 
@@ -1118,7 +1118,7 @@ export function buildSemanticReviewAttempt(
             ? [
                   `Read the complete approved Plan at ${planPath}. Attached hosts can use MCP read_plan with their workflow and action IDs; otherwise use the authorized file read tools. Read every page; the Plan is not inlined here.`,
               ]
-            : [projectEngineerPlanBody(planContent)]),
+            : [workflowPrompts.engineerPlanBody(planContent)]),
     );
     return {
         prompt: sections.join("\n"),

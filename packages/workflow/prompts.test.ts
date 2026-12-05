@@ -1,19 +1,16 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import {
-    buildPostTriageRequest,
-    buildEngineerRequest,
-    buildReAnchorMessage,
-    buildSlicerRequest,
-    buildTriageReport,
-} from "./workflow-prompts.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 
 test("post-triage requests carry task facts without assigning an Agent role", () => {
-    const request = buildPostTriageRequest("Continue the requested refactor.", {
-        routingIntent: "PLANNED_CHANGE",
-        classification: "PLANNED_CHANGE",
-        complexity: "MEDIUM",
-        summary: "Plan the refactor.",
+    const request = workflowPrompts.postTriageRequest({
+        userRequest: "Continue the requested refactor.",
+        triage: {
+            routingIntent: "PLANNED_CHANGE",
+            classification: "PLANNED_CHANGE",
+            complexity: "MEDIUM",
+            summary: "Plan the refactor.",
+        },
     });
 
     assertEquals(request.includes("Active RunWield Agent"), false);
@@ -23,8 +20,8 @@ test("post-triage requests carry task facts without assigning an Agent role", ()
     assertStringIncludes(request, "## Triage Report");
 });
 
-test("buildSlicerRequest includes existing child order and dependencies", () => {
-    const request = buildSlicerRequest({
+test("slicerRequest includes existing child order and dependencies", () => {
+    const request = workflowPrompts.slicerRequest({
         planName: "epic-a",
         epicBody: "# Epic",
         epicAttrs: {
@@ -58,8 +55,12 @@ test("buildSlicerRequest includes existing child order and dependencies", () => 
 
 test("approval annotations are included in Engineer and Slicer handoffs", () => {
     const feedback = "Keep the selected command and highlighted boundary.";
-    const engineerRequest = buildEngineerRequest("feature-plan", "Plan body", feedback);
-    const slicerRequest = buildSlicerRequest({
+    const engineerRequest = workflowPrompts.engineerRequest({
+        planName: "feature-plan",
+        planBody: "Plan body",
+        reviewFeedback: feedback,
+    });
+    const slicerRequest = workflowPrompts.slicerRequest({
         planName: "epic-plan",
         epicBody: "Epic body",
         reviewFeedback: feedback,
@@ -71,8 +72,8 @@ test("approval annotations are included in Engineer and Slicer handoffs", () => 
     assertStringIncludes(slicerRequest, feedback);
 });
 
-test("buildEngineerRequest emits only the approved Plan envelope when optional context is missing", () => {
-    const request = buildEngineerRequest("feature-plan", "Plan body");
+test("engineerRequest emits only the approved Plan envelope when optional context is missing", () => {
+    const request = workflowPrompts.engineerRequest({ planName: "feature-plan", planBody: "Plan body" });
 
     assertEquals(request, "## Approved Plan: feature-plan\n\n## Approved Plan Body\n\nPlan body");
     assertEquals(request.includes("Router Handoff Message"), false);
@@ -80,23 +81,23 @@ test("buildEngineerRequest emits only the approved Plan envelope when optional c
     assertEquals(request.includes("Annotations Submitted With Approval"), false);
 });
 
-test("buildEngineerRequest removes protected Plan Front Matter and preserves the projected body exactly", () => {
+test("engineerRequest removes protected Plan Front Matter and preserves the projected body exactly", () => {
     const projectedBody =
         "# Approved body\n\nUNIQUE BODY SENTINEL\n\n## Router Handoff Message\nThis is ordinary Plan Markdown.";
-    const request = buildEngineerRequest(
-        "feature-plan",
-        `---\nsummary: SECRET FRONT MATTER\nworktreeId: secret-worktree\n---\n${projectedBody}\n`,
-    );
+    const request = workflowPrompts.engineerRequest({
+        planName: "feature-plan",
+        planBody: `---\nsummary: SECRET FRONT MATTER\nworktreeId: secret-worktree\n---\n${projectedBody}\n`,
+    });
 
     assertEquals(request, `## Approved Plan: feature-plan\n\n## Approved Plan Body\n\n${projectedBody}`);
     assertEquals(request.includes("SECRET FRONT MATTER"), false);
     assertEquals(request.includes("worktreeId"), false);
 });
 
-test("buildEngineerRequest includes confirmed Plan Deviations after the body", () => {
-    const request = buildEngineerRequest(
-        "feature-plan",
-        `---
+test("engineerRequest includes confirmed Plan Deviations after the body", () => {
+    const request = workflowPrompts.engineerRequest({
+        planName: "feature-plan",
+        planBody: `---
 planDeviations:
   - id: call-1
     supersededRequirement: "Replace nav."
@@ -105,7 +106,7 @@ planDeviations:
 ---
 # Approved body
 `,
-    );
+    });
 
     assertStringIncludes(request, "## Approved Plan Body\n\n# Approved body");
     assertStringIncludes(request, "## Approved Plan Deviations");
@@ -113,8 +114,8 @@ planDeviations:
     assertStringIncludes(request, "Replacement requirement: Keep nav.");
 });
 
-test("buildTriageReport preserves the Router's structured context", () => {
-    const report = buildTriageReport({
+test("triageReport preserves the Router's structured context", () => {
+    const report = workflowPrompts.triageReport({
         routingIntent: "PLANNED_CHANGE",
         classification: "PLANNED_CHANGE",
         workKind: "DOCUMENTATION",
@@ -133,17 +134,15 @@ test("buildTriageReport preserves the Router's structured context", () => {
     assertStringIncludes(report, "- Affected paths: src/constants.ts, docs/prd/runwield-core-prd.md");
 });
 
-test("buildEngineerRequest orders Router handoff, pair runtime value, projected Plan, and annotations", () => {
+test("engineerRequest orders Router handoff, pair runtime value, projected Plan, and annotations", () => {
     const feedback = "Approval note: keep the highlighted boundary.";
-    const request = buildEngineerRequest(
-        "documentation-work-kind",
-        "## Implementation Steps\n\nUNIQUE PAIR BODY SENTINEL\n\n1. Update the taxonomy.",
-        feedback,
-        {
-            collaborationStyle: "pair",
-            routerMessage: "Add documentation as a first-class Work Kind.",
-        },
-    );
+    const request = workflowPrompts.engineerRequest({
+        planName: "documentation-work-kind",
+        planBody: "## Implementation Steps\n\nUNIQUE PAIR BODY SENTINEL\n\n1. Update the taxonomy.",
+        reviewFeedback: feedback,
+        collaborationStyle: "pair",
+        routerMessage: "Add documentation as a first-class Work Kind.",
+    });
 
     assertEquals(
         request,
@@ -162,8 +161,10 @@ test("buildEngineerRequest orders Router handoff, pair runtime value, projected 
     );
 });
 
-test("buildEngineerRequest names autonomous runtime value without duplicated execution rules", () => {
-    const request = buildEngineerRequest("autonomous-plan", "Plan body", undefined, {
+test("engineerRequest names autonomous runtime value without duplicated execution rules", () => {
+    const request = workflowPrompts.engineerRequest({
+        planName: "autonomous-plan",
+        planBody: "Plan body",
         collaborationStyle: "autonomous",
     });
 
@@ -178,25 +179,25 @@ test("buildEngineerRequest names autonomous runtime value without duplicated exe
     assertEquals(request.includes("Plan Classification"), false);
 });
 
-test("buildReAnchorMessage names the draft Plan and its sections for Planner", () => {
-    const message = buildReAnchorMessage({ agentName: "planner", planName: "some-plan" });
+test("reAnchorMessage names the draft Plan and its sections for Planner", () => {
+    const message = workflowPrompts.reAnchorMessage({ agentName: "planner", planName: "some-plan" });
 
     assertStringIncludes(String(message), "Context was compacted.");
     assertStringIncludes(String(message), "draft Plan is `docs/plans/some-plan.md`");
     assertStringIncludes(String(message), "Implementation Steps");
 });
 
-test("buildReAnchorMessage names the Epic for Architect", () => {
-    const message = buildReAnchorMessage({ agentName: "architect", planName: "some-epic" });
+test("reAnchorMessage names the Epic for Architect", () => {
+    const message = workflowPrompts.reAnchorMessage({ agentName: "architect", planName: "some-epic" });
 
     assertStringIncludes(String(message), "Epic is `docs/plans/some-epic.md`");
     assertStringIncludes(String(message), "Vertical Slice Findings");
 });
 
-test("buildReAnchorMessage gives both Plan executors only the parsed Plan body", () => {
+test("reAnchorMessage gives both Plan executors only the parsed Plan body", () => {
     for (const agentName of ["plan-engineer", "frontend-engineer"]) {
         const message = String(
-            buildReAnchorMessage({
+            workflowPrompts.reAnchorMessage({
                 agentName,
                 planName: "some-plan",
                 planBody: "---\nsummary: SECRET\n---\n# Body\n\nVerification Plan",
@@ -211,11 +212,11 @@ test("buildReAnchorMessage gives both Plan executors only the parsed Plan body",
     }
 });
 
-test("buildReAnchorMessage re-anchors no Plan for the Quick Fix Engineer", () => {
+test("reAnchorMessage re-anchors no Plan for the Quick Fix Engineer", () => {
     // Engineer executes no Plan, so a Plan body is not the artifact its
     // discarded context was about.
     assertEquals(
-        buildReAnchorMessage({
+        workflowPrompts.reAnchorMessage({
             agentName: "engineer",
             planName: "some-plan",
             planBody: "---\nsummary: SECRET\n---\n# Body\n\nVerification Plan",
@@ -224,9 +225,9 @@ test("buildReAnchorMessage re-anchors no Plan for the Quick Fix Engineer", () =>
     );
 });
 
-test("buildReAnchorMessage carries open review issues for a repair turn", () => {
+test("reAnchorMessage carries open review issues for a repair turn", () => {
     const message = String(
-        buildReAnchorMessage({
+        workflowPrompts.reAnchorMessage({
             agentName: "reviewer-feedback-engineer",
             planName: "some-plan",
             planBody: "# Repair body",
@@ -239,9 +240,9 @@ test("buildReAnchorMessage carries open review issues for a repair turn", () => 
     assertStringIncludes(message, "R1-1 — Seam check never runs");
 });
 
-test("buildReAnchorMessage omits an empty Review Issue Ledger", () => {
+test("reAnchorMessage omits an empty Review Issue Ledger", () => {
     const message = String(
-        buildReAnchorMessage({
+        workflowPrompts.reAnchorMessage({
             agentName: "reviewer-feedback-engineer",
             planName: "some-plan",
             planBody: "# Repair body",
@@ -255,18 +256,24 @@ test("buildReAnchorMessage omits an empty Review Issue Ledger", () => {
     }
 });
 
-test("buildReAnchorMessage returns null for agents with no durable artifact", () => {
-    for (const agentName of ["delegated", "reviewer", "slicer", "router", "recorder", ""]) {
-        assertEquals(buildReAnchorMessage({ agentName, planName: "some-plan" }), null);
+test("reAnchorMessage returns null for agents with no durable artifact", () => {
+    for (const agentName of ["delegated", "reviewer", "slicer", "router", "recorder", "custom-agent", ""]) {
+        assertEquals(workflowPrompts.reAnchorMessage({ agentName, planName: "some-plan" }), null);
     }
 });
 
-test("buildReAnchorMessage returns null when no Plan pointer survived", () => {
-    assertEquals(buildReAnchorMessage({ agentName: "plan-engineer" }), null);
-    assertEquals(buildReAnchorMessage({ agentName: "plan-engineer", planName: "   " }), null);
-    assertEquals(buildReAnchorMessage(), null);
+test("reAnchorMessage returns null for inherited property names", () => {
+    for (const agentName of Object.getOwnPropertyNames(Object.prototype)) {
+        assertEquals(workflowPrompts.reAnchorMessage({ agentName, planName: "some-plan" }), null);
+    }
 });
 
-test("buildReAnchorMessage refuses an execution re-anchor without a projected body", () => {
-    assertEquals(buildReAnchorMessage({ agentName: "plan-engineer", planName: "some-plan" }), null);
+test("reAnchorMessage returns null when no Plan pointer survived", () => {
+    assertEquals(workflowPrompts.reAnchorMessage({ agentName: "plan-engineer" }), null);
+    assertEquals(workflowPrompts.reAnchorMessage({ agentName: "plan-engineer", planName: "   " }), null);
+    assertEquals(workflowPrompts.reAnchorMessage(), null);
+});
+
+test("reAnchorMessage refuses an execution re-anchor without a projected body", () => {
+    assertEquals(workflowPrompts.reAnchorMessage({ agentName: "plan-engineer", planName: "some-plan" }), null);
 });

@@ -2651,6 +2651,9 @@ completion, failure, and whether input is needed; Escape cancels. Compaction kee
 progress, relevant file context, recent activity, and saved [Named Invocation](#agent-and-skill-customization)
 expansions. Failed or canceled compaction leaves the work available and reports its real outcome.
 
+After compaction, RunWield adds a Plan or Epic re-anchor for supported Agents when their artifact is available.
+Other Agent IDs receive no Plan or Epic re-anchor.
+
 Temporary turns that must preserve the existing history check capacity before dispatch, including the turn's
 instructions and supported attachments. If the turn exceeds the model window, RunWield explains the capacity limit
 and how to proceed. [Native prompt compaction](../plans/runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
@@ -2691,6 +2694,8 @@ access to their own attachments. **Target:** deleting a Session also removes its
   on model requests, including after Session resume. Switching Agents replaces that reminder with the selected
   Agent's reminder, or removes it when none is defined. The stored summary stays unchanged and reminders do not
   accumulate across requests. Uncompacted conversations receive no reminder outside the system prompt.
+- Given a saved Session with an Agent ID that has no supported re-anchor, the first model request after compaction
+  continues without a Plan or Epic pointer, even if the Session retains a Plan name.
 - Given a text-only model and no fallback, sending an image shows setup guidance and keeps the message and preview.
 - Given a resumed Session with saved images, its own attachments stay available.
 - Given a standalone release, resizing an image produces a valid image at the requested size.

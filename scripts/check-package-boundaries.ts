@@ -618,6 +618,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ["", ".ts", ".js"].map((extension) => join(rootSource, "shared", "session", file + extension)),
         ),
     );
+    const retiredWorkflowPromptPaths = new Set(
+        ["workflow-prompts", "engineer-plan-projection"].flatMap((file) =>
+            ["", ".ts", ".js"].map((extension) => join(rootSource, "shared", "workflow", file + extension)),
+        ),
+    );
     const session = byName.get("@runwield/session-runtime");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
@@ -823,6 +828,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     file,
                     line,
                     message: "Use the Session Runtime native capability or Memory host entry.",
+                });
+            }
+            if (
+                (direct && retiredWorkflowPromptPaths.has(direct)) ||
+                (actual && retiredWorkflowPromptPaths.has(actual))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Import Workflow prompts from @runwield/workflow/prompts.",
                 });
             }
             if (
@@ -1406,6 +1421,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "implementation-checkpoint.ts",
                     "metrics.ts",
                     "plan-actions.ts",
+                    "prompts.ts",
                     "publication-runtime.ts",
                     "segment-handoff.ts",
                     "validation-command.ts",

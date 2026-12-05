@@ -17,7 +17,7 @@ import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switchin
 import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import type { RuntimeSlicerOptions } from "@runwield/session-runtime/services";
 import { SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
-import { buildSlicerRequest } from "./workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -316,7 +316,7 @@ export async function runSlicerAgent({
             .map(summarizeChild);
         boundary = beginSlicerContextPhase({ planName, hostedSession, sessionManager });
 
-        const slicerRequest = buildSlicerRequest({
+        const slicerRequest = workflowPrompts.slicerRequest({
             planName,
             epicMarkdown: epic.markdown,
             epicBody: epic.body,
