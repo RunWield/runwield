@@ -595,7 +595,6 @@ test("only Plan owners and exact qualifications can select the retained checkout
     }
     for (const file of [
         "src/cmd/load-plan/plan-epic-flow.ts",
-        "src/shared/workflow/epic-branch.ts",
         "src/shared/workflow/planning-target.ts",
         "src/shared/workflow/planning-worktree-inspection.test.ts",
     ]) {

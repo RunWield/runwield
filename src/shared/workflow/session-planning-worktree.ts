@@ -7,7 +7,7 @@ import { getPlanRevisionForText, mergeFrontMatterText, planDocumentMarkdown } fr
 
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
-import { ensureEpicBranch } from "./epic-branch.ts";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 
 /** Prepare the authoritative Plan document immediately before a workflow session starts. */
@@ -28,7 +28,9 @@ export async function prepareSessionPlanningWorktree(projectRoot: string, planNa
         return location;
 
     if (location.plan.attrs.parentPlan) {
-        await ensureEpicBranch(location.registryRoot, location.plan.attrs.parentPlan, { seedChildren: false });
+        await checkoutEpicBranches.prepare(location.registryRoot, location.plan.attrs.parentPlan, {
+            forChildPlanning: true,
+        });
     }
     const planning = await preparePlanningWorktreeForPlan(location.registryRoot, planName, location.plan.attrs);
     // Sequence review can save the approved child in its parent's worktree before the child has its own.

@@ -46,7 +46,7 @@ import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { prepareTargetBranchPlansByParent } from "./planning-worktree.ts";
-import { ensureEpicBranch } from "./epic-branch.ts";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { defaultEpicBranchName } from "@runwield/plans/epic-branch";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
@@ -1177,7 +1177,7 @@ export async function runEpicIntegrationGate(
                     findings,
                 );
             }
-            if (!checkoutPlanAccess.hasCanonicalAccess()) await ensureEpicBranch(primaryRoot, epicPlanName);
+            if (!checkoutPlanAccess.hasCanonicalAccess()) await checkoutEpicBranches.prepare(primaryRoot, epicPlanName);
             port.emitStatus(
                 `The integration gate found ${findings.length} problem(s) in ${epicPlanName}. RunWield ${newestDraft ? "updated" : "added"} the repair child ${repairChild.childPlanName}; Planner starts from the findings.`,
                 "warning",

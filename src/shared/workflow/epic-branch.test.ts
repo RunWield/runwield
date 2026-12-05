@@ -9,7 +9,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { dirname, join } from "node:path";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { ensureEpicBranch } from "./epic-branch.ts";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 
 type PlanFixtureAttribute = string | number | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;
@@ -85,8 +85,9 @@ test("existing Epic branches refresh publication before seeding another child", 
         await git(publisher, ["push", "origin", "epic/epic"]);
         const published = await git(publisher, ["rev-parse", "HEAD"]);
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
+        assert(result.kind === "ready");
         assertEquals(result.seededChildren, ["epic/02-next"]);
         await git(repo, ["merge-base", "--is-ancestor", published, "origin/epic/epic"]);
         assertStringIncludes(await git(repo, ["show", "origin/epic/epic:published.js"]), "previous child");
@@ -102,12 +103,12 @@ test("an unstarted Epic gets its own branch from the latest primary branch with 
         await writePlan(repo, "epic/02-second", childAttrs(2), "# Second\n");
         const statusBefore = await git(repo, ["status", "--porcelain"]);
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
-        assertEquals(result.kind, "ready");
+        assert(result.kind === "ready");
         assertEquals(result.branch, "epic/epic");
         assertEquals(result.created, true);
-        assertEquals(result.seededChildren?.sort(), ["epic/01-first", "epic/02-second"]);
+        assertEquals(result.seededChildren.sort(), ["epic/01-first", "epic/02-second"]);
         const epic = await checkoutPlanDocuments.open(repo).load("epic");
         assertEquals(epic?.attrs.targetBranch, "epic/epic");
         assertEquals(epic?.attrs.epicBaseCommit, primaryHead);
@@ -131,11 +132,12 @@ test("preparing the Epic branch again changes nothing", async () => {
     return await withRetainedPlanFixture(repo, async () => {
         await writePlan(repo, "epic", epicAttrs({ targetBranch: "epic/epic" }), "# Epic\n");
         await writePlan(repo, "epic/01-first", childAttrs(1, { targetBranch: "epic/epic" }), "# First\n");
-        await ensureEpicBranch(repo, "epic");
+        await checkoutEpicBranches.prepare(repo, "epic");
         const head = await git(repo, ["rev-parse", "epic/epic"]);
 
-        const again = await ensureEpicBranch(repo, "epic");
+        const again = await checkoutEpicBranches.prepare(repo, "epic");
 
+        assert(again.kind === "ready");
         assertEquals(again.created, false);
         assertEquals(again.seededChildren, []);
         assertEquals(await git(repo, ["rev-parse", "epic/epic"]), head);
@@ -161,8 +163,9 @@ test("an existing Epic branch is used as it is and only missing drafts are added
         await writePlan(repo, "epic/01-first", childAttrs(1, { targetBranch: "epic/epic" }), "# Stale primary draft\n");
         await writePlan(repo, "epic/02-second", childAttrs(2, { targetBranch: "epic/epic" }), "# Second\n");
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
+        assert(result.kind === "ready");
         assertEquals(result.created, false);
         assertEquals(result.seededChildren, ["epic/02-second"]);
         assertEquals(await git(repo, ["rev-parse", "epic/epic^"]), branchHead);
@@ -183,7 +186,7 @@ test("a checked-out Epic branch is never moved under that checkout", async () =>
         await writePlan(repo, "epic", epicAttrs({ targetBranch: "epic/epic" }), "# Epic\n");
         await writePlan(repo, "epic/01-first", childAttrs(1, { targetBranch: "epic/epic" }), "# First\n");
 
-        const error = await assertRejects(() => ensureEpicBranch(repo, "epic"));
+        const error = await assertRejects(() => checkoutEpicBranches.prepare(repo, "epic"));
 
         assertStringIncludes(String(error), "is checked out at");
         assertEquals(await git(repo, ["rev-parse", "epic/epic"]), head);
@@ -197,7 +200,7 @@ test("an Epic whose children already started without a branch keeps legacy deliv
         await writePlan(repo, "epic/01-first", childAttrs(1, { status: "validated" }), "# Done\n");
         await writePlan(repo, "epic/02-second", childAttrs(2), "# Second\n");
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
         assertEquals(result, { kind: "none", reason: "started_without_branch" });
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.targetBranch, undefined);
@@ -216,9 +219,9 @@ test("an Epic whose default branch cannot be created records nothing and keeps l
         await writePlan(repo, "epic", epicAttrs(), "# Epic\n");
         await writePlan(repo, "epic/01-first", childAttrs(1), "# First\n");
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
-        assertEquals(result.kind, "none");
+        assert(result.kind === "none");
         assertEquals(result.reason, "branch_unavailable");
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.targetBranch, undefined);
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic/01-first"))?.attrs.targetBranch, undefined);
@@ -234,8 +237,9 @@ test("a draft committed before it had an identity is replaced on the Epic branch
         await git(repo, ["add", "docs"]);
         await git(repo, ["commit", "-m", "hand-written Epic"]);
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
+        assert(result.kind === "ready");
         assertEquals(result.seededChildren, ["epic/01-first"]);
         const local = await checkoutPlanDocuments.open(repo).load("epic/01-first");
         assert(local?.attrs.planId);
@@ -250,7 +254,7 @@ test("a Sequence gets no branch unless the user named one", async () => {
         await writePlan(repo, "epic", epicAttrs({ type: "sequence" }), "# Sequence\n");
         await writePlan(repo, "epic/01-first", childAttrs(1, { status: "ready_for_work" }), "# First\n");
 
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
 
         assertEquals(result, { kind: "none", reason: "sequence_without_branch" });
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.targetBranch, undefined);
@@ -269,7 +273,7 @@ test("branch preparation keeps existing branch Epic requirements instead of the 
         await git(repo, ["switch", "main"]);
         await writePlan(repo, "epic", epicAttrs({ targetBranch: "epic/epic" }), "# Stale primary requirements\n");
         await writePlan(repo, "epic/01-first", childAttrs(1, { targetBranch: "epic/epic" }), "# First\n");
-        await ensureEpicBranch(repo, "epic");
+        await checkoutEpicBranches.prepare(repo, "epic");
         assertStringIncludes(await git(repo, ["show", "epic/epic:docs/plans/epic.md"]), "# Branch requirements");
     });
 });
@@ -283,7 +287,8 @@ test("branch preparation seeds missing Epic requirements even when no child draf
         await git(repo, ["commit", "-m", "existing child draft"]);
         await git(repo, ["switch", "main"]);
         await writePlan(repo, "epic", epicAttrs({ targetBranch: "epic/epic" }), "# Epic requirements\n");
-        const result = await ensureEpicBranch(repo, "epic");
+        const result = await checkoutEpicBranches.prepare(repo, "epic");
+        assert(result.kind === "ready");
         assertEquals(result.seededChildren, []);
         assertStringIncludes(await git(repo, ["show", "epic/epic:docs/plans/epic.md"]), "# Epic requirements");
     });
