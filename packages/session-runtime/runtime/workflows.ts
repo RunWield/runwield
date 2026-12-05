@@ -957,8 +957,8 @@ ${outcome.feedback || ""}`,
                         reference?.approvalImages?.segmentId !== imageSegmentId
                     )
                         throw new Error("The saved execution handoff no longer matches its Plan review images.");
-                    const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
-                    const images = readPlanReviewImages(reference.approvalImages, {
+                    const { sessionImageAttachments } = await import("../image-attachments.ts");
+                    const images = sessionImageAttachments.readPlanReview(reference.approvalImages, {
                         runwieldSessionId: managed.runwieldSessionId,
                         store: this.services.sessionStore,
                         manager: isRuntimeRootSessionManager(manager) ? manager : undefined,

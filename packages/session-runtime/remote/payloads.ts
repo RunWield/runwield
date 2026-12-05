@@ -1,11 +1,7 @@
 /** Payload validation runs after the host admits an operation and checks its replay state. */
-import { Buffer } from "node:buffer";
 import { isAbsolute } from "node:path";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
-import { extensionForMimeType } from "@runwield/resources/image-formats";
-import type { ImageAttachment, SessionAttachmentData } from "../image-attachment.ts";
-import { MAX_SESSION_BYTES } from "../persistence/session-jsonl.ts";
 import { normalizePlanAssociation, type PlanAssociation } from "../plan-association.ts";
 import {
     MAX_PLAN_REVIEW_IMAGE_PART,
@@ -84,21 +80,6 @@ export function validateRemotePlanReviewFields<Fields extends RemotePlanReviewFi
     ) {
         throw new Error("Invalid Plan review");
     }
-}
-
-export function hasRemoteSessionAttachmentFields(image: ImageAttachment): boolean {
-    return (
-        !!image &&
-        Object.keys(image).sort().join(",") === "base64,mimeType" &&
-        typeof image.base64 === "string" &&
-        typeof image.mimeType === "string"
-    );
-}
-
-export function parseRemoteSessionAttachment(contents: string): Pick<ImageAttachment, "base64" | "mimeType"> {
-    const image: ImageAttachment = JSON.parse(contents);
-    if (!hasRemoteSessionAttachmentFields(image)) throw new Error("Invalid Session attachment");
-    return image;
 }
 
 export function parseRemotePlanSessionQuery(contents: string): RemotePlanSessionQuery {
@@ -263,22 +244,4 @@ export function validateRemotePlanReviewImageBindings(
 
 export function validateRemoteSessionAppendCardinality(contents: string): void {
     if (contents.trimEnd().split("\n").length !== 1) throw new Error("Session append must contain exactly one entry");
-}
-
-export function parseRemoteSessionAttachmentReadAcknowledgement(contents: string, ref: string): SessionAttachmentData {
-    const image: SessionAttachmentData = JSON.parse(contents);
-    if (
-        !image ||
-        Object.keys(image).sort().join(",") !== "base64,mimeType,ref" ||
-        typeof image.base64 !== "string" ||
-        typeof image.mimeType !== "string" ||
-        image.ref !== ref ||
-        image.base64.length > Math.ceil(MAX_SESSION_BYTES / 3) * 4
-    )
-        throw new Error("Invalid Session attachment read acknowledgement");
-    const bytes = Buffer.from(image.base64, "base64");
-    if (bytes.length > MAX_SESSION_BYTES || bytes.toString("base64") !== image.base64)
-        throw new Error("Invalid Session attachment bytes");
-    extensionForMimeType(image.mimeType);
-    return image;
 }

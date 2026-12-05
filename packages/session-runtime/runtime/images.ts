@@ -8,13 +8,7 @@ import { resolvePromptTemplateSettings } from "../../../src/shared/session/promp
 import { resolveNamedInvocation } from "../native-commands.ts";
 import { isPathInside, openPersistedRootSession, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 
-import {
-    modelSupportsImageInput,
-    persistImageAttachment,
-    preflightImageAttachments,
-    prepareImagesForModel,
-    resolveVisionFallbackModel,
-} from "../../../src/shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "../image-attachments.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 
 import { getRuntimeRootAgentSession, isRuntimeRootSessionManager, resolvePersistedResumeModel } from "./support.ts";
@@ -27,7 +21,7 @@ type ResolvedModel = Awaited<ReturnType<typeof selectInvocationModel>>["model"];
 interface RuntimeImageModel extends Partial<Pick<ResolvedModel, "provider" | "id" | "input" | "executionBackend">> {
     model?: string;
 }
-type PersistedSessionImage = Awaited<ReturnType<typeof persistImageAttachment>> & {
+type PersistedSessionImage = Awaited<ReturnType<typeof sessionImageAttachments.persist>> & {
     ok?: true;
     error?: undefined;
 };
@@ -50,13 +44,18 @@ export async function restoreSteering<T extends AgentTurnTarget & SteeringModelC
     if (!target.isStreaming || typeof target.steer !== "function") return null;
     const activeModel = target.model || { input: ["text", "image"] };
     const fallback =
-        images?.length && target.model && !modelSupportsImageInput(target.model)
-            ? await resolveVisionFallbackModel(
+        images?.length && target.model && !sessionImageAttachments.modelSupportsImages(target.model)
+            ? await sessionImageAttachments.resolveVisionFallback(
                   target.runWieldModelRegistry || target.modelRegistry || getNativeModelRegistry(),
                   target.runWieldProjectRoot,
               )
             : undefined;
-    const prepared = prepareImagesForModel({ text, images, activeModel, fallbackModelRef: fallback?.modelRef });
+    const prepared = sessionImageAttachments.prepareForTurn({
+        text,
+        images,
+        activeModel,
+        fallbackModelRef: fallback?.modelRef,
+    });
     if (!prepared.ok) throw new Error(prepared.message);
     return await agentTurnControl.steer(target, prepared);
 }
@@ -103,7 +102,7 @@ export class RuntimeImages {
         if (!isRuntimeRootSessionManager(sessionManager)) {
             throw new Error("Cannot persist image attachment: no active session is available.");
         }
-        return await persistImageAttachment(image, sessionManager, session.cwd);
+        return await sessionImageAttachments.persist(image, sessionManager, session.cwd);
     }
 
     async preflightSessionImages(sessionId: string, images: import("../events.ts").ImageAttachment[]) {
@@ -135,14 +134,15 @@ export class RuntimeImages {
             };
         }
         let fallbackModelRef: string | undefined;
-        if (images.length > 0 && !modelSupportsImageInput(activeModel)) {
+        if (images.length > 0 && !sessionImageAttachments.modelSupportsImages(activeModel)) {
             try {
-                fallbackModelRef = (await resolveVisionFallbackModel(modelRegistry, session.cwd))?.modelRef;
+                fallbackModelRef = (await sessionImageAttachments.resolveVisionFallback(modelRegistry, session.cwd))
+                    ?.modelRef;
             } catch (error) {
                 return { ok: false as const, message: error instanceof Error ? error.message : String(error) };
             }
         }
-        return prepareImagesForModel({ text, images, activeModel, fallbackModelRef });
+        return sessionImageAttachments.prepareForTurn({ text, images, activeModel, fallbackModelRef });
     }
 
     async preflightImagesForAgentSession(
@@ -188,14 +188,15 @@ export class RuntimeImages {
             };
         }
         let fallbackModelRef;
-        if (!modelSupportsImageInput(activeModel)) {
+        if (!sessionImageAttachments.modelSupportsImages(activeModel)) {
             try {
-                fallbackModelRef = (await resolveVisionFallbackModel(modelRegistry, session.cwd))?.modelRef;
+                fallbackModelRef = (await sessionImageAttachments.resolveVisionFallback(modelRegistry, session.cwd))
+                    ?.modelRef;
             } catch (error) {
                 return { ok: false, message: error instanceof Error ? error.message : String(error) };
             }
         }
-        return preflightImageAttachments(images, { activeModel, fallbackModelRef });
+        return sessionImageAttachments.preflight(images, { activeModel, fallbackModelRef });
     }
 
     async preflightUserTurnImages(sessionId: string, options: PromptSessionOptions) {
@@ -324,7 +325,7 @@ export class RuntimeImages {
                 persisted.push(image);
                 continue;
             }
-            persisted.push(await persistImageAttachment(image, sessionManager, hostedSession.cwd));
+            persisted.push(await sessionImageAttachments.persist(image, sessionManager, hostedSession.cwd));
         }
         return persisted;
     }

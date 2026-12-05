@@ -30,12 +30,9 @@ export {
     hasRemotePlanReviewImageIndex,
     hasRemotePlanReviewImagePartData,
     hasRemotePlanReviewImagePartKeys,
-    hasRemoteSessionAttachmentFields,
     parseRemotePlanAssociation,
     parseRemotePlanSessionQuery,
     parseRemoteRolloverOptions,
-    parseRemoteSessionAttachment,
-    parseRemoteSessionAttachmentReadAcknowledgement,
     requireRemotePlanReviewImagePlaceholder,
     validateRemoteArtifactFields,
     validateRemotePlanReviewAppendFields,
@@ -44,4 +41,9 @@ export {
     validateRemotePlanReviewImageBindings,
     validateRemoteSessionAppendCardinality,
 } from "./remote/payloads.ts";
+export {
+    hasRemoteSessionAttachmentFields,
+    parseRemoteSessionAttachment,
+    parseRemoteSessionAttachmentReadAcknowledgement,
+} from "./remote/attachment-payloads.ts";
 export type { SessionAttachmentData } from "./image-attachment.ts";

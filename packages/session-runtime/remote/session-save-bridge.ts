@@ -15,8 +15,8 @@ import {
     type RemoteSessionRequest,
     type RemoteSessionResponse,
     validateSessionRequest,
-} from "./protocol.ts";
-import { hasRemoteSessionAttachmentFields } from "./payloads.ts";
+} from "./save-protocol.ts";
+import { hasRemoteSessionAttachmentFields } from "./attachment-payloads.ts";
 
 export interface SessionWorkerRequest {
     connection: RemoteSessionConnection;

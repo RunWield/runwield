@@ -72,8 +72,8 @@ export class ManagedOperationCapability {
 
     async readPlanReviewImages(source: import("@runwield/session-runtime/persistence").PlanReviewImages) {
         this.assertLive();
-        const { readPlanReviewImages } = await import("../../../src/shared/session/image-attachments.ts");
-        return readPlanReviewImages(source, {
+        const { sessionImageAttachments } = await import("../image-attachments.ts");
+        return sessionImageAttachments.readPlanReview(source, {
             runwieldSessionId: this.runwieldSessionId,
             store: this.#sessionStore,
         });

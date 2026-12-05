@@ -7,7 +7,7 @@ import { deliveryReportText } from "./delivery-report-text.ts";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
-import { formatImageAttachmentMarker } from "../../shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { setTerminalTitleForName } from "./terminal-title.ts";
 import { presentTutorialEvent } from "./tutorial-guidance.ts";
@@ -55,7 +55,7 @@ const activeAdapters = new WeakMap<SessionRuntime, Map<string, TuiRuntimeAdapter
 
 export function formatQueuedMessageText(message: RuntimeQueuedMessage): string {
     if (message.images.length === 0) return message.text;
-    const markers = message.images.map(formatImageAttachmentMarker).join("\n");
+    const markers = message.images.map(sessionImageAttachments.formatMarker).join("\n");
     if (!message.text.trim()) return markers;
     return `${message.text}\n\n${markers}`;
 }

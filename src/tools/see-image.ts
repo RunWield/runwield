@@ -10,7 +10,7 @@ import type { CodingAgent } from "@runwield/pi-ai/coding-agent";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { remotePersonalResourcesActive } from "../shared/remote/personal-resources.ts";
-import { readImageRef, resolveVisionFallbackModel } from "../shared/session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { RuntimeUsageTotals } from "@runwield/session-runtime/events";
 import type { ExecutionOutcome, ModelUsageObservation } from "../shared/workflow/execution-metrics.ts";
 
@@ -50,13 +50,13 @@ export function createSeeImageTool(opts: SeeImageToolOptions) {
 
         async execute(_toolCallId, params, signal, _onUpdate, _ctx): Promise<SeeImageResult> {
             try {
-                const image = await readImageRef(params.imageRef, {
+                const image = await sessionImageAttachments.read(params.imageRef, {
                     cwd: opts.cwd,
                     sessionManager: opts.sessionManager,
                 });
                 const fallback = remote
                     ? { model: opts.remoteModel! }
-                    : await resolveVisionFallbackModel(modelRegistry!, opts.cwd);
+                    : await sessionImageAttachments.resolveVisionFallback(modelRegistry!, opts.cwd);
                 if (!fallback) throw new Error("visionFallback.model is not configured.");
                 // Remote sessions have no provider credentials. The projected native runtime
                 // carries this request over the authenticated control connection instead.

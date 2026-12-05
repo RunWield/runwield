@@ -31,8 +31,9 @@ managed follow-up. Foreground Claude CLI steering, targeted recall, and cancella
 Queue cleanup uses targeted removal when available. Pi exposes steering and follow-up text when clearing its
 queue. Runtime reconstructs tracked steering from original input when it can match that input to the cleared text.
 Fresh steering uses the active Session's image settings. Queue restoration uses the original target's model and
-project settings. Attachment preparation and persistence stay with the image and store owners.
-[Runtime turns](../../../packages/session-runtime/runtime/turns.ts) · [Image preparation](../../../packages/session-runtime/runtime/images.ts)
+project settings. Runtime uses the shared [native Session image attachment API](session-persistence.md#native-session-image-attachments)
+for preparation and persistence. [Runtime turns](../../../packages/session-runtime/runtime/turns.ts) ·
+[Runtime image routing](../../../packages/session-runtime/runtime/images.ts)
 
 Clear-and-restore can lose image bytes when Pi adds a reference marker to the text. Recall can drop native input
 queued by an extension during an input hook. Missing queue notifications can also leave stale tracking until a

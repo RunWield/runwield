@@ -19,7 +19,7 @@ import { parseProviderModel } from "@runwield/pi-ai";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
 import { resolveImageGenerationSettings } from "./image-generation-settings.ts";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
-import { getSessionImageDir, resolveImageRef } from "./session/image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { generateCodexImage } from "./image-generation/codex.ts";
 import { generateOpenCodeImage } from "./image-generation/opencode.ts";
 import { remotePersonalResourcesActive } from "./remote/personal-resources.ts";
@@ -140,10 +140,12 @@ export async function createImage(request: CreateImageRequest): Promise<CreatedI
     const images: TurnImage[] = [];
     const references: string[] = [];
     for (const ref of request.imageRefs || []) {
-        const resolved = await resolveImageRef(ref, request);
+        const resolved = await sessionImageAttachments.resolveLocalPath(ref, request);
         const path = await fsRealpath(resolved.path);
         const root = await fsRealpath(
-            resolved.refType === "attachment" ? getSessionImageDir(request.sessionManager, request.cwd) : request.cwd,
+            resolved.refType === "attachment"
+                ? sessionImageAttachments.localDirectory(request.sessionManager, request.cwd)
+                : request.cwd,
         );
         const local = relative(root, path);
         if (isAbsolute(local) || local === ".." || local.startsWith("../") || local.startsWith("..\\")) {

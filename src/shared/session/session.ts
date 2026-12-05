@@ -115,7 +115,7 @@ import {
 import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
-import { modelSupportsImageInput, prepareImagesForModel, resolveVisionFallbackModel } from "./image-attachments.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { PersonalResourcePathError, remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import {
     getPromptTemplatePaths,
@@ -934,7 +934,7 @@ export async function buildAgentSession({
     );
     const resolvedModel = withModelExecutionCompatibility(selection.model);
     assertModelExecutionBackendSupported(resolvedModel);
-    const activeModelSupportsImages = modelSupportsImageInput(resolvedModel);
+    const activeModelSupportsImages = sessionImageAttachments.modelSupportsImages(resolvedModel);
     const visionFallbackModelRef = activeModelSupportsImages ? undefined : modelPreferences.visionFallback(sessionCwd);
     const effectiveSessionManager = sessionManager || SessionManager.inMemory(sessionCwd);
     repairNamedInvocationContextEdits(effectiveSessionManager);
@@ -1149,7 +1149,7 @@ export async function buildAgentSession({
         !finalCustomTools.find((t) => t.name === "see_image")
     ) {
         const remoteFallback = remotePersonalResourcesActive()
-            ? await resolveVisionFallbackModel(modelRegistry, sessionCwd)
+            ? await sessionImageAttachments.resolveVisionFallback(modelRegistry, sessionCwd)
             : undefined;
         finalCustomTools.push(
             createSeeImageTool({
@@ -2695,15 +2695,15 @@ export async function runPrompt({
     let rawText = transitionPrompt.text;
     let rawImages = transitionPrompt.images;
     let fallback =
-        rawImages.length > 0 && !modelSupportsImageInput(session.model)
-            ? await resolveVisionFallbackModel(
+        rawImages.length > 0 && !sessionImageAttachments.modelSupportsImages(session.model)
+            ? await sessionImageAttachments.resolveVisionFallback(
                   (session as SessionModelContext).runWieldModelRegistry ||
                       (session as SessionModelContext).modelRegistry ||
                       getNativeModelRegistry(),
                   projectRoot!,
               )
             : undefined;
-    let preparedImages = prepareImagesForModel({
+    let preparedImages = sessionImageAttachments.prepareForTurn({
         text: rawText,
         images: rawImages,
         activeModel: session.model,
@@ -2759,15 +2759,15 @@ export async function runPrompt({
                 transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
                 rawText = transitionPrompt.text;
                 rawImages = transitionPrompt.images;
-                if (rawImages.length > 0 && !modelSupportsImageInput(session.model) && !fallback) {
-                    fallback = await resolveVisionFallbackModel(
+                if (rawImages.length > 0 && !sessionImageAttachments.modelSupportsImages(session.model) && !fallback) {
+                    fallback = await sessionImageAttachments.resolveVisionFallback(
                         (session as SessionModelContext).runWieldModelRegistry ||
                             (session as SessionModelContext).modelRegistry ||
                             getNativeModelRegistry(),
                         projectRoot!,
                     );
                 }
-                preparedImages = prepareImagesForModel({
+                preparedImages = sessionImageAttachments.prepareForTurn({
                     text: rawText,
                     images: rawImages,
                     activeModel: session.model,

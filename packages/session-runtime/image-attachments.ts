@@ -1,85 +1,81 @@
-import { getCwd } from "../../constants.ts";
-import { parseRemoteSessionAttachmentReadAcknowledgement } from "@runwield/session-runtime/remote";
-import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
-import type { ImageAttachment } from "@runwield/session-runtime/events";
-import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
-/**
- * @module shared/session/image-attachments
- * Helpers for session-scoped image attachments and vision fallback routing.
- */
-
-import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { discoverProviderModel } from "@runwield/pi-ai/models";
-import { assertModelExecutionBackendSupported } from "@runwield/pi-ai";
-import { parseProviderModel } from "@runwield/pi-ai";
-import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
-import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
+/** Native Session image storage, reference resolution, and model routing. */
 import { Buffer } from "node:buffer";
+import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
+import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import { assertModelExecutionBackendSupported, parseProviderModel } from "@runwield/pi-ai";
+import {
+    discoverProviderModel,
+    isRemovedAgyProvider,
+    removedAgyModelError,
+    type ModelDiscoveryNetworkPort,
+    type RunWieldModel,
+    type RunWieldModelRegistry,
+} from "@runwield/pi-ai/models";
+import { modelPreferences } from "@runwield/pi-ai/model-presets";
+import type { TurnImage } from "@runwield/pi-ai/turn";
+import { getCwd } from "@runwield/resources/home";
+import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
+import type { ImageAttachment } from "./image-attachment.ts";
+import type { LocalFileSessionStore, PlanReviewImages } from "./persistence/file-session-store-types.ts";
+import { getRunWieldSessionDir } from "./persistence/local-root-session.ts";
 import {
     checkedPlanReviewImage,
-    getRunWieldSessionDir,
     parseAttachmentRef,
     readPlanReviewSegmentImages,
     resolveAttachmentPath,
     saveImageAttachment,
-    type ResolvedImageReference,
-} from "@runwield/session-runtime/persistence/host";
-import {
-    type LocalFileSessionStore,
     type PlanReviewImage,
-    type PlanReviewImages,
-} from "@runwield/session-runtime/persistence";
+    type ResolvedImageReference,
+} from "./persistence/session-attachments.ts";
+import { parseRemoteSessionAttachmentReadAcknowledgement } from "./remote/attachment-payloads.ts";
+import { getRemoteSessionSaveBridge } from "./remote/root-session.ts";
 
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { TurnImage } from "@runwield/pi-ai/turn";
-import type { ModelDiscoveryNetworkPort, RunWieldModel, RunWieldModelRegistry } from "@runwield/pi-ai/models";
-
-export interface ImageInputModel {
+interface ImageInputModel {
     input?: string[];
 }
-export interface ImageReferenceOptions {
+interface ImageReferenceOptions {
     sessionManager?: SessionManager;
     cwd: string;
 }
-export interface ImageRoutingOptions {
+interface ImageRoutingOptions {
     activeModel?: ImageInputModel | null;
     fallbackModelRef?: string;
 }
-export interface PrepareImagesOptions extends ImageRoutingOptions {
+interface PrepareImagesOptions extends ImageRoutingOptions {
     text: string;
     images?: ImageAttachment[];
 }
-export type ImageRoutingMode = "direct" | "fallback" | "none";
-export interface PreparedImages {
+type ImageRoutingMode = "direct" | "fallback" | "none";
+interface PreparedImages {
     ok: true;
     text: string;
     images: TurnImage[] | undefined;
     mode: ImageRoutingMode;
 }
-export interface ImageRoutingFailure {
+interface ImageRoutingFailure {
     ok: false;
     message: string;
 }
-export interface ImagePreflightSuccess {
+interface ImagePreflightSuccess {
     ok: true;
     warning?: string;
     mode: ImageRoutingMode;
 }
-export interface VisionFallbackModel {
+interface VisionFallbackModel {
     model: RunWieldModel;
     modelRef: string;
 }
 
-export const IMAGE_FALLBACK_BLOCK_MESSAGE =
+const IMAGE_FALLBACK_BLOCK_MESSAGE =
     "Cannot attach image: current model does not support vision and no visionFallback.model is configured.\nSee https://docs.runwield.dev/settings/#visionfallback to configure an image fallback model.";
 
-export function modelSupportsImageInput(model: ImageInputModel | null | undefined): boolean {
+function modelSupportsImageInput(model: ImageInputModel | null | undefined): boolean {
     const input = (model || {}).input;
     return Array.isArray(input) && input.includes("image");
 }
 
-export function getSessionImageDir(sessionManager: SessionManager | undefined, cwd: string): string {
+function getSessionImageDir(sessionManager: SessionManager | undefined, cwd: string): string {
     if (!sessionManager || typeof sessionManager.getSessionId !== "function") {
         throw new Error("Cannot persist image attachment: no active session is available.");
     }
@@ -91,7 +87,7 @@ export function getSessionImageDir(sessionManager: SessionManager | undefined, c
 
 // Keep the Promise API; the laptop-owned save itself must complete synchronously.
 // deno-lint-ignore require-await
-export async function persistImageAttachment(
+async function persistImageAttachment(
     image: ImageAttachment,
     sessionManager: SessionManager | undefined,
     cwd: string,
@@ -113,8 +109,7 @@ interface PlanReviewImageContext {
     manager?: SessionManager;
 }
 
-/** Verify the original Session's attachment bytes before handing an approval to Workflow. */
-export function readPlanReviewImages(
+function readPlanReviewImages(
     source: PlanReviewImages | undefined,
     { runwieldSessionId, store, manager }: PlanReviewImageContext,
 ): PlanReviewImage[] {
@@ -135,8 +130,7 @@ export function readPlanReviewImages(
     }
 }
 
-/** Byte-reading contract for vision callers; path-based callers keep resolveImageRef. */
-export async function readImageRef(imageRef: string, opts: ImageReferenceOptions): Promise<ImageAttachment> {
+async function readImageRef(imageRef: string, opts: ImageReferenceOptions): Promise<ImageAttachment> {
     const ref = String(imageRef || "").trim();
     if (!ref) throw new Error("imageRef is required.");
     const bridge = getRemoteSessionSaveBridge(opts.sessionManager);
@@ -154,7 +148,7 @@ export async function readImageRef(imageRef: string, opts: ImageReferenceOptions
     return { base64: Buffer.from(bytes).toString("base64"), mimeType: resolved.mimeType, ref };
 }
 
-export async function resolveImageRef(imageRef: string, opts: ImageReferenceOptions): Promise<ResolvedImageReference> {
+async function resolveImageRef(imageRef: string, opts: ImageReferenceOptions): Promise<ResolvedImageReference> {
     const ref = String(imageRef || "").trim();
     if (!ref) throw new Error("imageRef is required.");
 
@@ -182,12 +176,12 @@ export async function resolveImageRef(imageRef: string, opts: ImageReferenceOpti
     return { path, mimeType: mimeTypeForImagePath(path), refType: "local" };
 }
 
-export function formatImageAttachmentMarker(image: ImageAttachment): string {
+function formatImageAttachmentMarker(image: ImageAttachment): string {
     const ref = image.ref || (image.path ? basename(image.path) : "unpersisted-image");
     return `[Image attached: ${ref} ${image.mimeType}]`;
 }
 
-export function prepareImagesForModel(opts: PrepareImagesOptions): PreparedImages | ImageRoutingFailure {
+function prepareImagesForModel(opts: PrepareImagesOptions): PreparedImages | ImageRoutingFailure {
     const images = opts.images || [];
     if (images.length === 0) return { ok: true, text: opts.text, images: undefined, mode: "none" };
     if (modelSupportsImageInput(opts.activeModel)) {
@@ -209,7 +203,7 @@ export function prepareImagesForModel(opts: PrepareImagesOptions): PreparedImage
     return { ok: false, message: IMAGE_FALLBACK_BLOCK_MESSAGE };
 }
 
-export function preflightImageAttachments(
+function preflightImageAttachments(
     images: ImageAttachment[],
     opts: ImageRoutingOptions,
 ): ImagePreflightSuccess | ImageRoutingFailure {
@@ -225,7 +219,7 @@ export function preflightImageAttachments(
     return { ok: false, message: IMAGE_FALLBACK_BLOCK_MESSAGE };
 }
 
-export async function resolveVisionFallbackModel(
+async function resolveVisionFallbackModel(
     modelRegistry: RunWieldModelRegistry,
     projectRoot: string = getCwd(),
     network?: ModelDiscoveryNetworkPort,
@@ -265,3 +259,27 @@ export async function resolveVisionFallbackModel(
     if (!modelSupportsImageInput(found)) throw new Error(`visionFallback.model is not vision-capable: ${configured}`);
     return { model: found, modelRef: `${found.provider}/${found.id}` };
 }
+
+/** Native hosts use the current Session owner for image access and the active Project for model routing. */
+export const sessionImageAttachments = {
+    /** Find the current Pi Session's local attachment directory. */
+    localDirectory: getSessionImageDir,
+    /** Save through the current Session owner and return an attachment reference. */
+    persist: persistImageAttachment,
+    /** Read a Session attachment or a Project-relative image as bytes. */
+    read: readImageRef,
+    /** Resolve a local Session attachment or Project-relative image to a file path. */
+    resolveLocalPath: resolveImageRef,
+    /** Verify the accepted review images from their original Session segment. */
+    readPlanReview: readPlanReviewImages,
+    /** Check whether the selected model accepts native image input. */
+    modelSupportsImages: modelSupportsImageInput,
+    /** Resolve and validate the Project's configured fallback model at use time. */
+    resolveVisionFallback: resolveVisionFallbackModel,
+    /** Check the image delivery route before dispatching the turn. */
+    preflight: preflightImageAttachments,
+    /** Prepare direct image bytes or reference markers for the configured fallback. */
+    prepareForTurn: prepareImagesForModel,
+    /** Format a reference a later model turn can use to retrieve the image. */
+    formatMarker: formatImageAttachmentMarker,
+};

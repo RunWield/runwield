@@ -8,6 +8,7 @@
         "./background-tasks": "./background-task-api.ts",
         "./errors": "./turn-in-progress.ts",
         "./events": "./events.ts",
+        "./host/image-attachments": "./image-attachments.ts",
         "./host/invocation-model": "./invocation-model-host.ts",
         "./host": "./host.ts",
         "./host/turn-control": "./agent-turn-control.ts",

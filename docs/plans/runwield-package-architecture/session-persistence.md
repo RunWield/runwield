@@ -143,6 +143,23 @@ Recovery can drop an interrupted final JSONL fragment after checking the complet
 truncated final UTF-8 code point. If recovery encounters malformed UTF-8 or a leading byte-order mark, it leaves the
 saved bytes and any published generation intact. [JSONL contract](../../../packages/session-runtime/persistence/session-jsonl.ts)
 
+## Native Session image attachments
+
+Import `sessionImageAttachments` from `@runwield/session-runtime/host/image-attachments` in native Session hosts and tools.
+It uses the active Session manager for attachment storage and the supplied Project directory for local references and vision fallback settings.
+[Image attachment entry](../../../packages/session-runtime/image-attachments.ts)
+
+| Operation | Contract |
+| --- | --- |
+| `localDirectory(manager, cwd)` and `persist(image, manager, cwd)` | Get the local attachment directory or save through the current Session owner. A managed Session saves through the laptop bridge and receives a portable reference. |
+| `resolveLocalPath(ref, options)` and `read(ref, options)` | Resolve a Session attachment or a Project-relative image. Use `resolveLocalPath` for a local file path and `read` for bytes. Managed attachment reads use the same laptop bridge. |
+| `readPlanReview(source, context)` | Read the accepted review images from their original Session segment and check the saved MIME type and digest. Use the laptop owner if the segment is absent from the local store. |
+| `modelSupportsImages(model)`, `resolveVisionFallback(registry, projectRoot, network?)`, and `preflight(images, options)` | Check the current model or validate the configured fallback at use time, including its image support and authentication. |
+| `prepareForTurn(options)` and `formatMarker(image)` | Prepare direct image bytes for a vision turn or leave reference markers for a text-only model using a configured fallback. |
+
+The existing [managed SSH Session contract](#managed-ssh-session-contract) supplies the transport and its limits.
+Handling remote review image sets that exceed the existing transcript limit remains deferred.
+
 ## Native transcript rollover
 
 `@runwield/session-runtime/transcript/host` exports `sessionTranscriptRollover` for the managed Runtime and the laptop

@@ -1,4 +1,4 @@
-import { ok as assert } from "node:assert/strict";
+import { deepStrictEqual as assertEquals, ok as assert, rejects as assertRejects } from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import {
@@ -9,26 +9,16 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { getCwd, getHomeDir } from "../../constants.ts";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { join } from "node:path";
-import { PhotonImage } from "@silvia-odwyer/photon-node";
-import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import {
-    formatImageAttachmentMarker,
-    getSessionImageDir,
-    persistImageAttachment,
-    prepareImagesForModel,
-    resolveImageRef,
-    resolveVisionFallbackModel,
-} from "./image-attachments.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { readSessionImageAttachment, saveImageAttachment } from "@runwield/session-runtime/persistence/host";
-import { __resetSettingsForTests } from "../settings.ts";
+import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { RunWieldModelRegistry } from "@runwield/pi-ai/models";
-import type { FetchRequest } from "../fetch-request.ts";
 
 interface VisionFallbackSettings {
     model: string;
@@ -49,18 +39,18 @@ function makeSessionManager(id = "session-1"): SessionManager {
 }
 
 async function removeTempDir(path: string) {
-    let lastError: unknown;
+    let lastError: Error | undefined;
     for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
             await fsRm(path, { recursive: true });
             return;
         } catch (error) {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
-            lastError = error;
+            lastError = error instanceof Error ? error : new Error(String(error));
             await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
         }
     }
-    throw lastError;
+    if (lastError) throw lastError;
 }
 
 test("persistImageAttachment stores session-scoped file and resolves attachment ref", async () => {
@@ -71,16 +61,16 @@ test("persistImageAttachment stores session-scoped file and resolves attachment 
         try {
             process.env["HOME"] = tempHome;
             const sessionManager = makeSessionManager("abc");
-            const stored = await persistImageAttachment(
+            const stored = await sessionImageAttachments.persist(
                 { base64: btoa("hello"), mimeType: "image/png" },
                 sessionManager,
                 cwd,
             );
             assertEquals(stored.ref?.startsWith("attachment:"), true);
             assertEquals(await fsReadFile(stored.path || "", "utf8"), "hello");
-            assertEquals(stored.path?.startsWith(getSessionImageDir(sessionManager, cwd)), true);
+            assertEquals(stored.path?.startsWith(sessionImageAttachments.localDirectory(sessionManager, cwd)), true);
 
-            const resolved = await resolveImageRef(stored.ref || "", {
+            const resolved = await sessionImageAttachments.resolveLocalPath(stored.ref || "", {
                 sessionManager: sessionManager,
                 cwd,
             });
@@ -99,12 +89,15 @@ test("resolveImageRef resolves safe project-relative paths and rejects escapes",
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-image-path-"));
     try {
         await fsWriteFile(join(cwd, "screenshot.png"), new Uint8Array([1, 2, 3]));
-        const local = await resolveImageRef("@screenshot.png", { cwd });
+        const local = await sessionImageAttachments.resolveLocalPath("@screenshot.png", { cwd });
         assertEquals(local.mimeType, "image/png");
         assertEquals(local.refType, "local");
 
-        await assertRejects(() => resolveImageRef("../outside.png", { cwd }), Error, "escapes");
-        await assertRejects(() => resolveImageRef("attachment:not-a-uuid", { cwd }), Error, "Invalid image attachment");
+        await assertRejects(() => sessionImageAttachments.resolveLocalPath("../outside.png", { cwd }), /escapes/);
+        await assertRejects(
+            () => sessionImageAttachments.resolveLocalPath("attachment:not-a-uuid", { cwd }),
+            /Invalid image attachment/,
+        );
     } finally {
         await removeTempDir(cwd);
     }
@@ -112,10 +105,10 @@ test("resolveImageRef resolves safe project-relative paths and rejects escapes",
 
 test("direct image preparation retains portable references but leaves local text and image bytes unchanged", async () => {
     const directory = await fsMkdtemp(join(tmpdir(), "runwield-direct-images-"));
-    const pixel = new PhotonImage(new Uint8Array([255, 191, 0, 255]), 1, 1);
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4v5/hPwAHPQK+n3URYwAAAABJRU5ErkJggg==";
     try {
-        const bytes = pixel.get_bytes();
-        const image = { base64: btoa(String.fromCharCode(...bytes)), mimeType: "image/png" };
+        const bytes = Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
+        const image = { base64: data, mimeType: "image/png" };
         const local = saveImageAttachment(image, directory);
         assert(local.path);
         assert(local.ref);
@@ -125,26 +118,25 @@ test("direct image preparation retains portable references but leaves local text
         const activeModel = { input: ["text", "image"] };
         const text = "Describe the amber pixel.";
         const modelImage: ImageContent = { type: "image", data: image.base64, mimeType: image.mimeType };
-        assertEquals(prepareImagesForModel({ text, images: [local], activeModel }), {
+        assertEquals(sessionImageAttachments.prepareForTurn({ text, images: [local], activeModel }), {
             ok: true,
             text,
             images: [modelImage],
             mode: "direct",
         });
-        assertEquals(prepareImagesForModel({ text, images: [portable], activeModel }), {
+        assertEquals(sessionImageAttachments.prepareForTurn({ text, images: [portable], activeModel }), {
             ok: true,
-            text: `${text}\n\n${formatImageAttachmentMarker(portable)}`,
+            text: `${text}\n\n${sessionImageAttachments.formatMarker(portable)}`,
             images: [modelImage],
             mode: "direct",
         });
-        assertEquals(prepareImagesForModel({ text, images: [local, portable, image], activeModel }), {
+        assertEquals(sessionImageAttachments.prepareForTurn({ text, images: [local, portable, image], activeModel }), {
             ok: true,
-            text: `${text}\n\n${formatImageAttachmentMarker(portable)}`,
+            text: `${text}\n\n${sessionImageAttachments.formatMarker(portable)}`,
             images: [modelImage, modelImage, modelImage],
             mode: "direct",
         });
     } finally {
-        pixel.free();
         await removeTempDir(directory);
     }
 });
@@ -208,9 +200,8 @@ test("resolveVisionFallbackModel reports unknown, unauthenticated, and non-visio
                     );
                     const registry = new RunWieldModelRegistry({ configDir });
                     await assertRejects(
-                        () => resolveVisionFallbackModel(registry, cwd, NO_MODEL_DISCOVERY_NETWORK),
-                        Error,
-                        scenario.expected,
+                        () => sessionImageAttachments.resolveVisionFallback(registry, cwd, NO_MODEL_DISCOVERY_NETWORK),
+                        { message: new RegExp(scenario.expected) },
                     );
                 },
             );
@@ -223,9 +214,8 @@ test("resolveVisionFallbackModel rejects Antigravity before model discovery", as
         await withVisionSettings({ visionFallback: { model: "agy-cli/gemini-3.8-flash" } }, async (home, cwd) => {
             const registry = new RunWieldModelRegistry({ configDir: join(home, ".wld") });
             await assertRejects(
-                () => resolveVisionFallbackModel(registry, cwd, NO_MODEL_DISCOVERY_NETWORK),
-                Error,
-                "Antigravity",
+                () => sessionImageAttachments.resolveVisionFallback(registry, cwd, NO_MODEL_DISCOVERY_NETWORK),
+                /Antigravity/,
             );
         });
     });
@@ -249,13 +239,9 @@ test("resolveVisionFallbackModel discovers configured provider models", async ()
             );
             const registry = new RunWieldModelRegistry({ configDir: join(tempHome, ".wld") });
             const network = {
-                fetch: (() =>
-                    Promise.resolve({
-                        ok: true,
-                        json: () => Promise.resolve({ data: [{ id: "discovered" }] }),
-                    } as Response)) as FetchRequest,
+                fetch: () => Promise.resolve(Response.json({ data: [{ id: "discovered" }] })),
             };
-            const resolved = await resolveVisionFallbackModel(registry, tempProject, network);
+            const resolved = await sessionImageAttachments.resolveVisionFallback(registry, tempProject, network);
             assertEquals(resolved?.modelRef, "local/discovered");
             assertEquals(resolved?.model.input, ["text", "image"]);
             assertEquals(getCwd().endsWith(tempProject.replace(/^\/private/, "")), true);
