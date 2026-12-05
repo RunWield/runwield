@@ -1,6 +1,10 @@
+import {
+    RetainedPlanReviewWriteInterruptedError,
+    checkoutPlanReview,
+    type ReviewDecision,
+} from "@runwield/plans/checkout-plan-review";
 import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
 import { liveSession } from "@runwield/session-runtime/live/host";
-import type { SequenceReviewDecision, SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
@@ -30,13 +34,7 @@ export interface CodeReviewRefreshContext {
     targetBranch: string;
     targetBaseRef?: string;
 }
-import {
-    acceptPlanReview,
-    applyPlanReviewConversation,
-    openPlanLifecycleForCheckout,
-    recoverAcceptedPlanReview,
-    RetainedPlanReviewWriteInterruptedError,
-} from "../../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout } from "../../../plan-store/index.ts";
 import {
     createPlanReviewSubmission,
     getPlanReviewSubmissionSource,
@@ -46,12 +44,6 @@ import {
     SupersededPlanReviewError,
     validatePlanReviewSequence,
 } from "@runwield/plans/retained-plan-review";
-
-import {
-    hasCommittedPlanReviewAnswer,
-    recoverSubmittedPlanReview,
-    recoverPlanReviewResult,
-} from "../../../plan-store/lifecycle-review.ts";
 
 import fs, { stat as fsStat } from "node:fs/promises";
 export interface LiveCodeReviewOptions {
@@ -2328,7 +2320,7 @@ export class WorkspaceSessionContinuationService {
             let version = operation.planReviewVersion;
             if (existing?.status === "failed" && !version)
                 throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
-            let recoveredPlanDecision: Awaited<ReturnType<typeof recoverPlanReviewResult>>;
+            let recoveredPlanDecision: Awaited<ReturnType<typeof checkoutPlanReview.recoverResult>>;
             let recoveredSubmission: ReviewAnswerReference | undefined;
             if (version) {
                 const root = requireOwnerProjectRoot(this.store, options.projectId);
@@ -2342,14 +2334,23 @@ export class WorkspaceSessionContinuationService {
                         const { documentRevision, decisionDigest, planId, operationId } = retainedReference;
                         if (documentRevision && decisionDigest && (!shown || shown === documentRevision)) {
                             const submission = { planId, operationId, documentRevision, decisionDigest };
-                            recoveredPlanDecision = await recoverSubmittedPlanReview(root, submission, decision);
+                            recoveredPlanDecision = await checkoutPlanReview.recoverSubmitted(
+                                root,
+                                submission,
+                                decision,
+                            );
                             if (recoveredPlanDecision) recoveredSubmission = submission;
                         }
                         if (!recoveredPlanDecision) {
-                            recoveredPlanDecision = await recoverPlanReviewResult(root, retainedReference, decision, {
-                                original: version,
-                                documentRevision: shown,
-                            });
+                            recoveredPlanDecision = await checkoutPlanReview.recoverResult(
+                                root,
+                                retainedReference,
+                                decision,
+                                {
+                                    original: version,
+                                    documentRevision: shown,
+                                },
+                            );
                         }
                     }
                 }
@@ -2480,17 +2481,23 @@ export class WorkspaceSessionContinuationService {
             (documentRevision &&
                 decisionDigest &&
                 (!shown || shown === documentRevision) &&
-                (await recoverSubmittedPlanReview(
+                (await checkoutPlanReview.recoverSubmitted(
                     root,
                     { ...reference, documentRevision, decisionDigest },
                     decision,
                 ))) ||
             (documentRevision &&
                 shown === documentRevision &&
-                (await hasCommittedPlanReviewAnswer(root, options.projectId, reference, documentRevision, decision))) ||
+                (await checkoutPlanReview.hasCommittedAnswer(
+                    root,
+                    options.projectId,
+                    reference,
+                    documentRevision,
+                    decision,
+                ))) ||
             (allowLocalReceipt &&
                 (!documentRevision || !shown || shown === documentRevision) &&
-                (await recoverPlanReviewResult(root, reference, decision))),
+                (await checkoutPlanReview.recoverResult(root, reference, decision))),
         );
     }
 
@@ -2585,7 +2592,7 @@ export class WorkspaceSessionContinuationService {
         interaction: WorkspaceLiveInteraction,
         answer: NonNullable<WorkspaceOperationRecord["answer"]>,
         receiptId: string,
-        recoveredPlanDecision: Awaited<ReturnType<typeof recoverPlanReviewResult>>,
+        recoveredPlanDecision: Awaited<ReturnType<typeof checkoutPlanReview.recoverResult>>,
         recoveredSubmission?: ReviewAnswerReference,
     ) {
         let committedPlanDecision = false;
@@ -2620,9 +2627,7 @@ export class WorkspaceSessionContinuationService {
                 if (!displayedVersion || displayedVersion.planId !== planReview.planId) {
                     throw new Error("Live review source is missing. Reload the Plan and review again.");
                 }
-                const decision = readPlanReviewDecisionMeta(options.response) as SharedPlanReviewDecision &
-                    SequenceReviewDecision &
-                    ReviewImageDecision;
+                const decision = readPlanReviewDecisionMeta(options.response) as ReviewDecision & ReviewImageDecision;
                 const sequence = Array.isArray(planReview.sequenceDocuments);
                 const documentRevision =
                     readPlanReviewDocumentRevision(runtimeResponse) ?? planReviewDocumentRevision(displayedVersion);
@@ -2656,9 +2661,9 @@ export class WorkspaceSessionContinuationService {
                             );
                         }
                         const actionResult = submission
-                            ? await acceptPlanReview(root, displayedVersion, decision, submission)
+                            ? await checkoutPlanReview.accept(root, displayedVersion, decision, submission)
                             : decision.conversationTurn === true
-                              ? await applyPlanReviewConversation(root, displayedVersion, decision)
+                              ? await checkoutPlanReview.converse(root, displayedVersion, decision)
                               : await lifecycle.applyEvent(displayedVersion.planId, {
                                     ...decision,
                                     event: "review_feedback",
@@ -2686,7 +2691,7 @@ export class WorkspaceSessionContinuationService {
                     submission && !legacyRemoteReview
                         ? recoveredSubmission
                             ? recoveredPlanDecision
-                            : await recoverAcceptedPlanReview(root, submission, planReview.planName)
+                            : await checkoutPlanReview.recoverAccepted(root, submission, planReview.planName)
                         : undefined;
                 if (newlyAccepted && !legacyRemoteReview && !committed)
                     throw new Error("The accepted Plan review is awaiting recovery.");
@@ -3175,7 +3180,7 @@ export class WorkspaceSessionContinuationService {
         this.recoveringPlanReviews.add(runwieldSessionId);
         try {
             const root = requireOwnerProjectRoot(this.store, projectId);
-            if (!(await recoverAcceptedPlanReview(root, submission, reference.planName))) return;
+            if (!(await checkoutPlanReview.recoverAccepted(root, submission, reference.planName))) return;
             let inspected = this.store.inspectSessionActivation(runwieldSessionId);
             if (!inspected.generation) return;
             if (inspected.activation?.state !== "idle") {

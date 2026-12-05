@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { SAVED_APPROVAL_CHANGED } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
  * @module shared/workflow/workflow-slicer
@@ -16,7 +17,6 @@ import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import type { RuntimeSlicerOptions } from "@runwield/session-runtime/services";
-import { SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";

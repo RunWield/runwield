@@ -9,7 +9,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { makeValidationProjectRoot } from "../shared/workflow/validation-test-helpers.ts";
 
-import { applySharedPlanReviewDecision } from "./review.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 
 const body =
     '# Plan\n\nBefore.\n\n```wld-question\n{"id":"scope","type":"multiple_choice","prompt":"Who can export?","choices":[{"value":"admins","label":"Admins only"},{"value":"all","label":"All members"}],"default":"admins"}\n```\n\nBetween.\n\n```wld-question\n{"id":"keep","type":"yes_no","prompt":"Keep old links?","default":true}\n```\n\nAfter.\n';

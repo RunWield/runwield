@@ -50,8 +50,8 @@ test("Attached invokes the shared preparation and completion authorities, not wo
         );
         assertEquals(/event\s*:\s*["'](?:execution_started|implementation_finished)["']/.test(text), false);
     }
-    assertStringIncludes(coordinator, "await acceptPlanReview(");
-    assertStringIncludes(coordinator, "await finishAcceptedIndividualPlanReadiness(");
+    assertStringIncludes(coordinator, "await checkoutPlanReview.accept(");
+    assertStringIncludes(coordinator, "await checkoutPlanApproval.finishReadiness(");
     assertEquals(/event\s*:\s*["']readiness_passed["']/.test(coordinator), false);
 });
 

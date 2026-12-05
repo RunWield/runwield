@@ -65,6 +65,19 @@ export interface PlanSubmissionDocument {
     reopenReview(snapshot: ReviewSnapshot): Promise<void>;
 }
 
+/** Read the saved authored prose and write token without entering the Plan workflow. */
+export async function readPlanSubmissionRevision(
+    cwd: string,
+    name: string,
+    { expectedPlanId, expectedProjectId }: Pick<PlanSubmissionOptions, "expectedPlanId" | "expectedProjectId">,
+): Promise<Pick<ProjectPlanDocument, "name" | "revision" | "body"> | undefined> {
+    const store = checkoutPlanStore.open(cwd);
+    if (expectedProjectId && store?.projectId !== expectedProjectId)
+        throw new Error("Plan authoring belongs to another Session Project.");
+    const saved = await store?.resolveAuthoredPlan(name, expectedPlanId);
+    if (saved) return { name: saved.name, revision: saved.revision, body: saved.body };
+}
+
 /** Author through the canonical owner, then review or submit in the selected Plan's workflow when it exists. */
 export async function withPlanSubmission<Result>(
     cwd: string,

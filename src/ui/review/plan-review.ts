@@ -1,6 +1,7 @@
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import { applyPlanReviewConversation, openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,
@@ -218,7 +219,7 @@ async function submitPlanForReviewInScope({
         const version = acceptedVersions.get(decision);
         if (!version) throw new Error("Plan review decision did not retain its displayed revision.");
         if (sequenceDocuments) {
-            // The workflow owns the complete group transaction, including its durable dispatch event.
+            // Return the exact displayed answer so Plans can commit the whole review and its Run handoff.
             return {
                 approved: decision.approved === true,
                 approvalAction: decision.approvalAction,
@@ -231,7 +232,7 @@ async function submitPlanForReviewInScope({
         const lifecycle = openPlanLifecycleForCheckout(cwd);
         if (!lifecycle) throw new Error("The review Project is no longer available.");
         const actionResult = decision.conversationTurn
-            ? await applyPlanReviewConversation(cwd, version, decision)
+            ? await checkoutPlanReview.converse(cwd, version, decision)
             : await lifecycle.applyEvent(version.planId, {
                   ...decision,
                   event: decision.approved === true ? "review_approved" : "review_feedback",

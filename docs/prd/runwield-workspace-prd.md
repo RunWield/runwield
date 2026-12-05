@@ -1094,7 +1094,8 @@ Actions follow the current workflow and Session state:
 - a held Plan offers **Resume from hold**, runs the worktree and staleness checks, rejects a stale Plan revision, and
   restores its previous stage after the owner confirms any warnings;
 - an approved Plan without a working Session, or an idle Plan approved for later, offers **Review Plan**, which opens
-  the saved Plan in the shared review with no Agent turn and reuses its review Session on repeated requests;
+  the saved Plan in the shared review with no Agent turn and reuses its review Session on repeated requests.
+  When an idle Sequence already has a saved Run, Review Plan opens the current Sequence for a new decision;
 - running and completed work offers navigation.
 
 Each action is an observable operation with its questions, review links, cancellation, progress, and errors shown beside
@@ -1195,6 +1196,8 @@ Workspace preserves the draft and shows the current review.
 - Given an idle Plan approved for later, Review Plan opens a live review; Approve & Run starts execution in that
   Session.
 - Given an approved Plan with no Session, Review Plan creates one review Session; repeated requests reuse it.
+- Given an idle Sequence with a pending Run, Review Plan displays its current family in the shared review.
+  Choosing Later or sending final feedback leaves the previously authorized child unstarted.
 - Given interrupted execution resumed from Workspace, file tools write in the saved worktree and completion continues
   into validation.
 - Given a Session reused for a second Plan, opening the first Plan shows only its own questions and reviews.

@@ -306,8 +306,10 @@ Approval leads to a readiness check. A Plan that needs repair explains what bloc
 preserve existing approval. A live browser review checks the revision the tab displayed on submit. Refresh loads the
 current version at the same review. Changes to Plan meaning, code, execution policy, or workflow evidence require
 review of the current Plan. Approve & Run authorizes the Plan revision that passed readiness. For a Sequence it
-authorizes the selected child at its committed revision. If the Plan or child changes during confirmation or
-before a recovered decision reaches execution, the original approval stays recorded and that run stays unstarted.
+authorizes the selected child while the reviewed family keeps its approved meaning and workflow authority. A real
+change during confirmation or before recovered execution keeps the original approval in history and prevents that
+run from starting. RunWield refreshes bookkeeping internally and preserves a pending approval when its owner is
+temporarily unavailable.
 
 **Requirement: Package review proves the complete input.** Local, Attached and managed SSH reviews check the
 required documents and parent context before accepting a decision. Changes to resource membership,
@@ -378,6 +380,18 @@ stays light, terminal animations pause during human input, and the decision cont
 **Acceptance scenarios:**
 
 - Given an individual Plan or Sequence open in two tabs, when the only intervening write updates bookkeeping, the original tab can still submit its decision. If required validation instructions or workflow evidence also changed, the owner rejects the old decision and preserves the draft.
+- Given a saved review answer whose reply was interrupted, retrying the same answer returns the original decision once
+  its saved evidence can be verified. Missing or mismatched result evidence keeps the decision pending.
+- Given an approved Sequence, when its current approval, receipt, or saved decision is unavailable, or their
+  identities disagree, RunWield keeps the saved answer pending. A fresh Session that submits or resumes that Sequence by name waits for current
+  authority too. The same child can start when that authority becomes available again. A new Sequence can open for
+  review while a different Sequence’s receipt or result is temporarily unavailable.
+- Given an approved Sequence, when only bookkeeping or ordinary prose wrapping changes before execution starts, the
+  selected child starts from the current storage revision and the attempt retains the exact current input. A changed
+  requirement, protected code, hard line break, or an unsupported execution policy in any member prevents the old Run.
+- Given an approved Sequence, when a member has independently reserved execution, a new start from the group approval
+  stays blocked even before that member has a worktree. The authorized child can resume its own saved attempt.
+- Given a saved Sequence approval, checking its status does not write frozen execution inputs.
 - Given an Epic open for review, the user exchanges two messages with Architect and both replies stay on the review
   page; the review stays open until an explicit review action.
 - Given a draft, approved, or ready Plan in review, when the owner asks a question and the Agent only replies, the
@@ -821,6 +835,22 @@ When the original Session resumes after a crash, Workflow uses the saved decisio
 authorizes one execution attempt. If the attempt already exists, recovery continues it. Approve for Later leaves
 the work saved. A changed review input before acceptance requires a fresh decision. Bookkeeping alone preserves an
 open review and any decision already accepted.
+
+- Given Plans committed a Sequence approval and the Session could not publish its handoff, retrying the accepted
+  answer publishes one handoff for the saved child revision. The Sequence keeps its approval when the decision
+  advances lifecycle status or persists the reviewed execution defaults and edits accepted in that decision.
+  The same recovery works after direct terminal review or a Workspace answer. A new Session can continue the
+  accepted answer without reapplying the tool's original proposal when the request selects that Sequence.
+  A new, unrelated Router request goes to the Planner and leaves the earlier Run available. Deliberately
+  opening Review Plan in Workspace or reopening direct terminal review shows the current Sequence. Sending a ready child back for re-review opens a Planner
+  turn against its draft and leaves it unstarted. Approve for Later or final feedback replaces any pending Run.
+  An interrupted Session can recover the handoff even after a Workflow consumer read its event. The same
+  approval can start only one execution attempt. Bookkeeping alone keeps the original decision usable. A later
+  edit to a member's meaning, execution policy or identity stays saved and blocks the stale handoff. The next review can display the current Sequence. A later
+  independent Approve for Later supersedes an earlier Run authorization even if all member text is identical.
+- Given an approved Sequence needs non-Git consent, a relevant member edit while consent is pending prevents a
+  new execution attempt. Recovery of a matching attempt already reserved by the approval continues that attempt,
+  including when Git preparation was interrupted before the worktree was recorded.
 
 **Requirement: Conversation is not a Plan Status.** Review chat alone does not change status or write Plan front
 matter. Legacy `feedback` and `in_review` Plans read as `draft` in every surface, including Epic, Sequence, dependency,

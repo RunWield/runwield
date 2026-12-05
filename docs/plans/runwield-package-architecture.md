@@ -418,12 +418,12 @@ owner receipts handle managed retries. If the Session ends after the owner commi
 individual or Sequence answer through a read-only lookup. Plans checks the displayed revision, answer digest, and
 saved result for that operation. Older receipts without this evidence require reopening the review.
 History, storage paths, and commit coordination belong to the owner.
-[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
+[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Checkout Plan review decisions](runwield-package-architecture/checkout-plan-review.md)
 
 Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
 decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
 the durable journal against the stored documents and controller state before completing or rolling back the operation.
-A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
+A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. Plans rechecks the admitted checkout. The host delivers the Session handoff after the commit. Plans reads the admitted
 worktree evidence through Project Runtime while capturing the Sequence.
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
 [Recovery journal](../../packages/plans/transition-journal.ts)
@@ -503,6 +503,7 @@ version for a later review.
 
 | Intent | Interface | Contract |
 | --- | --- | --- |
+| Read saved prose before revising | `readPlanSubmissionRevision(cwd, name, options)` | Resolve the active authored Plan in the checkout’s Project. Check `expectedProjectId` and the exact `expectedPlanId` when supplied. Return the saved `name`, `body`, and `revision` together. Return `undefined` when no Project is admitted and no Project ID is required, or when a name-only lookup finds no authored Plan. A required Project ID must match. In the bound Project, a required Plan ID must identify an existing Plan with the requested name. The read leaves Project state and review untouched and does not enter the workflow. |
 | Select and optionally author the Plan | `withPlanSubmission(cwd, reference, options, run)` | Canonicalize the name and check the optional `expectedProjectId` and `expectedPlanId`. With `requirePlanningStarted`, check the selected planning checkout before authoring. `prepareAuthor` supplies optional prose and the observed revision. Prose authoring requires the canonical Project owner. Invoke the host operation inside the admitted workflow or verified retained source. Return `undefined` if the active document is absent. |
 | Use the selected Plan | `document.plan`, `document.planId`, `document.cwd`, `document.documentRoot` | Provide the selected document snapshot and any durable ID, plus the directories used for workflow and review presentation. |
 | Reread before a write or review | `document.readPlan()` | Read the current document from the same source. Check its bound ID or, for an anonymous retained Plan, the exact observed or saved revision. |

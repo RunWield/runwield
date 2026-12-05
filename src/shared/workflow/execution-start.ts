@@ -1,12 +1,17 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import {
+    AcceptedPlanReviewSupersededError,
+    checkoutPlanApproval,
+    type PlanReviewOperationReference,
+} from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { readRetainedApprovalControllerEvidence } from "@runwield/plans/live-review";
+
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { establishRetainedInPlaceAttempt } from "../../plan-store/index.ts";
+
 import { projects } from "@runwield/projects";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -69,7 +74,6 @@ import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
-import { finishAcceptedRetainedExecutionStart } from "../../plan-store/index.ts";
 
 export function normalizeExecutionTargetBranch(value) {
     if (typeof value !== "string") return undefined;
@@ -102,6 +106,9 @@ async function runCymbalIndexForExecutionWorktree(hostedSession, worktreePath) {
     const stdout = decoder.decode(output.stdout).trim();
     emitExecutionWorktreeIndexWarning(hostedSession, stderr || stdout || `cymbal exited with code ${output.code}.`);
 }
+
+const NON_GIT_EXECUTION_CANCELED =
+    "Plan execution canceled because Git is not available and in-place execution was not approved.";
 
 async function confirmNonGitFeaturePlanExecution(
     hostedSession: HostedSession | undefined,
@@ -301,6 +308,7 @@ export interface ExecutionStartOptions {
     expectedRevision?: string;
     expectedControllerEvidence?: string;
     reviewOperationId?: string;
+    sequenceReview?: PlanReviewOperationReference;
     triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
     currentStatus?: import("@runwield/plans/lifecycle").PlanStatus;
     cwd?: string;
@@ -332,6 +340,30 @@ export async function startActiveExecutionWorkflow(
             () => startActiveExecutionWorkflow({ ...options, packageSelection: undefined }),
             options.planName,
         );
+    if (options.sequenceReview) {
+        const projectRoot = projects.checkout.primaryRoot(cwd);
+        const gitProbe = await options.ports.probeGitRepository(projectRoot);
+        if (
+            !gitProbe.ok &&
+            !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "featurePlan") &&
+            !(await confirmNonGitFeaturePlanExecution(options.hostedSession, projectRoot))
+        ) {
+            throw new Error(NON_GIT_EXECUTION_CANCELED);
+        }
+        return await checkoutPlanApproval.withSequenceExecutionApproval(cwd, options.sequenceReview, (evidence) => {
+            if (evidence.planId !== options.expectedPlanId || evidence.planName !== options.planName)
+                throw new AcceptedPlanReviewSupersededError();
+            return checkoutWorkflowPreparation.withExecutionAdmission(cwd, options.planName, () =>
+                startActiveExecutionWorkflowInScope({
+                    ...options,
+                    expectedRevision: evidence.revision,
+                    expectedControllerEvidence: evidence.controllerEvidence,
+                    reviewOperationId: evidence.reviewOperationId,
+                    sequenceReview: options.sequenceReview,
+                }),
+            );
+        });
+    }
     return await checkoutWorkflowPreparation.withExecutionAdmission(cwd, options.planName, () =>
         startActiveExecutionWorkflowInScope(options),
     );
@@ -342,6 +374,7 @@ async function startActiveExecutionWorkflowInScope({
     expectedRevision: reviewedRevision,
     expectedControllerEvidence,
     reviewOperationId,
+    sequenceReview,
     triageMeta = {},
     currentStatus,
     hostedSession,
@@ -437,11 +470,9 @@ async function startActiveExecutionWorkflowInScope({
     if (!gitProbe.ok) {
         if (
             !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "featurePlan") &&
-            !(await confirmNonGitFeaturePlanExecution(hostedSession, projectRoot))
+            (sequenceReview || !(await confirmNonGitFeaturePlanExecution(hostedSession, projectRoot)))
         ) {
-            throw new Error(
-                "Plan execution canceled because Git is not available and in-place execution was not approved.",
-            );
+            throw new Error(NON_GIT_EXECUTION_CANCELED);
         }
         emitPreparingInPlaceExecution(hostedSession);
         const suggestedAttemptId =
@@ -463,7 +494,7 @@ async function startActiveExecutionWorkflowInScope({
         if (reviewOperationId && !checkoutPlanAccess.hasCanonicalAccess()) {
             if (!expectedRevision) throw new Error("In-place execution requires its approved Plan revision.");
             if (canonicalPlan.attrs.status === "ready_for_work") emitUpdatingPlanStatusToInProgress(hostedSession);
-            await finishAcceptedRetainedExecutionStart({
+            await checkoutPlanApproval.finishRetainedExecutionStart({
                 cwd: projectRoot,
                 planName,
                 planId: stablePlanId,
@@ -511,7 +542,7 @@ async function startActiveExecutionWorkflowInScope({
                 if (
                     expectedControllerEvidence &&
                     (!beforePlan ||
-                        readRetainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+                        checkoutPlanApproval.controllerEvidenceFor(beforePlan.attrs) !== expectedControllerEvidence)
                 )
                     throw new Error(
                         "Plan controller changed after approval. Open the saved Plan before starting execution.",
@@ -538,7 +569,7 @@ async function startActiveExecutionWorkflowInScope({
                     !beforePlan.attrs.inPlaceAttemptId &&
                     !beforePlan.attrs.retainedReviewExecution
                 ) {
-                    await establishRetainedInPlaceAttempt(
+                    await checkoutPlanApproval.establishRetainedInPlaceAttempt(
                         projectRoot,
                         planName,
                         stablePlanId,
@@ -765,7 +796,8 @@ async function startActiveExecutionWorkflowInScope({
         prepare: async ({ beforePlan, markEffect, registerRollback }) => {
             if (
                 expectedControllerEvidence &&
-                (!beforePlan || readRetainedApprovalControllerEvidence(beforePlan.attrs) !== expectedControllerEvidence)
+                (!beforePlan ||
+                    checkoutPlanApproval.controllerEvidenceFor(beforePlan.attrs) !== expectedControllerEvidence)
             )
                 throw new Error(
                     "Plan controller changed after approval. Open the saved Plan before starting execution.",

@@ -1424,10 +1424,15 @@ export async function readPlanPackageControllerState(
     return { ...evidence, ...metadata.controller };
 }
 
-function serializedReviewDefinition(packages: readonly PlanPackageMetadata[], ignoreCompletion: boolean): string {
+function serializedReviewDefinition(
+    packages: readonly PlanPackageMetadata[],
+    ignoreCompletion: boolean,
+    ignoreSummary = false,
+): string {
     return JSON.stringify(
         packages.map((metadata) => {
             const { status: _status, ...definition } = metadata.definition;
+            if (ignoreSummary) delete definition.summary;
             if (ignoreCompletion) {
                 delete definition.epicCompletionMode;
                 delete definition.epicDoneEnoughAt;
@@ -1456,7 +1461,7 @@ export function preservePlanDefinitionOrder(
 /** JSON key order is bookkeeping. Package and relationship order remain meaningful. */
 export function reviewedDefinitionHash(packages: readonly PlanPackageMetadata[]): string {
     return createHash("sha256")
-        .update(canonicalJson(serializedReviewDefinition(packages, true)))
+        .update(canonicalJson(serializedReviewDefinition(packages, true, true)))
         .digest("hex");
 }
 
@@ -1467,6 +1472,10 @@ export function canonicalReviewedDefinitionHash(
 ): string | undefined {
     const canonical = reviewedDefinitionHash(packages);
     if (retainedHash === canonical) return canonical;
+    const priorCanonical = createHash("sha256")
+        .update(canonicalJson(serializedReviewDefinition(packages, true)))
+        .digest("hex");
+    if (retainedHash === priorCanonical) return canonical;
     for (const ignoreCompletion of [true, false]) {
         const legacy = createHash("sha256")
             .update(serializedReviewDefinition(packages, ignoreCompletion))

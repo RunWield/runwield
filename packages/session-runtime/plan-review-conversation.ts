@@ -1,11 +1,6 @@
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { ReviewDocumentSource } from "@runwield/plans/review-markdown";
 import { RuntimeEventTypes, type HostedRuntimeEventObservation } from "./events.ts";
 import type { ReviewConversation, ReviewConversationEvent } from "./interactions.ts";
-
-interface PlanReviewBase {
-    attrs: PlanFrontMatter;
-    body: string;
-}
 
 function planningAgentLabel(agentName: string): string {
     return (
@@ -21,13 +16,13 @@ function planningAgentLabel(agentName: string): string {
 /** One session-owned conversation per container Plan identity, across review rounds. */
 export class PlanReviewConversationOwner {
     private readonly conversations = new Map<string, SessionPlanReviewConversation>();
-    private readonly reviewBases = new Map<string, PlanReviewBase>();
+    private readonly reviewBases = new Map<string, ReviewDocumentSource>();
 
     getReviewBase(planId: string) {
         return this.reviewBases.get(planId);
     }
 
-    rememberReviewBase(planId: string, base: PlanReviewBase): void {
+    rememberReviewBase(planId: string, base: ReviewDocumentSource): void {
         this.reviewBases.set(planId, base);
     }
 
@@ -91,6 +86,11 @@ export class PlanReviewConversationOwner {
     failActive(message: string): void {
         const conversation = this.activePlanId ? this.conversations.get(this.activePlanId) : null;
         if (conversation) conversation.error = message;
+    }
+
+    /** Whether this Session is already discussing the selected Plan in review. */
+    isCapturing(planId: string): boolean {
+        return this.activePlanId === planId;
     }
 
     /** End capture after a final decision. A conversation turn is not final. */

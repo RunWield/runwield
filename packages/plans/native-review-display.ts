@@ -67,10 +67,10 @@ export class PlanReviewRecoveryRequiredError extends Error {
     }
 }
 
-export interface PlanReviewOperationReference {
+export type PlanReviewOperationReference = {
     operationId: string;
     planId: PlanId;
-}
+};
 
 export type ReviewDecision = SharedPlanReviewDecision & SequenceReviewDecision;
 

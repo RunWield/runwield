@@ -52,7 +52,8 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction } from "../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { importPlans } from "../../plan-store/index.ts";
-import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -1579,6 +1580,80 @@ test("direct review Run keeps the readiness generation across affected-path conf
             runtime.closeAllSessions();
         }
     });
+});
+
+test("load-plan sends an approved Sequence child back to Planner despite the pending Run", async () => {
+    await withRuntimeCommandFixture(
+        "sequence-send-back-to-planner-",
+        async ({ projectRoot, setModelResponseFactory }) => {
+            const parent = "send-back-sequence";
+            const child = `${parent}/first`;
+            await writePlan(projectRoot, parent, { classification: "PROJECT", type: "sequence", status: "draft" });
+            await writePlan(projectRoot, child, {
+                parentPlan: parent,
+                order: 1,
+                status: "draft",
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            });
+            const documents = await prepareSequenceReviewPresentation(projectRoot, parent);
+            const displayed = await prepareSequenceReviewVersion(projectRoot, parent, documents);
+            const accepted = await checkoutPlanReview.applySequence(projectRoot, displayed, {
+                approved: true,
+                approvalAction: "run",
+                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+            });
+            const approval = accepted.sequence?.approvalReference;
+            if (!approval) throw new Error("The fixture did not retain its Sequence approval.");
+            const pending = await checkoutPlanReview.recoverNativeSequenceHandoff(projectRoot, approval.planId, parent);
+            assertEquals(pending?.sequence?.approvalReference, approval);
+
+            const { runtime, sessionId } = await createRuntime(projectRoot);
+            const ui = makeUi(["planner_re_review"]);
+            let modelTurns = 0;
+            let openedReview = 0;
+            let statusAtPlanner: string | undefined;
+            let conversation = "";
+            let instructions = "";
+            setModelResponseFactory(async (context) => {
+                modelTurns++;
+                statusAtPlanner = (await checkoutPlanDocuments.open(projectRoot).load(child))?.attrs.status;
+                conversation = JSON.stringify(context.messages);
+                instructions = getCurrentSystemPrompt(context.messages);
+                return fauxAssistantMessage(fauxText("I will revise the first child before asking for approval."));
+            });
+            runtime.setInteractionAdapter(sessionId, {
+                requestInteraction() {
+                    openedReview++;
+                    return { outcome: "canceled" };
+                },
+            });
+            try {
+                await runLoadPlanCommand([child], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+                assertEquals(
+                    ui.promptOptions[0].find(({ value }) => value === "planner_re_review")?.label,
+                    "Send back to Planner for re-review",
+                );
+                assertEquals(modelTurns, 1, ui.messages.join(" | "));
+                assertStringIncludes(instructions, "You are the Planner");
+                assertStringIncludes(conversation, `docs/plans/${child}.md`);
+                assertStringIncludes(conversation, "Planner re-review before execution");
+                assertEquals(statusAtPlanner, "draft");
+                assertEquals(openedReview, 0);
+                assertEquals(
+                    await checkoutPlanAccess.readExecutionAttemptId(projectRoot, documents[1].planId),
+                    undefined,
+                );
+                assertEquals(
+                    await checkoutPlanApproval.readSequenceApprovalByReference(projectRoot, approval),
+                    undefined,
+                );
+                assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
+        },
+    );
 });
 
 test("load-plan rejects a replayed Sequence Run after the first child is edited and approved again", async () => {

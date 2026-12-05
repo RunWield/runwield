@@ -5,6 +5,8 @@ import { normalizePlanId, type PlanId } from "@runwield/plan-storage-format";
 import { toolRegistry } from "@runwield/tools";
 import type { WorkflowControllerState, WorkflowWorktreeContext } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
+import { parsePlanFrontMatter } from "./format.ts";
+import type { ReviewDecision } from "./native-review-display.ts";
 import type {
     PlanApprovalAction,
     PlanReviewApproval,
@@ -20,7 +22,7 @@ import { localPackageLayout, normalizePackageName } from "./package-files.ts";
 import { packageResources } from "./package-data.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync, lstatSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname, join, relative, isAbsolute, sep, posix, win32 } from "node:path";
 import { writeJsonAtomically, writeTextAtomically, syncParentDirectory } from "@runwield/resources/fs";
 import { canonicalJson } from "@runwield/resources/canonical-json";
@@ -32,6 +34,15 @@ export interface ProjectStoreBinding {
     projectId: ProjectId;
     repositoryId: string;
     ownerId: string;
+}
+
+/** Bind review answer evidence to the admitted store owner. */
+export function planReviewReceiptBinding(owner: ProjectStoreIdentity): ProjectStoreBinding {
+    return {
+        projectId: owner.projectId,
+        repositoryId: owner.repositoryId,
+        ownerId: operationHash(owner.personalOwner.identity),
+    };
 }
 
 export interface OperationOutcome {
@@ -55,6 +66,7 @@ interface Receipt {
     lifecycleDocumentDigest?: string;
     reviewAnswerDigest?: string;
     reviewResultDigest?: string;
+    nativeSequenceSubmission?: ReviewAnswerReference;
     outcome: OperationOutcome;
 }
 interface OperationEffect {
@@ -147,8 +159,7 @@ function validReceipt(receipt: Receipt | null, id: string): boolean {
                 outcome.planId === receipt.planId &&
                 isDigest(receipt.authoringDocumentDigest))) &&
         (receipt.reviewAnswerDigest === undefined || isDigest(receipt.reviewAnswerDigest)) &&
-        (receipt.reviewResultDigest === undefined ||
-            (isDigest(receipt.reviewAnswerDigest) && isDigest(receipt.reviewResultDigest))) &&
+        (receipt.reviewResultDigest === undefined || isDigest(receipt.reviewResultDigest)) &&
         (receipt.lifecycleDocumentDigest === undefined || isDigest(receipt.lifecycleDocumentDigest)) &&
         ((outcome.status !== "completed" && outcome.revision === undefined) || isDigest(outcome.revision)) &&
         (outcome.planId === undefined || typeof outcome.planId === "string") &&
@@ -341,6 +352,32 @@ export function commitOperationEffect(
     return true;
 }
 
+interface OperationRegistration {
+    digest: string;
+    /** Historical binding written only when an approved Sequence result has been accepted. */
+    sequenceApprovalPlanId?: string;
+}
+
+function operationRegistrationPath(directory: string, operationId: string): string {
+    const path = join(directory, "operation-identities", `${operationId}.json`);
+    assertSafePath(directory, path);
+    return path;
+}
+
+function readOperationRegistration(directory: string, operationId: string): OperationRegistration {
+    const registration: OperationRegistration = JSON.parse(
+        readFileSync(operationRegistrationPath(directory, operationId), "utf8"),
+    );
+    if (
+        !isDigest(registration?.digest) ||
+        (registration.sequenceApprovalPlanId !== undefined &&
+            (typeof registration.sequenceApprovalPlanId !== "string" ||
+                normalizePlanId(registration.sequenceApprovalPlanId) !== registration.sequenceApprovalPlanId))
+    )
+        throw new Error("Operation registration is unavailable.");
+    return registration;
+}
+
 function readRegisteredOperationReceipt(
     directory: string,
     id: string,
@@ -355,10 +392,11 @@ function readRegisteredOperationReceipt(
         (digest && receipt.digest !== digest)
     )
         return null;
-    const reservation = join(directory, "operation-identities", `${id}.json`);
-    assertSafePath(directory, reservation);
-    const reserved: { digest: string } = JSON.parse(readFileSync(reservation, "utf8"));
-    return reserved.digest === receipt.digest ? receipt : null;
+    const reservation = readOperationRegistration(directory, id);
+    return reservation.digest === receipt.digest &&
+        (reservation.sequenceApprovalPlanId === undefined || reservation.sequenceApprovalPlanId === receipt.planId)
+        ? receipt
+        : null;
 }
 
 export function inspectOperationReceipt(
@@ -421,14 +459,13 @@ async function runOperation(
 ): Promise<OperationOutcome> {
     const authoring = typeof target !== "string";
     const planId = authoring ? target.existingPlanId : target;
-    const reservation = join(directory, "operation-identities", `${operationId}.json`);
-    assertSafePath(directory, reservation);
+    const reservation = operationRegistrationPath(directory, operationId);
     const prior = readReceipt(directory, operationId);
     if (prior && (prior.digest !== digest || (planId !== undefined && prior.planId !== planId)))
         throw new OperationRequestConflictError("Operation ID was already bound to a different request.");
     const reserved = existsSync(reservation);
     if (reserved) {
-        const retained: { digest: string } = JSON.parse(readFileSync(reservation, "utf8"));
+        const retained = readOperationRegistration(directory, operationId);
         if (retained.digest !== digest)
             throw new OperationRequestConflictError("Operation ID was already bound to a different request.");
         if (!prior) throw new Error("Reserved operation evidence is unavailable.");
@@ -459,6 +496,11 @@ async function runOperation(
                   digest,
                   planId: prior?.planId ?? planId ?? randomUUID(),
                   ...(reviewAnswerDigest && { reviewAnswerDigest }),
+                  ...(result &&
+                      result !== "lifecycle-commit" &&
+                      result.nativeSequenceHandoff && {
+                          nativeSequenceSubmission: result.reference,
+                      }),
                   outcome: { operationId, status: settlementRequired ? "pending" : "unstarted" },
               };
     const path = receiptPath(directory, operationId);
@@ -480,6 +522,15 @@ async function runOperation(
     if (authoring) {
         if (outcome.status !== "completed") throw new Error("Authoring operation did not commit its Plan document.");
         return outcome;
+    }
+    if (
+        settlementRequired &&
+        outcome.status === "pending" &&
+        observed.revision &&
+        existsSync(operationReceiptResultPath(directory, operationId, "sequence-review-results"))
+    ) {
+        settleSequenceOperationResult(directory, operationId);
+        return inspectOperationReceipt(directory, operationId);
     }
     if (outcome.status === "unstarted" || (settlementRequired && outcome.status === "pending")) {
         if (lifecycleCommitRequired) throw new Error("Lifecycle operation did not commit its Plan revision.");
@@ -703,6 +754,23 @@ export function sequenceReviewDocumentRevision(documents: readonly SequenceRevie
     );
 }
 
+/** Parse the stable reference used by both stored and live review answers. */
+export function parseReviewAnswerReference(
+    reference: ReviewAnswerReference | undefined,
+): ReviewAnswerReference | undefined {
+    if (!reference || typeof reference !== "object") return;
+    const { planId, operationId, documentRevision, decisionDigest } = reference;
+    if (
+        typeof planId === "string" &&
+        normalizePlanId(planId) === planId &&
+        typeof operationId === "string" &&
+        /^[a-f0-9-]{36}$/.test(operationId) &&
+        isDigest(documentRevision) &&
+        isDigest(decisionDigest)
+    )
+        return { planId, operationId, documentRevision, decisionDigest };
+}
+
 function managedReviewAnswerDigest(binding: ProjectStoreBinding, reference: ReviewAnswerReference): string {
     return operationDigest(JSON.stringify({ binding, reference }));
 }
@@ -711,6 +779,7 @@ function managedReviewAnswerDigest(binding: ProjectStoreBinding, reference: Revi
 export interface ReviewAnswerReceipt {
     binding: ProjectStoreBinding;
     reference: ReviewAnswerReference;
+    nativeSequenceHandoff?: true;
 }
 
 /** Resolve an interrupted operation only when its registration belongs to this displayed answer. */
@@ -736,9 +805,25 @@ export function pendingReviewAnswerIntent(
     return { planId, operationId, digest: receipt.digest };
 }
 
+/** Find the registered native Run intent named by an accepted owner journal. */
+export function pendingNativeSequenceApprovalIntent(
+    directory: string,
+    planId: string,
+    operationId: string,
+): BatchOperationIntent | undefined {
+    const receipt = readRegisteredOperationReceipt(directory, operationId, planId);
+    if (
+        receipt?.outcome.status === "pending" &&
+        receipt.nativeSequenceSubmission?.planId === planId &&
+        receipt.nativeSequenceSubmission.operationId === operationId
+    )
+        return { planId, operationId, digest: receipt.digest };
+}
+
 /** The original workflow handoff verified against its owner's completed review receipt. */
 export type AcceptedReviewAnswer =
-    { kind: "individual"; result: SharedPlanReviewActionResult } | { kind: "sequence"; result: SequenceReviewResult };
+    | { kind: "individual"; result: SharedPlanReviewActionResult }
+    | { kind: "sequence"; result: SequenceReviewResult; nativeSequenceSubmission?: ReviewAnswerReference };
 
 /** Observe a completed answer without admitting a new write or recovering an interrupted one. */
 export function readCommittedReviewAnswer(
@@ -769,44 +854,143 @@ export function readCommittedReviewAnswer(
             )
                 return undefined;
         }
-        const sequence = operationReceiptResultPath(directory, operationId, "sequence-review-results");
-        if (existsSync(sequence)) {
-            const serialized = readFileSync(sequence, "utf8");
-            if (operationHash(serialized) !== receipt.reviewResultDigest) return undefined;
-            const stored: SequenceOperationResult = JSON.parse(serialized);
-            if (
-                stored.operationId !== operationId ||
-                stored.planId !== planId ||
-                stored.digest !== receipt.digest ||
-                stored.result.revision !== receipt.outcome.revision ||
-                !isAcceptedReviewResult(stored.result)
-            )
-                return undefined;
-            const { planAttrs: _legacyAttrs, ...result } = stored.result;
-            return { kind: "sequence", result };
-        }
-        const individual = operationReceiptResultPath(directory, operationId, "plan-review-results");
-        const serialized = readFileSync(individual, "utf8");
-        if (operationHash(serialized) !== receipt.reviewResultDigest) return undefined;
-        const { result, retained }: PlanReviewOperationResult = JSON.parse(serialized);
-        if (
-            (result.planId !== undefined && result.planId !== planId) ||
-            (result.revision !== undefined && result.revision !== receipt.outcome.revision) ||
-            (retained && (retained.planId !== planId || retained.afterRevision !== receipt.outcome.revision)) ||
-            !isAcceptedReviewResult(result)
-        )
-            return undefined;
-        return {
-            kind: "individual",
-            result: {
-                ...projectStoredPlanReviewResult(result),
-                planId: normalizePlanId(planId),
-                revision: receipt.outcome.revision,
-            },
-        };
+        const answer = readVerifiedReviewResult(directory, receipt);
+        if (answer?.kind !== "sequence") return answer;
+        const native = parseBoundSequenceSubmission(receipt.nativeSequenceSubmission, planId, operationId);
+        if (native && !sameReviewAnswer(native, reference)) return undefined;
+        return native ? { ...answer, nativeSequenceSubmission: native } : answer;
     } catch {
         return undefined;
     }
+}
+
+type ReviewOperationIdentity = Pick<ReviewAnswerReference, "operationId" | "planId">;
+
+/** Bind the admitted review input to the same Plan and operation across retries. */
+export function reviewDecisionDigest(
+    { operationId, planId }: ReviewOperationIdentity,
+    decision: ReviewDecision,
+    disposition?: "prepare_execution",
+): string {
+    const conversationTurn = decision.conversationTurn === true;
+    return operationDigest(
+        JSON.stringify({
+            operationId,
+            planId,
+            disposition,
+            decision: { ...decision, approved: !conversationTurn && decision.approved === true, conversationTurn },
+        }),
+    );
+}
+
+/** Workflow replay also needs proof of the retained dispatch fields. */
+export type ReviewReplayPurpose = "decision" | "workflow";
+
+/** Replay only an exact committed operation whose saved decision can still be verified. */
+export function readCommittedReviewOperation(
+    directory: string,
+    reference: ReviewOperationIdentity,
+    decision: ReviewDecision,
+    purpose: ReviewReplayPurpose,
+): AcceptedReviewAnswer | undefined {
+    const { operationId, planId } = reference;
+    const receipt = completedReviewReceipt(directory, operationId, planId, reviewDecisionDigest(reference, decision));
+    if (!receipt) return;
+    try {
+        const answer = receipt.reviewResultDigest
+            ? readVerifiedReviewResult(directory, receipt)
+            : readLegacyReviewResult(directory, receipt, decision, purpose);
+        if (answer) return answer;
+    } catch (cause) {
+        throw new Error("The saved Plan review result is temporarily unavailable.", { cause });
+    }
+    throw new Error("The saved Plan review result is temporarily unavailable.");
+}
+
+function completedReviewReceipt(
+    directory: string,
+    operationId: string,
+    planId: string,
+    digest?: string,
+): Receipt | undefined {
+    try {
+        const receipt = readRegisteredOperationReceipt(directory, operationId, planId, digest);
+        if (
+            receipt?.outcome.status === "completed" &&
+            (receipt.outcome.planId === undefined || receipt.outcome.planId === planId) &&
+            !existsSync(effectPath(directory))
+        )
+            return receipt;
+    } catch {
+        return undefined;
+    }
+}
+
+function readVerifiedReviewResult(directory: string, receipt: Receipt): AcceptedReviewAnswer | undefined {
+    const path = operationReceiptResultPath(directory, receipt.operationId, "sequence-review-results");
+    if (existsSync(path)) {
+        const result = verifyCompletedSequenceApproval(receipt, readSequenceResultEvidence(path));
+        return result && { kind: "sequence", result: projectSequenceOperationResult(result) };
+    }
+    const result = readVerifiedIndividualReviewResult(directory, receipt);
+    return result && { kind: "individual", result };
+}
+
+/** Recover only the fields proven by the original input and the legacy committed checkpoint. */
+function readLegacyReviewResult(
+    directory: string,
+    receipt: Receipt,
+    decision: ReviewDecision,
+    purpose: ReviewReplayPurpose,
+): AcceptedReviewAnswer | undefined {
+    const conversationTurn = decision.conversationTurn === true;
+    const approved = !conversationTurn && decision.approved === true;
+    const { approvalAction, documents } = decision;
+    const revision = receipt.outcome.revision;
+    if (!revision) return;
+    const outcome = {
+        approved,
+        ...(conversationTurn && { conversationTurn: true }),
+        ...(approvalAction !== undefined && { approvalAction }),
+        revision,
+    };
+    // Without an immutable result or display, per-tab feedback cannot prove the rendered Plan names.
+    if (documents?.some(({ feedback }) => feedback)) return;
+    const feedback = documents ? decision.feedback || "" : decision.feedback;
+    const expected = { ...outcome, ...(feedback !== undefined && { feedback }) };
+    const matchesDecision = (result: SharedPlanReviewActionResult | SequenceReviewResult) =>
+        result.approved === approved &&
+        result.conversationTurn === outcome.conversationTurn &&
+        result.approvalAction === approvalAction &&
+        result.feedback === feedback;
+
+    if (documents) {
+        const path = operationReceiptResultPath(directory, receipt.operationId, "sequence-review-results");
+        const saved = verifyCompletedSequenceApproval(receipt, readSequenceResultEvidence(path));
+        if (!saved || !matchesDecision(saved)) return;
+        // Only Approve for Later can continue a workflow without the original handoff fields.
+        if (purpose === "workflow" && (!approved || approvalAction !== "later")) return;
+        return { kind: "sequence", result: expected };
+    }
+
+    const evidence = readVerifiedIndividualReviewEvidence(directory, receipt);
+    if (!evidence || !matchesDecision(evidence.result)) return;
+    const result = { ...expected, planId: normalizePlanId(receipt.planId) };
+    if (!approved) return { kind: "individual", result };
+
+    const proof = evidence.retained;
+    if (
+        !proof ||
+        proof.controllerState?.retainedReviewApprovalId !== receipt.operationId ||
+        typeof proof.markdown !== "string" ||
+        operationHash(proof.markdown) !== revision
+    )
+        return;
+    const { attrs } = parsePlanFrontMatter(proof.markdown);
+    if (attrs.planId !== receipt.planId) return;
+    const planAttrs = projectPlanReviewApproval({ ...attrs, status: "approved" });
+    if (!planAttrs) return;
+    return { kind: "individual", result: { ...result, planAttrs } };
 }
 
 /** Confirm delivery for older clients that only need a yes or no. */
@@ -884,10 +1068,7 @@ interface PlanReviewOperationResult {
 /** Bind the owner-written result bytes to the same receipt before its completion. */
 function retainReviewResult<Result>(path: string, result: Result): void {
     const scope = operations.getStore();
-    if (!scope?.receipt.reviewAnswerDigest) {
-        writeJsonAtomically(path, result);
-        return;
-    }
+    if (!scope) return;
     const { directory, receipt: intended } = scope;
     const receipt = readRegisteredOperationReceipt(directory, intended.operationId, intended.planId, intended.digest);
     if (!receipt || receipt.reviewAnswerDigest !== intended.reviewAnswerDigest)
@@ -917,26 +1098,28 @@ export function retainPlanReviewOperationResult(
 
 /** Read checkout proof for the active operation so a retry can finish the same write. */
 export function readPendingRetainedReview(): PlanReviewOperationResult | undefined {
+    const scope = operations.getStore();
     const path = currentOperationReceiptResultPath("plan-review-results");
-    return path ? readRetainedReviewCommit(path) : undefined;
+    if (!scope || !path || !existsSync(path)) return;
+    const { operationId, planId, digest } = scope.receipt;
+    const receipt = readRegisteredOperationReceipt(scope.directory, operationId, planId, digest);
+    const evidence = receipt && readVerifiedIndividualReviewEvidence(scope.directory, receipt);
+    if (!evidence) throw new Error("The staged Plan review result is temporarily unavailable.");
+    if (evidence.retained) return { ...evidence, result: projectStoredPlanReviewResult(evidence.result) };
 }
 
 /** Check whether an operation staged proof of a retained checkout write. */
 export function hasRetainedReviewCommit(directory: string, operationId: string): boolean {
-    return Boolean(readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results")));
+    const path = operationReceiptResultPath(directory, operationId, "plan-review-results");
+    if (!existsSync(path)) return false;
+    const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
+    return Boolean(operation.retained);
 }
 
 /** Read the exact controller proof retained by a completed checkout operation. */
 export function readCommittedRetainedReviewProof(directory: string, operationId: string, planId: string) {
-    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed") return undefined;
-    return readRetainedReviewCommit(operationReceiptResultPath(directory, operationId, "plan-review-results"))
-        ?.retained;
-}
-
-function readRetainedReviewCommit(path: string): PlanReviewOperationResult | undefined {
-    if (!existsSync(path)) return undefined;
-    const operation: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
-    return operation.retained ? { ...operation, result: projectStoredPlanReviewResult(operation.result) } : undefined;
+    const receipt = completedReviewReceipt(directory, operationId, planId);
+    return receipt && readVerifiedIndividualReviewEvidence(directory, receipt)?.retained;
 }
 
 /** Replay a completed decision using the revision from its original receipt. */
@@ -945,15 +1128,42 @@ export function readPlanReviewOperationResult(
     operationId: string,
     planId: string,
 ): SharedPlanReviewActionResult | undefined {
-    const receipt = inspectOperationReceipt(directory, operationId, planId);
-    if (receipt.status !== "completed") return undefined;
-    const path = operationReceiptResultPath(directory, operationId, "plan-review-results");
-    if (!existsSync(path)) return undefined;
-    const { result }: PlanReviewOperationResult = JSON.parse(readFileSync(path, "utf8"));
+    const receipt = completedReviewReceipt(directory, operationId, planId);
+    return receipt && readVerifiedIndividualReviewResult(directory, receipt);
+}
+
+function readVerifiedIndividualReviewEvidence(
+    directory: string,
+    receipt: Receipt,
+): PlanReviewOperationResult | undefined {
+    const path = operationReceiptResultPath(directory, receipt.operationId, "plan-review-results");
+    if (!existsSync(path)) return;
+    const serialized = readFileSync(path, "utf8");
+    if (receipt.reviewResultDigest && operationHash(serialized) !== receipt.reviewResultDigest) return;
+    const { result, retained }: PlanReviewOperationResult = JSON.parse(serialized);
+    const revision = receipt.outcome.revision ?? retained?.afterRevision;
+    if (
+        !result ||
+        !isAcceptedReviewResult(result) ||
+        (result.planId !== undefined && result.planId !== receipt.planId) ||
+        (revision !== undefined && result.revision !== undefined && result.revision !== revision) ||
+        (retained && (retained.planId !== receipt.planId || retained.afterRevision !== revision))
+    )
+        return;
+    return { result, retained };
+}
+
+function readVerifiedIndividualReviewResult(
+    directory: string,
+    receipt: Receipt,
+): SharedPlanReviewActionResult | undefined {
+    const evidence = readVerifiedIndividualReviewEvidence(directory, receipt);
+    if (!evidence) return;
+    if (!receipt.reviewResultDigest) return;
     return {
-        ...projectStoredPlanReviewResult(result),
-        planId: normalizePlanId(planId),
-        revision: receipt.revision,
+        ...projectStoredPlanReviewResult(evidence.result),
+        planId: normalizePlanId(receipt.planId),
+        revision: receipt.outcome.revision,
     };
 }
 
@@ -990,7 +1200,16 @@ interface SequenceWorkflowOutcome {
     images?: { base64: string; mimeType: string }[];
 }
 
+/** An exact saved member generation captured by Sequence approval. */
+export interface SequenceApprovalMember extends ProjectPlanLifecycleResult {
+    planName: string;
+    meaning?: string;
+    meaningVersion?: "reviewed-markdown";
+}
+
 export interface SequenceReviewResult {
+    approvalMembers?: SequenceApprovalMember[];
+    approvalOperationId?: string;
     conversationTurn?: boolean;
     approved: boolean;
     feedback?: string;
@@ -1003,16 +1222,6 @@ export interface SequenceReviewResult {
 
 interface SequenceOperationResult extends BatchOperationIntent {
     result: SequenceReviewResult & { planAttrs?: PlanFrontMatter };
-}
-
-export function findSequenceReviewOperationResult(
-    directory: string,
-    operationId: string,
-    planId: string,
-): SequenceReviewResult | undefined {
-    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed") return undefined;
-    if (!existsSync(operationReceiptResultPath(directory, operationId, "sequence-review-results"))) return undefined;
-    return readSequenceOperationResult(directory, operationId, planId);
 }
 
 export function retainSequenceOperationResult(result: SequenceReviewResult): void {
@@ -1088,8 +1297,15 @@ export function verifyRetainedSequenceOperationResult(
                 2,
             )}\n`,
         ) === receipt.reviewResultDigest;
-    if (receipt.reviewAnswerDigest && receipt.reviewResultDigest !== storedDigest && !rewroteLegacyResult)
+    if (receipt.reviewResultDigest && receipt.reviewResultDigest !== storedDigest && !rewroteLegacyResult)
         throw new Error("Retained Sequence operation result changed.");
+
+    const verifiedResult = Boolean(expectedResultDigest || receipt.reviewResultDigest);
+    if (
+        retained.result.approvalOperationId !== undefined &&
+        (!verifiedResult || retained.result.approvalOperationId !== operationId)
+    )
+        throw new Error("Retained Sequence approval evidence is unavailable.");
 
     if (apply) {
         let resultDigest = storedDigest;
@@ -1099,7 +1315,34 @@ export function verifyRetainedSequenceOperationResult(
             writeTextAtomically(path, enriched);
             resultDigest = operationHash(enriched);
         }
-        const digestChanged = Boolean(receipt.reviewAnswerDigest && resultDigest !== receipt.reviewResultDigest);
+        const digestChanged = verifiedResult && resultDigest !== receipt.reviewResultDigest;
+        if (
+            receipt.outcome.status === "pending" &&
+            retained.result.approved &&
+            retained.result.approvalOperationId === operationId
+        ) {
+            verifiedSequenceRunApproval(planId, revision, retained.result);
+            const submission = parseBoundSequenceSubmission(receipt.nativeSequenceSubmission, planId, operationId);
+            const registration = readOperationRegistration(directory, operationId);
+            if (!registration.sequenceApprovalPlanId)
+                writeJsonAtomically(operationRegistrationPath(directory, operationId), {
+                    ...registration,
+                    sequenceApprovalPlanId: planId,
+                } satisfies OperationRegistration);
+            writeSequenceApprovalAuthority(directory, planId, {
+                operationId,
+                ...(submission && retained.result.approvalAction === "run" && { pendingSubmission: submission }),
+            });
+        }
+        if (
+            verifiedResult &&
+            receipt.outcome.status === "pending" &&
+            !retained.result.approved &&
+            !retained.result.conversationTurn
+        ) {
+            const previous = observeSequenceApprovalAuthority(directory, planId);
+            if (previous) settleNativeSequenceHandoff(directory, planId, previous.operationId, "superseded");
+        }
         if (receipt.outcome.status === "pending" || digestChanged)
             completeOperationReceipt(
                 directory,
@@ -1116,10 +1359,17 @@ export function readSequenceOperationResult(
     operationId: string,
     planId: string,
 ): SequenceReviewResult {
-    if (inspectOperationReceipt(directory, operationId, planId).status !== "completed")
-        throw new Error("Sequence review has not committed.");
-    const { planAttrs: _legacyAttrs, ...result } = retainedSequenceOperationResult(directory, operationId).result;
-    return result;
+    const receipt = completedReviewReceipt(directory, operationId, planId);
+    if (!receipt) throw new Error("Sequence review has not committed.");
+    const path = operationReceiptResultPath(directory, operationId, "sequence-review-results");
+    const result = verifyCompletedSequenceApproval(receipt, readSequenceResultEvidence(path));
+    if (!result) throw new Error("The saved Sequence review result is temporarily unavailable.");
+    return projectSequenceOperationResult(result);
+}
+
+function projectSequenceOperationResult(result: SequenceOperationResult["result"]): SequenceReviewResult {
+    const { planAttrs: _legacyAttrs, ...publicResult } = result;
+    return publicResult;
 }
 
 /** Return the committed reviewer decision without dispatch metadata or image bytes. */
@@ -1128,13 +1378,11 @@ export function readSequenceReviewOperationResult(
     operationId: string,
     planId: PlanId,
 ): ProjectPlanReviewEventResult {
-    const receipt = inspectOperationReceipt(directory, operationId, planId);
-    if (receipt.status !== "completed" || !receipt.revision) throw new Error("Sequence review has not committed.");
-    const { approved, conversationTurn, feedback, approvalAction, cancellationReason, recoveryRequired } =
-        retainedSequenceOperationResult(directory, operationId).result;
+    const { approved, conversationTurn, feedback, approvalAction, cancellationReason, recoveryRequired, revision } =
+        readSequenceOperationResult(directory, operationId, planId);
     return {
         approved,
-        ...(!cancellationReason && !recoveryRequired && { planId, revision: receipt.revision }),
+        ...(!cancellationReason && !recoveryRequired && { planId, revision }),
         ...(conversationTurn && { conversationTurn }),
         ...(feedback !== undefined && { feedback }),
         ...(approvalAction && { approvalAction }),
@@ -1169,4 +1417,387 @@ function hasSequenceOperationReceipt(directory: string, operationId: string): bo
     if (!/^[a-f0-9-]{36}$/.test(operationId)) return false;
     const receipt = readReceipt(directory, operationId);
     return Boolean(receipt && !receipt.registrationPending);
+}
+
+interface SequenceApprovalAuthority {
+    operationId: string;
+    pendingSubmission?: ReviewAnswerReference;
+    nativeHandoff?: "started" | "superseded";
+}
+
+function sequenceApprovalAuthorityPath(directory: string, planId: string): string {
+    const path = join(directory, "sequence-approvals", `${operationHash(planId)}.json`);
+    assertSafePath(directory, path);
+    return path;
+}
+
+const SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE = "The saved Sequence approval authority is temporarily unavailable.";
+
+interface VerifiedSequenceApprovalAuthority extends SequenceApprovalAuthority {
+    run?: VerifiedSequenceRunApproval;
+}
+
+interface VerifiedSequenceRunApproval {
+    approval: ProjectPlanLifecycleResult;
+    childName: string;
+    members: [SequenceApprovalMember, SequenceApprovalMember, ...SequenceApprovalMember[]];
+}
+
+function verifiedSequenceRunApproval(
+    planId: string,
+    revision: string | undefined,
+    result: SequenceReviewResult,
+): VerifiedSequenceRunApproval | undefined {
+    if (result.approvalAction !== "run") return;
+    const { approvalMembers, workflowOutcome } = result;
+    const [parent, child, ...siblings] = Array.isArray(approvalMembers) ? approvalMembers : [];
+    const approval = workflowOutcome?.approval;
+    if (
+        !result.approved ||
+        result.conversationTurn ||
+        !parent ||
+        !child ||
+        parent.planId !== planId ||
+        parent.revision !== revision ||
+        workflowOutcome?.outcome !== "approved_execute" ||
+        workflowOutcome.planName !== child.planName ||
+        (workflowOutcome.triageMeta && workflowOutcome.triageMeta.planId !== child.planId) ||
+        !approval ||
+        approval.planId !== child.planId ||
+        approval.revision !== child.revision
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+
+    const members: VerifiedSequenceRunApproval["members"] = [parent, child, ...siblings];
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    for (const member of members) {
+        if (
+            !member ||
+            typeof member.planId !== "string" ||
+            normalizePlanId(member.planId) !== member.planId ||
+            typeof member.planName !== "string" ||
+            normalizePackageName(member.planName) !== member.planName ||
+            !isDigest(member.revision) ||
+            ids.has(member.planId) ||
+            names.has(member.planName)
+        )
+            throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+        ids.add(member.planId);
+        names.add(member.planName);
+    }
+
+    // Receipts predating an explicit current-approval pointer prove only the saved member revisions.
+    if (!result.approvalOperationId) {
+        const exactMember = ({ planId, planName, revision }: SequenceApprovalMember) => ({
+            planId,
+            planName,
+            revision,
+        });
+        return {
+            approval,
+            childName: child.planName,
+            members: [exactMember(parent), exactMember(child), ...siblings.map(exactMember)],
+        };
+    }
+    return { approval, childName: child.planName, members };
+}
+
+function sameReviewAnswer(left: ReviewAnswerReference, right: ReviewAnswerReference): boolean {
+    return (
+        left.planId === right.planId &&
+        left.operationId === right.operationId &&
+        left.documentRevision === right.documentRevision &&
+        left.decisionDigest === right.decisionDigest
+    );
+}
+
+/** The current owner pointer is usable only with its own verified approval and pending answer. */
+export function readSequenceApprovalAuthority(
+    directory: string,
+    planId: string,
+    binding: ProjectStoreBinding,
+): VerifiedSequenceApprovalAuthority | undefined {
+    return observeSequenceApprovalAuthority(directory, planId, binding);
+}
+
+function observeSequenceApprovalAuthority(
+    directory: string,
+    planId: string,
+    binding?: ProjectStoreBinding,
+): VerifiedSequenceApprovalAuthority | undefined {
+    const path = sequenceApprovalAuthorityPath(directory, planId);
+    let contents: string;
+    try {
+        contents = readFileSync(path, "utf8");
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+        throw error;
+    }
+    const authority: SequenceApprovalAuthority = JSON.parse(contents);
+    if (
+        typeof authority?.operationId !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(authority.operationId) ||
+        (authority.nativeHandoff !== undefined &&
+            authority.nativeHandoff !== "started" &&
+            authority.nativeHandoff !== "superseded") ||
+        (authority.nativeHandoff !== undefined && authority.pendingSubmission !== undefined)
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    const { operationId } = authority;
+    const { receipt, result } = requireVerifiedSequenceApproval(directory, planId, operationId);
+    if (!result.approved || result.approvalOperationId !== operationId)
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+
+    const stored = parseBoundSequenceSubmission(receipt.nativeSequenceSubmission, planId, operationId);
+    const pending = parseBoundSequenceSubmission(authority.pendingSubmission, planId, operationId);
+    const submission = pending ?? stored;
+    if (
+        (pending && stored && !sameReviewAnswer(pending, stored)) ||
+        (submission && result.approvalAction !== "run") ||
+        (submission && binding && receipt.reviewAnswerDigest !== managedReviewAnswerDigest(binding, submission)) ||
+        (authority.nativeHandoff && result.approvalAction !== "run")
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    const run = verifiedSequenceRunApproval(planId, receipt.outcome.revision, result);
+    return {
+        operationId,
+        ...(run && { run }),
+        ...(authority.nativeHandoff
+            ? { nativeHandoff: authority.nativeHandoff }
+            : submission && { pendingSubmission: submission }),
+    };
+}
+
+function parseBoundSequenceSubmission(
+    submission: ReviewAnswerReference | undefined,
+    planId: string,
+    operationId: string,
+): ReviewAnswerReference | undefined {
+    if (submission === undefined) return;
+    const parsed = parseReviewAnswerReference(submission);
+    if (parsed?.planId !== planId || parsed.operationId !== operationId)
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    return parsed;
+}
+
+function writeSequenceApprovalAuthority(directory: string, planId: string, authority: SequenceApprovalAuthority): void {
+    writeJsonAtomically(sequenceApprovalAuthorityPath(directory, planId), authority);
+}
+
+/** History can establish that authority is required, without selecting a current operation. */
+function hasAuthorityBoundSequenceApproval(directory: string, planId: string, legacyOperationId?: string): boolean {
+    // A legacy receipt can prove its own result but cannot establish precedence over another saved review.
+    const includeLegacy = legacyOperationId !== undefined;
+    return (
+        operationRecordIds(directory, "operation-identities").some(
+            (operationId) =>
+                operationId !== legacyOperationId &&
+                registeredSequenceApprovalForPlan(directory, planId, operationId, includeLegacy),
+        ) ||
+        operationRecordIds(directory, "sequence-review-results").some(
+            (operationId) =>
+                operationId !== legacyOperationId &&
+                isAuthorityBoundSequenceApproval(directory, planId, operationId, includeLegacy),
+        )
+    );
+}
+
+function operationRecordIds(directory: string, kind: "sequence-review-results" | "operation-identities"): string[] {
+    const path = join(directory, kind);
+    assertSafePath(directory, path);
+    try {
+        return readdirSync(path).flatMap((entry) => {
+            const operationId = /^([a-f0-9-]{36})\.json$/.exec(entry)?.[1];
+            return operationId ? [operationId] : [];
+        });
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+        throw error;
+    }
+}
+
+function registeredSequenceApprovalForPlan(
+    directory: string,
+    planId: string,
+    operationId: string,
+    includeLegacy = false,
+): boolean {
+    let registration: OperationRegistration;
+    let receipt: Receipt | null;
+    try {
+        registration = readOperationRegistration(directory, operationId);
+        if (registration.sequenceApprovalPlanId !== undefined) return registration.sequenceApprovalPlanId === planId;
+        // Older registrations have only a digest. A completed native receipt still identifies its Sequence.
+        receipt = readReceipt(directory, operationId);
+    } catch {
+        // Without a result or a readable registration or receipt there is no Plan binding to use.
+        return false;
+    }
+    if (receipt?.planId !== planId || receipt.outcome.status !== "completed" || receipt.digest !== registration.digest)
+        return false;
+    return Boolean(
+        (includeLegacy && receipt.reviewResultDigest) ||
+        parseBoundSequenceSubmission(receipt.nativeSequenceSubmission, planId, operationId),
+    );
+}
+
+function readSequenceApprovalPlanHint(directory: string, operationId: string): string | undefined {
+    try {
+        return readOperationRegistration(directory, operationId).sequenceApprovalPlanId;
+    } catch {
+        return undefined;
+    }
+}
+
+function isAuthorityBoundSequenceApproval(
+    directory: string,
+    planId: string,
+    operationId: string,
+    includeLegacy = false,
+): boolean {
+    const hintedPlan = readSequenceApprovalPlanHint(directory, operationId);
+    if (hintedPlan !== undefined) return hintedPlan === planId;
+    let evidence: SequenceResultEvidence;
+    try {
+        evidence = readSequenceResultEvidence(
+            operationReceiptResultPath(directory, operationId, "sequence-review-results"),
+        );
+        if (
+            evidence.stored?.operationId !== operationId ||
+            typeof evidence.stored.planId !== "string" ||
+            normalizePlanId(evidence.stored.planId) !== evidence.stored.planId ||
+            !isDigest(evidence.stored.digest) ||
+            typeof evidence.stored.result?.approved !== "boolean"
+        )
+            throw new Error("Sequence review result is unavailable.");
+    } catch (error) {
+        const receipt = readReceipt(directory, operationId);
+        if (receipt && (receipt.planId !== planId || receipt.outcome.status !== "completed")) return false;
+        throw error;
+    }
+    // The sidecar identifies the Plan before receipt access. A receipt identifies the Plan if its sidecar fails.
+    if (evidence.stored.planId !== planId) return false;
+    const receipt = readRegisteredOperationReceipt(directory, operationId);
+    if (!receipt) throw new Error("Sequence review receipt is unavailable.");
+    if (receipt.planId !== planId || receipt.outcome.status !== "completed") return false;
+    const completed = verifyCompletedSequenceApproval(receipt, evidence);
+    if (!completed) throw new Error("Sequence review result is unavailable.");
+    return includeLegacy || (completed.approved && completed.approvalOperationId === operationId);
+}
+
+/** A known accepted Sequence answer stays pending while its exact receipt or result cannot be read. */
+export function requireSequenceAnswerEvidence(
+    directory: string,
+    { planId, operationId }: ReviewAnswerReference,
+    binding: ProjectStoreBinding,
+): void {
+    const authority = readSequenceApprovalAuthority(directory, planId, binding);
+    if (
+        authority?.operationId === operationId ||
+        registeredSequenceApprovalForPlan(directory, planId, operationId) ||
+        (existsSync(operationReceiptResultPath(directory, operationId, "sequence-review-results")) &&
+            isAuthorityBoundSequenceApproval(directory, planId, operationId))
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+}
+
+/** Read the unconsumed submission, including receipts created before native handoffs had a settlement state. */
+export function readPendingSequenceSubmission(
+    directory: string,
+    planId: string,
+    binding: ProjectStoreBinding,
+): ReviewAnswerReference | undefined {
+    const authority = readSequenceApprovalAuthority(directory, planId, binding);
+    if (!authority && hasAuthorityBoundSequenceApproval(directory, planId))
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    return authority?.pendingSubmission;
+}
+
+/** Arm an accepted Workspace or native answer for the same local dispatch path. */
+export function retainNativeSequenceHandoff(
+    directory: string,
+    submission: ReviewAnswerReference,
+    binding: ProjectStoreBinding,
+): void {
+    const { planId, operationId } = submission;
+    const authority = readSequenceApprovalAuthority(directory, planId, binding);
+    if (authority?.operationId === operationId && !authority.nativeHandoff && !authority.pendingSubmission)
+        writeSequenceApprovalAuthority(directory, planId, { operationId, pendingSubmission: submission });
+}
+
+export function settleNativeSequenceHandoff(
+    directory: string,
+    planId: string,
+    operationId: string,
+    state: "started" | "superseded",
+    binding?: ProjectStoreBinding,
+): void {
+    const authority = observeSequenceApprovalAuthority(directory, planId, binding);
+    if (authority?.operationId === operationId && authority.pendingSubmission)
+        writeSequenceApprovalAuthority(directory, planId, { operationId, nativeHandoff: state });
+}
+
+export function readCurrentSequenceApproval(
+    directory: string,
+    planId: string,
+    operationId: string,
+    binding: ProjectStoreBinding,
+): VerifiedSequenceRunApproval | undefined {
+    const authority = readSequenceApprovalAuthority(directory, planId, binding);
+    if (authority) return authority.operationId === operationId && !authority.nativeHandoff ? authority.run : undefined;
+    const { receipt, result } = requireVerifiedSequenceApproval(directory, planId, operationId);
+    if (
+        result.approvalOperationId ||
+        receipt.nativeSequenceSubmission ||
+        readOperationRegistration(directory, operationId).sequenceApprovalPlanId ||
+        hasAuthorityBoundSequenceApproval(directory, planId, operationId)
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    return verifiedSequenceRunApproval(planId, receipt.outcome.revision, result);
+}
+
+function requireVerifiedSequenceApproval(directory: string, planId: string, operationId: string) {
+    const receipt = readRegisteredOperationReceipt(directory, operationId, planId);
+    if (
+        receipt?.outcome.status !== "completed" ||
+        !receipt.reviewResultDigest ||
+        (receipt.outcome.planId && receipt.outcome.planId !== planId)
+    )
+        throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    const path = operationReceiptResultPath(directory, operationId, "sequence-review-results");
+    if (!existsSync(path)) throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    const result = verifyCompletedSequenceApproval(receipt, readSequenceResultEvidence(path));
+    if (!result) throw new Error(SEQUENCE_APPROVAL_AUTHORITY_UNAVAILABLE);
+    return { receipt, result };
+}
+
+interface SequenceResultEvidence {
+    serialized: string;
+    stored: SequenceOperationResult;
+}
+
+function readSequenceResultEvidence(path: string): SequenceResultEvidence {
+    const serialized = readFileSync(path, "utf8");
+    return { serialized, stored: JSON.parse(serialized) };
+}
+
+function verifyCompletedSequenceApproval(
+    receipt: Receipt,
+    { serialized, stored }: SequenceResultEvidence,
+): SequenceReviewResult | undefined {
+    if (receipt.reviewResultDigest && operationHash(serialized) !== receipt.reviewResultDigest) return;
+    const { result } = stored;
+    if (
+        !result ||
+        !isAcceptedReviewResult(result) ||
+        stored.operationId !== receipt.operationId ||
+        stored.planId !== receipt.planId ||
+        stored.digest !== receipt.digest ||
+        result.revision !== receipt.outcome.revision ||
+        (result.approvalOperationId &&
+            (!receipt.reviewResultDigest || result.approvalOperationId !== receipt.operationId))
+    )
+        return;
+    return result;
 }

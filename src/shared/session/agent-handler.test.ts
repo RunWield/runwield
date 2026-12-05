@@ -2,7 +2,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "../../tools/plan-written.ts";
-import { applySharedPlanReviewDecision } from "../testing/plan-query-fixture.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { join } from "node:path";
