@@ -1,6 +1,4 @@
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-
+/** Failure categories used by native Session status and validation recovery. */
 export type ClaudeCliBackendErrorKind =
     | "missing_executable"
     | "auth_failed"
@@ -10,7 +8,8 @@ export type ClaudeCliBackendErrorKind =
     | "bridge_disconnected"
     | "canceled";
 
-export interface ClaudeCliBackendStatusEntry {
+/** Versioned error information stored in the Session transcript. */
+interface ClaudeCliBackendStatusEntry {
     version: 1;
     backend: "claude-cli";
     kind: ClaudeCliBackendErrorKind;
@@ -20,7 +19,8 @@ export interface ClaudeCliBackendStatusEntry {
     attemptId?: string;
 }
 
-export interface BackendStatusOptions {
+/** Observed failure details used to build a sanitized status. */
+interface BackendStatusOptions {
     exitCode?: number | null;
     message?: string;
     requestId?: string;
@@ -47,10 +47,12 @@ const URL = /https?:\/\/\S+/gi;
 const CLAUDE_USAGE_URL = /^https:\/\/claude\.ai\/settings\/usage(?:\?from=cc_cli_limit_message)?$/i;
 const MAX_MESSAGE_LENGTH = 1024;
 
+/** Typed Claude backend failure with a display-safe message. */
 export class ClaudeCliBackendError extends Error {
     readonly kind: ClaudeCliBackendErrorKind;
     readonly exitCode: number | null;
 
+    /** Create the error from the same sanitized status shown to the user. */
     constructor(kind: ClaudeCliBackendErrorKind, options: BackendStatusOptions = {}) {
         const status = buildBackendStatusEntry(kind, options);
         super(status.message);
@@ -60,6 +62,7 @@ export class ClaudeCliBackendError extends Error {
     }
 }
 
+/** Build the durable, redacted status for a Claude turn failure. */
 export function buildBackendStatusEntry(
     kind: ClaudeCliBackendErrorKind,
     options: BackendStatusOptions = {},
@@ -75,6 +78,7 @@ export function buildBackendStatusEntry(
     };
 }
 
+/** Keep display-safe diagnostics and the Claude usage page link. */
 export function sanitizeStderrForDisplay(stderr: string): string {
     const lines = stderr
         .split(/\r?\n/)
@@ -88,19 +92,12 @@ export function sanitizeStderrForDisplay(stderr: string): string {
     return joined.length > MAX_MESSAGE_LENGTH ? `${joined.slice(0, MAX_MESSAGE_LENGTH)}…` : joined;
 }
 
-export function emitBackendStatus(
-    hostedSession: HostedSession | undefined,
-    sessionManager: SessionManager,
-    entry: ClaudeCliBackendStatusEntry,
-): void {
-    sessionManager.appendCustomEntry("runwield.backend_status", entry);
-    emitSystemStatus(hostedSession, entry.message, { level: backendStatusLevel(entry.kind) });
-}
-
+/** Use warnings for cancellation and bridge disconnects. */
 export function backendStatusLevel(kind: ClaudeCliBackendErrorKind): "warning" | "error" {
     return kind === "canceled" || kind === "bridge_disconnected" ? "warning" : "error";
 }
 
+/** Redact credentials and bound the message saved in the Session. */
 function sanitizePersistedMessage(message: string, kind: ClaudeCliBackendErrorKind): string {
     const sanitized = sanitizeStderrForDisplay(message).replace(
         /`[^`]*(?:claude|RUNWIELD|HOME|PATH|TOKEN|KEY)[^`]*`/gi,

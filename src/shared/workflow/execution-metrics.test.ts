@@ -10,7 +10,6 @@ import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixtu
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { parseClaudeCliStream } from "../session/backends/claude-cli/stream-parser.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
@@ -870,67 +869,6 @@ test("manual compaction has an auxiliary start before usage and reports unavaila
         const settledReport = new UsageReporter().query([projectRoot], period, "UTC");
         assertEquals(settledReport.totals.activeDays, 0);
         assertEquals(settledReport.totals.tokens.exclusions > 0, true);
-    });
-});
-
-test("two Claude results persist once each and report only turn usage and cost deltas", async () => {
-    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const recorder = sessionExecutionRecording.create({ projectRoot, backend: "claude-cli" });
-        await recorder.recordExecutionStart();
-        const pending: Promise<void>[] = [];
-        const text = [
-            {
-                type: "result",
-                result: "",
-                usage: {
-                    input_tokens: 3,
-                    output_tokens: 4,
-                    cache_read_input_tokens: 0,
-                    cache_creation_input_tokens: 0,
-                },
-                total_cost_usd: 0.25,
-                modelUsage: { sonnet: { inputTokens: 300, outputTokens: 400, costUSD: 25 } },
-            },
-            {
-                type: "result",
-                result: "",
-                usage: {
-                    input_tokens: 5,
-                    output_tokens: 6,
-                    cache_read_input_tokens: 0,
-                    cache_creation_input_tokens: 0,
-                },
-                total_cost_usd: 0.75,
-                modelUsage: { sonnet: { inputTokens: 800, outputTokens: 1000, costUSD: 75 } },
-            },
-        ]
-            .map((row) => JSON.stringify(row))
-            .join("\n");
-        await parseClaudeCliStream(new Blob([text]).stream(), {
-            onDelta: () => {},
-            onUsage: (observation) => {
-                const usage = {
-                    ...observation.usage,
-                    sourceId: observation.sourceId,
-                    aggregationBasis: observation.aggregationBasis,
-                    costSource: "reported" as const,
-                };
-                pending.push(recorder.recordModelUsage(usage), recorder.recordModelUsage(usage));
-            },
-        });
-        await Promise.all(pending);
-        await recorder.settleExecution();
-        const rows = (await readMetrics()).filter((row) => row.event === "model_usage");
-        assertEquals(
-            rows.map((row) => row.sourceId),
-            ["claude_turn_total:1", "claude_model_0:1", "claude_turn_total:2", "claude_model_0:2"],
-        );
-        const day = new Date().toISOString().slice(0, 10);
-        const end = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
-        const report = new UsageReporter().query([projectRoot], { start: day, end }, "UTC");
-        assertEquals(report.totals.tokens.value, 18);
-        assertEquals(report.totals.reportedCostUsd.value, 0.75);
-        assertEquals(report.projects[0].coverage.overlappingUsage, 2);
     });
 });
 

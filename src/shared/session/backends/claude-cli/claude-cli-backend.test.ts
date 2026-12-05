@@ -1,4 +1,5 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { writeRuntimeExecutableFixture } from "../../../../testing/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,13 +8,14 @@ import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
+    readdir as fsReaddir,
     rm as fsRm,
     stat as fsStat,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, throws } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../testing/assertions.ts";
 import { join } from "node:path";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -22,12 +24,11 @@ import { withProcessGlobalTestLock } from "../../../../testing/process-global-lo
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { UsageReporter } from "../../../workflow/usage-reporting.ts";
 import { readLatestTaskCompletedOutcome } from "../../../workflow/workflow-results.ts";
-import { prepareClaudeCliCommand, removeClaudeCliPromptFile } from "./command.ts";
-import { ClaudeCliExecutionSession } from "./execution-session.ts";
-import { ClaudeCliBackendError } from "./failure.ts";
-import { parseClaudeCliStream } from "./stream-parser.ts";
+import { ClaudeCliBackendError, openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 
 async function withTempDir(callback: (dir: string) => Promise<void>): Promise<void> {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-claude-backend-"));
@@ -49,10 +50,14 @@ async function withClaudeFixture(callback: (root: string, logPath: string) => Pr
     await withProcessGlobalTestLock(async () => {
         const previousPath = process.env["PATH"];
         const previousLog = process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"];
+        const previousLaunchLog = process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"];
         const previousOutput = process.env["RUNWIELD_CLAUDE_FIXTURE_OUTPUT"];
         const previousStreamFile = process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"];
+        const previousStreamExitCode = process.env["RUNWIELD_CLAUDE_FIXTURE_CAPTURED_STREAM_EXIT_CODE"];
+        const previousDescendantMarker = process.env["RUNWIELD_CLAUDE_FIXTURE_DESCENDANT_MARKER"];
         const previousCalls = process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"];
         const previousExitCode = process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"];
+        const previousPipeFailure = process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"];
         const previousStderr = process.env["RUNWIELD_CLAUDE_FIXTURE_STDERR"];
         const previousMalformed = process.env["RUNWIELD_CLAUDE_FIXTURE_MALFORMED"];
         const previousSleep = process.env["RUNWIELD_CLAUDE_FIXTURE_SLEEP_MS"];
@@ -64,6 +69,7 @@ async function withClaudeFixture(callback: (root: string, logPath: string) => Pr
             await installClaudeFixture(binDir, logPath);
             process.env["PATH"] = `${binDir}${delimiter}${previousPath || ""}`;
             process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"] = logPath;
+            process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"] = `${logPath}.launches`;
             try {
                 await callback(root, logPath);
             } finally {
@@ -71,14 +77,24 @@ async function withClaudeFixture(callback: (root: string, logPath: string) => Pr
                 else process.env["PATH"] = previousPath;
                 if (previousLog === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"] = previousLog;
+                if (previousLaunchLog === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"];
+                else process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"] = previousLaunchLog;
                 if (previousOutput === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_OUTPUT"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_OUTPUT"] = previousOutput;
                 if (previousStreamFile === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"] = previousStreamFile;
+                if (previousStreamExitCode === undefined)
+                    delete process.env["RUNWIELD_CLAUDE_FIXTURE_CAPTURED_STREAM_EXIT_CODE"];
+                else process.env["RUNWIELD_CLAUDE_FIXTURE_CAPTURED_STREAM_EXIT_CODE"] = previousStreamExitCode;
+                if (previousDescendantMarker === undefined)
+                    delete process.env["RUNWIELD_CLAUDE_FIXTURE_DESCENDANT_MARKER"];
+                else process.env["RUNWIELD_CLAUDE_FIXTURE_DESCENDANT_MARKER"] = previousDescendantMarker;
                 if (previousCalls === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = previousCalls;
                 if (previousExitCode === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"] = previousExitCode;
+                if (previousPipeFailure === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"];
+                else process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = previousPipeFailure;
                 if (previousStderr === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_STDERR"];
                 else process.env["RUNWIELD_CLAUDE_FIXTURE_STDERR"] = previousStderr;
                 if (previousMalformed === undefined) delete process.env["RUNWIELD_CLAUDE_FIXTURE_MALFORMED"];
@@ -103,323 +119,6 @@ async function waitForLogText(logPath: string, needle: string): Promise<void> {
     throw new Error(`waitForLogText: ${JSON.stringify(needle)} did not appear in ${logPath} within 10s`);
 }
 
-function streamFromText(text: string): ReadableStream<Uint8Array> {
-    return new ReadableStream({
-        start(controller) {
-            controller.enqueue(new TextEncoder().encode(text));
-            controller.close();
-        },
-    });
-}
-
-test("Claude CLI command uses direct argv with stream-json and no resume", async () => {
-    await withTempDir(async () => {
-        const command = await prepareClaudeCliCommand({ selector: "sonnet", systemPrompt: "system" });
-        try {
-            assertEquals(command.command, "claude");
-            assertEquals(command.args.includes("--output-format"), true);
-            assertEquals(command.args.includes("stream-json"), true);
-            assertEquals(command.args.includes("--no-session-persistence"), true);
-            assertEquals(command.args.includes("--permission-mode"), true);
-            assertEquals(command.args[command.args.indexOf("--permission-mode") + 1], "acceptEdits");
-            assertEquals(command.args.includes("--resume"), false);
-            assertEquals(command.args[command.args.indexOf("--model") + 1], "sonnet");
-        } finally {
-            await removeClaudeCliPromptFile(command);
-        }
-    });
-});
-
-test("Claude CLI command pre-authorizes project and workflow tools", async () => {
-    await withTempDir(async () => {
-        const command = await prepareClaudeCliCommand({
-            selector: "sonnet",
-            systemPrompt: "system",
-            allowedToolNames: [
-                "runwield_triage_report",
-                "runwield_triage_report",
-                "mcp__runwield__runwield_triage_report",
-                "mcp__runwield__web_search",
-                "mcp__runwield__web_fetch",
-                "mcp__runwield__web_code_search",
-                "mcp__runwield__web_docs_search",
-            ],
-        });
-        try {
-            const allowedIndex = command.args.indexOf("--allowedTools");
-            assertEquals(allowedIndex >= 0, true);
-            const allowedTools = command.args.slice(allowedIndex + 1);
-            assertEquals(allowedTools.includes("Read"), true);
-            assertEquals(allowedTools.includes("Write"), true);
-            assertEquals(allowedTools.includes("Edit"), true);
-            assertEquals(allowedTools.includes("MultiEdit"), true);
-            assertEquals(allowedTools.includes("Bash"), true);
-            assertEquals(allowedTools.includes("WebFetch"), false);
-            assertEquals(allowedTools.includes("WebSearch"), false);
-            assertEquals(allowedTools.includes("mcp__runwield__web_search"), true);
-            assertEquals(allowedTools.includes("mcp__runwield__web_fetch"), true);
-            assertEquals(allowedTools.includes("mcp__runwield__web_code_search"), true);
-            assertEquals(allowedTools.includes("mcp__runwield__web_docs_search"), true);
-            assertEquals(allowedTools.includes("EnterWorktree"), true);
-            assertEquals(allowedTools.filter((tool) => tool === "runwield_triage_report").length, 1);
-            assertEquals(allowedTools.includes("mcp__runwield__runwield_triage_report"), true);
-        } finally {
-            await removeClaudeCliPromptFile(command);
-        }
-    });
-});
-
-test("Claude CLI command writes an owner-only appended prompt file", async () => {
-    const command = await prepareClaudeCliCommand({ selector: "opus", systemPrompt: "private prompt" });
-    try {
-        assertEquals(await fsReadFile(command.promptFilePath, "utf8"), "private prompt");
-        const mode = (await fsStat(command.promptFilePath)).mode;
-        if (process.platform !== "win32" && mode !== null) assertEquals(mode & 0o777, 0o600);
-    } finally {
-        await removeClaudeCliPromptFile(command);
-    }
-});
-
-test("Claude Code 2.1.284 captured Read stream pairs native tool progress with terminal usage", async () => {
-    const captured = await fsReadFile(
-        new URL("./fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
-        "utf8",
-    );
-    const calls: string[] = [];
-    const sources: string[] = [];
-    const result = await parseClaudeCliStream(streamFromText(captured), {
-        onDelta: () => {},
-        onNativeToolStart: (call) => calls.push(`start:${call.callId}:${call.toolName}`),
-        onNativeToolResult: (call) => calls.push(`finish:${call.callId}:${call.isError}`),
-        onUsage: (observation) => sources.push(observation.sourceId),
-    });
-    assertEquals(calls, ["start:call_fixture_1:Read", "finish:call_fixture_1:false"]);
-    assertEquals(result.metadata.externalSessionId, "session_fixture_1");
-    assertEquals(result.metadata.usage.inputTokens, 4);
-    assertEquals(result.metadata.usage.outputTokens, 507);
-    assertEquals(result.metadata.isError, false);
-    assertEquals(result.text, "Checking file.\nmint");
-    assertEquals(sources.filter((source) => source === "message_fixture_1").length, 3);
-    assert(sources.includes("claude_turn_total:1"));
-});
-
-interface ClaudeUsageSummary {
-    sourceId: string;
-    cost: number | null;
-    input: number | null;
-    basis: string;
-}
-
-test("Claude result identities and running cost deltas reset for each stream", async () => {
-    const text = [
-        {
-            type: "result",
-            result: "",
-            usage: { input_tokens: 3, output_tokens: 4 },
-            total_cost_usd: 0.25,
-            modelUsage: { sonnet: { inputTokens: 3, outputTokens: 4, costUSD: 0.25 } },
-        },
-        {
-            type: "result",
-            result: "",
-            usage: { input_tokens: 5, output_tokens: 6 },
-            total_cost_usd: 0.75,
-            modelUsage: { sonnet: { inputTokens: 8, outputTokens: 10, costUSD: 0.75 } },
-        },
-    ]
-        .map((row) => JSON.stringify(row))
-        .join("\n");
-    for (let stream = 0; stream < 2; stream++) {
-        const observations: ClaudeUsageSummary[] = [];
-        await parseClaudeCliStream(streamFromText(text), {
-            onDelta: () => {},
-            onUsage: (observation) =>
-                observations.push({
-                    sourceId: observation.sourceId,
-                    cost: observation.usage.costUsd,
-                    input: observation.usage.inputTokens,
-                    basis: observation.aggregationBasis,
-                }),
-        });
-        assertEquals(observations, [
-            { sourceId: "claude_turn_total:1", cost: 0.25, input: 3, basis: "turn" },
-            { sourceId: "claude_model_0:1", cost: 0.25, input: 3, basis: "alternative" },
-            { sourceId: "claude_turn_total:2", cost: 0.5, input: 5, basis: "turn" },
-            { sourceId: "claude_model_0:2", cost: 0.75, input: 8, basis: "alternative" },
-        ]);
-    }
-});
-
-test("Claude CLI parser preserves plain stdout diagnostics as assistant text", async () => {
-    const deltas: string[] = [];
-    const result = await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "visible reply" }] } }),
-                "I'm requesting permission to call runwield_plan_written.",
-            ].join("\n"),
-        ),
-        { onDelta: (delta) => deltas.push(delta.text) },
-    );
-    assertEquals(deltas, ["visible reply", "I'm requesting permission to call runwield_plan_written."]);
-    assertEquals(result.text, "visible replyI'm requesting permission to call runwield_plan_written.");
-    assertEquals(result.metadata.usage.inputTokens, null);
-});
-
-test("Claude CLI parser preserves line breaks in plain assistant stdout", async () => {
-    const deltas: string[] = [];
-    const result = await parseClaudeCliStream(streamFromText("First line\nSecond line\nThird line"), {
-        onDelta: (delta) => deltas.push(delta.text),
-    });
-    assertEquals(deltas, ["First line", "\nSecond line", "\nThird line"]);
-    assertEquals(result.text, "First line\nSecond line\nThird line");
-});
-
-test("Claude CLI parser ignores buffered stdout after an accepted terminal signal", async () => {
-    const deltas: string[] = [];
-    let accepted = false;
-    const result = await parseClaudeCliStream(
-        streamFromText("Visible reply\npost-terminal prose\n{malformed-after-terminal"),
-        {
-            onDelta: (delta) => {
-                deltas.push(delta.text);
-                accepted = true;
-            },
-            isTerminalAccepted: () => accepted,
-        },
-    );
-    assertEquals(deltas, ["Visible reply"]);
-    assertEquals(result.text, "Visible reply");
-    assertEquals(result.metadata.isError, false);
-});
-
-test("Claude CLI parser separates streamed assistant updates across tool calls", async () => {
-    const deltas: string[] = [];
-    const result = await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_delta", delta: { type: "text_delta", text: "Checking." } },
-                }),
-                JSON.stringify({
-                    type: "assistant",
-                    message: {
-                        content: [
-                            { type: "text", text: "Checking." },
-                            { type: "tool_use", name: "Bash" },
-                        ],
-                    },
-                }),
-                JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_delta", delta: { type: "text_delta", text: "Next step." } },
-                }),
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Next step." }] } }),
-                JSON.stringify({ type: "result", result: "Next step." }),
-            ].join("\n"),
-        ),
-        { onDelta: (delta) => deltas.push(delta.text) },
-    );
-    assertEquals(deltas.join(""), "Checking.\nNext step.");
-    assertEquals(result.text, "Checking.\nNext step.");
-});
-
-test("Claude CLI parser keeps plain diagnostics around a matching final result", async () => {
-    const result = await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "visible reply" }] } }),
-                "The routing call needs your approval.",
-                JSON.stringify({
-                    type: "result",
-                    result: "visible reply",
-                    usage: { input_tokens: 1, output_tokens: 2 },
-                }),
-            ].join("\n"),
-        ),
-        { onDelta: () => undefined },
-    );
-    assertEquals(result.text, "visible replyThe routing call needs your approval.");
-    assertEquals(result.metadata.usage.outputTokens, 2);
-});
-
-test("Claude CLI parser streams thinking and text deltas live without duplicating the final message", async () => {
-    const textDeltas: string[] = [];
-    const thinkingDeltas: string[] = [];
-    let thinkingEndCalls = 0;
-    const result = await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
-                }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: {
-                        type: "content_block_delta",
-                        index: 0,
-                        delta: { type: "thinking_delta", thinking: "Let me " },
-                    },
-                }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: {
-                        type: "content_block_delta",
-                        index: 0,
-                        delta: { type: "thinking_delta", thinking: "check." },
-                    },
-                }),
-                JSON.stringify({ type: "stream_event", event: { type: "content_block_stop", index: 0 } }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
-                }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "hel" } },
-                }),
-                JSON.stringify({
-                    type: "stream_event",
-                    event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "lo" } },
-                }),
-                JSON.stringify({ type: "stream_event", event: { type: "content_block_stop", index: 1 } }),
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } }),
-                JSON.stringify({ type: "result", result: "hello", usage: { input_tokens: 1, output_tokens: 2 } }),
-            ].join("\n"),
-        ),
-        {
-            onDelta: (delta) => textDeltas.push(delta.text),
-            onThinkingDelta: (delta) => thinkingDeltas.push(delta.text),
-            onThinkingEnd: () => {
-                thinkingEndCalls += 1;
-            },
-        },
-    );
-    assertEquals(thinkingDeltas, ["Let me ", "check."]);
-    assertEquals(textDeltas, ["hel", "lo"]);
-    assertEquals(thinkingEndCalls, 1);
-    assertEquals(result.text, "hello");
-});
-
-test("Claude CLI parser rejects final text that differs from visible stream", async () => {
-    await assertRejects(
-        () =>
-            parseClaudeCliStream(
-                streamFromText(
-                    `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "a" }] } })}\n${JSON.stringify(
-                        { type: "result", result: "b" },
-                    )}\n`,
-                ),
-                { onDelta: () => undefined },
-            ),
-        Error,
-        "did not match",
-    );
-});
-
 test("Claude CLI execution session appends RunWield transcript entries and sends stdin history", async () => {
     await withClaudeFixture(async (root, logPath) => {
         process.env["RUNWIELD_CLAUDE_FIXTURE_OUTPUT"] = JSON.stringify({
@@ -431,7 +130,7 @@ test("Claude CLI execution session appends RunWield transcript entries and sends
         if (!model) throw new Error("missing claude model");
         const manager = SessionManager.inMemory(root);
         manager.appendMessage({ role: "user", timestamp: Date.now(), content: [{ type: "text", text: "prior" }] });
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -463,7 +162,7 @@ test("Claude CLI delivers steering during a turn without a lifecycle tool", asyn
         process.env["RUNWIELD_CLAUDE_FIXTURE_SLEEP_MS"] = "500";
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -490,11 +189,155 @@ test("Claude CLI delivers steering during a turn without a lifecycle tool", asyn
     });
 });
 
+for (const exitCode of [0, 17]) {
+    test(
+        `Claude CLI preserves pending steering after stdout closes on result and Claude exits ${exitCode}`,
+        {
+            timeout: 20_000,
+        },
+        async () => {
+            await withClaudeFixture(async (root, logPath) => {
+                process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "result-then-stdout-eof";
+                process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"] = String(exitCode);
+                const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+                assert(model);
+                const manager = SessionManager.inMemory(root);
+                const session = await openClaudeCliExecutionSession({
+                    cwd: root,
+                    agentName: "Guide",
+                    agentDisplayName: "Guide",
+                    finalSystemPrompt: "system",
+                    model,
+                    sessionManager: manager,
+                });
+                const run = session.runTurn({ userRequest: "start work" }).catch((error: Error) => error);
+                await waitForLogText(logPath, '"waitingForSteering":true');
+                const startedAt = performance.now();
+                await session.steer("keep this steering");
+                const outcome = await run;
+                assert(
+                    performance.now() - startedAt < 5_000,
+                    "stdout EOF must close stdin before the fixture watchdog",
+                );
+                const log = await fsReadFile(logPath, "utf8");
+                assertStringIncludes(log, '"unacknowledgedSteering"');
+                assertStringIncludes(log, '"stdinEndedAfterResult":true');
+                assertEquals(log.includes('"naturalTimeout"'), false);
+                assertEquals(log.includes('"unexpectedInputAfterResult"'), false);
+                assertEquals(session.isStreaming, false);
+                assertEquals(session.getSteeringMessages(), ["keep this steering"]);
+                if (exitCode === 0) {
+                    assert(Array.isArray(outcome));
+                    const reply = outcome.at(-1);
+                    assert(reply?.role === "assistant");
+                    assertEquals(reply.content, [{ type: "text", text: "The first turn settled." }]);
+                } else {
+                    assert(outcome instanceof ClaudeCliBackendError);
+                    assertEquals([outcome.kind, outcome.exitCode], ["non_zero_exit", exitCode]);
+                    assertEquals(
+                        session.getMessages().map((message) => message.role),
+                        ["user"],
+                    );
+                }
+                delete process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"];
+                delete process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"];
+                await session.runTurn({ userRequest: "continue" });
+                assertEquals(session.getSteeringMessages(), []);
+                assertEquals(
+                    session
+                        .getMessages()
+                        .filter((message) => message.role === "user")
+                        .map((message) => message.content),
+                    [
+                        [{ type: "text", text: "start work" }],
+                        [{ type: "text", text: "continue" }],
+                        [{ type: "text", text: "keep this steering" }],
+                    ],
+                );
+            });
+        },
+    );
+}
+
+test(
+    "Claude CLI settles when a child lingers after closing stdout and receiving stdin EOF",
+    { timeout: 20_000 },
+    async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "linger-after-result";
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            assert(model);
+            const manager = SessionManager.inMemory(root);
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Guide",
+                agentDisplayName: "Guide",
+                finalSystemPrompt: "system",
+                model,
+                sessionManager: manager,
+            });
+            const startedAt = performance.now();
+            const error = await assertRejects(
+                () => session.runTurn({ userRequest: "finish work" }),
+                ClaudeCliBackendError,
+            );
+            assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
+            assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+            const log = await fsReadFile(logPath, "utf8");
+            assertStringIncludes(log, '"stdoutClosedAfterStdin":true');
+            assertEquals(log.includes('"naturalTimeout"'), false);
+            const launch: { args: string[]; pid: number } = JSON.parse(log.split("\n")[0]);
+            assert(Number.isSafeInteger(launch.pid) && launch.pid > 1);
+            await assertClaudeProcessStopped(launch.pid);
+            const promptFlag = launch.args.indexOf("--append-system-prompt-file");
+            assert(promptFlag >= 0);
+            await assertRejects(() => fsStat(launch.args[promptFlag + 1]), Error, "ENOENT");
+            assertEquals(session.isStreaming, false);
+            assertEquals(session.getSteeringMessages(), []);
+            assertEquals(
+                session.getMessages().map((message) => message.role),
+                ["user"],
+            );
+            assertEquals(
+                manager
+                    .getBranch()
+                    .flatMap((entry) =>
+                        entry.type === "custom" && entry.customType === "runwield.backend_status" ? [entry.data] : [],
+                    ),
+                [{ version: 1, backend: "claude-cli", kind: error.kind, exitCode: null, message: error.message }],
+            );
+        });
+    },
+);
+
+test("Claude CLI waits for a late steering acknowledgment while stdout remains open", async () => {
+    await withClaudeFixture(async (root, logPath) => {
+        process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "result-with-late-ack";
+        const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+        assert(model);
+        const session = await openClaudeCliExecutionSession({
+            cwd: root,
+            agentName: "Guide",
+            agentDisplayName: "Guide",
+            finalSystemPrompt: "system",
+            model,
+            sessionManager: SessionManager.inMemory(root),
+        });
+        const run = session.runTurn({ userRequest: "start work" });
+        await waitForLogText(logPath, '"waitingForSteering":true');
+        await session.steer("acknowledge this steering");
+        const messages = await run;
+        assertStringIncludes(await fsReadFile(logPath, "utf8"), '"lateAcknowledgment":true');
+        assertEquals(session.getSteeringMessages(), []);
+        assertEquals(messages.filter((message) => message.role === "user").length, 2);
+    });
+});
+
 test("Claude CLI preserves duplicate steering queued before subprocess startup", async () => {
     await withClaudeFixture(async (root) => {
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -522,7 +365,7 @@ test("Claude CLI recalls pending steering without stopping the turn or replaying
         process.env["RUNWIELD_CLAUDE_FIXTURE_SLEEP_MS"] = "500";
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -546,12 +389,12 @@ test("captured Claude Code 2.1.284 Read stream reaches the execution owner's JSO
     await withClaudeFixture(async (root) => {
         await setCustomSetting("workflowMetrics", true, "project", root);
         process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"] = fileURLToPath(
-            new URL("./fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
+            new URL("../../../../../test-support/fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
         );
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
         const manager = SessionManager.inMemory(root);
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -602,7 +445,7 @@ test("truncated Claude stream preserves observed assistant usage on failure", as
         process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"] = streamPath;
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -642,7 +485,7 @@ test("Claude CLI execution session streams thinking and text runtime events live
         hostedSession.setEventSink((event: { type?: string; delta?: string; messageId?: string }) =>
             events.push(event),
         );
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "planner",
             agentDisplayName: "Plan Designer",
@@ -681,7 +524,7 @@ test("Claude CLI execution metadata is sanitized", async () => {
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         if (!model) throw new Error("missing claude model");
         const manager = SessionManager.inMemory(root);
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -724,7 +567,7 @@ test("^Claude CLI MCP config is additive authenticated and ephemeral$", async ()
             JSON.stringify([{ name: "runwield_task_completed", arguments: { message: "mcp accepted" } }]),
         );
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "engineer",
             agentDisplayName: "Engineer",
@@ -805,7 +648,7 @@ test("^Claude CLI missing executable fails before workflow mutation$", async () 
                     executionStarted: true,
                     executionCwd: root,
                 });
-                const session = new ClaudeCliExecutionSession({
+                const session = await openClaudeCliExecutionSession({
                     cwd: root,
                     agentName: "Engineer",
                     agentDisplayName: "Engineer",
@@ -858,7 +701,7 @@ test("^Claude CLI auth failure is a sanitized visible non-zero exit$", async () 
         hostedSession.setEventSink((event) => {
             if (event.type === "system_status" && "level" in event && event.level) events.push(event.level);
         });
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Engineer",
             agentDisplayName: "Engineer",
@@ -887,6 +730,71 @@ test("^Claude CLI auth failure is a sanitized visible non-zero exit$", async () 
     });
 });
 
+for (const { pipeFailure, stderr, kind, exitCode } of [
+    { pipeFailure: "before-input", stderr: "not signed in", kind: "auth_failed", exitCode: 23 },
+    {
+        pipeFailure: "before-input",
+        stderr: "Anthropic profile login expired · Re-authenticate your Anthropic profile",
+        kind: "auth_failed",
+        exitCode: 17,
+    },
+    {
+        pipeFailure: "before-input",
+        stderr: "Not signed in. Please run /login",
+        kind: "auth_failed",
+        exitCode: 0,
+    },
+    { pipeFailure: "close-stdout", stderr: "not signed in", kind: "auth_failed", exitCode: 23 },
+    { pipeFailure: "close-stdout", stderr: "fixture unavailable", kind: "non_zero_exit", exitCode: 41 },
+] as const) {
+    test(`Claude CLI preserves ${kind} and exit ${exitCode} after ${pipeFailure}`, async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = pipeFailure;
+            process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"] = String(exitCode);
+            process.env["RUNWIELD_CLAUDE_FIXTURE_STDERR"] = stderr;
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            assert(model);
+            const manager = SessionManager.inMemory(root);
+            if (pipeFailure === "before-input") {
+                manager.appendMessage({ role: "user", timestamp: Date.now(), content: "A".repeat(3_000_000) });
+            }
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Engineer",
+                agentDisplayName: "Engineer",
+                finalSystemPrompt: "system",
+                model,
+                sessionManager: manager,
+            });
+            const error = await assertRejects(
+                () => session.runTurn({ userRequest: "continue" }),
+                ClaudeCliBackendError,
+            );
+            assertEquals([error.kind, error.exitCode], [kind, exitCode]);
+            assertStringIncludes(error.message, stderr);
+            const statuses = manager
+                .getBranch()
+                .flatMap((entry) =>
+                    entry.type === "custom" && entry.customType === "runwield.backend_status" ? [entry.data] : [],
+                );
+            assertEquals(statuses, [
+                {
+                    version: 1,
+                    backend: "claude-cli",
+                    kind,
+                    exitCode,
+                    message:
+                        kind === "auth_failed"
+                            ? "Claude Code authentication failed. Sign in to Claude Code, then retry this turn."
+                            : "Claude Code exited before completing the turn.",
+                },
+            ]);
+            if (pipeFailure === "before-input") assertEquals(await fsReadFile(logPath, "utf8"), "");
+            assertEquals(session.isStreaming, false);
+        });
+    });
+}
+
 test("^Claude CLI structured limit failure shows Claude's message$", async () => {
     await withClaudeFixture(async (root) => {
         const limitMessage = "You've hit your monthly spend limit · raise it at claude.ai/settings/usage";
@@ -905,7 +813,7 @@ test("^Claude CLI structured limit failure shows Claude's message$", async () =>
                 events.push(event.message);
             }
         });
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Engineer",
             agentDisplayName: "Engineer",
@@ -930,135 +838,530 @@ test("^Claude CLI structured limit failure shows Claude's message$", async () =>
     });
 });
 
-test("^Claude CLI malformed stream is a typed failure with cleanup$", async () => {
-    await withClaudeFixture(async (root) => {
-        process.env["RUNWIELD_CLAUDE_FIXTURE_MALFORMED"] = "1";
+/** A killed Unix process can remain in the process table while its parent reaps it. */
+async function assertClaudeProcessStopped(pid: number): Promise<void> {
+    if (process.platform === "win32") {
+        throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        return;
+    }
+    const probe = await captureForegroundProcess("/bin/ps", {
+        args: ["-o", "stat=", "-p", String(pid)],
+        cwd: tmpdir(),
+    });
+    const state = new TextDecoder().decode(probe.stdout).trim();
+    assert(state === "" || state.startsWith("Z"), `Owned process ${pid} is still live: ${state}`);
+}
+
+/** Check the real process, its private files, and its bound bridge after the turn becomes idle. */
+async function assertClaudeFixtureReleased(logPath: string): Promise<void> {
+    interface ClaudeFixtureLogEntry {
+        args?: string[];
+        pid?: number;
+        mcp?: { config?: { url: string } };
+    }
+    const rows: ClaudeFixtureLogEntry[] = (await fsReadFile(logPath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const launch = rows.find((row) => row.args);
+    assert(launch?.args && launch.pid);
+    const { args, pid } = launch;
+    await assertClaudeProcessStopped(pid);
+    for (const flag of ["--append-system-prompt-file", "--mcp-config"]) {
+        const index = args.indexOf(flag);
+        assert(index >= 0);
+        await assertRejects(() => fsStat(args[index + 1]), Error, "ENOENT");
+    }
+    const bridgeUrl = rows.find((row) => row.mcp?.config)?.mcp?.config?.url;
+    assert(bridgeUrl);
+    await assertRejects(() => fetch(bridgeUrl), TypeError);
+}
+
+for (const cancellation of [
+    "immediate abort",
+    "immediate dispose",
+    "already-aborted oversized request",
+    "after spawn",
+] as const) {
+    test(`Claude CLI settles ${cancellation} once as a typed cancellation`, async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            await setCustomSetting("workflowMetrics", true, "project", root);
+            process.env["RUNWIELD_CLAUDE_FIXTURE_SLEEP_MS"] = "15000";
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            assert(model);
+            const manager = SessionManager.inMemory(root);
+            const statuses: string[] = [];
+            const hostedSession = new HostedSession({
+                id: `hosted-${crypto.randomUUID()}`,
+                cwd: root,
+                sessionManager: manager,
+                eventSink(event) {
+                    if (event.type === RuntimeEventTypes.SYSTEM_STATUS) statuses.push(event.message);
+                },
+            });
+            const tool = defineTool({
+                name: "read_fixture",
+                label: "Read fixture",
+                description: "Read the disposable test state.",
+                parameters: Type.Object({}),
+                execute: () => Promise.resolve({ content: [{ type: "text", text: "fixture" }], details: {} }),
+            });
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Engineer",
+                agentDisplayName: "Engineer",
+                finalSystemPrompt: "system",
+                model: cancellation === "already-aborted oversized request" ? { ...model, contextWindow: 8 } : model,
+                sessionManager: manager,
+                hostedSession,
+                bridgedTools: [tool],
+            });
+            const matchingTempFiles = async () =>
+                (await fsReaddir(tmpdir())).filter((file) => /^runwield-claude-(?:system|mcp)-/.test(file)).sort();
+            const before = await matchingTempFiles();
+            const requestId = crypto.randomUUID();
+            const failure = assertRejects(
+                () =>
+                    session.runTurn({
+                        userRequest: "cancel this turn",
+                        requestId,
+                        ...(cancellation === "already-aborted oversized request"
+                            ? { signal: AbortSignal.abort("stop now"), requireContextFit: true }
+                            : {}),
+                    }),
+                ClaudeCliBackendError,
+            );
+            if (cancellation === "immediate abort") session.abort();
+            if (cancellation === "immediate dispose") session.dispose();
+            let abortStartedAt: number | undefined;
+            if (cancellation === "after spawn") {
+                await waitForLogText(logPath, '"sleepStarted":true');
+                abortStartedAt = performance.now();
+                session.abort();
+            }
+            const error = await failure;
+            if (abortStartedAt !== undefined) {
+                assert(performance.now() - abortStartedAt < 5_000, "abort must preempt the fixture's 15-second wait");
+                assertEquals((await fsReadFile(logPath, "utf8")).includes('"naturalTimeout"'), false);
+            }
+            assertEquals(error.kind, "canceled");
+            assertEquals(session.isStreaming, false);
+            const statusEntries = manager
+                .getBranch()
+                .flatMap((entry) =>
+                    entry.type === "custom" && entry.customType === "runwield.backend_status" ? [entry.data] : [],
+                );
+            assertEquals(statusEntries, [
+                {
+                    version: 1,
+                    backend: "claude-cli",
+                    kind: "canceled",
+                    exitCode: error.exitCode,
+                    message: error.message,
+                    requestId,
+                },
+            ]);
+            assertEquals(statuses, [error.message]);
+            if (cancellation === "after spawn") {
+                assertEquals(await fsReadFile(`${logPath}.launches`, "utf8"), "started\n");
+                await assertClaudeFixtureReleased(logPath);
+            } else {
+                assertEquals(error.exitCode, null);
+                await assertRejects(() => fsStat(`${logPath}.launches`), Error, "ENOENT");
+                assertEquals(await fsReadFile(logPath, "utf8"), "");
+                assertEquals(session.getMessages(), []);
+            }
+            assertEquals(await matchingTempFiles(), before);
+            const records = (await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8"))
+                .trim()
+                .split("\n")
+                .map((line): { event: string; reason?: string; outcome?: string; requestId?: string } =>
+                    JSON.parse(line),
+                )
+                .filter((row) => row.event === "execution_finished");
+            assertEquals(
+                records.map((row) => [row.requestId, row.outcome, row.reason]),
+                [[requestId, "canceled", "canceled"]],
+            );
+        });
+    });
+}
+
+for (const failure of ["malformed line", "stdout closed before result"] as const) {
+    test(`Claude CLI stays busy until the child and bridge settle after ${failure}`, async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            process.env["RUNWIELD_CLAUDE_FIXTURE_MALFORMED"] = "15000";
+            if (failure === "stdout closed before result")
+                process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "close-stdout";
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            if (!model) throw new Error("missing claude model");
+            const manager = SessionManager.inMemory(root);
+            const hostedSession = new HostedSession({
+                id: `hosted-${crypto.randomUUID()}`,
+                cwd: root,
+                sessionManager: manager as never,
+            });
+            hostedSession.setActiveExecutionWorkflow({
+                planName: "quick-fix",
+                triageMeta: { classification: "QUICK_FIX" },
+                executionAgent: "engineer",
+                executionStarted: true,
+                executionCwd: root,
+            });
+            const taskTool = createTaskCompletedTool({ hostedSession, agentName: "Engineer" });
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Engineer",
+                agentDisplayName: "Engineer",
+                finalSystemPrompt: "system",
+                model,
+                sessionManager: manager,
+                hostedSession,
+                bridgedTools: [taskTool],
+            });
+            const busyDuringFailure: boolean[] = [];
+            hostedSession.setEventSink((event) => {
+                if (event.type === RuntimeEventTypes.SYSTEM_STATUS) {
+                    queueMicrotask(() => busyDuringFailure.push(session.isStreaming));
+                }
+            });
+            const error = await assertRejects(
+                () => session.runTurn({ userRequest: "malformed" }),
+                ClaudeCliBackendError,
+            );
+            assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
+            const entries = manager.getBranch();
+            assertEquals(
+                entries.some(
+                    (entry) =>
+                        entry.type === "custom" &&
+                        entry.customType === "runwield.backend_status" &&
+                        (entry as { data?: { kind?: string } }).data?.kind === "malformed_stream",
+                ),
+                true,
+            );
+            assertEquals(busyDuringFailure, [true]);
+            assertEquals(session.isStreaming, false);
+            assertEquals((await fsReadFile(logPath, "utf8")).includes('"naturalTimeout"'), false);
+            await assertClaudeFixtureReleased(logPath);
+        });
+    });
+}
+
+/** Configure a captured stdout stream and a genuine child exit code. */
+async function writeClaudeStreamFixture(root: string, frames: string[], exitCode: number): Promise<void> {
+    const path = join(root, "frames.jsonl");
+    await fsWriteFile(path, frames.length ? `${frames.join("\n")}\n` : "");
+    process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"] = path;
+    process.env["RUNWIELD_CLAUDE_FIXTURE_CAPTURED_STREAM_EXIT_CODE"] = String(exitCode);
+}
+
+test("Claude CLI retires a child that closes stdout while a large replay is blocked", { timeout: 20_000 }, async () => {
+    await withClaudeFixture(async (root, logPath) => {
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
-        if (!model) throw new Error("missing claude model");
+        assert(model);
         const manager = SessionManager.inMemory(root);
-        const hostedSession = new HostedSession({
-            id: `hosted-${crypto.randomUUID()}`,
-            cwd: root,
-            sessionManager: manager as never,
-        });
-        hostedSession.setActiveExecutionWorkflow({
-            planName: "quick-fix",
-            triageMeta: { classification: "QUICK_FIX" },
-            executionAgent: "engineer",
-            executionStarted: true,
-            executionCwd: root,
-        });
-        const taskTool = createTaskCompletedTool({ hostedSession, agentName: "Engineer" });
-        const session = new ClaudeCliExecutionSession({
+        const replay = "A".repeat(3_000_000);
+        manager.appendMessage({ role: "user", timestamp: Date.now(), content: replay });
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Engineer",
             agentDisplayName: "Engineer",
             finalSystemPrompt: "system",
             model,
             sessionManager: manager,
-            hostedSession,
-            bridgedTools: [taskTool],
         });
-        const error = await assertRejects(() => session.runTurn({ userRequest: "malformed" }), ClaudeCliBackendError);
-        assertEquals(error.kind, "malformed_stream");
-        const entries = manager.getBranch();
+        process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "close-before-input";
+        const startedAt = performance.now();
+        const error = await assertRejects(
+            () => session.runTurn({ userRequest: "blocked request" }),
+            ClaudeCliBackendError,
+        );
+        assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
+        assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+        const log = await fsReadFile(logPath, "utf8");
+        assertStringIncludes(log, '"stdoutCloseBeforeInput":true');
+        assertEquals(log.includes('"naturalTimeout"'), false);
+        const pid = Number(log.match(/"pid":(\d+)/)?.[1]);
+        assert(Number.isSafeInteger(pid) && pid > 1);
+        await assertClaudeProcessStopped(pid);
+        assertEquals(session.getMessages().length, 1);
+        assertEquals(session.isStreaming, false);
+
+        delete process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"];
+        const messages = await session.runTurn({ userRequest: "retry the request" });
         assertEquals(
-            entries.some(
-                (entry) =>
-                    entry.type === "custom" &&
-                    entry.customType === "runwield.backend_status" &&
-                    (entry as { data?: { kind?: string } }).data?.kind === "malformed_stream",
-            ),
-            true,
+            messages.map((message) => message.role),
+            ["user", "user", "assistant"],
         );
-        const logEntry = JSON.parse(
-            (await fsReadFile(process.env["RUNWIELD_CLAUDE_FIXTURE_LOG"] || "", "utf8")).trim().split("\n")[0],
-        );
-        const promptPath = logEntry.args[logEntry.args.indexOf("--append-system-prompt-file") + 1];
-        const mcpPath = logEntry.args[logEntry.args.indexOf("--mcp-config") + 1];
-        await assertRejects(() => fsStat(promptPath), Error, "ENOENT");
-        await assertRejects(() => fsStat(mcpPath), Error, "ENOENT");
+        assertEquals(session.isStreaming, false);
     });
 });
 
-test("Claude stream exposes native tool results and alternative per-model usage", async () => {
-    const calls: string[] = [];
-    const usage: Array<{ sourceId: string; aggregationBasis: string; inputTokens: number | null }> = [];
-    await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({
-                    type: "assistant",
-                    message: {
-                        id: "msg_1",
-                        model: "claude-sonnet",
-                        usage: { input_tokens: 0, output_tokens: 3 },
-                        content: [
-                            { type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "/private" } },
-                            {
-                                type: "text",
-                                text: "done",
-                            },
-                        ],
-                    },
-                }),
-                JSON.stringify({
-                    type: "user",
-                    message: {
-                        content: [
-                            { type: "tool_result", tool_use_id: "toolu_1", content: "private result", is_error: false },
-                        ],
-                    },
-                }),
-                JSON.stringify({
-                    type: "result",
-                    result: "done",
-                    total_cost_usd: 0.1,
-                    usage: { input_tokens: 10, output_tokens: 5 },
-                    modelUsage: { "claude-sonnet": { inputTokens: 8, outputTokens: 5, costUSD: 0.08 } },
-                }),
-            ].join("\n"),
-        ),
-        {
-            onDelta: () => {},
-            onNativeToolStart: (call) => calls.push(`start:${call.callId}`),
-            onNativeToolResult: (result) => calls.push(`end:${result.callId}`),
-            onUsage: (observation) =>
-                usage.push({
-                    sourceId: observation.sourceId,
-                    aggregationBasis: observation.aggregationBasis,
-                    inputTokens: observation.usage.inputTokens,
-                }),
-        },
-    );
-    assertEquals(calls, ["start:toolu_1", "end:toolu_1"]);
-    assertEquals(
-        usage.map((entry) => [entry.aggregationBasis, entry.inputTokens]),
-        [
-            ["alternative", 0],
-            ["turn", 10],
-            ["alternative", 8],
+interface ClaudeFailureFixture {
+    label: string;
+    frames: string[];
+    exitCode: number;
+    kind: "malformed_stream" | "auth_failed" | "non_zero_exit";
+    recordedCode: number | null;
+    beforeInput?: boolean;
+    stderr?: string;
+}
+
+const claudeFailureFixtures: ClaudeFailureFixture[] = [
+    {
+        label: "numeric terminal result",
+        frames: ['{"type":"result","result":123}'],
+        exitCode: 0,
+        kind: "malformed_stream",
+        recordedCode: null,
+    },
+    {
+        label: "assistant authentication failure",
+        frames: ['{"type":"assistant","error":"authentication_failed","message":{"content":[]}}'],
+        exitCode: 1,
+        kind: "auth_failed",
+        recordedCode: 1,
+    },
+    {
+        label: "assistant authentication failure after an input pipe break",
+        frames: ['{"type":"assistant","error":"authentication_failed","message":{"content":[]}}'],
+        exitCode: 23,
+        kind: "auth_failed",
+        recordedCode: 23,
+        beforeInput: true,
+    },
+    {
+        label: "assistant login wording without a structured error after an input pipe break",
+        frames: [
+            '{"type":"assistant","message":{"content":[{"type":"text","text":"Authentication failed is its normal label."}]}}',
         ],
-    );
+        exitCode: 23,
+        kind: "non_zero_exit",
+        recordedCode: 23,
+        beforeInput: true,
+    },
+    {
+        label: "assistant authentication failure with zero exit and no visible content",
+        frames: ['{"type":"assistant","error":"authentication_failed","message":{"content":[]}}'],
+        exitCode: 0,
+        kind: "auth_failed",
+        recordedCode: 0,
+    },
+    {
+        label: "assistant authentication failure with zero exit and visible content",
+        frames: [
+            '{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"A sign-in is required."}]}}',
+        ],
+        exitCode: 0,
+        kind: "auth_failed",
+        recordedCode: 0,
+    },
+    {
+        label: "SDK result with literal authentication failed",
+        frames: [
+            '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Authentication failed"]}',
+        ],
+        exitCode: 1,
+        kind: "auth_failed",
+        recordedCode: 1,
+    },
+    {
+        label: "SDK result authentication failure",
+        frames: [
+            '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Not signed in. Please run /login"]}',
+        ],
+        exitCode: 1,
+        kind: "auth_failed",
+        recordedCode: 1,
+    },
+    {
+        label: "stderr authentication after visible output without a terminal result",
+        frames: ['{"type":"assistant","message":{"content":[{"type":"text","text":"Preparing the response."}]}}'],
+        stderr: "Not signed in. Please run /login",
+        exitCode: 0,
+        kind: "auth_failed",
+        recordedCode: 0,
+    },
+    {
+        label: "SDK cloud credential error with zero exit and no terminal result",
+        frames: [
+            '{"type":"assistant","error":"cloud_credential_error","message":{"content":[{"type":"text","text":"Could not load Google Cloud credentials · invalid_grant"}]}}',
+        ],
+        exitCode: 0,
+        kind: "auth_failed",
+        recordedCode: 0,
+    },
+    {
+        label: "Anthropic API authentication error on stderr after a partial reply",
+        frames: ['{"type":"assistant","message":{"content":[{"type":"text","text":"Preparing."}]}}'],
+        stderr: 'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+        exitCode: 0,
+        kind: "auth_failed",
+        recordedCode: 0,
+    },
+    {
+        label: "Anthropic permission error whose message mentions authentication",
+        frames: ['{"type":"assistant","message":{"content":[{"type":"text","text":"Preparing."}]}}'],
+        stderr: 'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"access denied after authentication failed for an upstream tool"}}',
+        exitCode: 1,
+        kind: "non_zero_exit",
+        recordedCode: 1,
+    },
+    {
+        label: "SDK credential expiry",
+        frames: [
+            '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Your OAuth token has expired"]}',
+        ],
+        exitCode: 1,
+        kind: "auth_failed",
+        recordedCode: 1,
+    },
+    {
+        label: "SDK tool deadline expiry",
+        frames: [
+            '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Tool execution deadline expired"]}',
+        ],
+        exitCode: 1,
+        kind: "non_zero_exit",
+        recordedCode: 1,
+    },
+    {
+        label: "missing result with a genuine zero exit",
+        frames: [],
+        exitCode: 0,
+        kind: "malformed_stream",
+        recordedCode: 0,
+    },
+];
+
+for (const scenario of claudeFailureFixtures) {
+    test(`Claude CLI records ${scenario.label} as a typed failure`, async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            await writeClaudeStreamFixture(root, scenario.frames, scenario.exitCode);
+            if (scenario.stderr) process.env["RUNWIELD_CLAUDE_FIXTURE_STDERR"] = scenario.stderr;
+            if (scenario.beforeInput) {
+                process.env["RUNWIELD_CLAUDE_FIXTURE_PIPE_FAILURE"] = "before-input";
+                process.env["RUNWIELD_CLAUDE_FIXTURE_EXIT_CODE"] = String(scenario.exitCode);
+            }
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            assert(model);
+            const manager = SessionManager.inMemory(root);
+            const replay = "A".repeat(3_000_000);
+            if (scenario.beforeInput) {
+                manager.appendMessage({ role: "user", timestamp: Date.now(), content: replay });
+            }
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Engineer",
+                agentDisplayName: "Engineer",
+                finalSystemPrompt: "system",
+                model,
+                sessionManager: manager,
+            });
+            const error = await assertRejects(
+                () => session.runTurn({ userRequest: "continue" }),
+                ClaudeCliBackendError,
+            );
+            assertEquals([error.kind, error.exitCode], [scenario.kind, scenario.recordedCode]);
+            const statuses = manager
+                .getBranch()
+                .flatMap((entry) =>
+                    entry.type === "custom" && entry.customType === "runwield.backend_status" ? [entry.data] : [],
+                );
+            assertEquals(statuses, [
+                {
+                    version: 1,
+                    backend: "claude-cli",
+                    kind: error.kind,
+                    exitCode: error.exitCode,
+                    message: error.message,
+                },
+            ]);
+            assertEquals(
+                session.getMessages().map((message) => message.role),
+                ["user"],
+            );
+            if (scenario.beforeInput) {
+                assertEquals(await fsReadFile(logPath, "utf8"), "");
+                const original = session.getMessages()[0];
+                assert(original?.role === "user");
+                assertEquals(original.content, replay);
+            }
+            assertEquals(session.isStreaming, false);
+        });
+    });
+}
+
+test("Claude CLI preserves empty SDK success and authentication wording in ordinary content", async () => {
+    await withClaudeFixture(async (root) => {
+        const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+        assert(model);
+        const manager = SessionManager.inMemory(root);
+        const session = await openClaudeCliExecutionSession({
+            cwd: root,
+            agentName: "Engineer",
+            agentDisplayName: "Engineer",
+            finalSystemPrompt: "system",
+            model,
+            sessionManager: manager,
+        });
+        await writeClaudeStreamFixture(
+            root,
+            [
+                '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture","name":"Read","input":{}}]}}',
+                '{"type":"result","subtype":"success","is_error":false,"result":""}',
+            ],
+            0,
+        );
+        const empty = (await session.runTurn({ userRequest: "Read the fixture." })).at(-1);
+        assert(empty?.role === "assistant");
+        assertEquals(empty.content, [{ type: "text", text: "" }]);
+        const text = "The app displays Not signed in and prompts users to run /login.";
+        await writeClaudeStreamFixture(
+            root,
+            [
+                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }),
+                JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text }),
+            ],
+            0,
+        );
+        const prose = (await session.runTurn({ userRequest: "What does Not signed in mean?" })).at(-1);
+        assert(prose?.role === "assistant");
+        assertEquals(prose.content, [{ type: "text", text }]);
+    });
 });
 
-test("Claude full thinking content precedes visible text as first response", async () => {
-    const events: string[] = [];
-    await parseClaudeCliStream(
-        streamFromText(
-            [
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "thinking", thinking: "hidden" }] } }),
-                JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "visible" }] } }),
-                JSON.stringify({ type: "result", result: "visible" }),
-            ].join("\n") + "\n",
-        ),
-        {
-            onThinkingObserved: () => events.push("response"),
-            onDelta: () => events.push("text"),
-        },
-    );
-    assertEquals(events, ["response", "text"]);
-});
+test(
+    "Claude CLI settles its owned group after a successful leader exit",
+    {
+        skip: !["darwin", "linux"].includes(process.platform),
+    },
+    async () => {
+        await withClaudeFixture(async (root, logPath) => {
+            const marker = join(root, "descendant-marker");
+            process.env["RUNWIELD_CLAUDE_FIXTURE_DESCENDANT_MARKER"] = marker;
+            await writeClaudeStreamFixture(root, ['{"type":"result","subtype":"success","result":""}'], 0);
+            const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+            assert(model);
+            const session = await openClaudeCliExecutionSession({
+                cwd: root,
+                agentName: "Engineer",
+                agentDisplayName: "Engineer",
+                finalSystemPrompt: "system",
+                model,
+                sessionManager: SessionManager.inMemory(root),
+            });
+            await session.runTurn({ userRequest: "Run the fixture." });
+            assertEquals(session.isStreaming, false);
+            const log = await fsReadFile(logPath, "utf8");
+            const descendantPid = Number(log.match(/"descendantPid":(\d+)/)?.[1]);
+            assert(Number.isSafeInteger(descendantPid) && descendantPid > 1);
+            await assertClaudeProcessStopped(descendantPid);
+            assertEquals(await fsReadFile(marker, "utf8"), "started");
+        });
+    },
+);
 
 test("Claude owner counts an MCP bridge call once when its alias also appears in native stream", async () => {
     await withClaudeFixture(async (root) => {
@@ -1115,7 +1418,7 @@ test("Claude owner counts an MCP bridge call once when its alias also appears in
             execute: () =>
                 Promise.resolve({ content: [{ type: "text" as const, text: "PRIVATE-RESULT" }], details: {} }),
         });
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
@@ -1139,5 +1442,71 @@ test("Claude owner counts an MCP bridge call once when its alias also appears in
             false,
         );
         assertEquals(JSON.stringify(rows).includes("PRIVATE-"), false);
+    });
+});
+
+test("two Claude results persist once each and report only turn usage and cost deltas", async () => {
+    await withClaudeFixture(async (root) => {
+        await setCustomSetting("workflowMetrics", true, "project", root);
+        const text = [
+            {
+                type: "result",
+                result: "",
+                usage: {
+                    input_tokens: 3,
+                    output_tokens: 4,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                },
+                total_cost_usd: 0.25,
+                modelUsage: { sonnet: { inputTokens: 300, outputTokens: 400, costUSD: 25 } },
+            },
+            {
+                type: "result",
+                result: "",
+                usage: {
+                    input_tokens: 5,
+                    output_tokens: 6,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                },
+                total_cost_usd: 0.75,
+                modelUsage: { sonnet: { inputTokens: 800, outputTokens: 1000, costUSD: 75 } },
+            },
+        ]
+            .map((row) => JSON.stringify(row))
+            .join("\n");
+        const streamPath = join(root, "two-results.jsonl");
+        await fsWriteFile(streamPath, text);
+        process.env["RUNWIELD_CLAUDE_FIXTURE_STREAM_FILE"] = streamPath;
+        const model = getNativeModelRegistry().find("claude-cli", "sonnet");
+        assert(model);
+        const session = await openClaudeCliExecutionSession({
+            cwd: root,
+            agentName: "engineer",
+            agentDisplayName: "Engineer",
+            finalSystemPrompt: "system",
+            model,
+            sessionManager: SessionManager.inMemory(root),
+        });
+        await session.runTurn({ userRequest: "Check the result." });
+        await workflowMetrics.recording.drain();
+        const project = workflowMetrics.projects.inspect(root);
+        assert(project);
+        const rows = (await fsReadFile(project.journalPath, "utf8"))
+            .trim()
+            .split("\n")
+            .map((line): { event: string; sourceId?: string } => JSON.parse(line))
+            .filter((row) => row.event === "model_usage");
+        assertEquals(
+            rows.map((row) => row.sourceId),
+            ["claude_turn_total:1", "claude_model_0:1", "claude_turn_total:2", "claude_model_0:2"],
+        );
+        const day = new Date().toISOString().slice(0, 10);
+        const end = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+        const report = new UsageReporter().query([root], { start: day, end }, "UTC");
+        assertEquals(report.totals.tokens.value, 18);
+        assertEquals(report.totals.reportedCostUsd.value, 0.75);
+        assertEquals(report.projects[0].coverage.overlappingUsage, 2);
     });
 });

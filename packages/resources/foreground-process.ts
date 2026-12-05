@@ -16,7 +16,11 @@
  * This is RunWield-owned process machinery, not a dependency-injection seam.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { env as inheritedEnv, kill, platform, versions } from "node:process";
 
 interface NativeProcessStatus {
@@ -139,6 +143,8 @@ export interface SpawnForegroundProcessOptions {
     stdinText?: string;
     /** Interactive protocol input, owned and closed by the caller. Mutually exclusive with stdinText. */
     stdin?: "piped";
+    /** On Linux and macOS, settle the owned group when a direct command exits. */
+    settleGroupOnExit?: boolean;
     /** User cancellation trigger; aborting terminates the whole process tree. */
     signal?: AbortSignal;
     /** Optional timeout in milliseconds; expiry terminates the whole process tree. */
@@ -243,31 +249,50 @@ function killProcessGroup(child: NativeProcess): void {
     }
 }
 
-/**
- * Stop forks before killing the group; Darwin can miss a child still being created during killpg.
- * The bounded cleanup owns a separate group because an external host can force-kill the
- * runtime before an async process probe returns. Its watchdog and probes die with it.
- */
-function stopAndKillMacProcessGroup(child: NativeProcess): void {
-    try {
-        const cleaner = spawn(
-            "/bin/sh",
-            [
-                "-c",
-                `group="$1"
-trap 'kill -KILL -- "-$group" 2>/dev/null; kill -KILL -- "-$$" 2>/dev/null' EXIT
-trap 'exit 0' HUP INT TERM
-(/bin/sleep 1; kill -KILL -- "-$group" 2>/dev/null; kill -KILL -- "-$$" 2>/dev/null) &
+// macOS can point /bin/sh at a different shell. These scripts use Bash syntax
+// and run with no inherited Bash startup settings.
+const MAC_FOREGROUND_CLEANUP_SHELL = "/bin/bash";
+
+// Stop forks before killing a macOS group. The pinned supervisor allows repeated
+// stop checks so a fork finishing after the first snapshot is stopped too.
+const MAC_GROUP_STOP_SWEEP = `
+remaining_stops="$required_stops"
 while kill -STOP -- "-$group" 2>/dev/null; do
     if /bin/ps -axo pgid=,state= | /usr/bin/awk -v group="$group" '
         $1 == group && $2 !~ /^[TZ]/ { running = 1 }
         END { exit running ? 1 : 0 }
-    '; then break; fi
-done`,
+    '; then
+        remaining_stops=$((remaining_stops - 1))
+        if [ "$remaining_stops" -eq 0 ]; then break; fi
+    else
+        remaining_stops="$required_stops"
+    fi
+    if [ "$stop_deadline" -gt 0 ] && [ "$SECONDS" -ge "$stop_deadline" ]; then break; fi
+    if [ "$required_stops" -gt 1 ]; then /bin/sleep 0.02; fi
+done
+`;
+
+/**
+ * Ordinary foreground cancellation has its own watchdog so cleanup finishes even
+ * when an external host force-kills Bun after it has requested a stop.
+ */
+function stopAndKillMacProcessGroup(child: NativeProcess): void {
+    try {
+        const cleaner = spawn(
+            MAC_FOREGROUND_CLEANUP_SHELL,
+            [
+                "-c",
+                `group="$1"
+required_stops=1
+stop_deadline=0
+trap 'kill -KILL -- "-$group" 2>/dev/null; kill -KILL -- "-$$" 2>/dev/null' EXIT
+trap 'exit 0' HUP INT TERM
+(/bin/sleep 1; kill -KILL -- "-$group" 2>/dev/null; kill -KILL -- "-$$" 2>/dev/null) &
+${MAC_GROUP_STOP_SWEEP}`,
                 "runwield-process-cleanup",
                 String(child.pid),
             ],
-            { cwd: "/", stdio: "ignore", detached: true },
+            { cwd: "/", env: {}, stdio: "ignore", detached: true },
         );
         cleaner.once("error", () => killProcessGroup(child));
         cleaner.unref();
@@ -275,6 +300,148 @@ done`,
         // Failure to launch cleanup must not leave the owned command running.
         killProcessGroup(child);
     }
+}
+
+// This owner is outside both Bun and Claude's process group. It waits for a
+// natural exit, a stop from Bun, or EOF when Bun dies. No process polls while a
+// turn is active. The private FIFO connects the supervisor and control relay.
+const MAC_OWNED_FOREGROUND_CLEANUP = `
+directory=$1
+events="$directory/events"
+exec 3<&0
+(
+    exec 4>"$events"
+    while IFS= read -r event <&3; do printf '%s\n' "$event" >&4; done
+    printf '%s\n' host-exit >&4
+) <&3 &
+exec 3<&-
+exec 4<"$events"
+IFS= read -r reason <&4 || reason=host-exit
+# An immediate cancellation can reach the owner before the supervisor runs.
+group=
+for ((attempt=0; attempt<50; attempt++)); do
+    if IFS= read -r group < "$directory/group" 2>/dev/null; then break; fi
+    /bin/sleep 0.02
+done
+case "$group" in
+    ''|*[!0-9]*) ;;
+    *)
+        owner=$(/bin/ps -ww -p "$group" -o command= 2>/dev/null)
+        case "$owner" in
+            *"runwield-foreground-group $directory/status darwin "*)
+                required_stops=3
+                stop_deadline=$((SECONDS + 1))
+                ${MAC_GROUP_STOP_SWEEP}
+                kill -KILL -- "-$group" 2>/dev/null
+                ;;
+        esac
+        ;;
+esac
+# Bun reads the status after the leader exits. EOF acknowledges it, or tells us
+# there is nobody left to read it. In both cases this detached owner cleans up.
+while [ "$reason" != host-exit ] && IFS= read -r reason <&4; do :; done
+/bin/rm -rf -- "$directory"
+`;
+
+// The shell stays the group leader after the direct command exits. On Darwin it
+// hands off the status and remains alive for the existing fork-safe group cleanup.
+const OWNED_FOREGROUND_GROUP = `
+status_file=$1
+host_platform=$2
+shift 2
+if [ "$host_platform" = darwin ]; then
+    directory=\${status_file%/*}
+    printf '%s\n' "$$" > "$directory/group" || exit 125
+else
+    trap 'kill -KILL 0' HUP INT TERM
+fi
+exec 3<&0
+"$@" <&3 3<&- &
+command_pid=$!
+exec 3<&- </dev/null >/dev/null 2>/dev/null
+wait "$command_pid"
+status=$?
+if [ "$host_platform" = darwin ]; then
+    printf '%s\n' "$status" > "$status_file"
+    printf '%s\n' natural > "$directory/events"
+    while :; do kill -STOP "$$"; done
+else
+    printf '%s\n' "$status" > "$status_file"
+    kill -KILL 0
+fi
+`;
+
+/** Preserve the literal executable arguments and collect its exit status before the leader cleans up. */
+function prepareOwnedForegroundGroup(options: SpawnForegroundProcessOptions) {
+    const executable = Bun.which(options.command, {
+        PATH: options.env?.PATH ?? inheritedEnv.PATH,
+        cwd: options.cwd,
+    });
+    if (!executable) {
+        throw Object.assign(new Error(`Executable not found: ${options.command}`), { code: "ENOENT" });
+    }
+    const directory = mkdtempSync(join(tmpdir(), "runwield-foreground-group-"));
+    const statusFile = join(directory, "status");
+    let cleanup: ReturnType<typeof spawn> | undefined;
+    let cleanupFinished: Promise<void> | undefined;
+    return {
+        command: "/bin/sh",
+        args: [
+            "-c",
+            OWNED_FOREGROUND_GROUP,
+            "runwield-foreground-group",
+            statusFile,
+            platform,
+            executable,
+            ...(options.args ?? []),
+        ],
+        /** Launch an independent Mac cleanup owner before the supervisor can start. */
+        startDarwinCleanup(): void {
+            const fifo = spawnSync("/usr/bin/mkfifo", ["-m", "600", join(directory, "events")], {
+                stdio: "ignore",
+            });
+            if (fifo.status !== 0) throw fifo.error ?? new Error("Could not open the foreground cleanup channel");
+            const owner = spawn(
+                MAC_FOREGROUND_CLEANUP_SHELL,
+                ["-c", MAC_OWNED_FOREGROUND_CLEANUP, "runwield-foreground-cleanup", directory],
+                {
+                    cwd: "/",
+                    env: {},
+                    stdio: ["pipe", "ignore", "ignore"],
+                    detached: true,
+                },
+            );
+            owner.stdin?.on("error", () => {});
+            cleanupFinished = new Promise((resolve) => {
+                owner.once("error", () => resolve());
+                owner.once("exit", () => resolve());
+            });
+            if (!owner.pid) throw new Error("Could not start the foreground cleanup owner");
+            cleanup = owner;
+            owner.unref();
+        },
+        /** Send cancellation to the independent Mac owner that still holds the group identity. */
+        stopDarwinGroup(): void {
+            cleanup?.stdin?.write("stop\n");
+        },
+        /** Read the real command's exit status after the supervisor has finished. */
+        async exitCode(): Promise<number> {
+            const status = (await readFile(statusFile, "utf8")).trim();
+            if (!/^\d{1,3}$/.test(status) || Number(status) > 255) {
+                throw new Error("Invalid foreground group exit status");
+            }
+            return Number(status);
+        },
+        /** Release the private handoff directory after spawn failure or settlement. */
+        dispose(): Promise<void> | undefined {
+            if (!cleanup?.stdin) {
+                rmSync(directory, { recursive: true, force: true });
+                return;
+            }
+            cleanup.stdin.end();
+            return cleanupFinished;
+        },
+    };
 }
 
 function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArguments = false): ForegroundProcess {
@@ -291,14 +458,25 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
         };
     }
 
+    const group =
+        options.settleGroupOnExit && (platform === "darwin" || platform === "linux")
+            ? prepareOwnedForegroundGroup(options)
+            : undefined;
     let child: NativeProcess | null = null;
+    let settled = false;
     let terminatedBy: ForegroundTermination | null = null;
     let killSent = false;
-    const terminate = (reason: ForegroundTermination): void => {
-        if (!terminatedBy) terminatedBy = reason;
+    const stopOwnedGroup = (): void => {
         if (!child || killSent) return;
         killSent = true;
-        terminateProcessTree(child);
+        if (group && platform === "darwin") group.stopDarwinGroup();
+        else if (group) child.kill("SIGTERM");
+        else terminateProcessTree(child);
+    };
+    const terminate = (reason: ForegroundTermination): void => {
+        if (group && settled) return;
+        if (!terminatedBy) terminatedBy = reason;
+        stopOwnedGroup();
     };
     const onAbort = (): void => terminate("abort");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -306,8 +484,9 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
 
     let spawned: NativeProcess;
     try {
-        spawned = spawnNativeProcess(command, {
-            args,
+        if (platform === "darwin") group?.startDarwinCleanup();
+        spawned = spawnNativeProcess(group?.command ?? command, {
+            args: group?.args ?? args,
             cwd,
             env,
             windowsRawArguments,
@@ -321,6 +500,7 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
     } catch (error) {
         signal?.removeEventListener("abort", onAbort);
         if (timeoutId !== undefined) clearTimeout(timeoutId);
+        group?.dispose();
         throw error;
     }
     child = spawned;
@@ -339,13 +519,15 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
     const done: Promise<ForegroundProcessOutcome> = (async () => {
         try {
             const status = await spawned.status;
+            settled = true;
             return {
-                exitCode: terminatedBy ? null : status.code,
+                exitCode: terminatedBy ? null : group ? await group.exitCode() : status.code,
                 terminatedBy,
             };
         } finally {
             if (timeoutId !== undefined) clearTimeout(timeoutId);
             signal?.removeEventListener("abort", onAbort);
+            if (group) await group.dispose();
         }
     })();
 

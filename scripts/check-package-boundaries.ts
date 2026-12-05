@@ -608,6 +608,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             "shared/session/backends/claude-cli/capability-tools",
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
+    const retiredClaudeCliPaths = new Set(
+        [
+            "external-cli-conversation",
+            ...["command", "execution-session", "failure", "process", "stream-parser"].map(
+                (file) => "backends/claude-cli/" + file,
+            ),
+        ].flatMap((file) =>
+            ["", ".ts", ".js"].map((extension) => join(rootSource, "shared", "session", file + extension)),
+        ),
+    );
     const session = byName.get("@runwield/session-runtime");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
@@ -619,6 +629,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ),
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
+    const claudeCliDirectory = session && join(session.directory, "claude-cli");
+    const isClaudeCliFile = (file: string) => Boolean(claudeCliDirectory && contains(claudeCliDirectory, file));
     const mcpTurnDirectory = session && join(session.directory, "mcp", "turn");
     const isMcpTurnFile = (file: string) => Boolean(mcpTurnDirectory && contains(mcpTurnDirectory, file));
     const nativeRequestGuardEntry = session && join(session.directory, "native-request-guards.ts");
@@ -861,6 +873,20 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Session Runtime must use its persistence contracts without importing owner coordination.",
                 });
             }
+            if ((direct && retiredClaudeCliPaths.has(direct)) || (actual && retiredClaudeCliPaths.has(actual))) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Import native Claude CLI execution from @runwield/session-runtime/host/claude-cli.",
+                });
+            }
+            if (
+                typeOnly &&
+                isClaudeCliFile(importer) &&
+                ((actual && contains(rootSource, actual)) || (direct && contains(rootSource, direct)))
+            ) {
+                diagnostics.push({ file, line, message: "Native Claude CLI execution cannot import root src/." });
+            }
             if (
                 owner?.name === "@runwield/session-runtime" &&
                 contains(join(owner.directory, "live"), importer) &&
@@ -964,6 +990,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         file,
                         line,
                         message: "Session MCP admission is available only to native hosts.",
+                    });
+                }
+                if (path === "@runwield/session-runtime/host/claude-cli" || destinations.some(isClaudeCliFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Claude CLI execution is available only to native Session hosts.",
                     });
                 }
                 if (path === "@runwield/session-runtime/mcp/turn" || destinations.some(isMcpTurnFile)) {
@@ -1128,6 +1161,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !remoteSaveFiles.has(target) &&
                     target !== mcpHostFile &&
                     !isMcpTurnFile(target) &&
+                    !isClaudeCliFile(target) &&
                     target !== workflowSegmentHandoff &&
                     !executionEvidenceFiles.has(target) &&
                     !isNativeCommandFile(target) &&
@@ -1219,6 +1253,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 const sshEntries = files.filter(
                     (file) => file === join(boundary.directory, "remote.ts") || contains(sshDirectory, file),
                 );
+                const leanSessionEntries = [
+                    ...sshEntries,
+                    ...["contract.ts", "events.ts", "interactions.ts", "live/messages.ts", "live/projection.ts"].map(
+                        (file) => join(boundary.directory, file),
+                    ),
+                ];
                 return [
                     ...checkRootSourceDependencies(
                         root,
@@ -1235,29 +1275,25 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         root,
                         rootSource,
                         boundary,
-                        files.filter(isMcpTurnFile),
+                        files.filter((file) => isMcpTurnFile(file) || isClaudeCliFile(file)),
                         runtimeDependencies,
                     ),
-                    ...(mcpTurnDirectory
-                        ? checkRootSourceDependencies(
-                              root,
-                              mcpTurnDirectory,
-                              boundary,
-                              [
-                                  ...sshEntries,
-                                  ...[
-                                      "contract.ts",
-                                      "events.ts",
-                                      "interactions.ts",
-                                      "live/messages.ts",
-                                      "live/projection.ts",
-                                  ].map((file) => join(boundary.directory, file)),
-                              ],
-                              runtimeDependencies,
-                              () => true,
-                              "native Session MCP turn code",
-                          )
-                        : []),
+                    ...[
+                        { directory: mcpTurnDirectory, label: "native Session MCP turn code" },
+                        { directory: claudeCliDirectory, label: "native Claude CLI execution" },
+                    ].flatMap(({ directory, label }) =>
+                        directory
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  directory,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  label,
+                              )
+                            : [],
+                    ),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,

@@ -18,14 +18,12 @@ import { Type } from "typebox";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { agentRegistry } from "@runwield/agents";
-import { readExternalCliConversation } from "./external-cli-conversation.ts";
-import { readNamedInvocationText } from "@runwield/session-runtime/transcript";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
-import { ClaudeCliBackendError } from "./backends/claude-cli/failure.ts";
+import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts";
 import { readLatestTriageOutcome } from "../workflow/orchestrator.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
@@ -165,39 +163,6 @@ function createHostedSession(cwd: string, manager: SessionManager): HostedSessio
     hostedSession.setActiveModelState("sonnet", "claude-cli", true);
     return hostedSession;
 }
-
-test("Claude CLI replays partial Named Invocation records and skips their compact message", () => {
-    const manager = SessionManager.inMemory();
-    manager.appendCustomEntry("runwield.named_invocation", {
-        version: 1,
-        expandedRequest: "Expanded historic request",
-        compactInvocation: "/historic",
-    });
-    manager.appendMessage({ role: "user", content: [{ type: "text", text: "/historic" }], timestamp: 1 });
-    manager.appendCustomEntry("runwield.named_invocation", {
-        version: 1,
-        expandedRequest: "Expansion without compact text",
-    });
-    const malformedEntryId = manager.appendCustomEntry("runwield.named_invocation", {
-        version: 1,
-        expandedRequest: "Expansion with malformed compact text",
-        compactInvocation: 42,
-    });
-    manager.appendCustomEntry("runwield.named_invocation", { version: 1, expandedRequest: 42 });
-    manager.appendMessage({ role: "user", content: [{ type: "text", text: "Next request" }], timestamp: 2 });
-    const malformedEntry = manager.getEntry(malformedEntryId);
-    assertEquals(malformedEntry && readNamedInvocationText(malformedEntry), {
-        expandedRequest: "Expansion with malformed compact text",
-        compactInvocation: "",
-    });
-
-    assertEquals(readExternalCliConversation(manager), [
-        { role: "user", text: "Expanded historic request" },
-        { role: "user", text: "Expansion without compact text" },
-        { role: "user", text: "Expansion with malformed compact text" },
-        { role: "user", text: "Next request" },
-    ]);
-});
 
 test("Claude CLI selected root turn dispatches without Pi AgentSession", async () => {
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {

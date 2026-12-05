@@ -17,7 +17,7 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import type { RuntimeUsage, SessionRuntimeEvent } from "@runwield/session-runtime/events";
-import { ClaudeCliExecutionSession } from "./claude-cli/execution-session.ts";
+import { openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 
 const repository = defineGitFixture(async (root) => {
     await fsWriteFile(join(root, "README.md"), "usage fixture\n");
@@ -182,7 +182,7 @@ const fixtures: UsageFixture[] = [
 ];
 
 const claudeVendor = await fsReadFile(
-    new URL("./claude-cli/fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
+    new URL("../../../../test-support/fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
     "utf8",
 );
 fixtures.push({
@@ -223,7 +223,7 @@ for (const fixture of fixtures) {
                 sessionManager: manager,
                 hostedSession,
             };
-            const session = new ClaudeCliExecutionSession(options);
+            const session = await openClaudeCliExecutionSession(options);
             try {
                 const beforeTurn = Date.now();
                 const messages = await session.runTurn({ userRequest: "hello" });
@@ -299,7 +299,7 @@ for (const fixture of fixtures) {
                 assert(path);
                 const reloaded = SessionManager.open(path);
                 const replayOptions = { ...options, sessionManager: reloaded };
-                const replay = new ClaudeCliExecutionSession(replayOptions);
+                const replay = await openClaudeCliExecutionSession(replayOptions);
                 try {
                     assertEquals(replay.getMessages(), messages);
                 } finally {

@@ -68,7 +68,6 @@ import {
     getRootExecutionMessages,
     isExecutionSession,
 } from "./execution-backend.ts";
-import { ClaudeCliExecutionSession } from "./backends/claude-cli/execution-session.ts";
 import {
     completeRequestDispatch,
     failRequestDispatch,
@@ -1102,7 +1101,8 @@ export async function buildExecutionSession(
         opts.mcpIntegration ||
         (opts.mcpRootTools?.length === 0 ? undefined : targetHostedSession?.getMcpIntegration?.() || undefined);
     const promptState = { text: finalSystemPrompt };
-    const session = new ClaudeCliExecutionSession({
+    const { openClaudeCliExecutionSession } = await import("@runwield/session-runtime/host/claude-cli");
+    const session = await openClaudeCliExecutionSession({
         cwd: sessionCwd,
         agentName: opts.agentName,
         agentDisplayName: agentDef.displayName,

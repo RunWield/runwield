@@ -6,7 +6,7 @@ import { getCwd } from "../constants.ts";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execPath, kill, platform } from "node:process";
@@ -414,6 +414,93 @@ test(
 );
 
 test(
+    "macOS supervised groups and private handoff files settle after the owning runtime is killed",
+    { skip: platform !== "darwin", timeout: 20_000 },
+    async () => {
+        const directory = await mkdtemp(join(tmpdir(), "runwield-fg-supervised-owner-crash-"));
+        const pidFile = join(directory, "pids");
+        const childReady = join(directory, "child-ready");
+        const release = join(directory, "release");
+        const startup = join(directory, "bash-startup");
+        await writeFile(startup, "exit 97\n");
+        const argv = [
+            "-c",
+            'sleep 15 & printf "%s %s\n" "$$" "$!" > "$1"; while [ ! -f "$2" ]; do sleep 0.02; done; exit 7',
+            "foreground-crash-fixture",
+            childReady,
+            release,
+        ];
+        const worker = spawnForegroundProcess({
+            command: execPath,
+            args: [
+                "--eval",
+                `import { writeFileSync } from "node:fs";
+                import { spawnForegroundProcess } from ${JSON.stringify(import.meta.resolve("@runwield/resources/process"))};
+                const child = spawnForegroundProcess({
+                    command: "/bin/sh", args: ${JSON.stringify(argv)},
+                    cwd: ${JSON.stringify(directory)}, settleGroupOnExit: true,
+                });
+                writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+                await child.done;`,
+            ],
+            cwd: getCwd(),
+            env: { TMPDIR: directory, BASH_ENV: startup },
+        });
+        const output = Promise.all([readAll(worker.stdout), readAll(worker.stderr)]);
+        let leader = 0;
+        let childPids: number[] = [];
+        try {
+            const readyDeadline = Date.now() + 5_000;
+            while (Date.now() < readyDeadline) {
+                leader = Number(await readFile(pidFile, "utf8").catch(() => ""));
+                const ready = await readFile(childReady, "utf8").catch(() => "");
+                childPids = ready.trim().split(/\s+/).filter(Boolean).map(Number);
+                if (leader && childPids.length === 2) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert(leader && worker.pid && childPids.length === 2);
+            assert([leader, ...childPids].every(processAlive));
+            const processes = spawnSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+            assertEquals(processes.status, 0);
+            const owner = processes.stdout
+                .split("\n")
+                .map((line) => line.trim().split(/\s+/, 3))
+                .find(([pid, parent]) => Number(parent) === worker.pid && Number(pid) !== leader);
+            assert(owner);
+            const [ownerPid, , interpreter] = owner;
+            assertEquals(interpreter, "/bin/bash");
+            assert(processAlive(Number(ownerPid)));
+            const handoffs = (await readdir(directory)).filter((file) => file.startsWith("runwield-foreground-group-"));
+            assertEquals(handoffs.length, 1);
+
+            kill(worker.pid, "SIGKILL");
+            assertEquals(await worker.done, { exitCode: 137, terminatedBy: null });
+            for (const pid of [leader, ...childPids, Number(ownerPid)]) {
+                assertEquals(await waitForProcessDeath(pid), true, `Owned process ${pid} survived its runtime`);
+            }
+            const cleanupDeadline = Date.now() + 2_000;
+            const handoff = join(directory, handoffs[0]);
+            while (Date.now() < cleanupDeadline && (await stat(handoff).catch(() => null))) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assertEquals(await stat(handoff).catch(() => null), null);
+        } finally {
+            await writeFile(release, "");
+            if (leader && processAlive(leader)) {
+                try {
+                    kill(-leader, "SIGKILL");
+                } catch {
+                    /* The test-owned group already exited. */
+                }
+            }
+            worker.kill();
+            await Promise.allSettled([worker.done, output]);
+            await rm(directory, { recursive: true, force: true });
+        }
+    },
+);
+
+test(
     "macOS Stop closes inherited pipes when cancellation races a shell fork",
     { skip: platform !== "darwin", timeout: 60_000 },
     async () => {
@@ -466,6 +553,74 @@ test(
         }
     },
 );
+
+for (const termination of ["natural exit", "abort"] as const) {
+    test(
+        `a supervised direct command closes inherited pipes on ${termination}`,
+        { skip: !["linux", "darwin"].includes(platform), timeout: 60_000 },
+        async () => {
+            // Exercise a group with a child in fork/exec, not only a sleeping descendant.
+            for (let attempt = 0; attempt < (platform === "darwin" ? 80 : 2); attempt++) {
+                const controller = new AbortController();
+                const process = spawnForegroundProcess({
+                    command: "/bin/sh",
+                    args: [
+                        "-c",
+                        termination === "natural exit"
+                            ? "printf ready; /bin/sh -c '/bin/sleep 5; printf late' & exit 7"
+                            : "/bin/sh -c '/bin/sleep 5; printf late'",
+                    ],
+                    cwd: getCwd(),
+                    signal: controller.signal,
+                    settleGroupOnExit: true,
+                });
+                const startedAt = performance.now();
+                const closed: string[] = [];
+                const mark = <T>(channel: string, pending: Promise<T>) =>
+                    pending.then((value) => {
+                        closed.push(`${channel} ${Math.round(performance.now() - startedAt)}ms`);
+                        return value;
+                    });
+                const drained = Promise.all([
+                    mark("process", process.done),
+                    mark("stdout", readAll(process.stdout)),
+                    mark("stderr", readAll(process.stderr)),
+                ]);
+                let deadline: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    if (termination === "abort") {
+                        await new Promise((resolve) => setTimeout(resolve, attempt % 10));
+                        controller.abort();
+                    }
+                    const result = await Promise.race([
+                        drained,
+                        new Promise<never>((_resolve, reject) => {
+                            deadline = setTimeout(
+                                () =>
+                                    reject(
+                                        new Error(
+                                            `Inherited pipes still open after ${termination} on attempt ${attempt} (${closed.join(", ")})`,
+                                        ),
+                                    ),
+                                3_000,
+                            );
+                        }),
+                    ]);
+                    assertEquals(
+                        result,
+                        termination === "natural exit"
+                            ? [{ exitCode: 7, terminatedBy: null }, "ready", ""]
+                            : [{ exitCode: null, terminatedBy: "abort" }, "", ""],
+                    );
+                } finally {
+                    clearTimeout(deadline);
+                    process.kill();
+                    await drained.catch(() => {});
+                }
+            }
+        },
+    );
+}
 
 test(
     "spawnForegroundShell timeout kills the whole descendant tree and stays distinguishable from abort",

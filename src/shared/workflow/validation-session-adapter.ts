@@ -12,7 +12,7 @@ import {
 } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "../session/session.ts";
 import { agentRegistry } from "@runwield/agents";
-import { ClaudeCliBackendError } from "../session/backends/claude-cli/failure.ts";
+import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import {
     hostedValidationAgents,
     sessionValidationFeedback,

@@ -10,6 +10,7 @@
         "./events": "./events.ts",
         "./execution-recording": "./execution-recording.ts",
         "./execution-setup": "./execution-setup.ts",
+        "./host/claude-cli": "./claude-cli/host.ts",
         "./host/debug-log": "./session-debug-log.ts",
         "./host/image-attachments": "./image-attachments.ts",
         "./host/invocation-model": "./invocation-model-host.ts",

@@ -15,7 +15,7 @@ import { writeRuntimeExecutableFixture } from "./runtime-executable-fixture.ts";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
-import { ClaudeCliExecutionSession } from "../shared/session/backends/claude-cli/execution-session.ts";
+import { openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import {
     cleanupReviewAgentState,
@@ -81,10 +81,7 @@ export async function runJourneyCli(home: string, root: string) {
     const bin = join(home, "journey-bin");
     await mkdir(bin, { recursive: true });
     const vendor = await readFile(
-        new URL(
-            "../shared/session/backends/claude-cli/fixtures/claude-2.1.284-read-tool-stream.jsonl",
-            import.meta.url,
-        ),
+        new URL("../../test-support/fixtures/claude-2.1.284-read-tool-stream.jsonl", import.meta.url),
         "utf8",
     );
     const script = join(bin, "claude.ts");
@@ -103,7 +100,7 @@ console.log(${JSON.stringify(vendor)});
     try {
         const model = getNativeModelRegistry().find("claude-cli", "sonnet");
         assert(model);
-        const session = new ClaudeCliExecutionSession({
+        const session = await openClaudeCliExecutionSession({
             cwd: root,
             agentName: "Guide",
             agentDisplayName: "Guide",
