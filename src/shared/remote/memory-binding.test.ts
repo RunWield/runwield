@@ -13,8 +13,7 @@ import { bindRemoteMemory, remoteMemoryIdentity } from "./memory-binding.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";
 import { ensureProject } from "@runwield/session-runtime/persistence/testing";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
-import { createMnemotecaTools } from "../../extensions/mnemoteca/tools.ts";
-import { denoHelperBinaryExec } from "../../extensions/helper-binary-exec.ts";
+import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import { installMemoryProcessFixture } from "./memory-process-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
@@ -143,18 +142,11 @@ test("a matching Memory collection without a local Session project does not ask 
             throw new Error("A collection is not a local project");
         };
         try {
-            const [tool] = createMnemotecaTools({
+            const tool = openNativeMemory({
                 cwd: root,
                 boundCollection: remoteMemoryIdentity(remote).folder,
-                exec: denoHelperBinaryExec,
             });
-            await tool.execute(
-                "collection-only",
-                { action: "store", content: "Unregistered project memory" },
-                undefined,
-                undefined,
-                {} as Parameters<typeof tool.execute>[4],
-            );
+            await tool.execute({ action: "store", content: "Unregistered project memory" });
             assertEquals(await bindRemoteMemory(remote), USE_PROJECT_MEMORY);
         } finally {
             process.env["PATH"] = oldPath;

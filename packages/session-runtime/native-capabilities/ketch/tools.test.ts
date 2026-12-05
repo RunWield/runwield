@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { match as assertMatch } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { toolRegistry } from "@runwield/tools";
 import { createKetchTools, type KetchToolHost } from "./tools.ts";
@@ -83,16 +83,7 @@ test("web_search can fuse page content and truncate it", async () => {
         backend: "brave",
     });
 
-    assertEquals(calls[0]?.args, [
-        "search",
-        "-b",
-        "brave",
-        "--json",
-        "--scrape",
-        "--max-chars",
-        "25",
-        "docs",
-    ]);
+    assertEquals(calls[0]?.args, ["search", "-b", "brave", "--json", "--scrape", "--max-chars", "25", "docs"]);
     assertMatch(firstText(result), /web_search output truncated at 25 characters/);
 });
 
@@ -113,14 +104,16 @@ test("web_fetch scrapes one URL and truncates Markdown", async () => {
 test("web_code_search builds pinned code arguments and formats code rows", async () => {
     const { calls, getTool } = setup(() => ({
         code: 0,
-        stdout: JSON.stringify([{
-            repo: "owner/repo",
-            path: "src/main.ts",
-            line: 12,
-            snippet: "const value = 1;",
-            url: "https://github.com/owner/repo/blob/main/src/main.ts#L12",
-            source: "grepapp",
-        }]),
+        stdout: JSON.stringify([
+            {
+                repo: "owner/repo",
+                path: "src/main.ts",
+                line: 12,
+                snippet: "const value = 1;",
+                url: "https://github.com/owner/repo/blob/main/src/main.ts#L12",
+                source: "grepapp",
+            },
+        ]),
         stderr: "",
     }));
 

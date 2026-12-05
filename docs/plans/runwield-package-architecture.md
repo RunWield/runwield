@@ -1084,6 +1084,8 @@ Session Runtime owns [request attempts and Pair checkpoints](runwield-package-ar
 
 Session Runtime owns [MCP configuration and admission](runwield-package-architecture/session-mcp-admission.md).
 Session Runtime also owns [per-turn MCP tool serving and host prompt guidance](runwield-package-architecture/session-mcp-turn.md).
+Session Runtime binds the [native Memory, code intelligence, and web tools](runwield-package-architecture/session-native-capabilities.md)
+for Pi and Claude CLI. The personal SSH host uses the same Memory engine behind its connection and receipt handling.
 The package owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).
 
 The [native system prompt adapter](runwield-package-architecture/session-native-system-prompt.md) populates the selected

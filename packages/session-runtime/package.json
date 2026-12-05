@@ -13,6 +13,8 @@
         "./host/debug-log": "./session-debug-log.ts",
         "./host/image-attachments": "./image-attachments.ts",
         "./host/invocation-model": "./invocation-model-host.ts",
+        "./host/memory": "./native-memory.ts",
+        "./host/native-capability-tools": "./native-capability-tools.ts",
         "./host/native-prompt-compaction": "./native-prompt-compaction.ts",
         "./host/native-request-guards": "./native-request-guards.ts",
         "./host/native-session-events": "./native-session-events.ts",

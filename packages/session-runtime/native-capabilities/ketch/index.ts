@@ -1,6 +1,5 @@
-import { getCwd } from "../../constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { createKetchTools } from "./tools.ts";
-export { createKetchTools } from "./tools.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function ketchExtension(pi: ExtensionAPI): void {

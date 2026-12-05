@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { assertEquals } from "../../../../testing/assertions.ts";
 import { match as assertMatch } from "node:assert/strict";
 import { join } from "node:path";
-import { createClaudeCliCapabilityTools } from "./capability-tools.ts";
+import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { withProcessGlobalTestLock } from "../../../../testing/process-global-lock.ts";
 
@@ -50,6 +50,28 @@ test("Claude CLI capability tools execute PATH helper binaries", () =>
             );
             process.env["PATH"] = `${tempDir}${delimiter}${oldPath}`;
             const tools = createClaudeCliCapabilityTools({ cwd: tempDir });
+
+            assertEquals(
+                tools.map(({ name }) => name),
+                [
+                    "memory",
+                    "code_search",
+                    "code_structure",
+                    "code_impls",
+                    "code_importers",
+                    "code_show",
+                    "code_outline",
+                    "code_batch",
+                    "code_refs",
+                    "code_impact",
+                    "code_trace",
+                    "code_investigate",
+                    "web_search",
+                    "web_fetch",
+                    "web_code_search",
+                    "web_docs_search",
+                ],
+            );
 
             const memoryText = await executeText(getTool(tools, "memory"), { action: "recall", query: "test" });
             const codeText = await executeText(getTool(tools, "code_search"), { query: "Thing" });

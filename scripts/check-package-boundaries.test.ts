@@ -1563,3 +1563,46 @@ test("native Recorder owns its tool gate outside the root application and Worksp
     assert(diagnostics.some(({ message }) => message.includes(`${step} -> src/turn.ts`)));
     assert(diagnostics.every(({ message }) => !message.includes("src/session.ts")));
 });
+
+test("native capability and Memory adapters stay in the Session host", async (context) => {
+    const runtime = "packages/session-runtime";
+    const tools = `${runtime}/native-capability-tools.ts`;
+    const memory = `${runtime}/native-memory.ts`;
+    const implementation = `${runtime}/native-capabilities/mnemoteca/operations.ts`;
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/capabilities.ts";
+    const host = "src/native-capability-host.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./host/native-capability-tools": "./native-capability-tools.ts",
+                "./host/memory": "./native-memory.ts",
+            },
+        }),
+        [tools]: 'import "./native-capabilities/mnemoteca/operations.ts"; export type Tools = string;',
+        [memory]: 'import "./native-capabilities/mnemoteca/operations.ts"; export type Memory = string;',
+        [implementation]: 'import "../../../../src/native.ts";',
+        [worker]: 'import "../native-capability-tools.ts";',
+        "src/native.ts": "export {};",
+        [browser]: `import type { Tools } from "@runwield/session-runtime/host/native-capability-tools";
+import type { Memory } from "@runwield/session-runtime/host/memory";
+import "@runwield/session-runtime/host/native-capability-tools";
+import "@runwield/session-runtime/host/memory";`,
+        [host]: `import "@runwield/session-runtime/host/memory";
+import "./extensions/mnemoteca/tools.ts";
+import "../${implementation}";`,
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [3, 4],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line }) => line),
+        [2, 3],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${implementation} -> src/native.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${worker} -> ${tools}`)));
+});

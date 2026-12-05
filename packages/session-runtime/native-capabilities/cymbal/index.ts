@@ -1,8 +1,4 @@
-import { getCwd } from "../../constants.ts";
-/**
- * @module extensions/cymbal
- * Cymbal code search extension for RunWield agent invocations.
- */
+import { getCwd } from "@runwield/resources/home";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createCymbalTools, type CymbalToolHost } from "./tools.ts";

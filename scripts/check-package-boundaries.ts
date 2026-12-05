@@ -597,6 +597,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ["", ".ts", ".js"].map((extension) => join(rootSource, "shared", "session", file + extension)),
         ),
     );
+    const retiredNativeCapabilityPaths = new Set(
+        [
+            "extensions/helper-binary-exec",
+            ...["mnemoteca", "cymbal", "ketch"].flatMap((helper) => [
+                `extensions/${helper}`,
+                `extensions/${helper}/index`,
+                `extensions/${helper}/tools`,
+            ]),
+            "shared/session/backends/claude-cli/capability-tools",
+        ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
+    );
     const session = byName.get("@runwield/session-runtime");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
@@ -622,6 +633,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const nativeSystemPromptFiles = new Set(
         session && [join(session.directory, "native-system-prompt.ts"), join(session.directory, "remote", "memory.ts")],
     );
+    const nativeCapabilityDirectory = session && join(session.directory, "native-capabilities");
+    const nativeCapabilityEntries = new Set(
+        session && ["native-capability-tools.ts", "native-memory.ts"].map((file) => join(session.directory, file)),
+    );
+    const isNativeCapabilityFile = (file: string) =>
+        nativeCapabilityEntries.has(file) ||
+        Boolean(nativeCapabilityDirectory && contains(nativeCapabilityDirectory, file));
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -783,6 +801,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     file,
                     line,
                     message: "Import the Session MCP turn from @runwield/session-runtime/mcp/turn.",
+                });
+            }
+            if (
+                (direct && retiredNativeCapabilityPaths.has(direct)) ||
+                (actual && retiredNativeCapabilityPaths.has(actual))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Use the Session Runtime native capability or Memory host entry.",
                 });
             }
             if (
@@ -977,6 +1005,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                             "System prompt assembly and the remote Memory client are available only to native hosts.",
                     });
                 }
+                if (destinations.some(isNativeCapabilityFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Helper tools and Memory execution are available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1098,6 +1133,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !isNativeCommandFile(target) &&
                     !nativeSettingsFiles.has(target) &&
                     !nativeSystemPromptFiles.has(target) &&
+                    !isNativeCapabilityFile(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1243,6 +1279,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => file === nativeRequestGuardEntry),
                         runtimeDependencies,
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativeCapabilityFile),
+                        fileDependencies,
+                    ),
+                    ...(nativeCapabilityDirectory
+                        ? [nativeCapabilityDirectory, ...nativeCapabilityEntries].flatMap((target) =>
+                              checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  files.filter((file) => remoteSaveFiles.has(file)),
+                                  runtimeDependencies,
+                                  () => true,
+                                  "native Session capability execution",
+                              ),
+                          )
+                        : []),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,

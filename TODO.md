@@ -96,12 +96,12 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 12. [ ] **Needs Plan — Keep same-named Projects' knowledge separate.** Independent repositories named `app`, for
         example, must not share project memories or overwrite each other's Work Record index. Preserve access to
-        existing knowledge. Evidence: [memory collection](src/extensions/mnemoteca/tools.ts),
+        existing knowledge. Evidence: [memory collection](packages/project-runtime/memory-collection.ts),
         [record index](packages/plans/work-records/index-storage.ts).
 
 13. [ ] **Quick win — Back up the correct memories during Sleep.** In a linked worktree, use the same project collection
         as normal memory operations. Coordinate with the Project separation work above if it changes first. Evidence:
-        [Sleep](src/cmd/sleep/index.ts), [memory collection](src/extensions/mnemoteca/tools.ts).
+        [Sleep](src/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
 
 14. [ ] **Quick win — Restore the visible theme when preview is cancelled.** If the saved theme is missing, cancelling a
         preview must return to the previous usable theme, not leave the preview active. Keep the saved choice unchanged.
