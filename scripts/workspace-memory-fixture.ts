@@ -1,6 +1,6 @@
 import { gc } from "bun";
 import { isStandaloneExecutable } from "../src/shared/runtime-identity.ts";
-import { serveHttp } from "../src/shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 // Disposable real Workspace page and saved-operation handlers. This file is

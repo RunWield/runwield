@@ -1,6 +1,6 @@
 import { resolveRemoteProjectIdentity, type RemoteProjectIdentityTarget } from "./project-identity.ts";
 import { handleBrowserOpen } from "./browser-bridge.ts";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
 import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";

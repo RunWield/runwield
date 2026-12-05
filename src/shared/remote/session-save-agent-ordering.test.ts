@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";

@@ -1,6 +1,6 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { mkdir as fsMkdir, rm as fsRm, symlink as fsSymlink, writeFile as fsWriteFile } from "node:fs/promises";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";

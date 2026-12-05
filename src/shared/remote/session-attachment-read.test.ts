@@ -6,7 +6,7 @@ import { getCwd } from "../../constants.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { readdirSync } from "node:fs";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertThrows } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";

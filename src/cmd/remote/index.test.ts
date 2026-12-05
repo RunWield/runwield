@@ -479,7 +479,6 @@ test("source remote help works without a generated identity and connection expla
         }
         for (const path of [
             "src/cmd/remote/index.ts",
-            "src/shared/http-server.ts",
             "src/shared/native-file-lock.ts",
             "src/shared/socket-listener.ts",
             "src/shared/stdin-stream.ts",

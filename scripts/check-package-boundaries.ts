@@ -584,6 +584,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const byName = new Map(packages.map((boundary) => [boundary.name, boundary]));
     const nearestFirst = [...packages].sort((left, right) => right.directory.length - left.directory.length);
     const packageAt = (file: string) => nearestFirst.find((boundary) => contains(boundary.directory, file));
+    const retiredHttpServerPaths = new Set(
+        ["http-server", "http-server.ts", "http-server.js"].map((file) => join(root, "src", "shared", file)),
+    );
     const session = byName.get("@runwield/session-runtime");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
@@ -754,6 +757,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
             const applicationReexport = reexport && contains(rootSource, importer);
+            if ((direct && retiredHttpServerPaths.has(direct)) || (actual && retiredHttpServerPaths.has(actual))) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Import the HTTP server from @runwield/resources/http-server.",
+                });
+            }
             if (
                 workflowJournal &&
                 owner !== workflowJournal &&

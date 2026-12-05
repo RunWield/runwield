@@ -1,16 +1,21 @@
 import { equal, match, ok } from "node:assert/strict";
-import { versions } from "node:process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { platform } from "node:process";
 import { test } from "node:test";
-import { serveHttp } from "./http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 
 const options = { hostname: "127.0.0.1", port: 0, onListen() {} };
 
 test("native HTTP server preserves request method/body/headers and response status/headers", async () => {
-    const server = serveHttp(options, async (request) =>
-        new Response(`${request.method}:${await request.text()}`, {
-            status: 201,
-            headers: { "x-request-marker": request.headers.get("x-marker") || "missing" },
-        }));
+    const server = serveHttp(
+        options,
+        async (request) =>
+            new Response(`${request.method}:${await request.text()}`, {
+                status: 201,
+                headers: { "x-request-marker": request.headers.get("x-marker") || "missing" },
+            }),
+    );
     try {
         ok(server.addr.port > 0);
         const response = await fetch(`http://127.0.0.1:${server.addr.port}/fixture`, {
@@ -47,16 +52,19 @@ test("native HTTP server uses its explicit error response and remains available"
 
 test("native HTTP server streams an event before closing the response", async () => {
     let finish!: () => void;
-    const server = serveHttp(options, () =>
-        new Response(
-            new ReadableStream<Uint8Array>({
-                start(controller) {
-                    controller.enqueue(new TextEncoder().encode("data: ready\n\n"));
-                    finish = () => controller.close();
-                },
-            }),
-            { headers: { "content-type": "text/event-stream" } },
-        ));
+    const server = serveHttp(
+        options,
+        () =>
+            new Response(
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode("data: ready\n\n"));
+                        finish = () => controller.close();
+                    },
+                }),
+                { headers: { "content-type": "text/event-stream" } },
+            ),
+    );
     try {
         const response = await fetch(`http://127.0.0.1:${server.addr.port}/`, { signal: AbortSignal.timeout(5_000) });
         const reader = response.body!.getReader();
@@ -71,14 +79,64 @@ test("native HTTP server streams an event before closing the response", async ()
     }
 });
 
+test("native HTTP keeps an idle Unix socket stream open", { skip: platform === "win32" }, async () => {
+    // A short path fits the Unix socket address limit even when the test runner uses a nested temp directory.
+    const directory = await mkdtemp("/tmp/wld-http-");
+    const socketPath = join(directory, "http.sock");
+    const shutdown = new AbortController();
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const server = serveHttp(
+            { unix: socketPath, signal: shutdown.signal },
+            () =>
+                new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(stream) {
+                            stream.enqueue(encoder.encode("data: ready\n\n"));
+                            // Bun's 10-second idle timeout is checked every four seconds.
+                            timer = setTimeout(() => {
+                                stream.enqueue(encoder.encode("data: still open\n\n"));
+                                stream.close();
+                            }, 15_000);
+                        },
+                        cancel() {
+                            clearTimeout(timer);
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                ),
+        );
+        try {
+            const response = await fetch("http://localhost/", {
+                unix: socketPath,
+                signal: AbortSignal.timeout(25_000),
+            });
+            equal(await response.text(), "data: ready\n\ndata: still open\n\n");
+        } finally {
+            clearTimeout(timer);
+            shutdown.abort();
+            await server.finished;
+        }
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("native HTTP compression preserves content and negotiates gzip", async () => {
     const text = "response π ".repeat(1024);
-    const server = serveHttp({ ...options, automaticCompression: true }, () =>
-        new Response(text, {
-            headers: { "content-type": "text/plain", "vary": "Origin" },
-        }));
+    const server = serveHttp(
+        { ...options, automaticCompression: true },
+        () =>
+            new Response(text, {
+                headers: { "content-type": "text/plain", vary: "Origin" },
+            }),
+    );
     try {
-        for (const [encoding, expected] of [["gzip", "gzip"], ["gzip;q=0", null]] as const) {
+        for (const [encoding, expected] of [
+            ["gzip", "gzip"],
+            ["gzip;q=0", null],
+        ] as const) {
             const response = await fetch(`http://127.0.0.1:${server.addr.port}/`, {
                 headers: { "accept-encoding": encoding },
             });
@@ -125,26 +183,30 @@ test("native HTTP shutdown waits for an in-flight response and is repeatable", a
     }
 });
 
-// Deno retains its native lifecycle: abort after shutdown begins does not
-// escalate an already-graceful close. Bun explicitly supports this escalation.
-for (const gracefulFirst of versions.bun ? [false, true] : [false]) {
+for (const gracefulFirst of [false, true]) {
     test(`native HTTP abort closes an open stream (graceful shutdown first: ${gracefulFirst})`, async () => {
         const controller = new AbortController();
-        const server = serveHttp({ ...options, signal: controller.signal }, () =>
-            new Response(
-                new ReadableStream<Uint8Array>({
-                    start(stream) {
-                        stream.enqueue(new TextEncoder().encode("data: ready\n\n"));
-                    },
-                }),
-                { headers: { "content-type": "text/event-stream" } },
-            ));
+        const server = serveHttp(
+            { ...options, signal: controller.signal },
+            () =>
+                new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(stream) {
+                            stream.enqueue(new TextEncoder().encode("data: ready\n\n"));
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                ),
+        );
         const response = await fetch(`http://127.0.0.1:${server.addr.port}/`, { signal: AbortSignal.timeout(5_000) });
         const reader = response.body!.getReader();
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             equal((await reader.read()).done, false);
-            const ending = reader.read().then((result) => equal(result.done, true), () => {});
+            const ending = reader.read().then(
+                (result) => equal(result.done, true),
+                () => {},
+            );
             if (gracefulFirst) void server.shutdown();
             controller.abort();
             await Promise.race([

@@ -1,5 +1,5 @@
 import { runtimeSourceArgs } from "../../../testing/runtime-source-args.ts";
-import { serveHttp } from "../../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { assertEquals } from "../../../testing/assertions.ts";

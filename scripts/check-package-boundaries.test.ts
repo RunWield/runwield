@@ -118,6 +118,28 @@ test("preserves declared entry points, package-local paths and unrelated imports
     assert.deepEqual(lint('import "./xyz.ts";', "packages/beta/example.ts"), []);
 });
 
+test("requires the public HTTP server entry after the former source file is removed", async (context) => {
+    const { lint } = await makeRepository(context, {
+        "packages/resources/package.json": JSON.stringify({
+            name: "@runwield/resources",
+            exports: { "./http-server": "./http-server.ts" },
+        }),
+        "packages/resources/http-server.ts": "export {};",
+    });
+    const file = "scripts/listen.ts";
+    const source = [
+        'import type { HttpServer } from "../src/shared/http-server.ts";',
+        'void import("../src/shared/http-server");',
+        'export { serveHttp } from "../src/shared/http-server.js";',
+        'import { serveHttp } from "@runwield/resources/http-server";',
+    ].join("\n");
+    const message = "Import the HTTP server from @runwield/resources/http-server.";
+    assert.deepEqual(
+        lint(source, file),
+        [1, 2, 3].map((line) => ({ file, line, message })),
+    );
+});
+
 for (const [domain, formatDirectory, format] of [
     ["plans", "storage-format", "@runwield/plan-storage-format"],
     ["workflow", "publication-format", "@runwield/workflow-publication-format"],

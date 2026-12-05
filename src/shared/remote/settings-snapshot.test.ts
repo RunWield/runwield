@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { copyFile, readFile, rename } from "node:fs/promises";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "../../constants.ts";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import process from "node:process";
 import {
     chmod as fsChmod,

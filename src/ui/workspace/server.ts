@@ -20,7 +20,7 @@ import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectPara
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
-import { serveHttp } from "../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { env, versions } from "node:process";
 import { readFile, realpath } from "node:fs/promises";
 import { readContainedTextFile } from "@runwield/resources/fs";

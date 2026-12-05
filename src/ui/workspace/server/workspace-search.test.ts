@@ -5,7 +5,7 @@ import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
 import { seedPlan } from "../../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture, withRetainedPlanReadFixture } from "../../../shared/testing/retained-plan-fixture.ts";
-import { serveHttp } from "../../../shared/http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { constants as fsConstants, readdirSync as fsReaddirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";

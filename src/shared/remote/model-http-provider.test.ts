@@ -1,4 +1,4 @@
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import process from "node:process";
 import {
     mkdir as fsMkdir,

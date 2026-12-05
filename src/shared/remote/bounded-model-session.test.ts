@@ -1,6 +1,6 @@
 import { bashFixtureExecutable, bashFixturePath } from "../../../scripts/bash-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { serveHttp } from "../http-server.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
