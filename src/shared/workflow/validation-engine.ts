@@ -20,7 +20,7 @@ import { canonicalPlanStatus, getDeclaredPlanStatus, PlanFrontMatterParseError }
 
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
-import { emitStatus } from "./validation-emit.ts";
+import { emitStatus } from "@runwield/workflow/validation-feedback";
 import { validationPhaseForStatus } from "@runwield/workflow/state";
 import { validationPhasePauseMessage, validationUserMessage } from "@runwield/workflow/decisions";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";

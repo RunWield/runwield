@@ -1179,8 +1179,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "segment-handoff.ts",
                     "validation-command.ts",
                     "validation-execution-context.ts",
+                    "validation-feedback.ts",
                     "validation-host-composition.ts",
                     "validation-host-evidence.ts",
+                    "validation-host-recorder.ts",
                     "validation-recovery.ts",
                 ].map((entry) => join(boundary.directory, entry));
                 return [
@@ -1200,7 +1202,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                   (file) =>
                                       file === workflowValidationComposition ||
                                       file === workflowValidationContext ||
-                                      file === workflowValidationRecovery,
+                                      file === workflowValidationRecovery ||
+                                      file === join(boundary.directory, "validation-feedback.ts") ||
+                                      file === join(boundary.directory, "validation-host-recorder.ts"),
                               ),
                               fileDependencies,
                               undefined,

@@ -934,31 +934,34 @@ test("Workflow Plan action evidence cannot import the app journal through a help
     );
 });
 
-test("Workflow validation host evidence cannot reach root src through another package", async (context) => {
-    const { lintRepository } = await makeRepository(context, {
-        "packages/workflow/package.json": JSON.stringify({
-            name: "@runwield/workflow",
-            exports: { "./validation-host-evidence": "./validation-host-evidence.ts" },
-        }),
-        "packages/workflow/validation-host-evidence.ts": 'import "./reviewer-evidence.ts";',
-        "packages/workflow/reviewer-evidence.ts": 'import "@runwield/plans/evidence";',
-        "packages/plans/package.json": JSON.stringify({
-            name: "@runwield/plans",
-            exports: { "./evidence": "./evidence.ts" },
-        }),
-        "packages/plans/evidence.ts": 'import "../../src/plan-store/journal.ts";',
-        "src/plan-store/journal.ts": "export {};",
-        "src/app.ts": 'import "@runwield/workflow/validation-host-evidence";',
+for (const operation of ["validation-feedback", "validation-host-evidence", "validation-host-recorder"]) {
+    test(`Workflow ${operation} cannot reach root src through another package`, async (context) => {
+        const entry = `packages/workflow/${operation}.ts`;
+        const { lintRepository } = await makeRepository(context, {
+            "packages/workflow/package.json": JSON.stringify({
+                name: "@runwield/workflow",
+                exports: { [`./${operation}`]: `./${operation}.ts` },
+            }),
+            [entry]: 'import "./evidence.ts";',
+            "packages/workflow/evidence.ts": 'import "@runwield/plans/evidence";',
+            "packages/plans/package.json": JSON.stringify({
+                name: "@runwield/plans",
+                exports: { "./evidence": "./evidence.ts" },
+            }),
+            "packages/plans/evidence.ts": 'import "../../src/plan-store/journal.ts";',
+            "src/plan-store/journal.ts": "export {};",
+            "src/app.ts": `import "@runwield/workflow/${operation}";`,
+        });
+        assert(
+            lintRepository().some(
+                ({ message }) =>
+                    message.includes(entry) &&
+                    message.includes("packages/plans/evidence.ts") &&
+                    message.includes("src/plan-store/journal.ts"),
+            ),
+        );
     });
-    assert(
-        lintRepository().some(
-            ({ message }) =>
-                message.includes("packages/workflow/validation-host-evidence.ts") &&
-                message.includes("packages/plans/evidence.ts") &&
-                message.includes("src/plan-store/journal.ts"),
-        ),
-    );
-});
+}
 
 test("Workflow validation host composition cannot import application or Session Runtime types", async (context) => {
     const composition = "packages/workflow/validation-host-composition.ts";
@@ -1013,7 +1016,10 @@ test("Workflow validation recovery stays with native Workflow and its host contr
     const diagnostics = lintRepository();
     assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> ${settings} -> src/settings.ts`)));
     assert(diagnostics.some(({ file, message }) => file === recovery && message.includes("Session Runtime")));
-    assert.deepEqual(diagnostics.filter(({ file }) => file === browser).map(({ line }) => line), [2]);
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2],
+    );
 });
 
 test("checkout Workflow recovery stays native and cannot reach app helpers", async (context) => {

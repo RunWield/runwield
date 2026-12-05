@@ -14,7 +14,7 @@ import { requestHostRepair } from "./validation-host-repair.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
-import { emitStatus } from "./validation-emit.ts";
+import { emitStatus } from "@runwield/workflow/validation-feedback";
 import { buildValidationUserMessage, validationMergeRepairMessage } from "@runwield/workflow/decisions";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import {

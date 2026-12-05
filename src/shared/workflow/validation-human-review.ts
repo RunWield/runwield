@@ -16,7 +16,7 @@ import type { UserActionPause } from "@runwield/workflow/decisions";
 import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent } from "./validation-context.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { emitProgress } from "./validation-emit.ts";
+import { emitProgress } from "@runwield/workflow/validation-feedback";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { dispatchReviewConversationTurn, dispatchReviewFeedbackRepair } from "./validation-semantic.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";

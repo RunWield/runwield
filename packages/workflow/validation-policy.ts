@@ -1,4 +1,4 @@
-import type { PlanStatus } from "@runwield/plans";
+import type { PlanFrontMatter, PlanStatus } from "@runwield/plans";
 import type { ValidationPhaseName } from "./state.ts";
 
 export type UserActionChoice = "engineer_follow_up" | "retry" | "stop";
@@ -56,4 +56,11 @@ export const MAX_AGENT_MERGE_REPAIRS = 2;
 /** The first two semantic rounds discover defects; later rounds verify repairs. */
 export function semanticReviewMode(round: number): "discovery" | "verify" {
     return round <= 2 ? "discovery" : "verify";
+}
+
+/** Read the positive repair attempt count from Plan front matter. */
+export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {
+    return typeof meta.validationCiAttempts === "number" && meta.validationCiAttempts > 0
+        ? meta.validationCiAttempts
+        : 0;
 }

@@ -461,6 +461,9 @@ export interface ValidationLocalCIPort<Options extends ValidationLocalCIOptions 
     run(args: Options): Promise<ValidationLocalCIResult>;
 }
 
+/** Severity of status published by validation. */
+export type ValidationStatusLevel = "info" | "success" | "warning" | "error";
+
 /**
  * Host operations used while driving a validation run. The interactive adapter
  * binds these to a Session, and the process host advances through saved requests.
@@ -485,11 +488,7 @@ export type ValidationSessionPort<
     /** Progress panel + status lines. */
     getCurrentProgress(): ValidationProgressRecord | undefined;
     setCurrentProgress(progress: ValidationProgressRecord): void;
-    emitStatus(
-        message: string,
-        level: "info" | "success" | "warning" | "error",
-        progress?: ValidationProgressRecord,
-    ): void;
+    emitStatus(message: string, level: ValidationStatusLevel, progress?: ValidationProgressRecord): void;
     emitAssistantMessage(
         agentName: string,
         text: string,

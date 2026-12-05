@@ -2843,6 +2843,8 @@ the notice names `wld wr supersede`. A proposal alone does not replace a current
 
 - **Shared canonical recording:** Given valid host sections from canonical artifacts, Core persists and indexes the
   eligible record under its existing rules, without importing host transcripts or starting a Core Recorder Session.
+- **Available check reports:** Given separate primary and execution checkouts, the Recorder can open the check reports
+  listed in its request from the request's working directory. Reports without available evidence are omitted.
 - **One invalid retry:** Given an invalid submission, Core returns errors for one retry. A second invalid submission
   saves failure, continues publication, and reports recording separately from delivery.
 - **Reuse accepted sections:** Given process loss after accepted sections but before publication, recovery reuses the

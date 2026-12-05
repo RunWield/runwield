@@ -263,6 +263,7 @@ export {
     SEMANTIC_REVIEW_CYCLES,
     VALIDATION_STATUS_ORDER,
     ValidationInteractionTypes,
+    readCiAttempts,
     semanticReviewMode,
     type UserActionChoice,
     type UserActionOption,
