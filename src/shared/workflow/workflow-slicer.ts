@@ -11,7 +11,6 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { AGENTS, isPlannedChangeClassification, SUBAGENTS } from "../../constants.ts";
 import {
     findPlansByParent,
-    hasCanonicalPlanAccess,
     loadPlan,
     finalizePlanDecomposition,
     materializePlanChildren,
@@ -237,7 +236,7 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
                     throw new Error("Explicit user confirmation is required to finalize decomposition.");
                 }
                 const result = await finalizePlanDecomposition(cwd, planName, params.children || []);
-                const branchSummary = await prepareEpicBranchSummary(cwd, planName);
+                const branchSummary = result.source === "checkout" ? await prepareEpicBranchSummary(cwd, planName) : "";
                 if (result.alreadyReady) {
                     return {
                         content: [
@@ -280,7 +279,7 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
 }
 
 /**
- * Create the Epic branch and put the new child drafts on it right after
+ * For checkout Plans, put the Epic and child drafts on their branch after
  * decomposition. An Epic the author did not name a branch for gets
  * `epic/<epic-name>`, recorded only once the branch exists. A failure here does
  * not undo the decomposition: loading the Epic or continuing to its first child
@@ -291,7 +290,6 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
  * @returns {Promise<string>}
  */
 async function prepareEpicBranchSummary(cwd, planName) {
-    if (hasCanonicalPlanAccess()) return "";
     try {
         const branch = await ensureEpicBranch(cwd, planName);
         if (branch.kind !== "ready") return "";

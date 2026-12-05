@@ -7,6 +7,8 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { loadPlan } from "../../plan-store/index.ts";
+import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
+import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 
 import { HostedSession } from "../session/hosted-session.ts";
 import type { SessionRuntimeEvent } from "../session/session-runtime-events.ts";
@@ -185,8 +187,19 @@ test("Slicer restores the prior Agent and reports an external model failure", as
     });
 });
 
-test("Slicer finalize commits child Plans and the Epic lifecycle transition together", async () => {
+test("Slicer finalizes the decomposition in the Plan Store without creating a Git branch", async () => {
     await withRuntimeCommandFixture("workflow-slicer-finalize-", async ({ projectRoot }) => {
+        await git(projectRoot, ["init", "--initial-branch=main"]);
+        await git(projectRoot, [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "primary",
+        ]);
         await saveEpic(projectRoot);
         const tool = createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot });
         const result = await executeFinalizeTool(tool, {
@@ -209,6 +222,8 @@ test("Slicer finalize commits child Plans and the Epic lifecycle transition toge
 
         assertEquals(result.details.status, "ready_for_work");
         assertEquals(result.details.children, ["epic-a/child"]);
+        assert(!result.content[0].text.includes("The Epic branch is not ready yet"), result.content[0].text);
+        assertEquals(await git(projectRoot, ["branch", "--list", "feature-base"]), "");
         const epic = await loadPlan(projectRoot, "epic-a");
         const child = await loadPlan(projectRoot, "epic-a/child");
         assertEquals(epic?.attrs.status, "ready_for_work");
@@ -216,6 +231,29 @@ test("Slicer finalize commits child Plans and the Epic lifecycle transition toge
         assertEquals(child?.attrs.targetBranch, "feature-base");
         assertEquals(child?.attrs.workKind, "DOCUMENTATION");
         assertEquals(child?.attrs.tickets, [{ url: "https://tracker.example/TICKET-2" }]);
+    });
+});
+
+const checkoutFixture = defineCommittedGitFixture({ "README.md": "# Fixture\n" });
+
+test("Slicer still seeds the Epic branch when the checkout owns the Plans", async () => {
+    const projectRoot = await checkoutFixture.checkout();
+    await withRetainedPlanFixture(projectRoot, async () => {
+        await saveEpic(projectRoot, "ready_for_decomposition");
+        await seedPlan(projectRoot, "epic-a/child", "# Child", {
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+            parentPlan: "epic-a",
+            targetBranch: "feature-base",
+            order: 1,
+        });
+
+        const tool = createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot });
+        const result = await executeFinalizeTool(tool, { confirmation: "yes, finalize" });
+
+        assertEquals(result.details.status, "ready_for_work");
+        assertStringIncludes(result.content[0].text, "Epic branch: feature-base");
+        assertStringIncludes(await git(projectRoot, ["show", "feature-base:docs/plans/epic-a/child.md"]), "# Child");
     });
 });
 
