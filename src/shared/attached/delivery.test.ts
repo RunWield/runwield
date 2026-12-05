@@ -1,13 +1,21 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { git } from "../git-test-fixture.ts";
+import { findById } from "@runwield/project-runtime/test-fixtures";
+
+interface RecorderReferences {
+    executionCwd: string;
+    diffAvailableAt: string;
+    targetBranch?: string;
+    deliveryEvidencePaths: string[];
+}
 
 test("Attached FEATURE records Claude sections and proves publication before delivered closure", async () => {
     const fixture = await attachedValidationFixture({ attrs: { workKind: "FEATURE", humanReviewMode: "none" } });
@@ -19,6 +27,30 @@ test("Attached FEATURE records Claude sections and proves publication before del
         );
         assertStringIncludes(result.instructions?.text || "", "Attached Recorder");
         const action = result.workflow.nextAction;
+        const waiting = (await fixture.plan()).attrs.validationCheckpoint?.hostRecorder;
+        assert(waiting);
+        assertEquals(waiting.request, action.request);
+        assertEquals(waiting.invalidSubmissions, 0);
+        assert(await findById(fixture.root, fixture.id));
+        const referencesBlock = /Canonical artifact references:\n([\s\S]*?)\nRead the complete Plan/.exec(
+            action.request.prompt,
+        );
+        assert(referencesBlock);
+        const references: RecorderReferences = JSON.parse(referencesBlock[1]);
+        assert(fixture.cwd !== fixture.root);
+        assertEquals(action.request.cwd, fixture.cwd);
+        assertEquals(references.executionCwd, fixture.cwd);
+        assertEquals(references.diffAvailableAt, fixture.cwd);
+        assertEquals(references.targetBranch, "main");
+        const evidence = await Promise.all(
+            references.deliveryEvidencePaths.map((path) => readFile(resolve(action.request.cwd, path), "utf8")),
+        );
+        assert(evidence.some((markdown) => markdown.startsWith("# Test results")));
+        assert(evidence.some((markdown) => markdown.startsWith("# Reviewer findings")));
+        assertEquals(
+            evidence.some((markdown) => markdown.startsWith("# Review decisions")),
+            false,
+        );
         const completed = await fixture.call("work_record_completed", result.workflow, {
             actionId: action.actionId,
             title: "Value implemented",
@@ -31,6 +63,9 @@ test("Attached FEATURE records Claude sections and proves publication before del
         const records = await listWorkRecords(fixture.root);
         assertEquals(records.length, 1);
         assertEquals(records[0].attrs.status, "approved");
+        assertEquals(records[0].attrs.recordId, waiting.recordId);
+        assertEquals(plan?.attrs.workRecord?.recordId, waiting.recordId);
+        assertEquals(await findById(fixture.root, fixture.id), null);
         assert(plan?.attrs.publicationReceipt?.publishedCommit);
         assertEquals(
             await git(fixture.root, [
@@ -65,6 +100,12 @@ test("two invalid Recorder submissions are rejected and recording failure does n
         assert(!first.ok && first.workflow?.nextAction.kind === "recorder", JSON.stringify(first));
         assertStringIncludes(first.rejection.message, "non-empty title");
         assert(first.workflow.nextAction.actionId !== started.workflow.nextAction.actionId);
+        const rejected = (await fixture.plan()).attrs.validationCheckpoint?.hostRecorder;
+        assert(rejected);
+        assertEquals(rejected.invalidSubmissions, 1);
+        assertEquals(rejected.request.prompt, started.workflow.nextAction.request.prompt);
+        assertEquals(rejected.request.identity, first.workflow.nextAction.request.identity);
+        assert(await findById(fixture.root, fixture.id));
         const replay = await fixture.call(
             "work_record_completed",
             started.workflow,
@@ -76,6 +117,7 @@ test("two invalid Recorder submissions are rejected and recording failure does n
             "invalid-first",
         );
         assertEquals(replay, first);
+        assertEquals((await fixture.plan()).attrs.validationCheckpoint?.hostRecorder, rejected);
         const second = await fixture.call("work_record_completed", first.workflow, {
             actionId: first.workflow.nextAction.actionId,
             title: "",

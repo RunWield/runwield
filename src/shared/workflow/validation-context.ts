@@ -32,7 +32,7 @@ import type {
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
-import { emitHalted } from "./validation-emit.ts";
+import { emitHalted } from "@runwield/workflow/validation-feedback";
 import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
 
 export async function resolvePhaseContext(
@@ -119,12 +119,6 @@ export function getProjectRoot(args: ValidationLoopArgs): string {
     const projectRoot = activeWorkflow?.projectRoot || args.executionContext?.projectRoot || args.session.cwd;
     if (!projectRoot) throw new Error("runValidationLoop: hostedSession or active workflow projectRoot is required");
     return projectRoot;
-}
-
-export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {
-    return typeof meta.validationCiAttempts === "number" && meta.validationCiAttempts > 0
-        ? meta.validationCiAttempts
-        : 0;
 }
 
 export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseContext): SemanticRoundState {

@@ -14,13 +14,12 @@ import type { UserActionPause } from "@runwield/workflow/decisions";
 import {
     getProjectRoot,
     preserveValidationContinuationState,
-    readCiAttempts,
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { CI_REPAIR_CYCLES } from "@runwield/workflow/decisions";
+import { CI_REPAIR_CYCLES, readCiAttempts } from "@runwield/workflow/decisions";
 import type { UserActionOption } from "@runwield/workflow/decisions";
-import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
+import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "@runwield/workflow/validation-feedback";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
@@ -375,7 +374,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                 return pausedResult(
                     args,
                     phase.context,
-                    repairBlockedReason(args, phase.context.projectRoot, followUp?.blockerText),
+                    repairBlockedReason(args.session, phase.context.projectRoot, followUp?.blockerText),
                 );
             }
             return {
@@ -396,7 +395,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
         adoptRecordedPlanState(args, phase.context, attrs);
         const repair = await dispatchCiRepair(args, phase.context, ciResult);
         if (!repair.completed) {
-            const reason = repairBlockedReason(args, phase.context.projectRoot, repair.blockerText);
+            const reason = repairBlockedReason(args.session, phase.context.projectRoot, repair.blockerText);
             emitStatus(
                 args,
                 buildValidationUserMessage({

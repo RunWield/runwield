@@ -244,8 +244,8 @@ and applicable retained attempt. A confirmed legacy write can assign the first I
 The Workflow surface is `@runwield/workflow/work-record-recording`. At host composition,
 `openWorkRecordRecording` binds the checkout, external Recorder executor and optional operation signal. The resulting
 scope is used by normal callers. Workflow selects the invocation and effective automatic preference, supplies the
-named stage to Plans and formats the Plans result. The existing validation and publication workflow still owns its
-checkpoints and phase transitions. [Workflow recording](../../../packages/workflow/work-record-recording.ts)
+named stage to Plans and formats the Plans result. Connected validation uses `runHostRecorder` to yield a saved
+Recorder request, validate its matching report, and resume recording through the same scope. [Workflow recording](../../../packages/workflow/work-record-recording.ts) · [Connected Recorder](workflow-validation.md#connected-recorder)
 
 ```ts
 type WorkRecordResult = WorkRecordRecordingResult & { message: string };
@@ -322,14 +322,10 @@ The existing `SessionRuntime.retryWorkRecord(sessionId: string, planName: string
 the managed capability and busy fence, progress event and cancellation binding. Headless native callers use the
 same executor through their existing application composition without an interactive managed Session.
 
-Connect supplies the callback from its
-[host Recorder handoff](../../../src/shared/workflow/validation-host-recorder.ts). It uses the task's typed Plan
-references with the existing execution diff and delivery-artifact access. The host still saves the request and checks
-its `ValidationHostIdentity` before consuming a resume. The identity is bound to the existing validation attempt,
-generation, reserved ID and correction ordinal. A wait or mismatched resume preserves the checkpoint and the
-reservation. Invalid submissions use the existing correction request and limit. The host checks and checkpoints a valid submission before returning its sections. On restart it is reused by the same attempt without issuing another Recorder request.
-The [connected coordinator](../../../src/shared/attached/coordinator.ts) continues to own external execution and
-receipt of submitted sections. Neither Recorder transport requires a raw host transcript.
+Workflow supplies the connected Recorder callback. It gives the host the Plan, execution diff, and available
+delivery evidence, then accepts a report against the saved request identity. The connected coordinator still
+owns external execution and acknowledges submitted sections. Both Recorder transports build input from the
+task and recorded artifacts. [Connected Recorder](workflow-validation.md#connected-recorder) · [Connected coordinator](../../../src/shared/attached/coordinator.ts)
 
 ## Callers and retained state
 

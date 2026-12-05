@@ -20,9 +20,8 @@ import * as engine from "./validation-engine.ts";
 import { runValidationAttempt } from "./validation-supervisor.ts";
 
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { emitProgress, emitStatus } from "./validation-emit.ts";
+import { emitPausedProgress } from "@runwield/workflow/validation-feedback";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
-import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { RuntimeValidationOptions } from "@runwield/session-runtime/services";
@@ -152,25 +151,7 @@ async function validationPlanCwd(projectRoot: string, planName: string): Promise
 
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {
     if (result.kind !== "paused" || result.continueValidation) return;
-    const engine = createEngineValidationArgs(args);
-    const current = engine.session.getCurrentProgress();
-    const message = result.reason || validationUserMessage("retry_pause");
-    if (!current) {
-        emitStatus(engine, message, "warning");
-        return;
-    }
-    if (current.outcome !== "running") return;
-    emitProgress(engine, message, "warning", {
-        outcome: "paused",
-        stage: "terminal",
-        message,
-        checks: {
-            ci: current.checks.ci === "running" ? "canceled" : current.checks.ci,
-            semanticReview: current.checks.semanticReview === "running" ? "canceled" : current.checks.semanticReview,
-            humanReview: current.checks.humanReview === "running" ? "canceled" : current.checks.humanReview,
-            merge: current.checks.merge === "running" ? "canceled" : current.checks.merge,
-        },
-    });
+    emitPausedProgress(createEngineValidationArgs(args), result.reason);
 }
 
 /** Compose the Core Session port over the shared validation attempt owner. */

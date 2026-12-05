@@ -26,8 +26,10 @@
         "./state": "./state.ts",
         "./validation-command": "./validation-command.ts",
         "./validation-execution-context": "./validation-execution-context.ts",
+        "./validation-feedback": "./validation-feedback.ts",
         "./validation-host-composition": "./validation-host-composition.ts",
         "./validation-host-evidence": "./validation-host-evidence.ts",
+        "./validation-host-recorder": "./validation-host-recorder.ts",
         "./validation-recovery": "./validation-recovery.ts",
         "./work-record-recording": "./work-record-recording.ts"
     },

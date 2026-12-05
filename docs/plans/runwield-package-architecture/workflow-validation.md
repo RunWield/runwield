@@ -60,6 +60,7 @@ Validation can read retained logs through the same checkout file policy during l
 | `VALIDATION_STATUS_ORDER`, `PHASE_STATUS`, `validationPhaseForStatus(status, passedPhase?)` | Workflow sequences `implemented`, `validated_ci`, `reviewed` and `validated`. The phase map names the status each phase expects. For `implemented`, a saved semantic phase selects Semantic Review. Otherwise validation starts with Mechanical Validation. |
 | `CI_REPAIR_CYCLES`, `SEMANTIC_REVIEW_CYCLES`, `MAX_AGENT_MERGE_REPAIRS`, `MAX_PHASES_PER_CALL` | Limit automatic CI repairs, semantic review rounds, repairs to the same merge and phase changes in one call. |
 | `semanticReviewMode(round)` | Selects discovery for the first two rounds and verification after that. |
+| `readCiAttempts(meta)` | Reads the positive saved CI repair count for the repair policy and progress display. |
 | `UserActionPause`, `UserActionOption`, `UserActionChoice`, `ValidationInteractionTypes` | Describe what stopped, what the user can do, and optional details and choices. Validation can ask through a select, text or Code Review interaction. Recovery choices include Retry, Stop and Engineer follow-up when offered. |
 | `ValidationWorkflowState` | Carries the Plan and triage metadata, execution Agent and start flag, execution mode, Project and checkout paths, worktree ID and branch/base, baseline tree, continuation flag, validation and repair generations, semantic round and ledger, repair baseline and report, and Code Review cycle. `ActiveExecutionWorkflow` extends it with admitted Plan selection, package execution and collaboration state. |
 | `SemanticRoundState`, `ValidationPhaseName`, `ValidationPosition` | The next review uses the round number, ledger, repair baseline and last repair report. The phase name uses Plans' checkpoint vocabulary. The displayed position holds the phase and optional semantic repair wait. Recovery derives the phase from the saved Plan status and compatible checkpoint. |
@@ -92,6 +93,17 @@ When Project workflow metrics are enabled, the native phase caller records one o
 | `completeValidationProgress(progress, passed, message)` | Returns a verified or failed terminal record. A pending check becomes skipped. A running check becomes skipped on success or failed on failure. |
 
 The workflow loop and stand-alone mechanical validation use the same functions. Session Runtime carries the record in its event and context fields and validates the event before the host stores or displays it. The live Session can clear its display when work settles. [Progress](../../../packages/workflow/validation-progress.ts) · [Session event validation](../../../packages/session-runtime/events.ts) · [Native validation feedback](session-validation-feedback.md)
+
+The validation phases use `@runwield/workflow/validation-feedback` to send status and derive the display record from the active run. Session Runtime carries the current panel on status-only events and validates and stores the events. The Session adapter registers live delivery artifact references. [Workflow feedback](../../../packages/workflow/validation-feedback.ts) · [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts)
+
+| Operation | Inputs and results |
+| --- | --- |
+| `emitStatus(context, message, level?, progress?)` | Sends the message, severity (info by default), and optional record to the host. |
+| `emitProgress(context, message, level, patch)` | Applies the patch to current progress or starts from saved Plan status and positive CI and review counters. The displayed total stays at least as high as the active round and previous total. |
+| `emitPausedProgress(context, reason?)` | Emits a warning alone when there is no panel. A running panel becomes paused and its running checks become canceled. A settled panel is left alone. |
+| `emitHalted(context, message, reason)` | Clears the Plan's position, then emits an error and settles a failed record. CI is marked failed when no check was already running or failed. |
+| `clampCycle(cycle, maximum?)` | Bounds the displayed round to the review limit. |
+| `repairBlockedReason(session, projectRoot, blockerText?)` | Resolves the configured feedback Agent's display name and includes its account of the blocker when supplied. |
 
 ## Interactive host operations
 
@@ -146,6 +158,25 @@ The `@runwield/workflow/interactions` entry point accepts `ValidationInteraction
 Plans records pending waits, candidate and attempt identity, and JSON interaction metadata. The interactive callback stays process-local when the request is saved. Workflow checks request identity and review evidence before it advances the attempt. Attached handles a lost Recorder acknowledgement by parsing the submitted sections through the Work Record owner when needed. [Saved host contract](../../../packages/workflow/host-contract.ts) · [Attached recovery](../../../src/shared/attached/coordinator.ts)
 
 The host turn runs Mechanical Validation through the Workflow command. Calls to the interactive CI port or to a live prompt, Agent turn, or post-verification handoff raise an error. When resuming confirmed publication cleanup, Workflow reopens the sealed delivery sources, retains failed Work Record sources for retry, and exports evidence artifacts. The interactive completion report uses the same evidence export. [Host turn](../../../packages/workflow/host-turn.ts) · [Delivery evidence](../../../packages/workflow/delivery-evidence.ts)
+
+## Connected Recorder
+
+`runHostRecorder(context, cwd, pendingPublication)` from `@runwield/workflow/validation-host-recorder`
+uses the claimed checkpoint, host turn and optional report or signal, and the host's local Work Record index
+process. The host provides its checkout, current execution location and target branch, and status emission through
+the existing validation port. The recording checkout and publication flag select preparation before publication or
+recording after in-place completion. The result is a `WorkRecordResult`, with the recording outcome and a user
+message. Final failure emits a warning and other results emit an informational status. [Connected Recorder](../../../packages/workflow/validation-host-recorder.ts) · [Work Record recording](work-record-recording.md#workflow-and-recorder-hosts)
+
+Plans reserves the record ID, resolves the canonical Plan source and settled supersessions, and validates the
+submitted sections. Workflow adds the execution diff location, target branch when present, and any available
+check reports. It expresses the retained report paths from the Recorder's working directory before saving and yielding
+the request. A resumed report must match the saved attempt and
+generation. Workflow saves normalized sections before returning them to recording and reuses a saved result
+on replay. After one invalid report it advances the request generation and provides the validation error.
+A second invalid report settles the recording as failed and leaves delivery able to continue. Cancellation stops
+the Recorder turn with the checkpoint available to resume. Attached owns replay of lost acknowledgements and
+publication owns the final delivery receipt and artifacts. [Checkpoint writer](#host-checkpoints-and-reviewer-evidence) · [Attached recovery](../../../src/shared/attached/coordinator.ts) · [Delivery evidence](../../../packages/workflow/delivery-evidence.ts)
 
 ## Host checkpoints and reviewer evidence
 

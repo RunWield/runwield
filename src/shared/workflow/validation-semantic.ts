@@ -50,7 +50,13 @@ import {
     recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import { clampCycle, emitHalted, emitProgress, emitStatus, repairBlockedReason } from "./validation-emit.ts";
+import {
+    clampCycle,
+    emitHalted,
+    emitProgress,
+    emitStatus,
+    repairBlockedReason,
+} from "@runwield/workflow/validation-feedback";
 import { requestInteraction } from "@runwield/workflow/interactions";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
@@ -275,7 +281,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                     kind: "paused",
                     planName: args.planName,
                     projectRoot: context.projectRoot,
-                    reason: repairBlockedReason(args, context.projectRoot, repair?.blockerText),
+                    reason: repairBlockedReason(args.session, context.projectRoot, repair?.blockerText),
                 };
             }
             args.session.setActiveWorkflow({
@@ -1162,7 +1168,7 @@ export async function dispatchReviewConversationTurn(
             completed: report.completed,
             report: report.report,
             ...(!report.completed
-                ? { reason: repairBlockedReason(args, context.projectRoot, report.blockerText) }
+                ? { reason: repairBlockedReason(args.session, context.projectRoot, report.blockerText) }
                 : {}),
         };
     } catch (error) {
@@ -1252,7 +1258,7 @@ export async function dispatchReviewFeedbackRepair(
             return {
                 completed: false,
                 report: "",
-                reason: repairBlockedReason(args, context.projectRoot, taskReport.blockerText),
+                reason: repairBlockedReason(args.session, context.projectRoot, taskReport.blockerText),
             };
         }
         return { completed: true, report: taskReport.report };

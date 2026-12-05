@@ -15,7 +15,7 @@ import {
     ValidationHostWait,
     type EpicContinuationResolution,
 } from "@runwield/workflow/host-contract";
-import { runHostRecorder } from "./validation-host-recorder.ts";
+import { runHostRecorder } from "@runwield/workflow/validation-host-recorder";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
 import { preparePublishedDeliveryEvidence, writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evidence";
@@ -69,7 +69,7 @@ import {
 import { recordLifecycleEvent } from "./validation-context.ts";
 import { recordOperationalRecoveryMetric } from "./outcome-observations.ts";
 import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
-import { emitProgress, emitStatus } from "./validation-emit.ts";
+import { emitProgress, emitStatus } from "@runwield/workflow/validation-feedback";
 import { pauseForUserAction } from "@runwield/workflow/interactions";
 import { validationRecovery, type ValidationOperationalFailure } from "@runwield/workflow/validation-recovery";
 
