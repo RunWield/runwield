@@ -4,7 +4,7 @@ import { readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FIXTURE_GROUPS, loadFixture, readFixturePatch } from "./fixtures.ts";
 import { materializeFixture } from "./materialize.ts";
-import { projectEngineerPlanBody } from "../../src/shared/workflow/engineer-plan-projection.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { corpusPath, corpusIds, withFixtureCopy } from "./test-fixtures.ts";
 
 for (const id of corpusIds) {
@@ -209,7 +209,7 @@ for (const variant of ["A", "B"] as const) {
         const fixture = await loadFixture(join(corpusPath, "RV-D14"));
         const project = await materializeFixture(fixture, variant);
         try {
-            const projected = projectEngineerPlanBody(project.planContent);
+            const projected = workflowPrompts.engineerPlanBody(project.planContent);
             assert.match(projected, /## Approved Plan Deviations/);
             assert.ok(
                 projected.includes(

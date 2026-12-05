@@ -43,7 +43,7 @@ import {
 } from "@runwield/workflow/plan-actions";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
-import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
 import { retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -507,7 +507,7 @@ async function executePlanInScope({
     // PROJECT Epics are containers handled above; executable child planned-change plans use the normal single-plan execution path.
     const result = await executeSingleEngineerPlan({
         planName,
-        planBody: projectEngineerPlanBody(plan.markdown),
+        planBody: workflowPrompts.engineerPlanBody(plan.markdown),
         approvedMarkdown: plan.markdown,
         approvalTriageMeta: _triageMeta,
         approvalEvidence: effectiveApprovalEvidence,
@@ -705,7 +705,7 @@ export async function executeSingleEngineerPlan({
         if (!retainedApprovedExecutionStillCurrent(preparedPlan, approvalEvidence.reviewOperationId))
             return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };
     }
-    planBody = frozenDocuments?.planBody ?? projectEngineerPlanBody(preparedPlan.markdown);
+    planBody = frozenDocuments?.planBody ?? workflowPrompts.engineerPlanBody(preparedPlan.markdown);
     approvedMarkdown = frozenDocuments?.approvedMarkdown ?? preparedPlan.markdown;
     if (prepareSegmentHandoff) {
         const managed = hostedSession.getManagedMetadata?.();
@@ -740,7 +740,7 @@ export async function executeSingleEngineerPlan({
                 planName,
                 approvedRevision: approvalSnapshot.revision,
                 approvedStatus: approvalSnapshot.status,
-                approvedMarkdown: approvedMarkdown ? projectEngineerPlanBody(approvedMarkdown) : planBody,
+                approvedMarkdown: approvedMarkdown ? workflowPrompts.engineerPlanBody(approvedMarkdown) : planBody,
                 approvalFeedback: reviewFeedback,
                 approvalImages: approvalImageSegmentId ? undefined : reviewImages,
                 approvalImageSegmentId,

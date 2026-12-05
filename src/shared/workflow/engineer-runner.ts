@@ -4,7 +4,7 @@ import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
 import { runActiveAgentTurn } from "../session/agent-switching.ts";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
-import { buildEngineerRequest } from "./workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointForWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 
@@ -33,7 +33,10 @@ export async function runEngineerWithPlan(
         messages = await runActiveAgentTurn({
             hostedSession,
             agentName: runtimeAgent,
-            userRequest: `${buildEngineerRequest(planName, planBody, reviewFeedback, {
+            userRequest: `${workflowPrompts.engineerRequest({
+                planName,
+                planBody,
+                reviewFeedback,
                 collaborationStyle,
                 routerMessage,
             })}\n\nExecution owner: ${runtimeAgent}.`,
@@ -120,14 +123,12 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
     const runtimeAgent = executionRoles.planRuntimeAgent(continuation.executionOwner);
     const collaborationStyle = continuation.collaboration?.style || workflow?.collaborationStyle || "autonomous";
     const customTools = collaborationStyle === "pair" ? [createPairCheckpointTool({ hostedSession })] : undefined;
-    const userRequest = `${buildEngineerRequest(
-        continuation.plan.planName,
-        continuation.plan.markdown,
-        continuation.approval?.feedback,
-        {
-            collaborationStyle,
-        },
-    )}\n\nExecution owner: ${runtimeAgent}.`;
+    const userRequest = `${workflowPrompts.engineerRequest({
+        planName: continuation.plan.planName,
+        planBody: continuation.plan.markdown,
+        reviewFeedback: continuation.approval?.feedback,
+        collaborationStyle,
+    })}\n\nExecution owner: ${runtimeAgent}.`;
     let messages;
     try {
         messages = await runActiveAgentTurn({

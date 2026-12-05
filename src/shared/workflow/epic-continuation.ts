@@ -23,7 +23,7 @@ import { agentRegistry } from "@runwield/agents";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
-import { buildTriageReport } from "./workflow-prompts.ts";
+import { workflowPrompts } from "@runwield/workflow/prompts";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { continueWorkflowValidation } from "./validation.ts";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
@@ -248,7 +248,7 @@ function buildResumeRequest(planName: string, attrs: PlanFrontMatter): string {
         "",
         `RunWield automatically selected docs/plans/${planName}.md from its parent Epic. Status: ${attrs.status}.`,
         "",
-        buildTriageReport(attrs),
+        workflowPrompts.triageReport(attrs),
     ].join("\n");
 }
 

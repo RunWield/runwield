@@ -1,78 +1,80 @@
-/**
- * @module shared/workflow/workflow-prompts
- * User prompts and agent request text used by workflow execution.
- */
+import { AGENTS } from "@runwield/agents/role-ids";
+import { parsePlanFrontMatter, renderApprovedPlanDeviations, type PlanFrontMatter } from "@runwield/plans/format";
 
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { TriageMeta } from "@runwield/workflow/state";
-import type { TicketReference } from "@runwield/plans/format";
+import type { TriageOutcomeInput } from "@runwield/tools";
+import type { ActiveExecutionWorkflow, TriageMeta } from "./state.ts";
 
-import { agentRegistry } from "@runwield/agents";
-import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
-
-const { primary: primaryAgentIds } = agentRegistry.ids;
-
-export interface TriageReportContext {
-    routingIntent?: string;
-    classification?: string;
-    workKind?: string;
-    sessionName?: string;
-    complexity?: string;
-    summary?: string;
-    affectedPaths?: string[];
+/** Routing facts supplied by Router or read from a saved Plan, including historical reports. */
+export interface TriageReportContext extends TriageOutcomeInput {
+    affectedPaths?: PlanFrontMatter["affectedPaths"];
 }
 
+/** Controls how the triage report fills in missing routing facts. */
 export interface TriageReportOptions {
+    /** Infer planned routing and classification when the report lacks either value. */
     plannedExecution?: boolean;
 }
 
-export interface SlicerChildSummary {
+/** Saved child Plan facts shown to Slicer before it proposes changes. */
+interface SlicerChildSummary extends Partial<
+    Pick<PlanFrontMatter, "order" | "status" | "summary" | "workKind" | "dependencies" | "affectedPaths" | "tickets">
+> {
     name: string;
-    order?: number;
-    status?: string;
-    summary?: string;
-    workKind?: string;
-    dependencies?: string[];
-    affectedPaths?: string[];
-    tickets?: TicketReference[];
 }
 
+/** Epic and existing child context passed to the interactive Slicer. */
 export interface SlicerRequest {
     planName?: string;
+    /** Saved Epic Markdown used when the parsed Epic body is empty or unavailable. */
     epicMarkdown?: string;
     epicBody?: string;
-    epicAttrs?: Partial<PlanFrontMatter>;
-    triageMeta?: TriageMeta;
+    epicAttrs?: Partial<
+        Pick<
+            PlanFrontMatter,
+            | "classification"
+            | "status"
+            | "summary"
+            | "parentPlan"
+            | "targetBranch"
+            | "tickets"
+            | "dependencies"
+            | "affectedPaths"
+        >
+    >;
+    triageMeta?: Pick<TriageMeta, "classification" | "workKind" | "complexity" | "summary" | "affectedPaths">;
     children?: SlicerChildSummary[];
     reviewFeedback?: string;
 }
 
+/** Artifact name and sections for a role that resumes work after compaction. */
 interface ReAnchorArtifact {
     label: string;
     sections: string;
 }
 
+/** Artifact and repair context available after compaction. */
 export interface ReAnchorContext {
     agentName?: string;
     /** Normalized Plan name: no docs/plans/ prefix or .md suffix. */
     planName?: string;
-    /** Parsed Plan body for execution agents, without Front Matter. */
+    /** Approved Plan body or source Markdown. Execution Agents receive only the projected body. */
     planBody?: string;
     /** Rendered open Review Issue Ledger items for a repair turn. */
     openReviewItems?: string;
 }
 
-export interface EngineerRequestOptions {
-    collaborationStyle?: "autonomous" | "pair";
+/** Approved Plan and optional handoff context for a Plan execution turn. */
+export interface EngineerRequest {
+    planName: string;
+    /** Saved Markdown or a previously projected approved body. */
+    planBody: string;
+    reviewFeedback?: string;
+    collaborationStyle?: ActiveExecutionWorkflow["collaborationStyle"];
     routerMessage?: string;
 }
 
-/**
- * Build the structured Router-style triage context shared by specialist
- * handoffs. Planned execution can reconstruct the context from canonical Plan
- * front matter when the original Router Session is not available.
- */
-export function buildTriageReport(triage: TriageReportContext, options: TriageReportOptions = {}): string {
+/** Display routing facts for a specialist handoff or a saved Plan. */
+function triageReport(triage: TriageReportContext, options: TriageReportOptions = {}): string {
     const inferredPlannedClassification = triage.classification === "PROJECT" ? "PROJECT" : "PLANNED_CHANGE";
     const routingIntent =
         triage.routingIntent || (options.plannedExecution ? inferredPlannedClassification : undefined);
@@ -93,19 +95,22 @@ export function buildTriageReport(triage: TriageReportContext, options: TriageRe
     return lines.join("\n");
 }
 
+/** User request and routing facts for the selected specialist. */
+export interface PostTriageRequest {
+    userRequest: string;
+    triage: TriageReportContext;
+}
+
 /**
  * Carry the user's request and routing facts after Router dispatch.
  * Agent identity belongs to the selected Agent's system prompt.
  */
-export function buildPostTriageRequest(userRequest: string, triage: TriageReportContext): string {
-    return ["## User Request", userRequest, "", buildTriageReport(triage)].join("\n");
+function postTriageRequest({ userRequest, triage }: PostTriageRequest): string {
+    return ["## User Request", userRequest, "", triageReport(triage)].join("\n");
 }
 
-/**
- * Build the user-request text handed to the interactive Epic Slicer.
- */
-export function buildSlicerRequest(input: SlicerRequest | string, legacyTriageMeta?: TriageMeta): string {
-    const request = typeof input === "string" ? { planName: input, triageMeta: legacyTriageMeta } : input;
+/** Carry the current Epic and existing child Plans into an interactive Slicer turn. */
+function slicerRequest(request: SlicerRequest): string {
     const planName = request.planName || "unknown";
     const attrs = request.epicAttrs || {};
     const triageMeta = request.triageMeta;
@@ -190,60 +195,47 @@ export function buildSlicerRequest(input: SlicerRequest | string, legacyTriageMe
     return lines.join("\n");
 }
 
-/**
- * The durable artifact each agent must re-anchor on after compaction.
- *
- * The entry carries only the artifact's name and its sections. Why the reread
- * matters belongs to the agent prompt, and duplicating it here is exactly the
- * drift this table exists to avoid. An agent absent from the table has no
- * durable artifact — a Delegated Agent Session has a brief, a Reviewer has a
- * diff — so it is never re-anchored.
- */
+/** Plan or Epic sections to surface for each Agent that re-anchors after compaction. */
 const RE_ANCHOR_ARTIFACTS: Readonly<Record<string, ReAnchorArtifact>> = Object.freeze({
-    [primaryAgentIds.PLANNER]: {
+    [AGENTS.PLANNER]: {
         label: "draft Plan",
         sections: "Objective, Approach, Implementation Steps, and Verification Plan",
     },
-    [primaryAgentIds.ARCHITECT]: {
+    [AGENTS.ARCHITECT]: {
         label: "Epic",
         sections: "Objective, Vertical Slice Findings, Expected Change Surface, and Verification Plan",
     },
-    [primaryAgentIds.PLAN_ENGINEER]: {
+    [AGENTS.PLAN_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps, Verification Plan, and Edge Cases & Considerations",
     },
-    [primaryAgentIds.FRONTEND_ENGINEER]: {
+    [AGENTS.FRONTEND_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps, Verification Plan, and Edge Cases & Considerations",
     },
-    [primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER]: {
+    [AGENTS.REVIEWER_FEEDBACK_ENGINEER]: {
         label: "Plan",
         sections: "Implementation Steps and Verification Plan",
     },
 });
 
 /**
- * Build the message injected into the first provider request after compaction,
- * pointing the active agent back at the artifact the discarded context was
- * about.
- *
- * Returns null — and nothing is injected — when the agent has no durable
- * artifact or when no Plan pointer survived, because a re-anchor that names no
- * file is noise.
+ * Point the resumed Agent to its Plan or Epic. Return null when the Agent has no re-anchor
+ * artifact, the Plan name is missing, or an execution Agent lacks an approved body.
  */
-export function buildReAnchorMessage(context: ReAnchorContext = {}): string | null {
+function reAnchorMessage(context: ReAnchorContext = {}): string | null {
     const agentName = typeof context.agentName === "string" ? context.agentName.trim() : "";
+    if (!Object.hasOwn(RE_ANCHOR_ARTIFACTS, agentName)) return null;
     const artifact = RE_ANCHOR_ARTIFACTS[agentName];
-    if (!artifact) return null;
 
     const planName = typeof context.planName === "string" ? context.planName.trim() : "";
     if (!planName) return null;
 
     const executionAgent =
-        agentName === primaryAgentIds.PLAN_ENGINEER ||
-        agentName === primaryAgentIds.FRONTEND_ENGINEER ||
-        agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER;
-    const planBody = typeof context.planBody === "string" ? projectEngineerPlanBody(context.planBody) : "";
+        agentName === AGENTS.PLAN_ENGINEER ||
+        agentName === AGENTS.FRONTEND_ENGINEER ||
+        agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER;
+    const planBody = typeof context.planBody === "string" ? engineerPlanBody(context.planBody) : "";
     if (executionAgent && !planBody) return null;
 
     const lines = [
@@ -264,7 +256,7 @@ export function buildReAnchorMessage(context: ReAnchorContext = {}): string | nu
               ]),
     ];
 
-    if (agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER) {
+    if (agentName === AGENTS.REVIEWER_FEEDBACK_ENGINEER) {
         const openReviewItems = typeof context.openReviewItems === "string" ? context.openReviewItems.trim() : "";
         if (openReviewItems && openReviewItems !== "(none)") {
             lines.push("", "## Open Review Issue Ledger", "", openReviewItems);
@@ -274,29 +266,31 @@ export function buildReAnchorMessage(context: ReAnchorContext = {}): string | nu
     return lines.join("\n");
 }
 
-export function buildEngineerRequest(
-    planName: string,
-    planBody: string,
-    reviewFeedback?: string,
-    options: EngineerRequestOptions = {},
-): string {
+/** Compose the approved Plan request with the Router handoff, collaboration style, and approval annotations. */
+function engineerRequest({
+    planName,
+    planBody,
+    reviewFeedback,
+    collaborationStyle,
+    routerMessage,
+}: EngineerRequest): string {
     const lines = [`## Approved Plan: ${planName}`, ""];
 
-    if (options.routerMessage) {
-        lines.push("## Router Handoff Message", options.routerMessage, "");
+    if (routerMessage) {
+        lines.push("## Router Handoff Message", routerMessage, "");
     }
 
-    if (options.collaborationStyle === "pair") {
+    if (collaborationStyle === "pair") {
         lines.push(
             "## Runtime Collaboration Style",
             "Pair Execution is active. Report checkpoints, then resolve them only from later user turns as described in your Runtime Collaboration Style.",
             "",
         );
-    } else if (options.collaborationStyle === "autonomous") {
+    } else if (collaborationStyle === "autonomous") {
         lines.push("## Runtime Collaboration Style", "Autonomous execution is active.", "");
     }
 
-    lines.push("## Approved Plan Body", "", projectEngineerPlanBody(planBody));
+    lines.push("## Approved Plan Body", "", engineerPlanBody(planBody));
 
     if (reviewFeedback) {
         lines.push(
@@ -309,3 +303,21 @@ export function buildEngineerRequest(
     }
     return lines.join("\n");
 }
+
+/** Return the trimmed Plan body and rendered approved deviations for an execution Agent. */
+function engineerPlanBody(planContent: string): string {
+    const parsed = parsePlanFrontMatter(planContent);
+    const body = parsed.body.trim();
+    const deviations = renderApprovedPlanDeviations(parsed.attrs.planDeviations);
+    return [body, deviations].filter(Boolean).join("\n\n");
+}
+
+/** Display and request text for Workflow handoffs and resumed turns. */
+export const workflowPrompts = Object.freeze({
+    triageReport,
+    postTriageRequest,
+    slicerRequest,
+    engineerRequest,
+    engineerPlanBody,
+    reAnchorMessage,
+});
