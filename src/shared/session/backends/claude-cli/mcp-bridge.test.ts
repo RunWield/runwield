@@ -1,6 +1,8 @@
 import { prepareRequestDispatch } from "@runwield/session-runtime/request-attempts";
 import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
+import { agentRegistry } from "@runwield/agents";
+import { composeClaudeCliBridgedTools } from "../../session.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -13,14 +15,14 @@ import { Type } from "typebox";
 import { defineTool, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types";
+import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types";
 import { createMultiFileEditTool } from "../../../../tools/multi_file_edit.ts";
 import type { RuntimeEventDraft } from "@runwield/session-runtime/events";
 import { HostedSession } from "@runwield/session-runtime/host";
 
 import { sessionMcpTurn, type ClaudeMcpTurn, type ClaudeMcpTurnConfig } from "@runwield/session-runtime/mcp/turn";
 
-type BridgeTools = ToolDefinition[] | ((session: HostedSession) => ToolDefinition[]);
+type BridgeTools = ToolDefinition[] | ((session: HostedSession) => ToolDefinition[] | Promise<ToolDefinition[]>);
 const completionTools = (session: HostedSession) => [
     createTaskCompletedTool({ hostedSession: session, agentName: "engineer" }),
 ];
@@ -57,7 +59,7 @@ async function withBridgeWithSignal(
         eventSink: (event) => runtimeEvents.push(event),
     });
     const bridge = await sessionMcpTurn.openClaude({
-        tools: typeof tools === "function" ? tools(hostedSession) : tools,
+        tools: typeof tools === "function" ? await tools(hostedSession) : tools,
         cwd,
         hostedSession,
         sessionManager: manager,
@@ -102,6 +104,40 @@ function recordedMessages(context: BridgeTestContext): unknown[] {
         .filter((entry) => entry.type === "message")
         .map((entry) => (entry as { message?: unknown }).message);
 }
+
+test("Claude MCP serves the declared interview through the active Session", async () => {
+    await withBridge(
+        async (hostedSession) =>
+            composeClaudeCliBridgedTools({
+                agentDef: await agentRegistry.get("planner", hostedSession.cwd),
+                agentName: "planner",
+                hostedSession,
+                cwd: hostedSession.cwd,
+                triageMeta: undefined,
+            }),
+        async ({ bridge, client, hostedSession }) => {
+            hostedSession.setInteractionAdapter({
+                requestInteraction(request) {
+                    assertEquals(request.type, "select");
+                    assertEquals(request._meta?.source, "user_interview");
+                    assertEquals(request._meta?.questionId, "scope");
+                    return Promise.resolve({ outcome: "selected", value: "yes" });
+                },
+            });
+
+            const listed = await client.listTools();
+            assertEquals(listed.tools.filter((tool) => tool.name === "user_interview").length, 1);
+            const result = await client.callTool({
+                name: "user_interview",
+                arguments: { question: { id: "scope", type: "yes_no", prompt: "Proceed with this scope?" } },
+            });
+            const text = resultText(CallToolResultSchema.parse(result));
+            assertStringIncludes(text, "1. Answer selected was yes");
+            assertStringIncludes(text, '"status": "completed"');
+            assertEquals(bridge.acceptedTerminal, false);
+        },
+    );
+});
 
 test("workflow MCP bridge rejects requests without the Bearer token before protocol dispatch", async () => {
     await withBridge(completionTools, async (context) => {

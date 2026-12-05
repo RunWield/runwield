@@ -25,6 +25,7 @@
         "./host/pair-checkpoint": "./pair-checkpoint-tool.ts",
         "./host": "./host.ts",
         "./host/turn-control": "./agent-turn-control.ts",
+        "./host/user-interview": "./user-interview-tool.ts",
         "./interactions": "./interactions.ts",
         "./live/host": "./live/host.ts",
         "./live/messages": "./live/messages.ts",

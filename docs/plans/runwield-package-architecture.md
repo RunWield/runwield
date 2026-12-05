@@ -1098,6 +1098,8 @@ Session Runtime owns [MCP configuration and admission](runwield-package-architec
 Session Runtime owns [native Claude CLI execution](runwield-package-architecture/session-claude-cli-execution.md)
 for root and isolated turns. The application admits the backend and composes the Agent’s eligible tools.
 Session Runtime also owns [per-turn MCP tool serving and host prompt guidance](runwield-package-architecture/session-mcp-turn.md).
+Session Runtime binds [native `user_interview` execution](runwield-package-architecture/session-native-interview.md)
+for Pi and Claude CLI. Tools owns the shared definition and answer rules, and each interaction adapter presents the questions.
 Session Runtime binds the [native Memory, code intelligence, and web tools](runwield-package-architecture/session-native-capabilities.md)
 for Pi and Claude CLI. The personal SSH host uses the same Memory engine behind its connection and receipt handling.
 The package owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).

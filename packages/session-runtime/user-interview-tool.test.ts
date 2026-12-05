@@ -1,12 +1,10 @@
-import { assertEquals } from "../../testing/assertions.ts";
-import { getCwd } from "../../constants.ts";
 import { test } from "node:test";
-import { ok as assert, match as assertMatch } from "node:assert/strict";
-import type { InterviewResultDetails } from "@runwield/tools";
-import { createUserInterviewTool } from "../user-interview.ts";
+import { getCwd } from "@runwield/resources/home";
+import { deepStrictEqual as assertEquals, ok as assert, match as assertMatch } from "node:assert/strict";
+import type { InterviewParameters, InterviewResultDetails } from "@runwield/tools";
+import { createUserInterviewTool } from "@runwield/session-runtime/host/user-interview";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import type { InterviewParameters } from "@runwield/tools";
 import type { RuntimeInteractionOption } from "@runwield/session-runtime/interactions";
 
 type InterviewTool = ReturnType<typeof createUserInterviewTool>;
@@ -373,6 +371,42 @@ test("userInterviewTool returns validation_error for invalid multiple-choice sel
     assertEquals(result.details.status, "validation_error");
     assertEquals(result.details.errors?.[0]?.code, "INVALID_ANSWER");
     assertMatch(result.details.errors?.[0]?.message ?? "", /does not exist/i);
+});
+
+test("userInterviewTool reports an unsupported interaction for a valid question without a Session", async () => {
+    const result = await createUserInterviewTool().execute(
+        "interview-without-host",
+        { question: { id: "scope", type: "text", prompt: "What is in scope?" } },
+        undefined,
+        undefined,
+        {} as ExtensionToolContext,
+    );
+    const details: InterviewResultDetails = result.details;
+
+    assertEquals(details.status, "validation_error");
+    assertEquals(details.answers, []);
+    assertEquals(details.errors, [
+        {
+            code: "INTERACTION_UNSUPPORTED",
+            message: "No hosted session is available for this interview prompt.",
+            questionId: "scope",
+        },
+    ]);
+});
+
+test("userInterviewTool rejects malformed input from an untyped caller", async () => {
+    const result = await createUserInterviewTool().execute(
+        "malformed",
+        // @ts-expect-error The public factory accepts structured interview parameters.
+        42,
+        undefined,
+        undefined,
+        {} as ExtensionToolContext,
+    );
+
+    assertEquals(result.details.status, "invalid_request");
+    // @ts-expect-error The public result exposes only the fields in InterviewResultDetails.
+    assertEquals(result.details.arbitraryProperty, undefined);
 });
 
 test("userInterviewTool returns invalid_request when payload is missing", async () => {

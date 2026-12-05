@@ -1,7 +1,26 @@
 import { RuntimeEventTypes } from "./events.ts";
 
-import type { RuntimeAssistantTextDeltaEvent, RuntimeEventDraft, RuntimeSystemStatusEvent } from "./events.ts";
-import type { HostedSession } from "./hosted-session.ts";
+import type {
+    HostedRuntimeEventObservation,
+    RuntimeAssistantTextDeltaEvent,
+    RuntimeEventDraft,
+    RuntimeSystemStatusEvent,
+} from "./events.ts";
+
+/** Receives producer events before the runtime adds session identity and validates them. */
+export interface SessionRuntimeEventSink {
+    /** Receive one event draft from a hosted session. */
+    emit(event: RuntimeEventDraft): void;
+}
+
+/** Producer event destination supplied as a function or emitter. */
+export type SessionHostEventSink = SessionRuntimeEventSink | SessionRuntimeEventSink["emit"];
+
+/** The Hosted Session operations used to publish producer events. */
+export interface HostedSessionEventPublisher {
+    publishRuntimeEvent(event: HostedRuntimeEventObservation): void;
+    getEventSink(): SessionHostEventSink | null | undefined;
+}
 
 type AssistantMessageOptions = Partial<
     Pick<RuntimeAssistantTextDeltaEvent, "messageKind" | "workflowMessage" | "toolCallId" | "approved">
@@ -14,7 +33,10 @@ type SystemStatusOptions = Partial<Pick<RuntimeSystemStatusEvent, "level" | "hea
  * internal sink. SessionRuntime validates before fanout and isolates consumer
  * listener failures; producer and contract failures propagate here.
  */
-export function emitHostedSessionRuntimeEvent(hostedSession: HostedSession | undefined, event: RuntimeEventDraft) {
+export function emitHostedSessionRuntimeEvent(
+    hostedSession: HostedSessionEventPublisher | undefined,
+    event: RuntimeEventDraft,
+) {
     hostedSession?.publishRuntimeEvent?.(event);
     const sink = hostedSession?.getEventSink?.();
     if (!sink) return false;
@@ -35,7 +57,7 @@ export function emitHostedSessionRuntimeEvent(hostedSession: HostedSession | und
  * registered listeners.
  */
 export function emitSystemStatus(
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedSessionEventPublisher | undefined,
     message: string,
     options: SystemStatusOptions = {},
 ) {
@@ -55,7 +77,7 @@ export function emitSystemStatus(
  * adapters decide how to render or encode it.
  */
 export function emitAssistantMessage(
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedSessionEventPublisher | undefined,
     agentName: string,
     text: string,
     options: AssistantMessageOptions = {},
