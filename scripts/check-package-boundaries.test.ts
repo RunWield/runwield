@@ -1366,6 +1366,47 @@ test("native Session command discovery does not depend on root host or enter the
     ]);
 });
 
+test("executable Pi package resource discovery uses the native package entry", async (context) => {
+    const entry = "@runwield/pi-ai/package-resources";
+    const owner = "packages/pi-ai/package-resources.ts";
+    const browser = "src/ui/workspace/browser/package-extensions.ts";
+    const host = "src/package-extensions.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/pi-ai/package.json": JSON.stringify({
+            name: "@runwield/pi-ai",
+            exports: { "./package-resources": "./package-resources.ts" },
+        }),
+        [owner]: 'import "../../src/manifest.ts"; export interface WldExtensionResourceOptions {}',
+        "src/manifest.ts": "export {};",
+        [host]: [
+            `import "${entry}";`,
+            'import "./shared/extensions/wld-extension-manifest.ts";',
+            `import "../${owner}";`,
+        ].join("\n"),
+        [browser]: `import type { WldExtensionResourceOptions } from "${entry}";\nimport "${entry}";`,
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line, message }) => [line, message]),
+        [
+            [2, `Import from ${entry}.`],
+            [3, `Import from ${entry}.`],
+        ],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            {
+                file: browser,
+                line: 2,
+                message: "Session command discovery and resource settings are available only to native hosts.",
+            },
+        ],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${owner} -> src/manifest.ts`)));
+});
+
 test("Session image attachment hosts stay independent through private runtime modules", async (context) => {
     const entry = "@runwield/session-runtime/host/image-attachments";
     const images = "packages/session-runtime/image-attachments.ts";
