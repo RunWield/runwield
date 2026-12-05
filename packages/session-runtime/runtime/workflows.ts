@@ -16,7 +16,7 @@ import { RuntimeEventTypes } from "../events.ts";
 import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
 import { hasRecordedRequestDispatch } from "../request-attempts.ts";
 import { readPlanAssociations } from "../plan-association.ts";
-import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { executePlanAction } from "../../../src/plan-store/index.ts";
 import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import {
@@ -513,7 +513,10 @@ export class RuntimeWorkflows {
                     }
                     const existing = await resolveSavedPlanReview(session.cwd, current);
                     if (existing.kind !== "found") return existing;
-                    const prepared = await prepareSessionPlanningWorktree(session.cwd, current.planName);
+                    const prepared = await checkoutPlanning.prepareSession({
+                        projectRoot: session.cwd,
+                        planName: current.planName,
+                    });
                     session.rebindProjectRoot(prepared.documentRoot);
                     return await reopenSavedPlanReview(runtime, sessionId, current, (message, isError) => {
                         emitSystemStatus(session, message, { header: "RunWield", level: isError ? "error" : "info" });
@@ -667,7 +670,10 @@ export class RuntimeWorkflows {
             "workflow_operation",
             async (activeSession) => {
                 const selected = await checkoutPlanDocuments.open(activeSession.cwd).evidenceById(planId);
-                const prepared = await prepareSessionPlanningWorktree(activeSession.cwd, selected.planName);
+                const prepared = await checkoutPlanning.prepareSession({
+                    projectRoot: activeSession.cwd,
+                    planName: selected.planName,
+                });
                 const current = prepared.plan;
                 if (!current || !["approved", "ready_for_work"].includes(current.attrs.status || "")) {
                     throw new Error("Plan changed. Refresh before opening review.");

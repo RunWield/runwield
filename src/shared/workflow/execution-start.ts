@@ -75,7 +75,7 @@ import { runExecutionPreparationTransition } from "@runwield/plans/checkout-tran
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { finishAcceptedRetainedExecutionStart } from "../../plan-store/index.ts";
 
 export function normalizeExecutionTargetBranch(value) {
@@ -364,7 +364,7 @@ async function startActiveExecutionWorkflowInScope({
     let expectedRevision = reviewedRevision;
     let sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName, { readOnly: true });
     if (!sourceLocation.resumeInterruptedPreparation && !checkoutPlanAccess.hasCanonicalAccess()) {
-        const prepared = await prepareSessionPlanningWorktree(cwd, planName, expectedRevision);
+        const prepared = await checkoutPlanning.prepareSession({ projectRoot: cwd, planName, expectedRevision });
         if (expectedRevision && prepared.plan) expectedRevision = prepared.plan.revision;
         sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName);
     }

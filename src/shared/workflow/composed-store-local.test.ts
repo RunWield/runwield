@@ -9,7 +9,7 @@ import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/proj
 import { importPlans } from "../../plan-store/index.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import {
     reachPlanning,
     planWrittenInput,
@@ -108,7 +108,7 @@ test("imported Epic sibling edits survive execution and another host resumes the
             sibling.revision,
         );
         const later = await checkoutPlanAccess.withWorkflow(root, "family/second", () =>
-            prepareSessionPlanningWorktree(root, "family/second"),
+            checkoutPlanning.prepareSession({ projectRoot: root, planName: "family/second" }),
         );
         ok(later.plan?.markdown.includes("Unpublished sentinel scope."));
         equal(later.plan?.attrs.planId, "second-id");

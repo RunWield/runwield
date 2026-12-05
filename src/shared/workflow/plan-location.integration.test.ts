@@ -37,7 +37,7 @@ import { findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 
-import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
@@ -233,7 +233,7 @@ for (const caller of ["Session planning", "Validation"]) {
                 assertEquals(await checkoutPlanLocations.readMissingExecutionPlan(root, attempt), null);
                 if (caller === "Session planning") {
                     await assertRejects(
-                        () => prepareSessionPlanningWorktree(root, "demo"),
+                        () => checkoutPlanning.prepareSession({ projectRoot: root, planName: "demo" }),
                         Error,
                         "execution Plan is missing",
                     );
@@ -259,7 +259,7 @@ for (const caller of ["Session planning", "Validation"]) {
                 assertEquals(await git(root, ["branch", "--list", "worktree/demo-missing"]), "");
 
                 if (caller === "Session planning") {
-                    const prepared = await prepareSessionPlanningWorktree(root, "demo");
+                    const prepared = await checkoutPlanning.prepareSession({ projectRoot: root, planName: "demo" });
                     assertEquals(prepared.documentRoot, executionPath);
                 } else {
                     const result = await workflowValidationContext.resolve({ projectRoot: root, planName: "demo" });

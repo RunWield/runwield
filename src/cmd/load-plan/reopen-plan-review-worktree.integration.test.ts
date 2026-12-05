@@ -21,7 +21,7 @@ import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 
-import { preparePlanningWorktreeForPlan } from "../../shared/workflow/planning-worktree.ts";
+import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "../../ui/workspace/server/session-continuation.ts";
@@ -68,7 +68,7 @@ test("reopened Sequence refreshes and applies the complete group from its regist
     await withRuntimeCommandFixture("reopen-worktree-sequence-", async ({ homeDir }) => {
         const repo = await repoFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
-            const planning = await preparePlanningWorktreeForPlan(repo, "sequence", {
+            const planning = await prepareRetainedPlanningFixture(repo, "sequence", {
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
@@ -165,7 +165,7 @@ test("Approve & Run executes the first Sequence child saved only in its planning
     await withRuntimeCommandFixture("reopen-worktree-sequence-run-", async ({ homeDir, setModelMessages }) => {
         const repo = await repoFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
-            const planning = await preparePlanningWorktreeForPlan(repo, "sequence", {
+            const planning = await prepareRetainedPlanningFixture(repo, "sequence", {
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });
@@ -255,7 +255,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
     await withRuntimeCommandFixture("workspace-worktree-sequence-", async ({ homeDir }) => {
         const repo = await repoFixture.checkout();
         return await withRetainedPlanFixture(repo, async () => {
-            const planning = await preparePlanningWorktreeForPlan(repo, "sequence", {
+            const planning = await prepareRetainedPlanningFixture(repo, "sequence", {
                 planId: "sequence-id",
                 targetBranch: "review-target",
             });

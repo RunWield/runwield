@@ -9,7 +9,7 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
  */
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { prepareSessionPlanningWorktree } from "../../shared/workflow/session-planning-worktree.ts";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import {
@@ -422,7 +422,10 @@ async function dispatchRecoveryAction(
         context.worktreeContext?.path &&
         !(await executionWorktreePathExists(context.worktreeContext.path))
     ) {
-        const prepared = await prepareSessionPlanningWorktree(context.projectRoot, context.plan.planName);
+        const prepared = await checkoutPlanning.prepareSession({
+            projectRoot: context.projectRoot,
+            planName: context.plan.planName,
+        });
         if (prepared.plan) Object.assign(context.plan, prepared.plan);
     }
     // Session claiming lives in the action handlers, not here: each continuation
