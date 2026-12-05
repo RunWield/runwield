@@ -46,7 +46,7 @@ import {
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
 import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
-import { ensureCymbalBinary, ensureMnemotecaBinary, hasSnipBinary } from "../runtime-preflight.ts";
+import { hasSnipBinary, requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { createUserInterviewTool } from "../../tools/user-interview.ts";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { createImageTool } from "../../tools/create-image.ts";
@@ -429,8 +429,8 @@ export async function buildAgentSession({
     ) {
         throw new Error("Remote managed agent sessions require an in-memory manager and a bridged hosted root");
     }
-    if (!remotePersonalResourcesActive()) await ensureMnemotecaBinary();
-    await ensureCymbalBinary();
+    if (!remotePersonalResourcesActive()) await requireRuntimeBinary("mnemoteca");
+    await requireRuntimeBinary("cymbal");
     const agentDef = subAgentDefinition
         ? await agentRegistry.isolated.load(subAgentDefinition.id, subAgentDefinition.options)
         : await agentRegistry.get(agentName, sessionCwd);

@@ -1841,3 +1841,43 @@ test("file and Bash tool bindings stay in the native Session host", async (conte
     );
     assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(helper)}`)));
 });
+
+test("runtime installation and binary checks use the Resources entries", async (context) => {
+    const install = "@runwield/resources/runtime-install";
+    const binaries = "@runwield/resources/runtime-binaries";
+    const resources = "packages/resources";
+    const cli = "src/cli.ts";
+    const script = "scripts/package.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${resources}/package.json`]: JSON.stringify({
+            name: "@runwield/resources",
+            exports: {
+                "./runtime-install": "./runtime-install.ts",
+                "./runtime-binaries": "./runtime-binaries.ts",
+            },
+        }),
+        [`${resources}/runtime-install.ts`]: "export interface RunWieldPackageInstall {}",
+        [`${resources}/runtime-binaries.ts`]: 'import "./runtime-install.ts";',
+        [cli]: [
+            `import "${install}"; import "${binaries}";`,
+            'import "./shared/package-install.ts"; import "./shared/runtime-preflight.ts";',
+            `import "../${resources}/runtime-install.ts"; import "../${resources}/runtime-binaries.ts";`,
+        ].join("\n"),
+        [script]: [
+            `import type { RunWieldPackageInstall } from "${install}";`,
+            'import type { RunWieldPackageInstall } from "../src/shared/package-install.ts";',
+        ].join("\n"),
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === cli || file === script).map(({ line, message }) => [line, message]),
+        [
+            [2, `Import from ${install}.`],
+            [2, `Import from ${binaries}.`],
+            [3, `Import from ${install}.`],
+            [3, `Import from ${binaries}.`],
+            [2, `Import from ${install}.`],
+        ],
+    );
+});
