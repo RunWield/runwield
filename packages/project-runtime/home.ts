@@ -311,18 +311,30 @@ async function inspectCheckoutRoots(
             .map(({ root }) => resolve(root))
             .filter((root) => !requiredCheckout(root, identity, primary)),
     ),
+    observedRoots: ReadonlySet<string> = new Set(),
 ): Promise<CheckoutInventory> {
-    const roots = new Set([primary, identity.checkoutRoot]);
+    const currentRoots = new Set([primary, identity.checkoutRoot]);
     const prunable = new Set<string>();
     for (const entry of gitWorktreeEntries(records)) {
-        roots.add(entry.root);
+        currentRoots.add(entry.root);
         if (entry.prunable) prunable.add(entry.root);
     }
     // Git retains prunable registrations after a checkout disappears. Recovery owns
     // those attempts; absence supplies no source tree to admit or migrate.
     const present: string[] = [];
     const disconnected: string[] = [];
+    const roots = new Set([...currentRoots, ...observedRoots]);
     for (const root of [...roots].sort()) {
+        if (!currentRoots.has(root)) {
+            // A concurrent prune can discard a registration while leaving its locator behind.
+            if (await info(root))
+                refuse(
+                    "invalid_registered_checkout",
+                    [root],
+                    "A previously registered checkout path still exists after Git dropped its registration.",
+                );
+            continue;
+        }
         const path = await existingRealpath(root);
         const required =
             requiredCheckout(root, identity, primary) || Boolean(path && requiredCheckout(path, identity, primary));
@@ -357,15 +369,46 @@ async function inspectCheckoutRoots(
                     admission,
                     primaryLink,
                     unexaminedRetirements,
+                    roots,
                 );
             }
             if (!(await info(root))) continue;
-            const current = [...gitWorktreeEntries(currentRecords)].some(
+            const current = [...gitWorktreeEntries(currentRecords)].find(
                 (entry) => resolve(entry.root) === resolve(root),
             );
             const currentPath = current ? await existingRealpath(root) : null;
             if (currentPath && (await info(join(currentPath, ".git")))) present.push(currentPath);
-            else if (await info(root)) disconnected.push(root);
+            else if (await info(root)) {
+                // Git can unlink .git while the worktree directory and registration still exist.
+                if (current?.prunable && !current.locked && unexaminedRetirements.delete(resolve(root))) {
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                    if (!(await info(root))) {
+                        const disconnectedCheckout = new ProjectRuntimeEntryRefusedError({
+                            kind: "blocked",
+                            reason: "invalid_registered_checkout",
+                            paths: [root],
+                            message: disconnectedCheckoutMessage,
+                        });
+                        currentRecords = await reobserveRetiredWorktree(
+                            identity,
+                            primary,
+                            primaryLink,
+                            root,
+                            disconnectedCheckout,
+                        );
+                        return await inspectCheckoutRoots(
+                            identity,
+                            primary,
+                            currentRecords,
+                            admission,
+                            primaryLink,
+                            unexaminedRetirements,
+                            roots,
+                        );
+                    }
+                }
+                disconnected.push(root);
+            }
             continue;
         }
         if (admission && prunable.has(root) && !(await info(join(path, ".git"))))

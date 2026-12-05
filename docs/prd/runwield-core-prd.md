@@ -1335,6 +1335,9 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
 - Given successive sibling worktree retirements interrupt one passive Git inspection, RunWield keeps the selected
   and primary checkout authority fixed while confirming each original sibling's retirement. A replacement path,
   a still-registered locked checkout, or a repeated interruption for the same sibling leaves the error visible.
+- Given Git removes a sibling worktree's Git link before deleting its directory, passive inspection briefly
+  rechecks the prunable checkout and proceeds once the directory is gone. If a concurrent prune drops another
+  observed registration, a directory or replacement still at that path blocks inspection without being traversed.
 - Given one Plan publishing while another removes its completed worktrees, a temporarily pending authority read
   releases the publishing Plan's lock before a bounded retry. Publication re-enters runtime admission and resumes
   its durable attempt without repeating completed checks or requesting a manual reload. Malformed authority remains
