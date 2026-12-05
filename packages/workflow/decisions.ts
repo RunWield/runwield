@@ -244,15 +244,6 @@ export {
     type ValidationUserMessageKey,
 } from "./validation-user-messages.ts";
 
-export {
-    classifyValidationOperationalError,
-    type GitPublicationErrorKind,
-    type ProviderErrorKind,
-    type ValidationOperationalErrorSource,
-    type ValidationOperationalFailure,
-    type ValidationOperation,
-} from "./validation-operational-errors.ts";
-
 export { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
 export {
     candidateIdentity,
@@ -272,7 +263,6 @@ export {
     SEMANTIC_REVIEW_CYCLES,
     VALIDATION_STATUS_ORDER,
     ValidationInteractionTypes,
-    retryValidationLater,
     semanticReviewMode,
     type UserActionChoice,
     type UserActionOption,

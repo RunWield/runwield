@@ -7,7 +7,7 @@ import { runAttachedOperation } from "./coordinator.ts";
 import { readRecordBytes } from "./attached-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";
-import { classifyValidationOperationalError } from "@runwield/workflow/decisions";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
 import { parseDiffFiles } from "@runwield/workflow/review";
 
 test("a lost validation request write is recovered from Core without rerunning CI", async () => {
@@ -60,7 +60,7 @@ test("the Attached record and reply preserve a newly issued reviewer retry ident
             identity: oldAction.request.identity,
             outcome: null,
             coverage: [],
-            failure: classifyValidationOperationalError({
+            failure: validationRecovery.classify({
                 source: "provider",
                 kind: "rate_limited",
                 operation: "semantic_review",

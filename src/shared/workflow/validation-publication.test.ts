@@ -36,19 +36,17 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 
-import { classifyValidationOperationalError, type GitPublicationErrorKind } from "@runwield/workflow/decisions";
-import { decideValidationRecovery, DEFAULT_VALIDATION_RETRY_POLICY } from "./validation-recovery.ts";
+import { validationRecovery, type GitPublicationErrorKind } from "@runwield/workflow/validation-recovery";
 import {
     annotatePublicationStage,
     normalizePublicationFailure,
     publicationFailureNeedsUserAction,
 } from "./validation-merge-repair.ts";
-import { publicationFailureKindFromMergeKind } from "./validation-publication.ts";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 function decidePublicationFailure(kind: GitPublicationErrorKind) {
-    return decideValidationRecovery({
-        failure: classifyValidationOperationalError({
+    return validationRecovery.decide({
+        failure: validationRecovery.classify({
             source: "git_publication",
             kind,
             operation: "publication",
@@ -57,7 +55,7 @@ function decidePublicationFailure(kind: GitPublicationErrorKind) {
         attempt: 1,
         correctionAttempt: 1,
         nextPhase: "delivery",
-        policy: DEFAULT_VALIDATION_RETRY_POLICY,
+        policy: { enabled: true, maxRetries: 3, baseDelayMs: 2_000, maxDelayMs: 60_000 },
         randomUnit: 0,
     });
 }
@@ -90,14 +88,14 @@ test("permission and branch-policy failures halt publication", () => {
 });
 
 test("publication maps local merge conflicts to correction and protected-branch rejection to fatal", () => {
-    assertEquals(publicationFailureKindFromMergeKind("local_publication_conflict"), "content_conflict");
+    assertEquals(validationRecovery.publicationFailureKind("local_publication_conflict"), "content_conflict");
     assertEquals(
-        decidePublicationFailure(publicationFailureKindFromMergeKind("local_publication_conflict")).action,
+        decidePublicationFailure(validationRecovery.publicationFailureKind("local_publication_conflict")).action,
         "correct",
     );
 
-    assertEquals(publicationFailureKindFromMergeKind("policy_violation"), "policy_violation");
-    assertEquals(decidePublicationFailure(publicationFailureKindFromMergeKind("policy_violation")).action, "halt");
+    assertEquals(validationRecovery.publicationFailureKind("policy_violation"), "policy_violation");
+    assertEquals(decidePublicationFailure(validationRecovery.publicationFailureKind("policy_violation")).action, "halt");
 });
 
 test("publication offers Retry only when the user can change the outcome", () => {

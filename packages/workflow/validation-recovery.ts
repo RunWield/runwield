@@ -2,11 +2,23 @@
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import { recordMetric } from "./validation-context.ts";
-import type { ValidationLoopArgs } from "./validation-types.ts";
-import type { ValidationOperationalFailure } from "@runwield/workflow/decisions";
 import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
+import type { ValidationSessionPort } from "./host-contract.ts";
+import {
+    classifyValidationOperationalError,
+    publicationFailureKindFromMergeKind,
+    type ValidationOperationalFailure,
+} from "./validation-operational-errors.ts";
 
+export type {
+    GitPublicationErrorKind,
+    ProviderErrorKind,
+    ValidationOperationalErrorSource,
+    ValidationOperationalFailure,
+    ValidationOperation,
+} from "./validation-operational-errors.ts";
+
+/** Project settings that control automatic retries and their delays. */
 export type ValidationRetryPolicy = {
     enabled: boolean;
     maxRetries: number;
@@ -14,23 +26,29 @@ export type ValidationRetryPolicy = {
     maxDelayMs: number;
 };
 
+/** The next recovery action and the result validation reports to its caller. */
 export type ValidationRecoveryDecision =
     | { action: "retry"; result: ValidationRecoveryResult; delayMs: number }
     | { action: "correct"; result: ValidationRecoveryResult }
     | { action: "pause"; result: ValidationRecoveryResult }
     | { action: "halt"; result: ValidationRecoveryResult };
 
-export const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.freeze({
+const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.freeze({
     enabled: true,
     maxRetries: 3,
     baseDelayMs: 2_000,
     maxDelayMs: 60_000,
 });
 
-export const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
+const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
 
-export function validationNeedsUserChoice(code: string, message: string): ValidationRecoveryResult {
-    return { kind: "user_action", code, message, action: "choose" };
+/** Describe a paused validation phase the host can try again. */
+function retryValidationLater(
+    code: string,
+    message: string,
+    nextPhase?: ValidationRecoveryResult["nextPhase"],
+): ValidationRecoveryResult {
+    return { kind: "retry_later", code, message, action: "retry_later", ...(nextPhase ? { nextPhase } : {}) };
 }
 
 function positiveNumber(value: JsonValue | undefined, fallback: number): number {
@@ -43,7 +61,7 @@ function nonNegativeNumber(value: JsonValue | undefined, fallback: number): numb
     return Number.isFinite(numberValue) && numberValue >= 0 ? numberValue : fallback;
 }
 
-export function readValidationRetryPolicy(projectRoot: string): ValidationRetryPolicy {
+function readValidationRetryPolicy(projectRoot: string): ValidationRetryPolicy {
     const enabled = getCustomSetting("retry.enabled", "project", projectRoot);
     return {
         enabled: typeof enabled === "boolean" ? enabled : DEFAULT_VALIDATION_RETRY_POLICY.enabled,
@@ -64,13 +82,15 @@ export function readValidationRetryPolicy(projectRoot: string): ValidationRetryP
     };
 }
 
-export function calculateValidationRetryDelayMs(args: {
+interface ValidationRetryDelayInput {
     retryIndex: number;
     baseDelayMs: number;
     maxDelayMs: number;
     randomUnit: number;
     retryAfterMs?: number;
-}): number {
+}
+
+function calculateValidationRetryDelayMs(args: ValidationRetryDelayInput): number {
     if (typeof args.retryAfterMs === "number" && args.retryAfterMs > 0 && args.retryAfterMs <= args.maxDelayMs) {
         return Math.ceil(args.retryAfterMs);
     }
@@ -85,14 +105,17 @@ function randomUnitFromCrypto(): number {
     return bytes[0] / 0xffffffff;
 }
 
-export function decideValidationRecovery(args: {
+/** A classified failure, its attempt counts, and the policy for choosing the next action. */
+export interface ValidationRecoveryDecisionInput {
     failure: ValidationOperationalFailure;
     attempt: number;
     correctionAttempt?: number;
     policy: ValidationRetryPolicy;
     nextPhase?: ValidationRecoveryResult["nextPhase"];
     randomUnit?: number;
-}): ValidationRecoveryDecision {
+}
+
+function decideValidationRecovery(args: ValidationRecoveryDecisionInput): ValidationRecoveryDecision {
     const base = {
         code: args.failure.code,
         operation: args.failure.operation,
@@ -201,7 +224,7 @@ export function decideValidationRecovery(args: {
     }
 }
 
-export async function waitForValidationRetry(delayMs: number, signal?: AbortSignal): Promise<"completed" | "canceled"> {
+async function waitForValidationRetry(delayMs: number, signal?: AbortSignal): Promise<"completed" | "canceled"> {
     if (delayMs <= 0) return "completed";
     if (signal?.aborted) return "canceled";
     return await new Promise((resolve) => {
@@ -221,8 +244,14 @@ export async function waitForValidationRetry(delayMs: number, signal?: AbortSign
     });
 }
 
-export async function waitForValidationRetryWithSessionCancellation(
-    args: ValidationLoopArgs,
+/** The Plan and host operations needed to register and clear a cancellable retry wait. */
+export interface ValidationRetryWaitContext {
+    planName: string;
+    session: Pick<ValidationSessionPort, "registerActiveInteraction" | "unregisterActiveInteraction">;
+}
+
+async function waitForValidationRetryWithSessionCancellation(
+    args: ValidationRetryWaitContext,
     delayMs: number,
     operation: string,
 ): Promise<"completed" | "canceled"> {
@@ -237,22 +266,18 @@ export async function waitForValidationRetryWithSessionCancellation(
     }
 }
 
-export async function recordOperationalRecoveryMetric(
-    args: ValidationLoopArgs,
-    projectRoot: string,
-    result: ValidationRecoveryResult,
-): Promise<void> {
-    await recordMetric(args, projectRoot, {
-        category: "validation",
-        event: "operational_recovery",
-        planName: args.planName,
-        details: {
-            operation: result.operation || "validation_state",
-            code: result.code,
-            recoveryClass: result.recoveryClass || "fatal",
-            attempt: result.attempt || 1,
-            action: result.action,
-            delayMs: result.delayMs || 0,
-        },
-    });
-}
+/** Apply native validation's operational recovery policy. */
+export const validationRecovery = {
+    /** Translate a typed operational error into a bounded failure report. */
+    classify: classifyValidationOperationalError,
+    /** Translate publication results into the Git publication error vocabulary. */
+    publicationFailureKind: publicationFailureKindFromMergeKind,
+    /** Read the Project's retry settings with defaults. */
+    readRetryPolicy: readValidationRetryPolicy,
+    /** Select the recovery action and its result. */
+    decide: decideValidationRecovery,
+    /** Describe a paused phase the host can try again. */
+    retryLater: retryValidationLater,
+    /** Wait for a live retry with cancellation through the validation host. */
+    waitForRetry: waitForValidationRetryWithSessionCancellation,
+} as const;

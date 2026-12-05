@@ -5,12 +5,20 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 import { sessionScript } from "../../testing/validation-session-script.ts";
-import { classifyValidationOperationalError } from "@runwield/workflow/decisions";
-import {
-    decideValidationRecovery,
-    readValidationRetryPolicy,
-    VALIDATION_PROTOCOL_CORRECTION_LIMIT,
-} from "./validation-recovery.ts";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
+
+const protocolCorrectionLimit = 3;
+
+interface OperationalRecoveryMetric {
+    v: number;
+    event: string;
+    category: string;
+    outcome: string;
+    planId: string;
+    attemptId: string;
+    operationId: string;
+    eventId: string;
+}
 
 test("fresh reviewer corrections spend the same limit as Session nudges and cannot reset it", async () => {
     const host = await hostFixture();
@@ -18,7 +26,7 @@ test("fresh reviewer corrections spend the same limit as Session nudges and cann
     try {
         for (const fixture of [host, core]) await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
         let reviewer = hostRequest(await host.processTurn(), "reviewer");
-        for (let count = 1; count <= VALIDATION_PROTOCOL_CORRECTION_LIMIT; count++) {
+        for (let count = 1; count <= protocolCorrectionLimit; count++) {
             reviewer = hostRequest(
                 await host.processTurn({
                     kind: "reviewer",
@@ -52,7 +60,7 @@ test("fresh reviewer corrections spend the same limit as Session nudges and cann
             coverage: coverage(reviewer),
         });
         const session = await sessionScript(core, {
-            outcomes: Array(VALIDATION_PROTOCOL_CORRECTION_LIMIT + 1).fill(null),
+            outcomes: Array(protocolCorrectionLimit + 1).fill(null),
         });
         assertEquals(result.kind, "paused");
         if (result.kind !== "paused") throw new Error("Expected the correction pause.");
@@ -60,10 +68,10 @@ test("fresh reviewer corrections spend the same limit as Session nudges and cann
         assertEquals(result.recovery, session.result.recovery);
         assertEquals(
             (await host.plan()).attrs.validationCheckpoint?.hostReview?.correctionCount,
-            VALIDATION_PROTOCOL_CORRECTION_LIMIT + 1,
+            protocolCorrectionLimit + 1,
         );
         assertEquals(await host.ciCount(), 1);
-        assertEquals(session.reviewerTurn, VALIDATION_PROTOCOL_CORRECTION_LIMIT + 1);
+        assertEquals(session.reviewerTurn, protocolCorrectionLimit + 1);
         assertEquals(new Set(session.managers).size, 1, "Session nudges must share the same Pi manager.");
     } finally {
         await host.close();
@@ -76,7 +84,7 @@ test("host operational retries pause without sleeping and retain their budget ac
     try {
         await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
         let reviewer = hostRequest(await fixture.processTurn(), "reviewer");
-        const failure = classifyValidationOperationalError({
+        const failure = validationRecovery.classify({
             source: "provider",
             kind: "rate_limited",
             operation: "semantic_review",
@@ -100,20 +108,46 @@ test("host operational retries pause without sleeping and retain their budget ac
             );
             assertEquals(result.kind, "paused");
             if (result.kind !== "paused") throw new Error("Expected retry pause.");
-            const policyDecision = decideValidationRecovery({
-                failure,
+            const retriesRemain = attempt < 3;
+            const message = retriesRemain
+                ? `Provider is busy. Retrying semantic_review (${attempt}/3) in 53000ms.`
+                : "Provider is busy. Retry budget is spent. Validation is paused at this phase.";
+            assertEquals(result.reason, message);
+            assertEquals(result.recovery, {
+                kind: "retry_later",
+                action: "retry_later",
+                code: "provider/rate_limited",
+                operation: "semantic_review",
+                recoveryClass: "transient",
                 attempt,
-                policy: readValidationRetryPolicy(fixture.root),
+                maxAttempts: 3,
                 nextPhase: "semantic",
+                ...(retriesRemain ? { delayMs: 53_000 } : {}),
+                message,
             });
-            assertEquals(result.recovery, policyDecision.result);
-            assertEquals(result.reason, policyDecision.result.message);
             assertEquals(await fixture.ciCount(), 1);
             assertEquals(await fixture.turn(report), result);
-            if (attempt < 3) {
+            if (retriesRemain) {
                 reviewer = hostRequest(await fixture.processTurn(), "reviewer");
                 assertEquals(reviewer.identity.retryCount, attempt);
             }
+        }
+        const recoveryMetrics = (await fixture.metrics())
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line): OperationalRecoveryMetric => JSON.parse(line))
+            .filter(({ event }) => event === "operational_recovery");
+        assertEquals(recoveryMetrics.length, 3);
+        assertEquals(new Set(recoveryMetrics.map(({ operationId }) => operationId)).size, 3);
+        for (const metric of recoveryMetrics) {
+            assertEquals(metric.v, 2);
+            assertEquals(metric.category, "recovery");
+            assertEquals(metric.outcome, "ongoing");
+            assertEquals(metric.planId, fixture.issuedPlan.attrs.planId);
+            assertEquals(metric.attemptId, fixture.id);
+            assertEquals(metric.eventId, `operational_recovery:${metric.operationId}`);
+            assertEquals(Object.hasOwn(metric, "details"), false);
         }
     } finally {
         timers.mockRestore();

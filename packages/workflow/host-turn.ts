@@ -23,7 +23,7 @@ import {
     hostReviewerReportWasConsumed,
     requireDisplayedPlan,
 } from "./host-checkpoint-evidence.ts";
-import { retryValidationLater } from "./validation-policy.ts";
+import { validationRecovery } from "./validation-recovery.ts";
 import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
 import { tryCleanupConfirmedPublication } from "./publication-machine.ts";
 import { isPublicationCleanupPending } from "./publication-attempt.ts";
@@ -94,7 +94,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
         return hostValidationPause(
             "paused",
             publicationRecovery.reason,
-            retryValidationLater("remote_unavailable", publicationRecovery.reason, "delivery"),
+            validationRecovery.retryLater("remote_unavailable", publicationRecovery.reason, "delivery"),
         );
     if (publicationRecovery?.kind === "cleanup") {
         return {

@@ -42,11 +42,11 @@ import {
 } from "@runwield/workflow/host-contract";
 import { type ValidationSessionPort } from "./validation-types.ts";
 import {
-    classifyValidationOperationalError,
+    validationRecovery,
     type ProviderErrorKind,
     type ValidationOperation,
     type ValidationOperationalFailure,
-} from "@runwield/workflow/decisions";
+} from "@runwield/workflow/validation-recovery";
 import process from "node:process";
 
 const { isolated: isolatedAgentIds } = agentRegistry.ids;
@@ -120,7 +120,7 @@ function classifyProviderFailure(
     message: string,
     identity: ProviderFailureIdentity,
 ): ValidationOperationalFailure {
-    return classifyValidationOperationalError({
+    return validationRecovery.classify({
         source: "provider",
         kind: identity.kind,
         operation,

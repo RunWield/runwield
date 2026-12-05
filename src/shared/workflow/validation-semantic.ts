@@ -6,7 +6,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
  * dispatch, and the round-limit decision when the automatic rounds are spent.
  */
 
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
+import { recordOperationalRecoveryMetric, recordWorkflowOutcome } from "./outcome-observations.ts";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { agentRegistry } from "@runwield/agents";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
@@ -30,7 +30,6 @@ import {
     hasImplementationDiff,
     requiresImplementationDiff,
     buildValidationUserMessage,
-    classifyValidationOperationalError,
     validationReviewerPauseMessage,
     reviewCompletionMetricDetails,
     SEMANTIC_REVIEW_CYCLES,
@@ -57,12 +56,7 @@ import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-hu
 import { runPublicationPhase } from "./validation-publication.ts";
 import { projectEngineerPlanBody } from "./engineer-plan-projection.ts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
-import {
-    decideValidationRecovery,
-    readValidationRetryPolicy,
-    recordOperationalRecoveryMetric,
-    waitForValidationRetryWithSessionCancellation,
-} from "./validation-recovery.ts";
+import { validationRecovery } from "@runwield/workflow/validation-recovery";
 
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
@@ -721,14 +715,14 @@ export async function runReviewerRound(
                 if (args.hostTurn && sessionOutcome.failure.recoveryClass === "transient") {
                     await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
                 }
-                const decision = decideValidationRecovery({
+                const decision = validationRecovery.decide({
                     failure: sessionOutcome.failure,
                     attempt: sessionOutcome.failure.recoveryClass === "transient" ? operationalAttempt : attempt,
                     correctionAttempt,
-                    policy: readValidationRetryPolicy(context.projectRoot),
+                    policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+                await recordOperationalRecoveryMetric(args, context.projectRoot);
                 emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
                 if (decision.action === "retry" && args.hostTurn) {
                     await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
@@ -744,11 +738,7 @@ export async function runReviewerRound(
                     };
                 }
                 if (decision.action === "retry") {
-                    const wait = await waitForValidationRetryWithSessionCancellation(
-                        args,
-                        decision.delayMs,
-                        "semantic",
-                    );
+                    const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "semantic");
                     if (wait === "completed") {
                         operationalAttempt += 1;
                         attempt -= 1;
@@ -795,7 +785,7 @@ export async function runReviewerRound(
                               ", ",
                           )}. Reuse the existing identities exactly; confirm or reject each fix with a reason.`
                         : "");
-                const failure = classifyValidationOperationalError({
+                const failure = validationRecovery.classify({
                     source: "reviewer_protocol",
                     kind: "missing_review_complete",
                     operation: "semantic_review",
@@ -804,14 +794,14 @@ export async function runReviewerRound(
                         nudgeReason || ""
                     } No review_complete was accepted. Follow any tool rejection instructions and retry without restarting the review. ${correction}`,
                 });
-                const decision = decideValidationRecovery({
+                const decision = validationRecovery.decide({
                     failure,
                     attempt,
                     correctionAttempt,
-                    policy: readValidationRetryPolicy(context.projectRoot),
+                    policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+                await recordOperationalRecoveryMetric(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -836,7 +826,7 @@ export async function runReviewerRound(
                     },
                 };
             } else if (!inspectedDiff && !trustedOpaqueMcpReview) {
-                const failure = classifyValidationOperationalError({
+                const failure = validationRecovery.classify({
                     source: "reviewer_protocol",
                     kind: "diff_not_read",
                     operation: "semantic_review",
@@ -844,14 +834,14 @@ export async function runReviewerRound(
                     required:
                         'You called review_complete without inspecting the diff. Read the changes with review_diff(command: "list") and then review_diff(command: "show", ...) before deciding, then call review_complete again.',
                 });
-                const decision = decideValidationRecovery({
+                const decision = validationRecovery.decide({
                     failure,
                     attempt,
                     correctionAttempt,
-                    policy: readValidationRetryPolicy(context.projectRoot),
+                    policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+                await recordOperationalRecoveryMetric(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -881,7 +871,7 @@ export async function runReviewerRound(
                 }: ${unaccounted.join(
                     ", ",
                 )}. Every open finding must appear in your \`findings\` array — with \`resolved: true\` if you have verified the fix in the code, or with \`resolved: false\` and what is still missing. Reuse the existing identities exactly; do not renumber them or report the same issue as a new finding. Call review_complete again with the complete set.`;
-                const failure = classifyValidationOperationalError({
+                const failure = validationRecovery.classify({
                     source: "reviewer_protocol",
                     kind: "unaccounted_findings",
                     operation: "semantic_review",
@@ -889,14 +879,14 @@ export async function runReviewerRound(
                     field: "findings",
                     required,
                 });
-                const decision = decideValidationRecovery({
+                const decision = validationRecovery.decide({
                     failure,
                     attempt,
                     correctionAttempt,
-                    policy: readValidationRetryPolicy(context.projectRoot),
+                    policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+                await recordOperationalRecoveryMetric(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -928,22 +918,22 @@ export async function runReviewerRound(
                 throw error;
             }
             await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "semantic_review");
-            const failure = classifyValidationOperationalError({
+            const failure = validationRecovery.classify({
                 source: "provider",
                 kind: "legacy_text",
                 operation: "semantic_review",
                 message: "The code review could not finish. Your commits are safe. Run validation again to retry it.",
             });
-            const decision = decideValidationRecovery({
+            const decision = validationRecovery.decide({
                 failure,
                 attempt: operationalAttempt,
-                policy: readValidationRetryPolicy(context.projectRoot),
+                policy: validationRecovery.readRetryPolicy(context.projectRoot),
                 nextPhase: "semantic",
             });
-            await recordOperationalRecoveryMetric(args, context.projectRoot, decision.result);
+            await recordOperationalRecoveryMetric(args, context.projectRoot);
             emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
             if (decision.action === "retry") {
-                const wait = await waitForValidationRetryWithSessionCancellation(args, decision.delayMs, "semantic");
+                const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "semantic");
                 if (wait === "completed") {
                     operationalAttempt += 1;
                     attempt -= 1;

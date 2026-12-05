@@ -609,7 +609,7 @@ Protocol correction has a separate limit of three corrections. User-requested re
 different limits stated in V1/V2/H/D; do not treat these counters as interchangeable.
 
 Sources: [error classification](../packages/workflow/validation-operational-errors.ts),
-[recovery decisions and delay](../src/shared/workflow/validation-recovery.ts),
+[recovery decisions and delay](../packages/workflow/validation-recovery.ts),
 [user choice](../packages/workflow/interactions.ts).
 
 ## R — Loading, recovery, hold, and explicit exits

@@ -2,7 +2,7 @@
 import { readCommittedSessionPlanIdAtTime } from "@runwield/session-runtime/persistence";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { workflowMetrics, type JournalResult, type WorkflowOutcome } from "@runwield/workflow/metrics";
-import type { OutcomeSession } from "@runwield/workflow/host-contract";
+import type { OutcomeSession, ValidationSessionPort } from "@runwield/workflow/host-contract";
 
 interface NativeWorkflowOutcome extends Omit<
     WorkflowOutcome,
@@ -37,5 +37,26 @@ export async function recordWorkflowOutcome(cwd: string, observation: NativeWork
         ts,
         planId,
         ...(session ? { managedSessionId: session.runwieldSessionId, segmentId: session.currentSegmentId } : {}),
+    });
+}
+
+interface OperationalRecoveryContext {
+    planName: string;
+    session: Pick<ValidationSessionPort, "getActiveWorkflow" | "metricsSession">;
+}
+
+/** Record a validation recovery against the active attempt. */
+export async function recordOperationalRecoveryMetric(
+    args: OperationalRecoveryContext,
+    projectRoot: string,
+): Promise<void> {
+    await recordWorkflowOutcome(projectRoot, {
+        category: "recovery",
+        event: "operational_recovery",
+        operationId: crypto.randomUUID(),
+        planName: args.planName,
+        attemptId: args.session.getActiveWorkflow()?.worktreeId,
+        session: args.session.metricsSession,
+        outcome: "ongoing",
     });
 }

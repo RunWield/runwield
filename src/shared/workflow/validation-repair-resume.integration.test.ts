@@ -91,7 +91,7 @@ async function runValidation(args: {
             | { kind: "canceled"; output: string }
             | {
                   kind: "operational_failure";
-                  failure: import("@runwield/workflow/decisions").ValidationOperationalFailure;
+                  failure: import("@runwield/workflow/validation-recovery").ValidationOperationalFailure;
                   output: string;
               }
         >;

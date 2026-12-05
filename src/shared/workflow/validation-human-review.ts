@@ -13,7 +13,8 @@ import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwi
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
-import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent, recordMetric } from "./validation-context.ts";
+import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent } from "./validation-context.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "./validation-emit.ts";
 import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
@@ -417,19 +418,22 @@ export async function runHumanReviewPhase(
                   : aiReview?.kind === "ai-skip" && aiReview.outcome === "Skipped"
                     ? "skipped"
                     : "unavailable";
-        await recordMetric(args, context.projectRoot, {
-            category: "validation",
-            event: "code_review_decision",
-            planName: args.planName,
-            details: {
-                decision: humanReview.approved ? "approved" : "changes_requested",
-                semanticRound: readSemanticRoundState(args, context).semanticRound,
-                aiReviewOutcome,
-                codeReviewRound: evidence.filter((entry) => entry.kind === "human").length + 1,
-                hasFeedback: Boolean(humanReview.feedback.trim()),
-                annotationCount: humanReview.annotations.length,
+        await workflowMetrics.recording.record(
+            {
+                category: "validation",
+                event: "code_review_decision",
+                planName: args.planName,
+                details: {
+                    decision: humanReview.approved ? "approved" : "changes_requested",
+                    semanticRound: readSemanticRoundState(args, context).semanticRound,
+                    aiReviewOutcome,
+                    codeReviewRound: evidence.filter((entry) => entry.kind === "human").length + 1,
+                    hasFeedback: Boolean(humanReview.feedback.trim()),
+                    annotationCount: humanReview.annotations.length,
+                },
             },
-        });
+            context.projectRoot,
+        );
     }
 
     function noAnswer(canceled: boolean): { kind: "no_answer"; pause: UserActionPause } {

@@ -78,6 +78,36 @@ export type GitPublicationErrorKind =
     | "policy_violation"
     | "post_publication_bookkeeping";
 
+export function publicationFailureKindFromMergeKind(failureKind: string | undefined): GitPublicationErrorKind {
+    switch (failureKind) {
+        case "target_reference_race":
+            return "target_reference_race";
+        case "remote_unavailable":
+            return "remote_unavailable";
+        case "target_sync_conflict":
+        case "isolated_publication_conflict":
+        case "detached_merge_conflict":
+        case "current_checkout_merge_conflict":
+        case "local_publication_conflict":
+        case "content_conflict":
+            return "content_conflict";
+        case "primary_checkout_dirty":
+        case "runwield_runtime_tracked":
+            return "primary_checkout_dirty";
+        case "target_branch_advanced":
+        case "target_history_rewrite":
+            return "target_reference_race";
+        case "permission_denied":
+            return "permission_denied";
+        case "policy_violation":
+        case "target_checked_out":
+        case "publication_target_changed":
+            return "policy_violation";
+        default:
+            return "post_publication_bookkeeping";
+    }
+}
+
 export type GitPublicationOperationalError = {
     source: "git_publication";
     kind: GitPublicationErrorKind;

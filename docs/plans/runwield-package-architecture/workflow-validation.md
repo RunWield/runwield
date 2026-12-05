@@ -30,6 +30,21 @@ Validation can read retained logs through the same checkout file policy during l
 
 [Decisions](../../../packages/workflow/decisions.ts) · [State](../../../packages/workflow/state.ts) · [Saved checkpoint](../../../packages/plans/document-format/validation-checkpoint.ts)
 
+## Operational recovery
+
+Native validation uses `validationRecovery` from `@runwield/workflow/validation-recovery` for Mechanical Validation, Semantic Review, publication and state recovery. Plans owns the recovery result and saved attempt state. [Recovery policy](../../../packages/workflow/validation-recovery.ts) · [Failure classification](../../../packages/workflow/validation-operational-errors.ts)
+
+| Member | Inputs and results |
+| --- | --- |
+| `validationRecovery.classify(source)` | Takes a `ValidationOperationalErrorSource` for a provider, process, validation state, worktree, publication, reviewer protocol or policy error. Returns a `ValidationOperationalFailure` with its `ValidationOperation`, code, bounded message and recovery class. The failure can carry retry, correction or user-action details. Provider variants use `ProviderErrorKind`. |
+| `validationRecovery.publicationFailureKind(failureKind)` | Maps a merge failure identifier to the `GitPublicationErrorKind` used by classification. |
+| `validationRecovery.readRetryPolicy(projectRoot)` | Returns `ValidationRetryPolicy` with `enabled`, `maxRetries`, `baseDelayMs` and `maxDelayMs`. Reads the literal Project keys `retry.enabled`, `retry.maxRetries`, `retry.baseDelayMs` and `retry.validation.maxDelayMs`. Pi applies its own provider retry settings before the phase receives an outcome. Defaults enable retry with a budget of three, a 2-second base delay and a 60-second maximum. The budget accepts zero and floors fractions. Delays use finite positive values. |
+| `validationRecovery.decide(input)` | `ValidationRecoveryDecisionInput` carries the failure, attempt, policy and optional correction attempt, next phase and random unit. The `ValidationRecoveryDecision` carries an action and the recovery result, plus a delay for retry. A transient failure within budget retries after a bounded Retry-After or a capped exponential delay with full jitter. A disabled or spent budget pauses. Correctable protocol failures can return correction instructions for the same Agent session up to three times. Missing information without correction instructions pauses for user action. Fatal errors halt with the reported reason. |
+| `validationRecovery.retryLater(code, message, nextPhase?)` | Builds a paused recovery result for a phase the host can try again. |
+| `validationRecovery.waitForRetry(context, delayMs, operation)` | `ValidationRetryWaitContext` carries the Plan name and the host's interaction registration methods. A zero or negative delay completes immediately. For a positive delay, Workflow registers a cancellable wait with the host and clears it on completion or cancellation. The result reports which happened. |
+
+When Project workflow metrics are enabled, the native phase caller records one operational recovery row per decision, including a pause, with the current attempt and Session attribution. Mechanical Validation and Semantic Review save the retry count and return a resumable result when a saved host turn reaches an operational retry. A live phase can wait and retry in the same call. [Outcome observations](../../../src/shared/workflow/outcome-observations.ts) · [Host operations](#interactive-host-operations)
+
 ## Progress
 
 `ValidationProgressRecord` describes workflow or mechanical validation with a stage, an outcome and four check verdicts for CI, Semantic Review, Code Review and merge. It also carries optional cycle and repair counts, a message, Work Record failure and Plan name, and the delivery report. Check verdicts are pending, running, passed, failed, skipped or canceled.

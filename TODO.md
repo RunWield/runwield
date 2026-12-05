@@ -58,7 +58,7 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
        unexpected Reviewer failures. User verification must preserve delivery continuation. Hold must remain available
        for unpublished validated work. End only after proven publication or deliberate abandonment; preserve unmerged
        work. Evidence: [recovery actions](src/cmd/load-plan/plan-recovery-actions.ts),
-       [validation recovery](src/shared/workflow/validation-recovery.ts),
+       [validation recovery](packages/workflow/validation-recovery.ts),
        [lifecycle](packages/plans/lifecycle.ts).
 
 5. [ ] **Needs Plan — Recover malformed Plan metadata without blocking other Plans.** Preserve the latest user body and
