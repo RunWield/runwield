@@ -1,30 +1,80 @@
-// @ts-nocheck: Callback parameters and result shapes are implicit.
-import { SAVED_APPROVAL_CHANGED } from "@runwield/plans/checkout-plan-review";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
- * @module shared/workflow/workflow-slicer
+ * @module session-runtime/slicer
  * Slicer pseudo-agent orchestration for PROJECT plans.
  */
 
-import { dirname } from "node:path";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
-import { finalizePlanDecomposition, materializePlanChildren } from "../../plan-store/index.ts";
-import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
-import { hasRecordedRequestDispatch } from "@runwield/session-runtime/request-attempts";
-import type { RuntimeSlicerOptions } from "@runwield/session-runtime/services";
+import { checkoutEpicDecomposition, type EpicDecompositionIdentity } from "@runwield/plans/checkout-epic-decomposition";
+import { emitSystemStatus, type HostedSession } from "./host.ts";
+import { runActiveAgentTurn, switchActiveAgent } from "../../src/shared/session/agent-switching.ts";
+import { hasRecordedRequestDispatch } from "./request-attempts.ts";
+import type { RuntimeSlicerOptions } from "./runtime/workflow-options.ts";
+import { SAVED_APPROVAL_CHANGED } from "@runwield/plans/checkout-plan-review";
 import { workflowPrompts } from "@runwield/workflow/prompts";
-import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { TriageMeta } from "@runwield/workflow/state";
+import { parseProjectId } from "@runwield/projects";
+import { readPlanAssociations } from "./plan-association.ts";
+import { isRuntimeRootSessionManager } from "./runtime/support.ts";
+import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
 const slicerFinalize = toolRegistry.get("slicer_finalize_decomposition");
+const SLICER_EPIC_CUSTOM_TYPE = "runwield.slicer_epic";
+
+interface SlicerFinalizeToolOptions {
+    planName: string;
+    cwd: string;
+    identity?: EpicDecompositionIdentity;
+    resume?: SlicerBinding | null;
+    sessionProjectId?: string;
+}
+
+type SlicerBinding = Pick<EpicDecompositionIdentity, "planId" | "planName"> & { projectId?: string };
+
+/** Read the active transcript's Slicer authority, including established legacy associations. */
+export function readSlicerEpicBinding(manager: SessionManager, planName: string): SlicerBinding | undefined {
+    const entries = manager.getBranch();
+    for (const entry of entries.toReversed()) {
+        if (entry.type !== "custom" || entry.customType !== SLICER_EPIC_CUSTOM_TYPE) continue;
+        const data = entry.data;
+        if (
+            data &&
+            typeof data === "object" &&
+            "planName" in data &&
+            data.planName === planName &&
+            "planId" in data &&
+            typeof data.planId === "string" &&
+            "projectId" in data &&
+            typeof data.projectId === "string"
+        ) {
+            return { planName, planId: data.planId, projectId: data.projectId };
+        }
+    }
+    const context = readPersistedWorkflowContext(manager);
+    const associated = readPlanAssociations(entries).findLast(
+        (entry) => entry.planName === planName && entry.purpose === "planning",
+    );
+    const planId = associated?.planId ?? (context?.planName === planName ? context.planId : undefined);
+    return planId ? { planId, planName } : undefined;
+}
+
+export function createResumedSlicerFinalizeTool(
+    manager: SessionManager,
+    cwd: string,
+    planName: string,
+    sessionProjectId?: string,
+) {
+    return createSlicerFinalizeTool({
+        cwd,
+        planName,
+        resume: readSlicerEpicBinding(manager, planName) ?? null,
+        sessionProjectId,
+    });
+}
 
 interface RunSlicerAgentOptions extends RuntimeSlicerOptions {
     planName: string;
@@ -39,24 +89,21 @@ export interface RunSlicerAgentResult {
 
 export interface OpenSlicerDecompositionOptions {
     planName: string;
-    planPath: string;
     triageMeta?: TriageMeta;
     hostedSession: HostedSession;
     sessionManager?: SessionManager;
 }
 
 export type OpenSlicerDecompositionResult =
-    { ok: true; slicerInvoked: boolean } | { ok: false; error: string; stage: "slicer" | "validation" };
+    { ok: true; slicerInvoked: boolean } | { ok: false; error: string; stage: "slicer" };
 
-export const __dirname = dirname(fromFileUrl(import.meta.url));
 const SLICER_CONTEXT_BOUNDARY_SUMMARY = [
     "Slicer phase context boundary.",
     "Earlier Router, Architect, and other-agent conversation was intentionally omitted.",
     "Use the next user message as the authoritative Epic handoff, then rely only on repository evidence and subsequent Slicer/user messages.",
 ].join(" ");
 
-/** @param {unknown} entry */
-function isActiveSlicerContextBoundary(entry) {
+function isActiveSlicerContextBoundary(entry: SessionEntry) {
     if (!entry || typeof entry !== "object" || !("type" in entry) || entry.type !== "compaction") return false;
     if (!("details" in entry) || !entry.details || typeof entry.details !== "object") return false;
     return (
@@ -78,19 +125,16 @@ function isActiveSlicerContextBoundary(entry) {
  * @param {import('@earendil-works/pi-coding-agent').SessionManager | undefined} opts.sessionManager
  * @returns {{ manager: import('@earendil-works/pi-coding-agent').SessionManager, previousLeafId: string | null } | null}
  */
-export function beginSlicerContextPhase({ planName, hostedSession, sessionManager }) {
-    const manager =
-        sessionManager ||
-        /** @type {import('@earendil-works/pi-coding-agent').SessionManager | null} */ hostedSession.getRootSessionManager?.() ||
-        null;
-    if (!manager || typeof manager.appendCompaction !== "function") return null;
+export function beginSlicerContextPhase({ planName, hostedSession, sessionManager }: RunSlicerAgentOptions) {
+    const manager = sessionManager ?? hostedSession.getRootSessionManager();
+    if (!isRuntimeRootSessionManager(manager)) return null;
     const alreadyInSlicerPhase = manager.buildContextEntries?.().some(isActiveSlicerContextBoundary);
     if (hostedSession.getRootAgentName() === primaryAgentIds.SLICER && alreadyInSlicerPhase) return null;
     const existingMessages = manager.buildSessionContext?.().messages;
     if (!Array.isArray(existingMessages) || existingMessages.length === 0) return null;
 
     const previousLeafId = manager.getLeafId?.() || null;
-    const rootSession = /** @type {any} */ hostedSession.getRootAgentSession?.();
+    const rootSession = hostedSession.getRootAgentSession?.();
     const usage = rootSession?.getContextUsage?.();
     const tokensBefore = typeof usage?.tokens === "number" ? usage.tokens : 0;
     manager.appendCompaction(
@@ -106,34 +150,17 @@ export function beginSlicerContextPhase({ planName, hostedSession, sessionManage
 /**
  * @param {{ manager: import('@earendil-works/pi-coding-agent').SessionManager, previousLeafId: string | null } | null} boundary
  */
-function restoreFailedSlicerContextPhase(boundary) {
+function restoreFailedSlicerContextPhase(boundary: ReturnType<typeof beginSlicerContextPhase>) {
     if (!boundary) return;
     if (boundary.previousLeafId) boundary.manager.branch?.(boundary.previousLeafId);
     else boundary.manager.resetLeaf?.();
 }
 
 /**
- * Materialize a Slicer decomposition draft into child planned change plan files.
- *
- * @param {Object} opts
- * @param {string} opts.cwd - Project root.
- * @param {string} opts.epicPlanName - Parent Epic plan name.
- * @param {import("@runwield/plans/authoring").ChildFeaturePlanDescriptor[]} opts.children
- * @param {string} [opts.parentTargetBranch]
- * @param {import('../../plan-store/index.ts').PlanWriteOptions} [opts.writeOptions]
- * @returns {ReturnType<typeof materializePlanChildren>}
- */
-export async function materializeSlicerDraft(
-    options: import("../../plan-store/index.ts").MaterializePlanChildrenOptions,
-) {
-    return await materializePlanChildren(options);
-}
-
-/**
  * @param {string} text
  * @returns {string}
  */
-function formatToolError(text) {
+function formatToolError(text: string) {
     return `Slicer tool failed: ${text}`;
 }
 
@@ -143,21 +170,50 @@ function formatToolError(text) {
  * @param {string} [opts.cwd]
  * @returns {import('@earendil-works/pi-coding-agent').ToolDefinition}
  */
-export function createSlicerFinalizeTool({ planName, cwd }) {
+export function createSlicerFinalizeTool({
+    planName,
+    cwd,
+    identity,
+    resume,
+    sessionProjectId,
+}: SlicerFinalizeToolOptions) {
     if (!cwd) throw new Error("createSlicerFinalizeTool: cwd is required");
+    const binding =
+        identity || resume !== undefined
+            ? undefined
+            : checkoutEpicDecomposition.identify(cwd, planName).then(
+                  (value) => ({ value }),
+                  (error: Error) => ({ error }),
+              );
     return defineTool({
         ...slicerFinalize.definition,
         async execute(_toolCallId, params) {
             try {
                 slicerFinalize.assertConfirmation(params.confirmation);
-                const result = await finalizePlanDecomposition(cwd, planName, params.children || []);
-                const branchSummary = result.source === "checkout" ? await prepareEpicBranchSummary(cwd, planName) : "";
+                const captured = await binding;
+                if (captured && "error" in captured) throw captured.error;
+                let bound = identity ?? captured?.value;
+                if (!bound && resume) {
+                    const projectId = parseProjectId(resume.projectId ?? sessionProjectId);
+                    if (projectId && (!sessionProjectId || sessionProjectId === projectId)) {
+                        bound = { ...resume, projectId };
+                    } else if (!resume.projectId && !sessionProjectId) {
+                        const current = await checkoutEpicDecomposition.identify(cwd, planName);
+                        if (current.planId === resume.planId) bound = current;
+                    }
+                }
+                if (!bound) throw new Error("The saved Slicer Epic identity is unavailable. Reopen the original Epic.");
+                const result = await checkoutEpicDecomposition.finalize(cwd, planName, params.children || [], bound);
+                const branchSummary = formatEpicBranchSummary(result.branch);
+                const writeSummary = result.writeResults.length
+                    ? result.writeResults.map(({ action, name }) => `${action}: ${name}`).join("\n")
+                    : "No child planned change drafts were written.";
                 if (result.alreadyReady) {
                     return {
                         content: [
                             {
                                 type: "text",
-                                text: `${result.writeSummary}\nEpic already ready_for_work with ${result.children.length} child planned change plan(s).${branchSummary}`,
+                                text: `${writeSummary}\nEpic already ready_for_work with ${result.childNames.length} child planned change plan(s).${branchSummary}`,
                             },
                         ],
                         details: {
@@ -172,11 +228,11 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
                     content: [
                         {
                             type: "text",
-                            text: `${result.writeSummary}\nFinalized Epic decomposition: ${planName} is ready_for_work.${branchSummary}`,
+                            text: `${writeSummary}\nFinalized Epic decomposition: ${planName} is ready_for_work.${branchSummary}`,
                         },
                     ],
                     details: {
-                        status: result.updated.status,
+                        status: result.status,
                         children: result.childNames,
                         writeResults: result.writeResults,
                         error: "",
@@ -193,36 +249,22 @@ export function createSlicerFinalizeTool({ planName, cwd }) {
     });
 }
 
-/**
- * For checkout Plans, put the Epic and child drafts on their branch after
- * decomposition. An Epic the author did not name a branch for gets
- * `epic/<epic-name>`, recorded only once the branch exists. A failure here does
- * not undo the decomposition: loading the Epic or continuing to its first child
- * prepares the branch again.
- *
- * @param {string} cwd
- * @param {string} planName
- * @returns {Promise<string>}
- */
-async function prepareEpicBranchSummary(cwd, planName) {
-    try {
-        const branch = await checkoutEpicBranches.prepare(cwd, planName);
-        if (branch.kind !== "ready") return "";
-        const seeded = branch.seededChildren.length ? ` ${branch.seededChildren.length} child draft(s) are on it.` : "";
-        return `\nEpic branch: ${branch.branch}${
-            branch.created ? " (created from the latest primary branch)" : ""
-        }.${seeded}`;
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return `\nThe Epic branch is not ready yet: ${message}`;
-    }
+function formatEpicBranchSummary(
+    branch: Awaited<ReturnType<typeof checkoutEpicDecomposition.finalize>>["branch"],
+): string {
+    if (!branch) return "";
+    if (branch.kind === "failed") return `\nThe Epic branch is not ready yet: ${branch.message}`;
+    const seeded = branch.seededChildren.length ? ` ${branch.seededChildren.length} child draft(s) are on it.` : "";
+    return `\nEpic branch: ${branch.branch}${
+        branch.created ? " (created from the latest primary branch)" : ""
+    }.${seeded}`;
 }
 
 /**
  * @param {{ name: string, attrs: import('@runwield/plans').PlanFrontMatter }} child
  * @returns {{ name: string, order: number | undefined, status: string | undefined, summary: string | undefined, workKind: string | undefined, dependencies: string[], affectedPaths: string[], tickets?: import('@runwield/plans/format').TicketReference[] }}
  */
-function summarizeChild(child) {
+function summarizeChild(child: Awaited<ReturnType<typeof checkoutEpicDecomposition.observe>>["children"][number]) {
     return {
         name: child.name,
         order: child.attrs.order,
@@ -233,15 +275,6 @@ function summarizeChild(child) {
         affectedPaths: Array.isArray(child.attrs.affectedPaths) ? child.attrs.affectedPaths : [],
         tickets: Array.isArray(child.attrs.tickets) ? child.attrs.tickets : undefined,
     };
-}
-
-/**
- * @param {string} planName
- * @param {string} cwd
- * @returns {import('@earendil-works/pi-coding-agent').ToolDefinition[]}
- */
-function createSlicerCustomTools(planName, cwd) {
-    return [createSlicerFinalizeTool({ planName, cwd })];
 }
 
 /**
@@ -269,13 +302,17 @@ export async function runSlicerAgent({
     const projectRoot = hostedSession.cwd;
     const slicerDisplay = agentRegistry.isolated.displayNameFallback(agentRegistry.ids.isolated.SLICER);
     const previousAgentName = hostedSession.getRootAgentName();
-    let boundary = null;
+    let boundary: ReturnType<typeof beginSlicerContextPhase> = null;
     const review = decompositionApproval?.review;
     const reviewOperationId = review?.submission.operationId;
     const owner = hostedSession.getManagedOperationCapability?.();
     const markHandledIfDispatched = () => {
         const manager = hostedSession.getRootSessionManager() ?? sessionManager;
-        if (!review || !manager?.getEntries || !hasRecordedRequestDispatch(manager, review.submission.operationId))
+        if (
+            !review ||
+            !isRuntimeRootSessionManager(manager) ||
+            !hasRecordedRequestDispatch(manager, review.submission.operationId)
+        )
             return false;
         owner?.recordLastPlanReview?.({
             planId: review.submission.planId,
@@ -301,9 +338,21 @@ export async function runSlicerAgent({
     }
     if (markHandledIfDispatched()) return { ok: true };
     try {
-        const epic = await checkoutPlanDocuments.open(projectRoot).load(planName);
-        if (!epic) throw new Error(`Epic plan not found: ${planName}`);
-        if (!isEpicPlan(epic.attrs)) throw new Error(`Plan is not a PROJECT Epic: ${planName}`);
+        const { identity, epic, children } = await checkoutEpicDecomposition.observe(projectRoot, planName);
+        const existingManager = sessionManager ?? hostedSession.getRootSessionManager();
+        if (
+            !decompositionApproval &&
+            previousAgentName === primaryAgentIds.SLICER &&
+            isRuntimeRootSessionManager(existingManager)
+        ) {
+            const saved = readSlicerEpicBinding(existingManager, planName);
+            if (
+                saved &&
+                (saved.planId !== identity.planId || (saved.projectId && saved.projectId !== identity.projectId))
+            ) {
+                throw new Error(SAVED_APPROVAL_CHANGED);
+            }
+        }
         if (
             decompositionApproval &&
             (epic.attrs.planId !== decompositionApproval.planId ||
@@ -311,9 +360,6 @@ export async function runSlicerAgent({
                 epic.attrs.status !== "ready_for_decomposition")
         )
             throw new Error(SAVED_APPROVAL_CHANGED);
-        const children = (await checkoutPlanDocuments.open(projectRoot).children(planName))
-            .filter((child) => isPlannedChangeClassification(child.attrs.classification))
-            .map(summarizeChild);
         boundary = beginSlicerContextPhase({ planName, hostedSession, sessionManager });
 
         const slicerRequest = workflowPrompts.slicerRequest({
@@ -322,16 +368,17 @@ export async function runSlicerAgent({
             epicBody: epic.body,
             epicAttrs: epic.attrs,
             triageMeta,
-            children,
+            children: children.map(summarizeChild),
             reviewFeedback,
         });
         const slicerSessionManager = boundary?.manager || sessionManager;
         hostedSession.setWorkflowPlanName(planName);
-        const planId = typeof epic.attrs.planId === "string" ? epic.attrs.planId : "";
-        if (planId && hostedSession.getManagedOperationCapability?.()) {
-            hostedSession.recordPlanAssociation({ planId, planName, purpose: "planning" });
+        const activeManager = slicerSessionManager ?? hostedSession.getRootSessionManager();
+        activeManager?.appendCustomEntry?.(SLICER_EPIC_CUSTOM_TYPE, identity);
+        if (hostedSession.getManagedOperationCapability?.()) {
+            hostedSession.recordPlanAssociation({ planId: identity.planId, planName, purpose: "planning" });
         }
-        const slicerCustomTools = createSlicerCustomTools(planName, projectRoot);
+        const slicerCustomTools = [createSlicerFinalizeTool({ planName, cwd: projectRoot, identity })];
         if (latest?.approvalImages) {
             if (!owner?.readPlanReviewImages) throw new Error("Saved Plan review images require their owning Session.");
             reviewImages = await owner.readPlanReviewImages(latest.approvalImages);
@@ -365,68 +412,19 @@ export async function runSlicerAgent({
     return { ok: true };
 }
 
-/**
- * Ensure a PROJECT plan enters interactive decomposition after approval.
- *
- * Every PROJECT plan is an Epic container; no inline task-table compatibility
- * path remains.
- *
- * @param {Object} opts
- * @param {string} opts.planName
- * @param {string} opts.planPath - Absolute path to the plan markdown file.
- * @param {import("@runwield/workflow/state").TriageMeta} [opts.triageMeta]
- * @param {import('@runwield/session-runtime/host').HostedSession} opts.hostedSession
- * @param {import('@earendil-works/pi-coding-agent').SessionManager} [opts.sessionManager]
- * @returns {Promise<{ ok: true, slicerInvoked: boolean } | { ok: false, error: string, stage: "slicer" | "validation" }>}
- */
+/** Start or continue interactive decomposition for the saved Epic. */
 export async function openSlicerDecomposition({
     planName,
-    planPath: _planPath,
     triageMeta,
     hostedSession,
     sessionManager,
 }: OpenSlicerDecompositionOptions): Promise<OpenSlicerDecompositionResult> {
     if (!hostedSession) throw new Error("openSlicerDecomposition: hostedSession is required");
-
-    /**
-     * @param {import("@runwield/workflow/state").TriageMeta | undefined} meta
-     * @returns {Promise<{ ok: true } | { ok: false, error: string }>}
-     */
-    async function invokeSlicer(meta): Promise<{ ok: true } | { ok: false; error: string }> {
-        try {
-            const result = await runSlicerAgent({ planName, triageMeta: meta, hostedSession, sessionManager });
-            if (!result.ok) return { ok: false, error: result.error || "slicer failed" };
-            return { ok: true };
-        } catch (e) {
-            const error = e instanceof Error ? e.message : String(e);
-            return { ok: false, error };
-        }
-    }
-
-    // Epic — invoke interactive slicer
-    if (triageMeta && isEpicPlan({ ...triageMeta })) {
-        const result = await invokeSlicer(triageMeta);
-        if (!result.ok) return { ok: false, error: result.error, stage: "slicer" };
-        return { ok: true, slicerInvoked: true };
-    }
-
-    // Read and parse plan file
-    let currentPlan;
     try {
-        const loaded = await checkoutPlanDocuments.open(hostedSession.cwd).load(planName);
-        currentPlan = loaded ? { attrs: loaded.attrs, body: loaded.body } : undefined;
-    } catch {
-        // fall through to validation / error below
+        const result = await runSlicerAgent({ planName, triageMeta, hostedSession, sessionManager });
+        if (result.ok) return { ok: true, slicerInvoked: true };
+        return { ok: false, error: result.error || "slicer failed", stage: "slicer" };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error), stage: "slicer" };
     }
-
-    // Epic — invoke interactive slicer
-    if (currentPlan && isEpicPlan(currentPlan.attrs)) {
-        const result = await invokeSlicer(currentPlan.attrs);
-        if (!result.ok) return { ok: false, error: result.error, stage: "slicer" };
-        return { ok: true, slicerInvoked: true };
-    }
-
-    const result = await invokeSlicer(triageMeta || currentPlan?.attrs);
-    if (!result.ok) return { ok: false, error: result.error, stage: "slicer" };
-    return { ok: true, slicerInvoked: true };
 }

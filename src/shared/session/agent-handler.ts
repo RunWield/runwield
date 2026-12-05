@@ -1,4 +1,5 @@
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
+import { runSlicerAgent } from "@runwield/session-runtime/slicer";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
@@ -14,7 +15,7 @@ import { parseProjectId } from "@runwield/projects";
  */
 
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
-import { executePlan, runSlicerAgent } from "../workflow/workflow.ts";
+import { executePlan } from "../workflow/workflow.ts";
 import { dispatchPostTriage } from "../workflow/orchestrator.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";

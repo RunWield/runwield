@@ -1,81 +1,35 @@
+import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
+import { renameSync, watch, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { ToolParameters } from "@runwield/tools";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
+import { git } from "../git-test-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-
-import { HostedSession } from "@runwield/session-runtime/host";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import type { PlanStatus } from "@runwield/plans/lifecycle";
+import { renamePlan } from "../../plan-store/index.ts";
 import {
     beginSlicerContextPhase,
     createSlicerFinalizeTool,
     openSlicerDecomposition,
     runSlicerAgent,
-} from "./workflow-slicer.ts";
-
-interface SlicerSessionFixture {
-    hostedSession: HostedSession;
-    sessionManager: SessionManager;
-}
-
-type SlicerFinalizeParams = ToolParameters<"slicer_finalize_decomposition">;
-
-type ToolExecute = NonNullable<ToolDefinition["execute"]>;
-type ToolExecutionContext = Parameters<ToolExecute>[4];
-interface SlicerFinalizeDetails {
-    status: string;
-    children: string[];
-    writeResults: Array<{ name: string }>;
-    error: string;
-}
-
-interface SlicerFinalizeResult {
-    content: Array<{ type: "text"; text: string }>;
-    details: SlicerFinalizeDetails;
-}
-
-function createSessionFixture(projectRoot: string, rootAgent = "architect"): SlicerSessionFixture {
-    const sessionManager = SessionManager.inMemory(projectRoot);
-    const hostedSession = new HostedSession({
-        id: `workflow-slicer-${crypto.randomUUID()}`,
-        cwd: projectRoot,
-    });
-    // Pi's concrete manager implements the HostedSession runtime contract.
-    hostedSession.setRootSessionManager(sessionManager);
-    hostedSession.setRootAgentName(rootAgent);
-    return { hostedSession, sessionManager };
-}
-
-async function saveEpic(projectRoot: string, status: PlanStatus = "approved"): Promise<string> {
-    return await seedPlan(projectRoot, "epic-a", "# Epic A", {
-        classification: "PROJECT",
-        complexity: "HIGH",
-        summary: "Epic A",
-        affectedPaths: ["src/epic.ts"],
-        status,
-        targetBranch: "feature-base",
-        planId: `epic-${crypto.randomUUID()}`,
-    });
-}
-
-async function executeFinalizeTool(tool: ToolDefinition, params: SlicerFinalizeParams): Promise<SlicerFinalizeResult> {
-    return (await tool.execute(
-        `slicer-finalize-${crypto.randomUUID()}`,
-        params,
-        new AbortController().signal,
-        () => {},
-        {} as ToolExecutionContext,
-    )) as SlicerFinalizeResult;
-}
+} from "@runwield/session-runtime/slicer";
+import {
+    checkoutFixture,
+    saveEpic,
+    createSessionFixture,
+    childDescriptor,
+    executeFinalizeTool,
+    type SlicerFinalizeParams,
+} from "./workflow-slicer-test-fixture.ts";
 
 test("Slicer starts a clean context phase and receives persisted Epic and child evidence", async () => {
     await withRuntimeCommandFixture("workflow-slicer-agent-", async ({ projectRoot, setModelResponseFactory }) => {
@@ -220,8 +174,6 @@ test("Slicer finalizes the decomposition in the Plan Store without creating a Gi
     });
 });
 
-const checkoutFixture = defineCommittedGitFixture({ "README.md": "# Fixture\n" });
-
 test("Slicer still seeds the Epic branch when the checkout owns the Plans", async () => {
     const projectRoot = await checkoutFixture.checkout();
     await withRetainedPlanFixture(projectRoot, async () => {
@@ -268,14 +220,13 @@ test("Slicer finalize reuses existing children and is idempotent after the Epic 
 
 test("openSlicerDecomposition reads the persisted Plan and invokes the real Slicer machinery", async () => {
     await withRuntimeCommandFixture("workflow-slicer-open-", async ({ projectRoot, setModelMessages }) => {
-        const planPath = await saveEpic(projectRoot);
+        await saveEpic(projectRoot);
         setModelMessages([fauxAssistantMessage(fauxText("Continue decomposing the persisted Epic."))]);
         const fixture = createSessionFixture(projectRoot);
 
         try {
             const result = await openSlicerDecomposition({
                 planName: "epic-a",
-                planPath,
                 hostedSession: fixture.hostedSession,
                 sessionManager: fixture.sessionManager,
             });
@@ -290,7 +241,7 @@ test("openSlicerDecomposition reads the persisted Plan and invokes the real Slic
 
 test("openSlicerDecomposition returns the real Slicer model failure at the Slicer stage", async () => {
     await withRuntimeCommandFixture("workflow-slicer-open-failure-", async ({ projectRoot, settingsPath }) => {
-        const planPath = await saveEpic(projectRoot);
+        await saveEpic(projectRoot);
         await fsWriteFile(
             settingsPath,
             JSON.stringify({ defaultProvider: "missing-fixture-provider", defaultModel: "missing-model" }),
@@ -301,7 +252,6 @@ test("openSlicerDecomposition returns the real Slicer model failure at the Slice
         try {
             const result = await openSlicerDecomposition({
                 planName: "epic-a",
-                planPath,
                 hostedSession: fixture.hostedSession,
                 sessionManager: fixture.sessionManager,
             });
@@ -351,12 +301,13 @@ test("beginSlicerContextPhase leaves an already-active Slicer boundary unchanged
     });
 });
 
-test("Slicer restores earlier child writes when a later reserved child fails", async () => {
-    await withRuntimeCommandFixture("slicer-name-rollback-", async ({ projectRoot }) => {
+test("Slicer rolls back a newly written retained child and can retry after a later child fails", async () => {
+    const projectRoot = await checkoutFixture.checkout();
+    await withRetainedPlanFixture(projectRoot, async () => {
         await saveEpic(projectRoot);
-        const result = await executeFinalizeTool(createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot }), {
-            confirmation: "Finalize these children",
-            children: ["Working", "Manual QA"].map((title, index) => ({
+        const tool = createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot });
+        const children: NonNullable<SlicerFinalizeParams["children"]> = ["Working", "Manual QA"].map(
+            (title, index) => ({
                 title,
                 order: index + 1,
                 summary: title,
@@ -365,16 +316,26 @@ test("Slicer restores earlier child writes when a later reserved child fails", a
                 executionAgent: "engineer",
                 collaborationRecommendation: "autonomous",
                 content: `# ${title}`,
-            })),
-        });
+            }),
+        );
+        const result = await executeFinalizeTool(tool, { confirmation: "Finalize these children", children });
+        const documents = checkoutPlanDocuments.open(projectRoot);
         assertStringIncludes(result.details.error, "reserved");
-        assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic-a/working"), null);
-        assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status, "approved");
+        assertEquals(await documents.load("epic-a/working"), null);
+        assertEquals((await documents.load("epic-a"))?.attrs.status, "approved");
+        const retry = await executeFinalizeTool(tool, {
+            confirmation: "Finalize this child",
+            children: [children[0]],
+        });
+        assertEquals(retry.details.status, "ready_for_work");
+        assertEquals(retry.details.children, ["epic-a/working"]);
+        assertEquals((await documents.load("epic-a/working"))?.attrs.targetBranch, "feature-base");
     });
 });
 
-test("Slicer rolls back an updated legacy draft when a later child fails", async () => {
-    await withRuntimeCommandFixture("slicer-legacy-rollback-", async ({ projectRoot }) => {
+test("Slicer restores the exact retained legacy draft when a later child fails", async () => {
+    const projectRoot = await checkoutFixture.checkout();
+    await withRetainedPlanFixture(projectRoot, async () => {
         await saveEpic(projectRoot);
         await seedPlan(projectRoot, "earlier", "# Earlier dependency\n");
         await seedPlan(projectRoot, "epic-a/99-working", "# Original body\n", {
@@ -384,6 +345,7 @@ test("Slicer rolls back an updated legacy draft when a later child fails", async
             dependencies: ["earlier"],
         });
         const before = await checkoutPlanDocuments.open(projectRoot).load("epic-a/99-working");
+        assert(before);
         const result = await executeFinalizeTool(createSlicerFinalizeTool({ planName: "epic-a", cwd: projectRoot }), {
             confirmation: "Finalize these children",
             children: ["Working", "Manual QA"].map((title, index) => ({
@@ -400,9 +362,165 @@ test("Slicer rolls back an updated legacy draft when a later child fails", async
         assertStringIncludes(result.details.error, "reserved");
         assertEquals(
             (await checkoutPlanDocuments.open(projectRoot).load("epic-a/99-working"))?.markdown,
-            before?.markdown,
+            before.markdown,
         );
         assertEquals(await checkoutPlanDocuments.open(projectRoot).load("epic-a/working"), null);
         assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status, "approved");
     });
 });
+
+test("retained draft materialization rolls back earlier writes after a later draft is edited", async () => {
+    const projectRoot = await checkoutFixture.checkout();
+    await withRetainedPlanFixture(projectRoot, async () => {
+        await saveEpic(projectRoot);
+        const documents = checkoutPlanDocuments.open(projectRoot);
+        const laterPath = await seedPlan(projectRoot, "epic-a/later", "# Original late draft", {
+            parentPlan: "epic-a",
+            classification: "PLANNED_CHANGE",
+            status: "draft",
+        });
+        const before = await documents.load("epic-a/later");
+        assert(before);
+        const editorVersion = before.markdown.replace("# Original late draft", "# Editor's late draft");
+        const titles = ["First", "Middle", "Another", "Later"];
+        const firstPath = laterPath.replace(/later\.md$/, "first.md");
+        const editedFirst = "# Editor's newly published draft\n";
+        let edited = false;
+        // The new first file becomes visible only after all drafts have been checked.
+        // Emulate an editor that writes directly to the later file during those writes.
+        const watcher = watch(dirname(laterPath), (_event, name) => {
+            if (edited || name !== "middle.md") return;
+            writeFileSync(laterPath, editorVersion);
+            const staged = firstPath + ".editor";
+            writeFileSync(staged, editedFirst);
+            renameSync(staged, firstPath);
+            edited = true;
+        });
+        try {
+            await rejects(
+                checkoutEpicDecomposition.materializeDrafts(
+                    projectRoot,
+                    "epic-a",
+                    titles.map((title) => ({
+                        title,
+                        summary: title,
+                        dependencies: [],
+                        affectedPaths: [],
+                        content: `# ${title}`,
+                    })),
+                ),
+                /changed on disk/,
+            );
+        } finally {
+            watcher.close();
+        }
+        assert(edited);
+        assertEquals((await documents.load("epic-a/first"))?.markdown, editedFirst);
+        assertEquals(await documents.load("epic-a/middle"), null);
+        assertEquals(await documents.load("epic-a/another"), null);
+        assertEquals((await documents.load("epic-a/later"))?.markdown, editorVersion);
+        assertEquals((await documents.load("epic-a"))?.attrs.status, "approved");
+    });
+});
+
+test("the live and resumed Slicer reject a replacement Epic with the same name", async () => {
+    await withRuntimeCommandFixture("slicer-identity-", async ({ projectRoot, setModelResponseFactories }) => {
+        await saveEpic(projectRoot, "ready_for_decomposition");
+        const documents = checkoutPlanDocuments.open(projectRoot);
+        const original = await documents.load("epic-a");
+        assert(original);
+        const runtime = createInteractiveSessionRuntime();
+        let restarted: InteractiveSessionRuntime | undefined;
+        const finalizeResults = (file: string) =>
+            SessionManager.open(file)
+                .getEntries()
+                .flatMap((entry) =>
+                    entry.type === "message" &&
+                    entry.message.role === "toolResult" &&
+                    entry.message.toolName === "slicer_finalize_decomposition"
+                        ? [JSON.stringify(entry.message.content)]
+                        : [],
+                );
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "architect" });
+            const params = { confirmation: "Yes, finalize", children: [childDescriptor("Child")] };
+            setModelResponseFactories([
+                async () => {
+                    await renamePlan(projectRoot, "epic-a", "renamed-epic", original.revision);
+                    await saveEpic(projectRoot, "ready_for_decomposition");
+                    return fauxAssistantMessage(fauxToolCall("slicer_finalize_decomposition", params));
+                },
+                () => fauxAssistantMessage(fauxText("The saved Epic changed. Reopen the original.")),
+            ]);
+            assertEquals((await runtime.runSlicerAgent(sessionId, { planName: "epic-a" })).ok, true);
+            const live = await runtime.getSessionInfo(sessionId);
+            assert(live && live.ok !== false);
+            await runtime.closeAllSessionsWhenIdle();
+            const liveResults = finalizeResults(live.file);
+            assertEquals(liveResults.length, 1);
+            assertStringIncludes(liveResults[0], "The Epic identity changed");
+
+            restarted = createInteractiveSessionRuntime();
+            const resumed = await restarted.resumeSession({
+                cwd: projectRoot,
+                sessionId: live.persistedId,
+                sessionPath: live.file,
+            });
+            assertEquals(restarted.getSessionSnapshot(resumed.sessionId)?.activeAgent, "slicer");
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("slicer_finalize_decomposition", params)),
+                () => fauxAssistantMessage(fauxText("Reopen the original Epic to continue.")),
+            ]);
+            assertEquals(
+                (await restarted.promptUserTurn(resumed.sessionId, { initialRequest: "Try finalizing again." })).ok,
+                true,
+            );
+            const finished = await restarted.getSessionInfo(resumed.sessionId);
+            assert(finished && finished.ok !== false);
+            const results = finalizeResults(finished.file);
+            assertEquals(results.length, 2);
+            assertStringIncludes(results[1], "The Epic identity changed");
+            assertEquals((await documents.load("epic-a"))?.attrs.status, "ready_for_decomposition");
+            assertEquals(await documents.load("epic-a/child"), null);
+            assertEquals((await documents.load("renamed-epic"))?.attrs.planId, original.attrs.planId);
+            const reopened = await executeFinalizeTool(
+                createSlicerFinalizeTool({ cwd: projectRoot, planName: "renamed-epic" }),
+                params,
+            );
+            assertEquals(reopened.details.status, "ready_for_work");
+            assertEquals(reopened.details.children, ["renamed-epic/child"]);
+        } finally {
+            await restarted?.closeAllSessionsWhenIdle();
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
+for (const retained of [false, true]) {
+    test(`Slicer preserves omitted Work Kind and honors inherited and null branches in ${retained ? "retained checkout" : "Plan Store"}`, async () => {
+        const run = async (root: string) => {
+            await saveEpic(root, "ready_for_decomposition");
+            await checkoutEpicDecomposition.materializeDrafts(root, "epic-a", [
+                { ...childDescriptor("Inherits"), workKind: "DOCUMENTATION" },
+                { ...childDescriptor("Suppresses"), targetBranch: null },
+            ]);
+            const documents = checkoutPlanDocuments.open(root);
+            assertEquals((await documents.load("epic-a/inherits"))?.attrs.targetBranch, "feature-base");
+            assertEquals((await documents.load("epic-a/suppresses"))?.attrs.targetBranch, undefined);
+            const result = await executeFinalizeTool(createSlicerFinalizeTool({ cwd: root, planName: "epic-a" }), {
+                confirmation: "Finalize",
+                children: [childDescriptor("Inherits"), { ...childDescriptor("Suppresses"), targetBranch: null }],
+            });
+            assertEquals(result.details.status, "ready_for_work");
+            assertEquals((await documents.load("epic-a/inherits"))?.attrs.targetBranch, "feature-base");
+            assertEquals((await documents.load("epic-a/inherits"))?.attrs.workKind, "DOCUMENTATION");
+            assertEquals((await documents.load("epic-a/suppresses"))?.attrs.targetBranch, undefined);
+        };
+        if (retained) {
+            const root = await checkoutFixture.checkout();
+            await withRetainedPlanFixture(root, () => run(root));
+        } else {
+            await withRuntimeCommandFixture("slicer-child-definition-", ({ projectRoot }) => run(projectRoot));
+        }
+    });
+}

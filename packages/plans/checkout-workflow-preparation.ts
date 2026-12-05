@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { readExactRetainedPlanMarkdown } from "./checkout-markdown.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     executionWorktreePathExists,
@@ -350,11 +351,15 @@ interface RepairDraftPreparation {
 async function observeRepairDraft(projectRoot: string, planName: string): Promise<RepairDraftPreparation> {
     const location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const observed = location.planningNotStarted && !location.publishedSnapshot ? location.plan : null;
-    const source = observed && { markdown: observed.markdown, planId: observed.attrs.planId };
+    const source = observed && { markdown: observed.markdown, planId: observed.attrs.planId, path: observed.path };
     return {
         location,
         async preserve(writable) {
             if (!source || !writable.plan) return writable;
+            const original = await readExactRetainedPlanMarkdown(source.path);
+            if (original.kind !== "read" || original.markdown !== source.markdown) {
+                throw new Error("The repair draft changed while preparing its checkout.");
+            }
             const current = await checkoutPlanLocations.inspect(projectRoot, planName);
             const planId = current.plan?.attrs.planId;
             if (

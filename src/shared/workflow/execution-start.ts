@@ -673,15 +673,16 @@ async function startActiveExecutionWorkflowInScope({
           ) || null
         : null;
     const reusable = activeReusable || planningReusable;
-    const epicLanding =
-        checkoutPlanAccess.hasCanonicalAccess() && triageMeta.parentPlan && !deliveryBranch
-            ? reusable?.baseBranch ||
-              (await checkoutEpicBranches.resolveChildExecutionTarget(projectRoot, triageMeta.parentPlan))
+    const recordedImplicitLanding =
+        !deliveryBranch &&
+        (triageMeta.inheritEpicTargetBranch === false ||
+            (checkoutPlanAccess.hasCanonicalAccess() && triageMeta.parentPlan))
+            ? reusable?.baseBranch
             : undefined;
     if (reusable) {
         const requestedTarget =
-            deliveryBranch || epicLanding
-                ? await resolveTarget(projectRoot, deliveryBranch || epicLanding)
+            deliveryBranch || recordedImplicitLanding
+                ? await resolveTarget(projectRoot, deliveryBranch || recordedImplicitLanding)
                 : await resolveCurrentBranch(projectRoot);
         assertReusableWorktreeTargetMatches(reusable.baseBranch, requestedTarget);
     }
@@ -723,10 +724,24 @@ async function startActiveExecutionWorkflowInScope({
     }
     targetBranch = normalizeExecutionTargetBranch(preflightCanonicalPlanSource.attrs.targetBranch);
     const standalone = isStandalonePlannedChange(preflightCanonicalPlanSource.attrs);
-    if (!reusable && standalone && !targetBranch) {
+    const optsOutOfEpicTarget = preflightCanonicalPlanSource.attrs.inheritEpicTargetBranch === false;
+    const retainedIndependentChild = !checkoutPlanAccess.hasCanonicalAccess() && optsOutOfEpicTarget;
+    if (reusable && retainedIndependentChild) {
+        if (preflightCanonicalPlanSource.attrs.planId !== stablePlanId)
+            throw new Error("The execution directory contains a different Plan. Your files have not been changed.");
+        const target = effectiveDeliveryBranch(preflightCanonicalPlanSource.attrs);
+        if (target) assertReusableWorktreeTargetMatches(reusable.baseBranch, await resolveTarget(projectRoot, target));
+    }
+    if (!reusable && (standalone || optsOutOfEpicTarget) && !targetBranch) {
         targetBranch = await resolveRepositoryDefaultBranch(projectRoot);
     }
-    deliveryBranch = effectiveDeliveryBranch(preflightCanonicalPlanSource.attrs) || epicLanding || targetBranch;
+    deliveryBranch = effectiveDeliveryBranch(preflightCanonicalPlanSource.attrs);
+    const parentPlan = preflightCanonicalPlanSource.attrs.parentPlan;
+    const freshEpicLanding =
+        !reusable && !deliveryBranch && parentPlan && checkoutPlanAccess.hasCanonicalAccess() && !optsOutOfEpicTarget
+            ? await checkoutEpicBranches.resolveChildExecutionTarget(projectRoot, parentPlan)
+            : undefined;
+    deliveryBranch ||= recordedImplicitLanding || freshEpicLanding || targetBranch;
     // Existing attempts retain their recorded landing across setting changes.
     const adoptPlanBranch =
         !checkoutPlanAccess.hasCanonicalAccess() &&
@@ -777,7 +792,7 @@ async function startActiveExecutionWorkflowInScope({
     // Reconcile cross-worktree planning edits before acquiring the active Plan's
     // transition lock, so simultaneous sibling starts cannot lock each other out.
     const editedSiblingPaths =
-        reusable && needsPreparationCheckpoint
+        !optsOutOfEpicTarget && reusable && needsPreparationCheckpoint
             ? await checkoutPlanning.reconcileSiblingScopes({ checkoutRoot: reusable.path, planName })
             : [];
     const transition = await runExecutionPreparationTransition({
@@ -883,6 +898,14 @@ async function startActiveExecutionWorkflowInScope({
                 const targetPreparation = implicitTargetBranch
                     ? await prepareTarget(projectRoot, implicitTargetBranch)
                     : { baseRef: "HEAD", baseBranch: "HEAD" };
+                const baseRef = retainedIndependentChild
+                    ? await checkoutExecutionDocuments.resolveIndependentBase(
+                          projectRoot,
+                          planName,
+                          stablePlanId,
+                          targetPreparation.baseRef,
+                      )
+                    : targetPreparation.baseRef;
                 emitCreatingExecutionWorktree(hostedSession, targetPreparation.baseBranch || targetPreparation.baseRef);
                 hostedSession?.getManagedOperationCapability?.()?.assertLive();
                 await addRunWieldOwnedGitignoreBlock(projectRoot, hostedSession);
@@ -913,7 +936,8 @@ async function startActiveExecutionWorkflowInScope({
                     planName,
                     purpose: "execution",
                     targetBranch: targetPreparation.baseBranch,
-                    baseRef: targetPreparation.baseRef,
+                    baseRef,
+                    ...(retainedIndependentChild ? { targetRef: targetPreparation.baseRef } : {}),
                 });
                 await markEffect("git_worktree_created", {
                     worktreeId: worktree.id,
@@ -944,7 +968,7 @@ async function startActiveExecutionWorkflowInScope({
                       executionCwd: worktree.path,
                       planName,
                       canonicalSource: canonicalPlanSource,
-                      reconcileFromCanonical: !continuingReusableWorktree,
+                      reconcileFromCanonical: !continuingReusableWorktree && !retainedIndependentChild,
                       // Before the first Engineer turn, the locked primary Plan is the
                       // complete authority. A new worktree starts from the target branch,
                       // whose committed Plan may be older than a just-approved revision.
@@ -967,7 +991,7 @@ async function startActiveExecutionWorkflowInScope({
                 );
             }
             let relatedPlanPaths = [];
-            if (needsPreparationCheckpoint && !checkoutPlanAccess.hasCanonicalAccess()) {
+            if (needsPreparationCheckpoint && !checkoutPlanAccess.hasCanonicalAccess() && !optsOutOfEpicTarget) {
                 // A reused planning worktree can contain parent and sibling edits
                 // too. Include the same family on initial preparation and retry;
                 // materialization preserves every already-present Plan verbatim.
@@ -1124,12 +1148,14 @@ async function startActiveExecutionWorkflowInScope({
             }
             if (needsPreparationCheckpoint) {
                 // Sibling drafts Planner reshaped while planning this child travel with it.
-                relatedPlanPaths = [
-                    ...relatedPlanPaths,
-                    ...(reusedWorktree
-                        ? editedSiblingPaths
-                        : await checkoutPlanning.reconcileSiblingScopes({ checkoutRoot: worktree.path, planName })),
-                ];
+                if (!optsOutOfEpicTarget) {
+                    relatedPlanPaths = [
+                        ...relatedPlanPaths,
+                        ...(reusedWorktree
+                            ? editedSiblingPaths
+                            : await checkoutPlanning.reconcileSiblingScopes({ checkoutRoot: worktree.path, planName })),
+                    ];
+                }
                 const preparationToken = await workflowExecutionSetup.recordCheckpoint(
                     worktree.path,
                     materializedPlanPaths,

@@ -555,7 +555,7 @@ export async function prepareTargetBranchRef(projectRoot: string, branch: string
         return { baseRef: remoteRef, baseBranch: target };
     }
 
-    if (typeof branch === "string" && branch.trim().startsWith("origin/")) {
+    if (branch.trim() !== target) {
         throw new Error(`Remote target branch does not exist: origin/${target}`);
     }
 

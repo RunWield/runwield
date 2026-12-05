@@ -746,6 +746,8 @@
     "src/shared/workflow/workflow-outcome-observations.test.ts",
     "src/shared/workflow/workflow-presentation.test.ts",
     "src/shared/workflow/workflow-results.test.ts",
+    "src/shared/workflow/workflow-slicer-retained-family.integration.test.ts",
+    "src/shared/workflow/workflow-slicer-retained-routing.integration.test.ts",
     "src/shared/workflow/workflow-slicer.integration.test.ts",
     "src/shared/workflow/workflow-tool-events.test.ts",
     "src/shared/workflow/workflow-transition-attribution.test.ts",

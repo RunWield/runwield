@@ -118,6 +118,7 @@ export interface PackageDefinition {
     devServerHmr?: boolean;
     origin?: string;
     targetBranch?: string;
+    inheritEpicTargetBranch?: false;
     order?: number;
     userVerifiedAt?: string;
     userVerificationNote?: string;
@@ -571,6 +572,7 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
         "order",
         "frontend",
         "devServerHmr",
+        "inheritEpicTargetBranch",
         "tickets",
         "supersedes",
         "planDeviations",
@@ -583,6 +585,7 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
         packageDefinitionStrings.some((key) => key in definition && typeof definition[key] !== "string") ||
         ("affectedPaths" in definition && !strings(definition.affectedPaths)) ||
         ("order" in definition && !Number.isSafeInteger(definition.order)) ||
+        ("inheritEpicTargetBranch" in definition && definition.inheritEpicTargetBranch !== false) ||
         ["frontend", "devServerHmr"].some((key) => key in definition && typeof definition[key] !== "boolean")
     )
         fail("malformed_metadata", "Invalid package definition.");

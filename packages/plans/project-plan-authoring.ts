@@ -95,6 +95,7 @@ export function authoredPackageDefinition(attrs: PlanFrontMatter, status: string
         "order",
         "frontend",
         "devServerHmr",
+        "inheritEpicTargetBranch",
         "tickets",
         "supersedes",
         "planDeviations",

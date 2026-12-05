@@ -37,6 +37,8 @@ export interface PlanListEntry {
     name: string;
     /** Absolute markdown path. */
     path: string;
+    /** Active checkout name when a verified Epic branch has published a rename. */
+    documentName?: string;
     attrs: PlanFrontMatter;
     readAvailability?: ProjectPlanReadAvailability;
 }

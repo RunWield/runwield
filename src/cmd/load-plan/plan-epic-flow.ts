@@ -23,12 +23,10 @@ import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { defaultEpicBranchName, readLegacyEpicBranch } from "@runwield/plans/epic-branch";
-import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { TargetBranchSnapshotUnavailableError } from "@runwield/plans";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import {
     confirmReviewedEpicDelivery,
-    isIntegrationRepairChild,
+    readEpicDeliveryState,
     reconcileEpicDelivery,
 } from "../../shared/workflow/epic-integration.ts";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
@@ -130,19 +128,12 @@ export async function handleEpicPlan({
     }
 
     const canonical = savedChildren !== undefined || checkoutPlanAccess.hasCanonicalAccess();
-    const legacyBranch = canonical ? "" : await readLegacyEpicBranch(projectRoot, plan.planName, plan.attrs);
-    const familyChildren =
-        savedChildren ??
-        (canonical
-            ? (await checkoutPlanDocuments.open(projectRoot).listSaved()).filter(
-                  (child) => child.attrs.parentPlan === plan.planName,
-              )
-            : legacyBranch
-              ? await findTargetBranchPlansByParent(projectRoot, legacyBranch, plan.planName).catch((error) => {
-                    if (!(error instanceof TargetBranchSnapshotUnavailableError)) throw error;
-                    return checkoutPlanDocuments.open(projectRoot).children(plan.planName);
-                })
-              : await checkoutPlanDocuments.open(projectRoot).children(plan.planName));
+    const documents = checkoutPlanDocuments.open(projectRoot);
+    const retainedFamily =
+        canonical || sequence
+            ? undefined
+            : await checkoutEpicBranches.inspectRetainedFamily(projectRoot, plan.planName);
+    const familyChildren = savedChildren ?? retainedFamily?.children ?? (await documents.children(plan.planName));
     const children = familyChildren
         .filter((child) => isPlannedChangeClassification(child.attrs.classification))
         .sort(compareChildPlansByOrder);
@@ -162,37 +153,21 @@ export async function handleEpicPlan({
             }),
         )
     ).filter((child) => child !== null);
-    const gateCanRun =
+    const gateState =
         !sequence &&
         hasChildren &&
+        !isDoneEnoughEpic(plan) &&
         pendingPublication.length === 0 &&
-        (Boolean(legacyBranch || plan.attrs.targetBranch?.trim()) ||
-            (canonical &&
-                children.some(
-                    (child) =>
-                        child.attrs.deliveryEvidence?.mode === "worktree_merge" &&
-                        child.attrs.deliveryEvidence.targetBranch === defaultEpicBranchName(plan.planName),
-                ))) &&
-        ["ready_for_work", "implemented", "reviewed", "validated"].includes(plan.attrs.status);
-    // Legacy gate eligibility also includes drafts that have not reached the branch.
-    const gateChildren = [...children];
-    if (gateCanRun && !canonical && legacyBranch) {
-        const branchNames = new Set(children.map((child) => child.name));
-        for (const child of await checkoutPlanDocuments.open(projectRoot).children(plan.planName)) {
-            if (!branchNames.has(child.name) && isPlannedChangeClassification(child.attrs.classification))
-                gateChildren.push(child);
-        }
-    }
-    const openRepairDrafts = gateChildren
-        .filter((child) => isIntegrationRepairChild(child.name) && child.attrs.status === "draft")
-        .map((child) => child.name);
-    const epicGateReady = gateCanRun && gateChildren.every((child) => isTerminalArchivableStatus(child.attrs.status));
+        ["ready_for_work", "implemented", "reviewed", "validated"].includes(plan.attrs.status)
+            ? await readEpicDeliveryState(projectRoot, plan.planName)
+            : null;
+    const openRepairDrafts =
+        gateState?.children.filter(({ openRepairDraft }) => openRepairDraft).map(({ name }) => name) ?? [];
+    const epicGateReady = Boolean(gateState?.allSettled);
     const epicGateRetryReady =
-        gateCanRun &&
+        Boolean(gateState?.head) &&
         openRepairDrafts.length > 0 &&
-        gateChildren.every(
-            (child) => isTerminalArchivableStatus(child.attrs.status) || openRepairDrafts.includes(child.name),
-        );
+        (gateState?.children.every(({ settled, openRepairDraft }) => settled || openRepairDraft) ?? false);
     const isApprovedEpic = plan.attrs.status === "approved";
     const hasLegacyExecutableEpicStatus =
         ["in_progress", "failed"].includes(plan.attrs.status) || isInValidation(plan.attrs.status);

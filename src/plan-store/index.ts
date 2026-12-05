@@ -17,8 +17,6 @@ export {
     updatePlanCollaborationMetadata,
     clearPlanCollaborationMetadata,
 } from "../plan-store.ts";
-export type { PlanWriteOptions } from "../plan-store.ts";
-export { authorPackageChildren, saveChildFeaturePlans, type SavedChildFeaturePlan } from "./children.ts";
 
 export {
     loadEpicReviewContext,
@@ -36,12 +34,6 @@ export {
 } from "./resolution.ts";
 
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
-
-export {
-    finalizePlanDecomposition,
-    materializePlanChildren,
-    type MaterializePlanChildrenOptions,
-} from "./decomposition.ts";
 
 export { renamePlan } from "./names.ts";
 

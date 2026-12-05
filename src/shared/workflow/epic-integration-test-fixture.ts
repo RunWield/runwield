@@ -1,3 +1,6 @@
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { runLoadPlanCommand } from "../../cmd/load-plan/index.ts";
+import type { SelectOption } from "../../ui/tui/api.ts";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -12,6 +15,34 @@ import type { ReviewFinding, ReviewAdvisory } from "@runwield/tools";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { makeRecordedSession, makeUi } from "./validation-test-helpers.ts";
+
+/** Open the real load-plan menu, with a scripted user choice and normal gate dispatch. */
+export async function openEpicGateMenuFixture(root: string) {
+    const runtime = createInteractiveSessionRuntime();
+    const { sessionId } = await runtime.createSession({ cwd: root, agentName: "router" });
+    return {
+        async open(name: string, chooseGate = false) {
+            const messages: string[] = [];
+            const optionsShown: SelectOption[] = [];
+            const uiAPI = {
+                abortActivePrompt: () => {},
+                appendSystemMessage: (message: string) => messages.push(message),
+                appendAgentMessageStart: () => ({ appendText: () => {} }),
+                requestRender: () => {},
+                promptSelect: (_title: string, options: SelectOption[]) => {
+                    optionsShown.push(...options);
+                    const offered = options.some(({ value }) => value === "integration_gate");
+                    return Promise.resolve(chooseGate && offered ? "integration_gate" : null);
+                },
+                promptText: () => Promise.resolve(null),
+                showModelSelector: () => {},
+            };
+            await runLoadPlanCommand([name], { uiAPI, sessionRuntime: runtime, sessionId });
+            return { messages, optionsShown };
+        },
+        close: () => runtime.closeAllSessions(),
+    };
+}
 
 type PlanFixtureAttribute = string | number | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;

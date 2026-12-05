@@ -7,6 +7,7 @@ import { AUTHORITY_ONLY_LIFECYCLE_DECISIONS } from "./lifecycle.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { samePackagePublicationReference } from "./publication-copies.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { projects } from "@runwield/projects";
 import { packageWorkflowLocks } from "./lifecycle-metadata.ts";
 import { plans, type PlanFrontMatter, type PlanId } from "./index.ts";
@@ -46,6 +47,7 @@ export interface RecordPlanEventRequest {
     currentStatus?: PlanStatus;
     details?: PlanEventDetails;
     expectedRevision?: string;
+    requireExactRevision?: boolean;
     expectedPlanId?: string;
     packageSelection?: PlanAccess;
 }
@@ -97,17 +99,11 @@ function hasModeAppropriateDeliveryEvidence(attrs: PlanFrontMatter) {
     return false;
 }
 
-/**
- * An Epic with its own branch completes from delivered children and the
- * integration gate (`epic-integration.ts`), never from child statuses alone.
- * Epics without one, and Sequences, keep the legacy status-based completion.
- *
- * @param {Partial<import('@runwield/plans').PlanFrontMatter>} attrs
- * @returns {boolean}
- */
-function hasEpicBranch(attrs: Partial<PlanFrontMatter>) {
+/** Keep Git-backed package Epics eligible for integration before the default branch exists. */
+async function requiresEpicIntegration(cwd: string, attrs: Partial<PlanFrontMatter>): Promise<boolean> {
     if (attrs.type === "sequence") return false;
-    return typeof attrs.targetBranch === "string" && attrs.targetBranch.trim() !== "";
+    if (attrs.targetBranch?.trim()) return true;
+    return Boolean(currentPackageSelection() && (await isGitRepository(cwd)));
 }
 
 /**
@@ -136,7 +132,7 @@ async function advanceParentEpicWhenAllChildrenVerified({
     if (!parent || !isProjectPlan(parent.attrs)) return;
     if (isPlanDependencySatisfiedStatus(parent.attrs.status)) return;
     if (parent.attrs.status !== "ready_for_work") return;
-    if (hasEpicBranch(parent.attrs)) return;
+    if (await requiresEpicIntegration(cwd, parent.attrs)) return;
 
     const children = await findCompletionSiblings(cwd, parentPlanName);
     if (!children.length) return;
@@ -191,6 +187,7 @@ async function recordPlanEventCommit(
         currentStatus,
         details = {},
         expectedRevision,
+        requireExactRevision,
         expectedPlanId,
         packageSelection,
     }: RecordPlanEventRequest,
@@ -216,6 +213,7 @@ async function recordPlanEventCommit(
                         currentStatus,
                         details,
                         expectedRevision,
+                        requireExactRevision,
                         expectedPlanId,
                     },
                     resultPlanId,
@@ -230,7 +228,16 @@ async function recordPlanEventCommit(
             packageSelection,
             () =>
                 recordPlanEventCommit(
-                    { cwd, planName, event, currentStatus, details, expectedRevision, expectedPlanId },
+                    {
+                        cwd,
+                        planName,
+                        event,
+                        currentStatus,
+                        details,
+                        expectedRevision,
+                        requireExactRevision,
+                        expectedPlanId,
+                    },
                     resultPlanId,
                 ),
             planName,
@@ -321,9 +328,12 @@ async function recordPlanEventCommit(
     cwd = location.documentRoot;
     const applyChildEvent = async (beforePlan: LoadedPlan | null): Promise<AppliedEvent> => {
         if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
-        if (groupReopen && expectedRevision) {
-            if (beforePlan.revision !== expectedRevision)
-                throw new StalePlanWriteError(expectedRevision, beforePlan.revision);
+        if (expectedPlanId && beforePlan.attrs.planId !== expectedPlanId)
+            throw new Error("Lifecycle event source changed Plan ID.");
+        if ((requireExactRevision || groupReopen) && expectedRevision && beforePlan.revision !== expectedRevision) {
+            throw new StalePlanWriteError(expectedRevision, beforePlan.revision);
+        }
+        if (groupReopen) {
             const registered = await checkoutPlanLocations.inspect(cwd, planName);
             if (!registered.parentDocument || registered.documentRoot !== groupReopen.documentRoot)
                 throw new Error("The Sequence child no longer belongs to its registered review checkout.");
@@ -476,7 +486,7 @@ async function recordPlanEventCommit(
                             lockedParent &&
                             isProjectPlan(lockedParent.attrs) &&
                             lockedParent.attrs.status === "ready_for_work" &&
-                            !hasEpicBranch(lockedParent.attrs)
+                            !(await requiresEpicIntegration(location.registryRoot, lockedParent.attrs))
                         ) {
                             const projectedChildren = childrenBeforeWrite.map((child) =>
                                 child.name === planName

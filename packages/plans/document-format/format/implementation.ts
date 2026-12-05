@@ -238,6 +238,7 @@ export function formatFrontMatter(fm: PlanFrontMatter): string {
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.worktreeBranch, fm.worktreeBranch);
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.worktreeBaseBranch, fm.worktreeBaseBranch);
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.targetBranch, fm.targetBranch);
+    appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.inheritEpicTargetBranch, fm.inheritEpicTargetBranch);
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.deliveryBranch, fm.deliveryBranch);
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.validatedCommit, fm.validatedCommit);
     appendYamlField(lines, PLAN_FRONT_MATTER_KEYS.worktreeStatus, fm.worktreeStatus);
@@ -882,6 +883,12 @@ export function injectFrontMatter(markdown: string, overrides: PlanFrontMatterIn
         worktreeBranch: optionalFrontMatterValue(overrides, existingFm, "worktreeBranch"),
         worktreeBaseBranch: optionalFrontMatterValue(overrides, existingFm, "worktreeBaseBranch"),
         targetBranch: optionalStringValue(overrides, existingFm, "targetBranch"),
+        inheritEpicTargetBranch:
+            (Object.hasOwn(overrides, "inheritEpicTargetBranch")
+                ? overrides.inheritEpicTargetBranch
+                : existingFm.inheritEpicTargetBranch) === false
+                ? false
+                : undefined,
         deliveryBranch: optionalStringValue(overrides, existingFm, "deliveryBranch"),
         validatedCommit: optionalFrontMatterValue(overrides, existingFm, "validatedCommit"),
         worktreeStatus: normalizeWorktreeStatus(
@@ -969,6 +976,7 @@ export function parsePlanFrontMatter(
     }
     Reflect.deleteProperty(sourceAttrs, "collaborationMode");
     delete sourceAttrs.type;
+    delete sourceAttrs.inheritEpicTargetBranch;
     return {
         attrs: {
             ...sourceAttrs,
@@ -1063,6 +1071,7 @@ export function parsePlanFrontMatter(
                     : typeof attrs.worktreeBaseBranch === "string"
                       ? attrs.worktreeBaseBranch
                       : undefined,
+            ...(attrs.inheritEpicTargetBranch === false ? { inheritEpicTargetBranch: false as const } : {}),
             worktreeStatus: normalizeWorktreeStatus(attrs.worktreeStatus),
             heldFromStatus: normalizePlanStatusForOptionalHold(attrs.heldFromStatus),
             heldAt: attrs.heldAt,

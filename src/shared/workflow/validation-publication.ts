@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { formatWorkRecordRetryCommand } from "@runwield/workflow/work-record-recording";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
@@ -118,6 +119,7 @@ async function prepareEpicChildManualQaArtifact(
         .open(cwd)
         .load(args.planName)
         .catch(() => null);
+    if (plan?.attrs.inheritEpicTargetBranch === false) return { kind: "ready" };
     const parentPlan =
         typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim() ? plan.attrs.parentPlan.trim() : "";
     if (!parentPlan) return { kind: "ready" };
@@ -713,7 +715,12 @@ async function runLockedPublicationPhase(
             const targetHeadAtSeal = candidate.targetCommit ?? targetHead;
             if (!candidate.commit) throw new Error("Validation checkpoint did not record a Git commit.");
             args.session.assertLive();
-            if (checkoutPlanAccess.hasCanonicalAccess())
+            if (checkoutPlanAccess.hasCanonicalAccess()) {
+                const manualQa = await atStage(
+                    "artifact_preparation",
+                    async () => await prepareEpicChildManualQaArtifact(args, context.executionCwd, context.projectRoot),
+                );
+                if (manualQa.kind === "blocked") return manualQa.outcome;
                 await stageValidationPassedInExecutionWorktree({
                     projectRoot: context.projectRoot,
                     executionCwd: context.executionCwd,
@@ -730,6 +737,7 @@ async function runLockedPublicationPhase(
                         },
                     },
                 });
+            }
             const publicationPolicy = workflowExecutionPreferences.read(context.executionCwd).publication;
             if (checkoutPlanAccess.hasCanonicalAccess()) {
                 const recordingPending = await checkoutPlanPublication.prepareRecording(
@@ -835,13 +843,16 @@ async function runLockedPublicationPhase(
         if (!artifactCommit) throw new Error(`Publication artifacts are missing for ${args.planName}.`);
         const planPaths = publicationAttempt.planPaths || [planPath];
         if (!epicResolution && shouldContinueParentEpicAfterValidation(args.triageMeta)) {
-            epicResolution = await import("./epic-continuation.ts").then(({ resolveEpicContinuation }) =>
-                resolveEpicContinuation({
-                    cwd: context.executionCwd,
-                    completedPlanName: args.planName,
-                    completedStatus: "validated",
-                }),
-            );
+            const { resolveEpicContinuation } = await import("./epic-continuation.ts");
+            const completedPlan = { completedPlanName: args.planName, completedStatus: "validated" } as const;
+            const launchCheckout = epicContinuationCheckout(args.session.cwd, context.projectRoot);
+            epicResolution = await resolveEpicContinuation({ cwd: launchCheckout, ...completedPlan });
+            if (
+                launchCheckout !== context.executionCwd &&
+                (epicResolution.reason === "parent_epic_missing" || epicResolution.reason === "completed_plan_missing")
+            ) {
+                epicResolution = await resolveEpicContinuation({ cwd: context.executionCwd, ...completedPlan });
+            }
         }
         if (publicationAttempt.phase !== "publication_verified") {
             await atStage(
@@ -973,6 +984,13 @@ export async function runPostVerificationHandoffs(
     });
 }
 
+/** Preserve a linked authoring checkout for the next Epic action in this repository. */
+function epicContinuationCheckout(sessionCwd: string, projectRoot: string): string {
+    return projects.checkout.primaryRoot(sessionCwd) === projects.checkout.primaryRoot(projectRoot)
+        ? sessionCwd
+        : projectRoot;
+}
+
 export async function buildVerifiedResult(
     args: ValidationLoopArgs,
     projectRoot: string,
@@ -1058,7 +1076,13 @@ export async function buildVerifiedResult(
         workRecord: recordingOwner?.attrs.workRecord,
         classification: args.triageMeta?.classification,
         ...(shouldContinueParentEpicAfterValidation(args.triageMeta)
-            ? { epicContinuation: { completedPlanName: args.planName, projectRoot, resolution: epicResolution } }
+            ? {
+                  epicContinuation: {
+                      completedPlanName: args.planName,
+                      projectRoot: epicContinuationCheckout(args.session.cwd, projectRoot),
+                      resolution: epicResolution,
+                  },
+              }
             : {}),
     };
 }

@@ -11,6 +11,7 @@ import { projects } from "@runwield/projects";
 import { checkoutPlanningTarget, type PlanningPlanAttributes } from "./planning-target.ts";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
 import {
+    loadPlanningSourceForPreparation,
     loadPlanningTargetForPreparation,
     withPlanningPlanIdentity,
     assertPlanningDocumentAvailable,
@@ -20,7 +21,7 @@ import {
 
 import { checkoutPlanAccess } from "./checkout-access.ts";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { prepareTargetBranchRef } from "@runwield/project-runtime/retained-worktree-git";
+import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { runExecutionPreparationTransition } from "./checkout-transitions.ts";
 import { enterProjectRuntime, ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { refreshPlanningWorktree } from "./planning-worktree-refresh.ts";
@@ -103,11 +104,12 @@ async function preparePlanningWorktreeForPlanEntered(
 ): Promise<PlanningWorktreeResult> {
     const projectRoot = projects.checkout.primaryRoot(cwd);
     const canonicalPlan = checkoutPlanAccess.hasCanonicalAccess();
+    const optsOutOfEpicTarget = planAttrs.inheritEpicTargetBranch === false;
     await enterProjectRuntime(projectRoot);
     const planId = plans.identity.parse(planAttrs.planId);
     if (!planId)
-        return await withPlanningPlanIdentity(projectRoot, planName, planAttrs, (stablePlanId) =>
-            preparePlanningWorktreeForPlan(projectRoot, planName, { ...planAttrs, planId: stablePlanId }),
+        return await withPlanningPlanIdentity(cwd, planName, planAttrs, (stablePlanId) =>
+            preparePlanningWorktreeForPlan(cwd, planName, { ...planAttrs, planId: stablePlanId }),
         );
 
     const worktrees = await openHostCheckoutWorktrees(projectRoot);
@@ -143,7 +145,13 @@ async function preparePlanningWorktreeForPlanEntered(
             );
             const targetPlan = canonicalPlan
                 ? await checkoutPlanDocuments.open(projectRoot).load(planName)
-                : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
+                : await loadPlanningTargetForPreparation(
+                      cwd,
+                      planName,
+                      target.baseBranch,
+                      target.baseRef,
+                      optsOutOfEpicTarget,
+                  );
             if (!targetPlan || targetPlan.attrs.planId !== planId || existing.baseBranch !== target.baseBranch) {
                 throw new Error(`Target Plan ${planName} does not match the saved planning identity.`);
             }
@@ -177,10 +185,11 @@ async function preparePlanningWorktreeForPlanEntered(
             }
             if (!canonicalPlan && target.baseRef !== existing.baseCommit) {
                 const targetPlan = await loadPlanningTargetForPreparation(
-                    projectRoot,
+                    cwd,
                     planName,
                     target.baseBranch,
                     target.baseRef,
+                    optsOutOfEpicTarget,
                 );
                 if (!targetPlan || (targetPlan.attrs.planId && targetPlan.attrs.planId !== planId)) {
                     throw new Error(
@@ -196,7 +205,7 @@ async function preparePlanningWorktreeForPlanEntered(
     }
 
     const targetBranch = checkoutPlanningTarget.branchForPlan(planAttrs);
-    const branch = targetBranch.replace(/^origin\//, "");
+    const branch = await resolveTargetBranchName(projectRoot, targetBranch);
     const interrupted = interruptedAttempt ? existing : undefined;
     if (interrupted && interrupted.baseBranch !== branch)
         throw new Error(`Planning worktree targets ${interrupted.baseBranch}, but Plan targets ${branch}.`);
@@ -206,9 +215,10 @@ async function preparePlanningWorktreeForPlanEntered(
     const target = interrupted
         ? { baseRef: interrupted.baseCommit, baseBranch: interrupted.baseBranch, targetRef: interrupted.baseRef }
         : await checkoutPlanningTarget.prepareSnapshot(projectRoot, targetBranch);
-    const targetPlan = canonicalPlan
-        ? await checkoutPlanDocuments.open(projectRoot).load(planName)
-        : await loadPlanningTargetForPreparation(projectRoot, planName, target.baseBranch, target.baseRef);
+    const source = canonicalPlan
+        ? { plan: await checkoutPlanDocuments.open(projectRoot).load(planName), independent: undefined }
+        : await loadPlanningSourceForPreparation(cwd, planName, target.baseBranch, target.baseRef, optsOutOfEpicTarget);
+    const targetPlan = source.plan;
     if (!targetPlan) throw new Error(`Plan ${planName} does not exist on target ${target.baseBranch}.`);
     if (targetPlan.attrs.planId && targetPlan.attrs.planId !== planId) {
         throw new Error(`Target Plan ${planName} has a different Plan ID. Your files were not changed.`);
@@ -282,6 +292,7 @@ async function preparePlanningWorktreeForPlanEntered(
                 planId,
                 baseBranch: target.baseBranch,
                 baseRef: entry.baseCommit,
+                independent: source.independent,
             });
             if (!["present", "restored", "reconciled"].includes(planFile.kind)) {
                 throw new Error(

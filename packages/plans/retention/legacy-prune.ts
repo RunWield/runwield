@@ -175,14 +175,9 @@ export async function openLegacyArchivePrune(cwd: string, token: string) {
                     let retained = false;
                     try {
                         retained = Boolean(
-                            await removeContainedCopy(
-                                stage,
-                                staged,
-                                file.digest,
-                                copyReceipt,
-                                undefined,
-                                file.identity,
-                            ),
+                            await removeContainedCopy(stage, staged, file.digest, copyReceipt, {
+                                expectedIdentity: file.identity,
+                            }),
                         );
                     } catch (error) {
                         // Cleanup can race a write through an existing editor handle. Preserve changed

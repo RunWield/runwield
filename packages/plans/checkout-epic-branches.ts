@@ -1,19 +1,37 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { prepareTargetBranchRef, resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { projects } from "@runwield/projects";
+import { projects, type ProjectId } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { listPlanExecutionDocuments } from "./checkout-execution.ts";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
 import { checkoutPlanUpdates } from "./checkout-plan-updates.ts";
-import { defaultEpicBranchName, epicTargetBranch, isProjectEpic, isSequenceEpic } from "./epic-branch.ts";
-import { isPlannedChangeClassification, parsePlanFrontMatter } from "./format.ts";
-import type { PlanListEntry } from "./project-plan-catalog.ts";
+import {
+    defaultEpicBranchName,
+    epicTargetBranch,
+    isProjectEpic,
+    isSequenceEpic,
+    sameEpicTarget,
+} from "./epic-branch.ts";
+import { isPlannedChangeClassification, parsePlanFrontMatter, PLANS_DIR_NAME } from "./format.ts";
+import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
+import { withPlanCatalogLock, withPlanLock } from "./checkout-locks.ts";
+import { commitPackageWorkflowMetadata } from "./lifecycle-metadata.ts";
+import { updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";
+import {
+    isCheckoutOnTargetBranch,
+    readTargetChildrenAtCommit,
+    readRetainedEpicTarget,
+    retainedEpicBranchOwnership,
+} from "./target-plan-read.ts";
+import { listRetainedEpicDecompositionFamily, type RetainedEpicFamilyTarget } from "./active-plan-catalog.ts";
+import type { LoadedPlan, PlanListEntry } from "./project-plan-catalog.ts";
 
 /** Child statuses that mean no execution has started, so the Epic can still adopt a branch. */
 const UNSTARTED_CHILD_STATUSES = new Set(["draft", "approved", "ready_for_work"]);
@@ -51,7 +69,16 @@ export interface CheckoutEpicBranchReady {
 export interface CheckoutEpicBranchOptions {
     /** Child planning leaves drafts on an existing branch as saved. */
     forChildPlanning?: boolean;
+    expectedEpic?: RetainedEpicBranchAuthority;
 }
+
+export interface RetainedEpicBranchAuthority {
+    projectId: ProjectId;
+    planId: string;
+    revision: string;
+}
+
+const changedEpicBranchSource = "The saved Epic changed before branch preparation. Reopen the Epic and retry.";
 
 interface GitResult {
     success: boolean;
@@ -59,8 +86,13 @@ interface GitResult {
     stderr: string;
 }
 
-async function runGitResult(cwd: string, args: string[], env?: Record<string, string>): Promise<GitResult> {
-    const output = await captureForegroundProcess("git", { cwd, args, env });
+async function runGitResult(
+    cwd: string,
+    args: string[],
+    env?: Record<string, string>,
+    stdinText?: string,
+): Promise<GitResult> {
+    const output = await captureForegroundProcess("git", { cwd, args, env, stdinText });
     return {
         success: output.success,
         stdout: new TextDecoder().decode(output.stdout),
@@ -68,59 +100,79 @@ async function runGitResult(cwd: string, args: string[], env?: Record<string, st
     };
 }
 
-async function runGit(cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
-    const result = await runGitResult(cwd, args, env);
+async function runGit(cwd: string, args: string[], env?: Record<string, string>, stdinText?: string): Promise<string> {
+    const result = await runGitResult(cwd, args, env, stdinText);
     if (!result.success) throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`.trim());
     return result.stdout;
 }
 
 /**
- * Check the supplied children for execution status, delivery evidence, or a registered attempt.
- * Legacy preparation supplies local children with no registered execution document.
+ * Only a child's inherited work can prevent the Epic from adopting a default branch.
+ * An independent child's saved route and attempt remain its own.
  */
-async function canAdoptEpicBranch(primaryRoot: string, children: readonly PlanListEntry[]): Promise<boolean> {
-    if (children.some((child) => !UNSTARTED_CHILD_STATUSES.has(child.attrs.status) || child.attrs.deliveryEvidence)) {
-        return false;
+async function canAdoptEpicBranch(
+    primaryRoot: string,
+    branch: string,
+    children: readonly PlanListEntry[],
+): Promise<boolean> {
+    const inherited = [];
+    for (const child of children) {
+        if (child.attrs.inheritEpicTargetBranch === false) continue;
+        const authoredTarget = epicTargetBranch(child.attrs);
+        if (authoredTarget && !(await sameEpicTarget(primaryRoot, authoredTarget, branch))) continue;
+        if (!UNSTARTED_CHILD_STATUSES.has(child.attrs.status) || child.attrs.deliveryEvidence) return false;
+        inherited.push(child);
     }
-    const childIds = new Set(children.map((child) => child.attrs.planId).filter(Boolean));
+    const childIds = new Set(inherited.map((child) => child.attrs.planId).filter(Boolean));
     const attempts = await readCheckoutWorktrees(primaryRoot);
     return !attempts.some((entry) => entry.planId && childIds.has(entry.planId));
 }
 
-/** Record the default branch on the Epic and eligible local children. */
-async function adoptDefaultEpicBranch(
+async function readEpicBranchSource(
     documentRoot: string,
-    epicPlanName: string,
-    branch: string,
-    children: readonly PlanListEntry[],
-): Promise<void> {
-    const epic = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
-    if (!epic) throw new Error(`Epic not found: ${epicPlanName}`);
-    if (!epicTargetBranch(epic.attrs)) {
-        await checkoutPlanUpdates.saveDefinition(
-            documentRoot,
-            epicPlanName,
-            { targetBranch: branch },
-            {
-                expectedPlanId: epic.attrs.planId,
-                expectedRevision: epic.revision,
-            },
-        );
+    name: string,
+    expected: RetainedEpicBranchAuthority | undefined,
+): Promise<LoadedPlan> {
+    const location = await checkoutPlanLocations.inspect(documentRoot, name);
+    const plan = location.plan;
+    if (!plan || (await realpath(location.documentRoot)) !== (await realpath(documentRoot)))
+        throw new Error(changedEpicBranchSource);
+    if (expected) {
+        const project = projects.checkout.inspect(location.documentRoot);
+        if (
+            project.kind !== "existing" ||
+            project.identity.projectId !== expected.projectId ||
+            plan.attrs.planId !== expected.planId ||
+            plan.revision !== expected.revision
+        ) {
+            throw new Error(changedEpicBranchSource);
+        }
     }
-    await inheritEpicBranch(documentRoot, branch, children);
+    return plan;
 }
 
 /** Give unstarted children without a branch of their own the Epic branch. */
 async function inheritEpicBranch(
     documentRoot: string,
+    epicPlanName: string,
     branch: string,
     children: readonly PlanListEntry[],
+    expectedEpic?: RetainedEpicBranchAuthority,
 ): Promise<void> {
     for (const child of children) {
         if (!UNSTARTED_CHILD_STATUSES.has(child.attrs.status)) continue;
-        if (epicTargetBranch(child.attrs)) continue;
+        if (epicTargetBranch(child.attrs) || child.attrs.inheritEpicTargetBranch === false) continue;
         const current = await checkoutPlanDocuments.open(documentRoot).load(child.name);
-        if (!current || epicTargetBranch(current.attrs)) continue;
+        if (
+            !current ||
+            current.attrs.planId !== child.attrs.planId ||
+            !UNSTARTED_CHILD_STATUSES.has(current.attrs.status) ||
+            current.attrs.parentPlan !== child.attrs.parentPlan ||
+            epicTargetBranch(current.attrs) ||
+            current.attrs.inheritEpicTargetBranch === false
+        )
+            continue;
+        await readEpicBranchSource(documentRoot, epicPlanName, expectedEpic);
         await checkoutPlanUpdates.saveDefinition(
             documentRoot,
             child.name,
@@ -180,17 +232,25 @@ async function canonicalEpicRef(primaryRoot: string, branch: string): Promise<{ 
     return { ref: `refs/heads/${branch}`, remote: false };
 }
 
-async function plansOnRef(primaryRoot: string, ref: string, epicPlanName: string): Promise<Set<string>> {
-    const listing = await runGit(primaryRoot, ["ls-tree", "-r", "--name-only", ref, `docs/plans/${epicPlanName}`]);
-    const onRef = new Set<string>();
-    for (const relativePath of listing.split(/\r?\n/).filter((line) => line.endsWith(".md"))) {
-        // A draft committed before RunWield gave it an identity is not yet adopted work; the identified copy replaces it.
-        const text = await runGitResult(primaryRoot, ["show", `${ref}:${relativePath}`]);
-        const attrs = text.success ? parsePlanFrontMatter(text.stdout).attrs : null;
-        if (attrs && !attrs.planId && UNSTARTED_CHILD_STATUSES.has(attrs.status)) continue;
-        onRef.add(relativePath);
+async function plansOnRef(primaryRoot: string, ref: string, epicPlanName: string) {
+    const listing = await runGit(primaryRoot, [
+        "ls-tree",
+        "-r",
+        "--name-only",
+        ref,
+        `${PLANS_DIR_NAME}/${epicPlanName}`,
+    ]);
+    const children = new Map<string, LoadedPlan["attrs"]>();
+    for (const path of listing.split(/\r?\n/).filter((line) => line.endsWith(".md"))) {
+        const text = await runGit(primaryRoot, ["show", `${ref}:${path}`]);
+        children.set(path, parsePlanFrontMatter(text).attrs);
     }
-    return onRef;
+    return children;
+}
+
+function hasRenamedChild(child: PlanListEntry, published: readonly Pick<PlanListEntry, "name" | "attrs">[]): boolean {
+    const id = child.attrs.planId;
+    return Boolean(id && published.some(({ name, attrs }) => name !== child.name && attrs.planId === id));
 }
 
 /**
@@ -204,23 +264,77 @@ async function seedEpicChildren(
     epicPlanName: string,
     branch: string,
     children: readonly PlanListEntry[],
+    expectedEpic?: RetainedEpicBranchAuthority,
 ): Promise<string[]> {
     const { ref, remote } = await canonicalEpicRef(primaryRoot, branch);
     const head = await refCommit(primaryRoot, ref);
     if (!head) throw new Error(`Epic branch ${branch} has no commit to add child drafts to.`);
-    const onBranch = await plansOnRef(primaryRoot, ref, epicPlanName);
-    const pending = children.filter((child) => {
-        const relativePath = relative(documentRoot, child.path).replaceAll("\\", "/");
-        return !onBranch.has(relativePath) && epicTargetBranch(child.attrs) === branch;
-    });
-    const epic = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
-    if (!epic) throw new Error(`Epic document is missing: ${epicPlanName}`);
+    const epic = await readEpicBranchSource(documentRoot, epicPlanName, expectedEpic);
     const epicPath = relative(documentRoot, epic.path).replaceAll("\\", "/");
-    const epicOnBranch = await runGit(primaryRoot, ["ls-tree", "--name-only", head, "--", epicPath]);
-    // Once present, the branch owns the requirements. Never replace them with a primary copy.
-    const documents = epicOnBranch.trim()
-        ? pending
-        : [...pending, { name: epicPlanName, path: epic.path, attrs: epic.attrs }];
+    const epicOnBranch = (await runGit(primaryRoot, ["ls-tree", "--name-only", head, "--", epicPath])).trim();
+    if (epicOnBranch) {
+        const published = await runGit(primaryRoot, ["show", `${head}:${epicPath}`]);
+        if (!(await retainedEpicBranchOwnership({ documentRoot, plan: epic }, epicPlanName, published, head))) {
+            throw new Error(
+                `Epic branch ${branch} contains a different Epic or its identity is unverified at ${epicPath}.`,
+            );
+        }
+    }
+    const publishedChildren = await readTargetChildrenAtCommit(primaryRoot, head, epicPlanName);
+    if (!epicOnBranch) {
+        for (const { name, attrs } of publishedChildren) {
+            const local = await checkoutPlanLocations.inspect(documentRoot, name);
+            if (
+                !attrs.planId ||
+                local.publishedSnapshot ||
+                local.missingExecutionCheckout ||
+                local.plan?.attrs.planId !== attrs.planId ||
+                local.plan.attrs.parentPlan !== epicPlanName ||
+                (await isCheckoutOnTargetBranch(local.documentRoot, branch))
+            ) {
+                throw new Error(`Epic branch ${branch} contains a child with unverified Epic membership: ${name}.`);
+            }
+        }
+    }
+    // The verified branch copy owns its prose, including an older Epic that has no saved ID.
+
+    const onBranch = await plansOnRef(primaryRoot, head, epicPlanName);
+    const pending = [];
+    for (const child of children) {
+        const relativePath = relative(documentRoot, child.path).replaceAll("\\", "/");
+        const published = onBranch.get(relativePath);
+        // An unstarted anonymous branch draft can be replaced once the family is verified.
+        const canSeed =
+            !published ||
+            (published.parentPlan === epicPlanName &&
+                !published.planId &&
+                UNSTARTED_CHILD_STATUSES.has(published.status));
+        const target = epicTargetBranch(child.attrs);
+        if (
+            canSeed &&
+            !hasRenamedChild(child, publishedChildren) &&
+            target &&
+            (await resolveTargetBranchName(primaryRoot, target)) === branch
+        ) {
+            pending.push(child);
+        }
+    }
+    const documents = [];
+    for (const child of pending) {
+        const observed = await checkoutPlanDocuments.open(documentRoot).load(child.name);
+        const target = observed && epicTargetBranch(observed.attrs);
+        if (
+            !observed ||
+            observed.attrs.planId !== child.attrs.planId ||
+            observed.attrs.parentPlan !== epicPlanName ||
+            !target ||
+            (await resolveTargetBranchName(primaryRoot, target)) !== branch
+        ) {
+            throw new Error(`Child Plan ${child.name} changed before branch preparation.`);
+        }
+        documents.push({ ...observed, name: child.name });
+    }
+    if (!epicOnBranch) documents.push({ ...epic, name: epicPlanName });
     if (documents.length === 0) return [];
 
     const checkout = await checkoutForBranch(primaryRoot, branch);
@@ -237,7 +351,14 @@ async function seedEpicChildren(
         await runGit(primaryRoot, ["read-tree", head], env);
         for (const child of documents) {
             const relativePath = relative(documentRoot, child.path).replaceAll("\\", "/");
-            const blob = (await runGit(primaryRoot, ["hash-object", "-w", "--path", relativePath, child.path])).trim();
+            const blob = (
+                await runGit(
+                    primaryRoot,
+                    ["hash-object", "-w", "--path", relativePath, "--stdin"],
+                    undefined,
+                    child.markdown,
+                )
+            ).trim();
             await runGit(primaryRoot, ["update-index", "--add", "--cacheinfo", `100644,${blob},${relativePath}`], env);
         }
         const tree = (await runGit(primaryRoot, ["write-tree"], env)).trim();
@@ -245,6 +366,7 @@ async function seedEpicChildren(
             .map((child) => `- ${child.name}`)
             .join("\n")}\n`;
         const commit = (await runGit(primaryRoot, ["commit-tree", tree, "-p", head, "-m", message])).trim();
+        await readEpicBranchSource(documentRoot, epicPlanName, expectedEpic);
         if (remote) {
             // A plain push uses the remote tip at push time for its fast-forward check.
             await runGit(primaryRoot, ["push", "origin", `${commit}:refs/heads/${branch}`]);
@@ -297,7 +419,7 @@ async function resolveChildExecutionTarget(projectRoot: string, parentName: stri
     const children = plans.filter(
         (plan) => plan.attrs.parentPlan === parentName && isPlannedChangeClassification(plan.attrs.classification),
     );
-    if (await canAdoptEpicBranch(projectRoot, children)) return branch;
+    if (await canAdoptEpicBranch(projectRoot, branch, children)) return branch;
 }
 
 async function prepare(
@@ -307,23 +429,113 @@ async function prepare(
 ): Promise<CheckoutEpicBranchResult> {
     if (!(await isGitRepository(projectRoot))) return { kind: "none", reason: "not_git" };
     const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const location = await checkoutPlanLocations.resolve(primaryRoot, epicPlanName);
+    const location = await checkoutPlanLocations.resolve(projectRoot, epicPlanName);
     const epic = location.plan;
+    if (options.expectedEpic && epic?.attrs.planId !== options.expectedEpic.planId)
+        throw new Error(changedEpicBranchSource);
     if (!epic) return { kind: "none", reason: "missing" };
     if (!isProjectEpic(epic.attrs)) return { kind: "none", reason: "not_epic" };
+    if (checkoutPlanAccess.hasCanonicalAccess()) {
+        return await withPlanLock(projectRoot, epicPlanName, async () => {
+            const current = (await checkoutPlanLocations.inspect(projectRoot, epicPlanName)).plan;
+            if (
+                !current ||
+                current.attrs.planId !== epic.attrs.planId ||
+                !isProjectEpic(current.attrs) ||
+                (options.expectedEpic && current.revision !== options.expectedEpic.revision)
+            ) {
+                throw new Error(changedEpicBranchSource);
+            }
+            return await preparePackageBranch(primaryRoot, projectRoot, epicPlanName, current);
+        });
+    }
     const documentRoot = location.documentRoot;
 
-    let children = await localEpicChildren(primaryRoot, documentRoot, epicPlanName);
+    const authority = projects.checkout.inspect(documentRoot);
+    const expectedEpic =
+        options.expectedEpic ??
+        (hasRetainedCheckoutSource(documentRoot) && authority.kind === "existing" && epic.attrs.planId
+            ? { projectId: authority.identity.projectId, planId: epic.attrs.planId, revision: epic.revision }
+            : undefined);
+    const apply = () => prepareOwnedBranch(primaryRoot, documentRoot, epicPlanName, { ...options, expectedEpic });
+    return expectedEpic
+        ? await withPlanCatalogLock(documentRoot, () => withPlanLock(documentRoot, epicPlanName, apply))
+        : await apply();
+}
+
+/** Establish the Git branch for a package Epic whose documents live in the Plan Store. */
+async function preparePackageBranch(
+    primaryRoot: string,
+    projectRoot: string,
+    name: string,
+    plan: LoadedPlan,
+): Promise<CheckoutEpicBranchResult> {
+    const namedBranch = epicTargetBranch(plan.attrs);
+    if (!namedBranch && isSequenceEpic(plan.attrs)) return { kind: "none", reason: "sequence_without_branch" };
+    const branch = await resolveTargetBranchName(primaryRoot, namedBranch || defaultEpicBranchName(name));
+    if (await epicBranchExists(primaryRoot, branch))
+        return { kind: "ready", branch, created: false, seededChildren: [] };
+    if (
+        !namedBranch &&
+        !(await canAdoptEpicBranch(primaryRoot, branch, await checkoutPlanDocuments.open(projectRoot).children(name)))
+    )
+        return { kind: "none", reason: "started_without_branch" };
+    let prepared;
+    try {
+        prepared = await prepareTargetBranchRef(primaryRoot, namedBranch || branch);
+    } catch (error) {
+        if (namedBranch) throw error;
+        return {
+            kind: "none",
+            reason: "branch_unavailable",
+            error: error instanceof Error ? error.message : String(error),
+        };
+    }
+    const base = await refCommit(primaryRoot, prepared.baseRef);
+    if (!base) throw new Error(`Epic branch ${branch} has no starting commit.`);
+    if (!plan.attrs.epicBaseCommit) {
+        // The Git baseline is bookkeeping and must not reopen the approved Epic.
+        await commitPackageWorkflowMetadata(
+            plan.attrs.planId ? { planId: plan.attrs.planId, expectedName: name } : name,
+            { epicBaseCommit: base, status: plan.attrs.status },
+            plan.revision,
+        );
+    }
+    return { kind: "ready", branch, created: true, seededChildren: [] };
+}
+
+async function prepareOwnedBranch(
+    primaryRoot: string,
+    documentRoot: string,
+    epicPlanName: string,
+    options: CheckoutEpicBranchOptions,
+): Promise<CheckoutEpicBranchResult> {
+    let expected = options.expectedEpic;
+    const epic = await readEpicBranchSource(documentRoot, epicPlanName, expected);
     const namedBranch = epicTargetBranch(epic.attrs);
     // Sequences are lightweight on purpose: they get a branch only when the user asks for one.
     if (!namedBranch && isSequenceEpic(epic.attrs)) return { kind: "none", reason: "sequence_without_branch" };
-    const branch = await resolveTargetBranchName(primaryRoot, namedBranch || defaultEpicBranchName(epicPlanName));
+    const defaultBranch = defaultEpicBranchName(epicPlanName);
+    const branch = await resolveTargetBranchName(primaryRoot, namedBranch || defaultBranch);
     const branchExists = await epicBranchExists(primaryRoot, branch);
+    const inheritUnassigned = !namedBranch || branch === defaultBranch;
+    const targetFamily =
+        branchExists && (inheritUnassigned || (await isCheckoutOnTargetBranch(documentRoot, branch)))
+            ? await readRetainedEpicTarget(documentRoot, branch, epicPlanName, { documentRoot, plan: epic })
+            : undefined;
+    const readLocalChildren = async () =>
+        (await localEpicChildren(primaryRoot, documentRoot, epicPlanName)).filter(
+            (child) =>
+                !targetFamily?.unverifiedCheckoutNames.has(child.name) &&
+                !(targetFamily && hasRenamedChild(child, targetFamily.plans)),
+        );
+    let children = await readLocalChildren();
     // Check the local child candidates only when creating a new default branch.
-    if (!namedBranch && !branchExists && !(await canAdoptEpicBranch(primaryRoot, children))) {
+    if (!namedBranch && !branchExists && !(await canAdoptEpicBranch(primaryRoot, branch, children))) {
         return { kind: "none", reason: "started_without_branch" };
     }
 
+    await readEpicBranchSource(documentRoot, epicPlanName, expected);
     // Create the branch before recording anything, so a failure never leaves the
     // Epic pointing at a branch that does not exist.
     let created = false;
@@ -342,24 +554,24 @@ async function prepare(
         created = true;
     }
 
-    if (!namedBranch) {
-        await adoptDefaultEpicBranch(documentRoot, epicPlanName, branch, children);
-        children = await localEpicChildren(primaryRoot, documentRoot, epicPlanName);
-    }
-    if (created) {
-        const baseCommit = await refCommit(primaryRoot, `refs/heads/${branch}`);
-        const current = await checkoutPlanDocuments.open(documentRoot).load(epicPlanName);
-        if (baseCommit && current && !current.attrs.epicBaseCommit) {
-            await checkoutPlanUpdates.saveDefinition(
-                documentRoot,
-                epicPlanName,
-                { epicBaseCommit: baseCommit },
-                {
-                    expectedPlanId: current.attrs.planId,
-                    expectedRevision: current.revision,
-                },
-            );
+    const current = await readEpicBranchSource(documentRoot, epicPlanName, expected);
+    const baseCommit = created ? await refCommit(primaryRoot, `refs/heads/${branch}`) : null;
+    const changes = {
+        ...(!namedBranch ? { targetBranch: branch } : {}),
+        ...(baseCommit && !current.attrs.epicBaseCommit ? { epicBaseCommit: baseCommit } : {}),
+    };
+    if (Object.keys(changes).length) {
+        const precondition = { expectedPlanId: current.attrs.planId, expectedRevision: current.revision };
+        if (expected) {
+            const saved = await updateRetainedPlanFrontMatter(documentRoot, epicPlanName, changes, {}, precondition);
+            expected = { ...expected, revision: saved.revision };
+        } else {
+            await checkoutPlanUpdates.saveDefinition(documentRoot, epicPlanName, changes, precondition);
         }
+    }
+    if (inheritUnassigned) {
+        await inheritEpicBranch(documentRoot, epicPlanName, branch, children, expected);
+        children = await readLocalChildren();
     }
 
     if (!created && options.forChildPlanning) return { kind: "ready", branch, created, seededChildren: [] };
@@ -369,14 +581,31 @@ async function prepare(
         for (const child of children.filter((candidate) => !candidate.attrs.planId)) {
             await ensurePlanIdentity(documentRoot, child.name);
         }
-        children = await localEpicChildren(primaryRoot, documentRoot, epicPlanName);
+        children = await readLocalChildren();
     }
-    const seededChildren = await seedEpicChildren(primaryRoot, documentRoot, epicPlanName, branch, children);
+    const seededChildren = await seedEpicChildren(primaryRoot, documentRoot, epicPlanName, branch, children, expected);
     return { kind: "ready", branch, created, seededChildren };
+}
+
+/** Find the retained children authorized by the saved Epic and, when provided, the exact gate revision. */
+async function inspectRetainedFamily(projectRoot: string, name: string, target?: RetainedEpicFamilyTarget) {
+    const location = await checkoutPlanLocations.inspect(projectRoot, name);
+    const epic = location.plan;
+    if (!epic || !isProjectEpic(epic.attrs) || isSequenceEpic(epic.attrs)) return null;
+    const family = await listRetainedEpicDecompositionFamily(location.documentRoot, name, epic, { target });
+    return {
+        planId: epic.attrs.planId,
+        revision: epic.revision,
+        children: family.children,
+        targetOwned: family.targetOwned,
+        targetEpicMissing: family.targetEpicMissing,
+        targetConflict: family.targetConflict,
+    };
 }
 
 /** Checkout-bound Epic branch preparation and delivery routing for child Plans. */
 export const checkoutEpicBranches = {
+    inspectRetainedFamily,
     /** Prepare a named or eligible default branch and make its child planning documents available. */
     prepare,
     /** Resolve the Epic target for a child at execution time while preserving the saved definitions. */
