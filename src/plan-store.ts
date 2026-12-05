@@ -193,7 +193,7 @@ import { toolRegistry } from "@runwield/tools";
 
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
-import { writePlanDocumentAndController } from "./plan-store/transitions.ts";
+import { writePlanDocumentAndController } from "@runwield/plans/checkout-transitions";
 
 import { pickControllerState } from "@runwield/plans/controller-state";
 

@@ -28,7 +28,8 @@ import { reportInvalidRecoveryPolicy } from "./plan-recovery-worktree.ts";
 import { buildValidationRecoveryNotice, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanSessionSurface, RecoveryWorktreeContext, ReviewImage } from "./plan-session-types.ts";
+import type { PlanSessionSurface, ReviewImage } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { WorkflowDecision } from "@runwield/workflow/decisions";
 
 type CompletedExecutionContext = ExecutionContextCandidate &

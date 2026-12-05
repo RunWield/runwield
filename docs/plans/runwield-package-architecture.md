@@ -507,8 +507,9 @@ resolution for native, managed and retained sources. `checkoutPlanUpdates` owns 
 edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also owns native setup receipt evidence and formatting-only recovery of the exact Plan path in an attached execution checkout. Workflow keeps the publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
 Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
-It matches the observed Plan generation to the accepted approval and the Project Runtime registry. The named app Plan Store operation
-prepares and commits lifecycle actions through the existing transition journal.
+It matches the observed Plan generation to the accepted approval and the Project Runtime registry. Plans commits
+the accepted actions through its checkout transaction journal.
+[Plan checkout transactions](runwield-package-architecture/checkout-plan-transactions.md)
 
 Plans resolves the saved evidence and execution roots used by Workflow progress and Workspace activity. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 

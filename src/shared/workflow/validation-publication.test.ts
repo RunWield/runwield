@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
+import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
 import type { PublicationAttempt } from "@runwield/workflow/publication";

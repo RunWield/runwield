@@ -71,7 +71,7 @@ import {
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { workflowMetrics, type WorkflowMetricV1Input, type WorkflowMetricResult } from "@runwield/workflow/metrics";
-import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
+import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
@@ -615,8 +615,7 @@ async function startActiveExecutionWorkflowInScope({
         if (transition.status !== "committed") {
             throw new Error(transition.message || `Non-Git execution preparation did not commit for ${planName}.`);
         }
-        const activeWorkflow =
-            /** @type {import("@runwield/workflow/state").ActiveExecutionWorkflow} */ transition.value;
+        const activeWorkflow = transition.value;
         await completeExecutionSetup(activeWorkflow.executionCwd);
         hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
         return activeWorkflow;
@@ -1224,7 +1223,7 @@ async function startActiveExecutionWorkflowInScope({
     if (transition.status !== "committed") {
         throw new Error(transition.message || `Execution preparation did not commit for ${planName}.`);
     }
-    const activeWorkflow = /** @type {import("@runwield/workflow/state").ActiveExecutionWorkflow} */ transition.value;
+    const activeWorkflow = transition.value;
     await completeExecutionSetup(activeWorkflow.executionCwd);
     hostedSession?.setActiveExecutionWorkflow(activeWorkflow);
     return activeWorkflow;

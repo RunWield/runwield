@@ -768,7 +768,7 @@ test("another review can reconcile the journal only after its live owner release
     const f = await packageFixture();
     try {
         const plan = await create(f.identity);
-        const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
+        const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/testing/checkout-transitions");
         const contender = startDriver(
             {
                 identity: f.identity,

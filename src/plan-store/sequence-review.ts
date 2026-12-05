@@ -1,13 +1,7 @@
 import type { PlanSequenceDocumentDecision } from "@runwield/plans/lifecycle";
-import {
-    commitPackageSequenceReview,
-    commitRetainedSequenceReview,
-    type SequenceReviewCommit,
-} from "@runwield/plans/sequence-review";
+import { commitSequenceReview, type SequenceReviewCommit } from "@runwield/plans/sequence-review";
 import type { SequenceReviewResult } from "@runwield/plans/operation-receipts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { recordSequenceReviewTransitionOutcome } from "./transitions.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { type HostedSession } from "@runwield/session-runtime/host";
 
@@ -27,10 +21,7 @@ export async function applySequenceReviewDecision(options: ApplySequenceReviewOp
             applySequenceReviewDecision(options),
         );
     }
-    const { review, commit } = currentPackageSelection()
-        ? await commitPackageSequenceReview(request)
-        : await commitRetainedSequenceReview(request);
-    if (commit) await recordSequenceReviewTransitionOutcome(cwd, documents[0].planName, commit);
+    const review = await commitSequenceReview(request);
     return publishSequenceHandoff(review, hostedSession, toolCallId);
 }
 

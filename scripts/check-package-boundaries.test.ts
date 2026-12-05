@@ -1229,6 +1229,52 @@ test("Session image attachment hosts stay independent through private runtime mo
     );
 });
 
+test("only Workflow and the Plans checkout recorder can import their journal operations", async (context) => {
+    const plans = "packages/plans/checkout-transitions.ts";
+    const workflow = "packages/workflow/metrics.ts";
+    const journal = "packages/workflow/metrics-journal/checkout-transition.ts";
+    const app = "src/workflows/example.ts";
+    const broad = "@runwield/workflow-metrics-journal/workflow";
+    const checkout = "@runwield/workflow-metrics-journal/checkout-transition";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/plans/package.json": JSON.stringify({
+            name: "@runwield/plans",
+            exports: { "./checkout-transitions": "./checkout-transitions.ts" },
+        }),
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./metrics": "./metrics.ts" },
+        }),
+        "packages/workflow/metrics-journal/package.json": JSON.stringify({
+            name: "@runwield/workflow-metrics-journal",
+            exports: { "./checkout-transition": "./checkout-transition.ts", "./workflow": "./workflow.ts" },
+        }),
+        [plans]: `import "${checkout}";\nimport "${broad}";`,
+        [workflow]: `import "${broad}";\nimport "${checkout}";`,
+        [journal]: 'import "@runwield/workflow/metrics";',
+        "packages/workflow/metrics-journal/workflow.ts": "export {};",
+        [app]: `import "${checkout}";`,
+    });
+    const diagnostics = lintRepository();
+    const message = "Workflow journal internals are private to Workflow and the Plans checkout recorder.";
+    assert.deepEqual(
+        diagnostics.filter((diagnostic) => diagnostic.message === message),
+        [
+            { file: plans, line: 2, message },
+            { file: workflow, line: 2, message },
+            { file: app, line: 1, message },
+        ],
+    );
+    assert(
+        diagnostics.some(
+            (diagnostic) =>
+                diagnostic.file === journal &&
+                diagnostic.message ===
+                    "Workflow journal recording cannot depend on Plans, Workflow, or Session Runtime.",
+        ),
+    );
+});
+
 test("Workflow metrics stay independent through private storage modules and out of the Workspace browser", async (context) => {
     const entry = "@runwield/workflow/metrics";
     const metrics = "packages/workflow/metrics.ts";

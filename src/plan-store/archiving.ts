@@ -17,7 +17,7 @@ import { relative } from "node:path";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { archivePlan, restoreArchivedPlan } from "../plan-store.ts";
 
-import { runArchiveTransition, type TransitionResult } from "./transitions.ts";
+import { runArchiveTransition, type TransitionResult } from "@runwield/plans/checkout-transitions";
 import { type ObservedCheckoutPlan } from "./project-lifecycle.ts";
 
 export interface ArchivePlanOptions {
@@ -31,8 +31,8 @@ export interface ArchivePlanOptions {
 interface ArchiveTransitionValue<T> {
     value: T;
 }
-export function committedArchive<T>(result: TransitionResult): T {
-    if (result.status === "committed") return (result.value as ArchiveTransitionValue<T>).value;
+export function committedArchive<T>(result: TransitionResult<ArchiveTransitionValue<T>>): T {
+    if (result.status === "committed") return result.value.value;
     const recovery = (result.recoveryActions || [])
         .map((action) => (action.command ? `${action.label}: ${action.command}` : action.label))
         .join("; ");

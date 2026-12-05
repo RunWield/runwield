@@ -1,33 +1,29 @@
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { AUTHORITY_ONLY_LIFECYCLE_DECISIONS } from "@runwield/plans/lifecycle";
-import { currentPackageProject, currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { projectPlanFiles } from "@runwield/plans/project-plan-files";
-import { samePackagePublicationReference } from "@runwield/plans/publication-copies";
+import { checkoutWorkflowPreparation } from "./checkout-workflow-preparation.ts";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import type { LoadedPlan } from "./project-plan-catalog.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { AUTHORITY_ONLY_LIFECYCLE_DECISIONS } from "./lifecycle.ts";
+import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
+import { projectPlanFiles } from "./project-plan-files.ts";
+import { samePackagePublicationReference } from "./publication-copies.ts";
 import { projects } from "@runwield/projects";
-import { packageWorkflowLocks } from "@runwield/plans/lifecycle-metadata";
-import { plans, type PlanFrontMatter, type PlanId } from "@runwield/plans";
-import { packageWorkflowRevision } from "@runwield/plans/package-storage";
-import { StalePlanWriteError } from "@runwield/plans/store";
+import { packageWorkflowLocks } from "./lifecycle-metadata.ts";
+import { plans, type PlanFrontMatter, type PlanId } from "./index.ts";
+import { packageWorkflowRevision } from "./package-storage.ts";
+import { StalePlanWriteError } from "./store.ts";
 import {
     buildStalePlanStatusMessage,
     type PlanEvent,
     type PlanStatus,
     type PlanEventDetails,
     type ProjectPlanLifecycleResult,
-} from "@runwield/plans/lifecycle";
-import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
+} from "./lifecycle.ts";
+import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
 
-import {
-    selectedPackage,
-    commitPackageWorkflowMetadata,
-    updatePackageWorkflowMetadata,
-} from "@runwield/plans/lifecycle-metadata";
+import { selectedPackage, commitPackageWorkflowMetadata, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
 
-import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
-import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
+import { getPlanDocumentRoot } from "./checkout-plan-read.ts";
+import { updatePlanFrontMatter, updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";
 import {
     isPlannedChangeClassification,
     isProjectPlan,
@@ -35,12 +31,12 @@ import {
     isPlanDependencySatisfiedStatus,
     normalizeDeliveryEvidence,
     normalizeExecutionMode,
-} from "@runwield/plans/format";
-import { SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
-import { runPlanLifecycleEventTransition, type TransitionResult } from "./transitions.ts";
-import { type TransitionResource } from "@runwield/plans/checkout-locks";
-import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
-import { findCompletionSiblings, prepareCompletionSiblings } from "./index.ts";
+} from "./format.ts";
+import { SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "./collaboration-lock.ts";
+import { runPlanLifecycleEventTransition, type TransitionFailure } from "./checkout-transitions.ts";
+import { type TransitionResource } from "./checkout-locks.ts";
+import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
+import { findCompletionSiblings, prepareCompletionSiblings } from "./checkout-completion-family.ts";
 
 export interface RecordPlanEventRequest {
     cwd: string;
@@ -78,10 +74,10 @@ export interface ValidationPassedStagingResult {
     planPaths: string[];
 }
 export class PlanLifecycleTransitionError extends Error {
-    readonly transition: TransitionResult;
-    readonly status: TransitionResult["status"];
-    readonly recoveryActions: TransitionResult["recoveryActions"];
-    constructor(transition: TransitionResult, message?: string) {
+    readonly transition: TransitionFailure;
+    readonly status: TransitionFailure["status"];
+    readonly recoveryActions: TransitionFailure["recoveryActions"];
+    constructor(transition: TransitionFailure, message?: string) {
         super(message || transition.message || `Plan Lifecycle transition ${transition.operation} did not commit.`);
         this.name = "PlanLifecycleTransitionError";
         this.transition = transition;
@@ -289,7 +285,7 @@ async function recordPlanEventCommit(
         if (!details.pendingPublication && !receipt)
             throw new Error("Package completion requires applicable publication evidence.");
         if (receipt && !details.pendingPublication) {
-            const { readPlanPackagePublication } = await import("@runwield/plans/package-storage");
+            const { readPlanPackagePublication } = await import("./package-storage.ts");
             const selection = currentPackageSelection();
             if (!selection) throw new Error("Package completion requires explicit admission.");
             const retained = await readPlanPackagePublication(selection.identity, receipt.source);
@@ -311,10 +307,6 @@ async function recordPlanEventCommit(
     if (expectedPlanId !== undefined && location.plan?.attrs.planId !== expectedPlanId)
         throw new Error("Lifecycle event source changed Plan ID.");
     cwd = location.documentRoot;
-    /**
-     * @param {Awaited<ReturnType<typeof loadPlan>>} beforePlan
-     * @returns {Promise<{ attrs: import('@runwield/plans').PlanFrontMatter, details: Record<string, unknown> }>}
-     */
     const applyChildEvent = async (beforePlan: LoadedPlan | null): Promise<AppliedEvent> => {
         if (!beforePlan) throw new Error(`Plan not found: ${planName}`);
         const canonicalStatus = beforePlan.attrs.status;
@@ -376,9 +368,7 @@ async function recordPlanEventCommit(
                 transition.message || `Plan Lifecycle transition ${event} did not commit for ${planName}.`,
             );
         }
-        const value =
-            /** @type {{ attrs: import('@runwield/plans').PlanFrontMatter, details: Record<string, unknown> }} */
-            transition.value as AppliedEvent;
+        const value = transition.value;
         await advanceParentEpicWhenAllChildrenVerified({
             cwd,
             planName,
@@ -435,11 +425,8 @@ async function recordPlanEventCommit(
                         throw new Error(`Plan hierarchy changed while applying ${event} for ${planName}.`);
                     }
 
-                    /** @type {{ name: string, revision: string | undefined, attrs: import('@runwield/plans').PlanFrontMatter }[]} */
                     let childrenBeforeWrite: CompletionChild[] = [];
-                    /** @type {Awaited<ReturnType<typeof loadPlan>>} */
                     let lockedParent: LoadedPlan | null = null;
-                    /** @type {Record<string, unknown> | null} */
                     let parentUpdates: Partial<PlanFrontMatter> | null = null;
                     if (parentPlanName && !isProjectPlan(beforePlan.attrs)) {
                         const lockedSiblings = await findCompletionSiblings(cwd, parentPlanName);
@@ -552,7 +539,7 @@ async function recordPlanEventCommit(
                     transition.message || `Plan Lifecycle transition ${event} did not commit for ${planName}.`,
                 );
             }
-            return transition.value as AppliedEvent;
+            return transition.value;
         }
         return await run();
     } catch (error) {

@@ -1,7 +1,11 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { isExportableMetric, type MetricsJournalRow } from "./metrics-export-record.ts";
-import { exportDestinationDirectory, replaceExportFile } from "./metrics-export-storage.ts";
+import {
+    isExportableMetric,
+    type MetricsJournalRow,
+    exportDestinationDirectory,
+    replaceExportFile,
+} from "@runwield/workflow-metrics-journal/workflow";
 
 export interface MetricsExportCursorStart {
     grantId: string;

@@ -25,7 +25,7 @@ mock.module("@runwield/resources/fs", () => ({
         };
     },
 }));
-const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/transition-journal");
+const { runPackagePlanReviewDecisionTransition } = await import("@runwield/plans/testing/checkout-transitions");
 const result = await withPackageWorkflow(
     request.identity.checkoutRoot,
     { identity: request.identity, planId: "plan-one", expectedRevision: 1 },

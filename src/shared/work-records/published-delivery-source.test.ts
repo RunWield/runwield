@@ -13,7 +13,7 @@ import {
     saveDeliveredPlanEvidence,
     saveDeliveredWorkRecordEvidence,
 } from "@runwield/workflow/delivery-evidence";
-import { recordPlanHumanReview } from "../../plan-store/index.ts";
+import { recordPlanHumanReview } from "@runwield/plans/checkout-transitions";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";

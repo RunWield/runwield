@@ -1,7 +1,6 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { resolveRecoveryWorktree } from "../../plan-store/index.ts";
-export { resolveRecoveryWorktree } from "../../plan-store/index.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { stat as fsStat } from "node:fs/promises";
 /**
  * @module cmd/load-plan/plan-recovery-worktree
@@ -12,7 +11,7 @@ import { stat as fsStat } from "node:fs/promises";
  * missing field would make a destructive action unsafe.
  */
 
-import { refreshPlanExecutionReference, reopenPlanReview } from "../../plan-store/index.ts";
+import { refreshPlanExecutionReference, reopenPlanReview } from "@runwield/plans/checkout-recovery";
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
 
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
@@ -32,7 +31,8 @@ import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-s
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanSessionSurface, RecoveryWorktreeContext } from "./plan-session-types.ts";
+import type { PlanSessionSurface } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 
 /**
  * The minimum a Plan has to carry for recovery to reason about its worktree.

@@ -6,8 +6,12 @@ import { projects, type ProjectStoreIdentity } from "@runwield/projects";
  * This module is an explicit test-only member of the Plan persistence boundary, never a production API.
  */
 import { saveRestoredPlan, updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
-export { recordPlanEvent } from "../../plan-store/events.ts";
+import { recordPlanEvent as recordCheckoutPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
 import { readControllerRecord, writeControllerState } from "@runwield/plans/workflow-controller";
+
+export async function recordPlanEvent(...args: Parameters<typeof recordCheckoutPlanEvent>) {
+    return await recordCheckoutPlanEvent(...args);
+}
 
 export async function seedPlan(...args: Parameters<typeof saveRestoredPlan>) {
     return await saveRestoredPlan(...args);
@@ -28,7 +32,7 @@ export async function inspectPlanFixtureController(...args: Parameters<typeof re
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { getStoredPlanPath } from "../../plan-store.ts";
 import { withPlanLock, withPlanCatalogLock } from "@runwield/plans/checkout-locks";
-import { getTransitionJournalDir, getTransitionJournalPath } from "@runwield/plans/transition-journal";
+import { getTransitionJournalDir, getTransitionJournalPath } from "@runwield/plans/testing/checkout-transitions";
 import { controllerRecordPath } from "@runwield/plans/workflow-controller";
 /** Locate a deliberately retained legacy document for filesystem corruption/recovery fixtures. */
 export function legacyPlanFixturePath(...args: Parameters<typeof getStoredPlanPath>) {

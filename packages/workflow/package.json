@@ -44,6 +44,6 @@
         "@runwield/resources": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
-        "proper-lockfile": "4.1.2"
+        "@runwield/workflow-metrics-journal": "workspace:*"
     }
 }

@@ -2,7 +2,7 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { recordWorkflowOutcome } from "../../shared/workflow/outcome-observations.ts";
 import { agentRegistry } from "@runwield/agents";
 
-import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
+import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { buildPlanRecoveryUserMessage, buildValidationUserMessage } from "@runwield/workflow/decisions";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -32,12 +32,13 @@ import {
     settleDiscardedRecoveryAttempt,
 } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
-import { detachPlanExecution } from "../../plan-store/index.ts";
+import { detachPlanExecution } from "@runwield/plans/checkout-recovery";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 
-import { resetPlanExecutionMetadata } from "../../plan-store/index.ts";
+import { resetPlanExecutionMetadata } from "@runwield/plans/checkout-recovery";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanSessionSurface, RecoveryWorktreeContext } from "./plan-session-types.ts";
+import type { PlanSessionSurface } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { RecoveryFlowPlan, UnresolvedTransitionRecord } from "./plan-recovery-flow.ts";
 
 export type RecoveryActionOutcome =

@@ -35,7 +35,7 @@ import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
 import { controllerRecordPath, prepareControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { extractYaml } from "../front-matter.ts";
-import { runValidationOutcomeTransition } from "../../plan-store/transitions.ts";
+import { runValidationOutcomeTransition } from "@runwield/plans/testing/checkout-transitions";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "export const ready = false;\n" });
 

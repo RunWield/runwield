@@ -1,3 +1,7 @@
+import {
+    recordCommittedCheckoutTransition,
+    type CommittedCheckoutTransition,
+} from "@runwield/workflow-metrics-journal/checkout-transition";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { loadPlanActionEvidence } from "./workflow-action-observations.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
@@ -585,9 +589,7 @@ async function prepareSequenceReviewResult(
 }
 
 /** Commit against the original checkout while observing its membership and attempt evidence under locks. */
-export async function commitRetainedSequenceReview(
-    request: SequenceReviewCommit,
-): Promise<PackageSequenceReviewResult> {
+async function commitRetainedSequenceReview(request: SequenceReviewCommit): Promise<PackageSequenceReviewResult> {
     const { cwd, documents, toolCallId } = request;
     const intent = captureBatchOperation();
     if (intent) {
@@ -751,19 +753,13 @@ export function sequenceReviewCommitResult(
     };
 }
 
-export interface SequenceReviewCommitEvidence {
-    transitionId: string;
-    operation: string;
-    planId?: string;
-}
-
 interface PackageSequenceReviewResult {
     review: SequenceReviewResult;
-    commit?: SequenceReviewCommitEvidence;
+    commit?: Omit<CommittedCheckoutTransition, "planName">;
 }
 
 /** Commit one review against the admitted owner's complete Sequence under its Plan and catalog locks. */
-export async function commitPackageSequenceReview(request: SequenceReviewCommit): Promise<PackageSequenceReviewResult> {
+async function commitPackageSequenceReview(request: SequenceReviewCommit): Promise<PackageSequenceReviewResult> {
     const { cwd, documents, toolCallId } = request;
     const checked = checkSequenceReviewCommit(documents, request.decision);
     if ("rejected" in checked) return { review: checked.rejected };
@@ -884,4 +880,14 @@ export async function commitPackageSequenceReview(request: SequenceReviewCommit)
             },
         }),
     };
+}
+
+/** Apply the displayed Sequence decision under its owner and record a new commit before returning its handoff. */
+export async function commitSequenceReview(request: SequenceReviewCommit): Promise<SequenceReviewResult> {
+    const { review, commit } = currentPackageSelection()
+        ? await commitPackageSequenceReview(request)
+        : await commitRetainedSequenceReview(request);
+    if (commit)
+        await recordCommittedCheckoutTransition(request.cwd, { ...commit, planName: request.documents[0].planName });
+    return review;
 }

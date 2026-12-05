@@ -43,7 +43,8 @@ import {
     validatePlanExecutionPolicyForReadiness,
     validatePostExecutionDecision,
 } from "./plan-execution.ts";
-import { assertRecoveryWorktreeIsManaged, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
+import { assertRecoveryWorktreeIsManaged } from "./plan-recovery-worktree.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 
 interface ReviewableLoadedPlan {

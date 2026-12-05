@@ -62,7 +62,8 @@ import {
 } from "./plan-hold.ts";
 import { completeUserVerification } from "./user-verification-completion.ts";
 import { confirmChildFeatureDependencies, formatTopLevelPlanOption } from "./plan-epic-children.ts";
-import { reopenPlanForReview, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
+import { reopenPlanForReview } from "./plan-recovery-worktree.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
 import { isExecutablePlanStatus, isInValidation } from "@runwield/plans/lifecycle";
 import { getPlanContentStatus } from "../../shared/workflow/validation-engine.ts";

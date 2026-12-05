@@ -17,7 +17,7 @@ import { findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
-import { runPlanLifecycleEventTransition } from "../plan-store/transitions.ts";
+import { runPlanLifecycleEventTransition } from "@runwield/plans/testing/checkout-transitions";
 import { makePublicationOutcomeFixture } from "../shared/workflow/testing/publication-outcome-fixture.ts";
 import { runValidationPhase } from "../shared/workflow/validation.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";

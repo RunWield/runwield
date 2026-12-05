@@ -1,8 +1,8 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { PublicationAttempt } from "@runwield/workflow/publication";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { type PlanFrontMatter } from "@runwield/plans";
+import { type PlanFrontMatter } from "./index.ts";
 
 import { slugify } from "@runwield/project-runtime/retained-worktree-git";
 import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";

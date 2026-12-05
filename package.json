@@ -22,7 +22,8 @@
         "packages/session-runtime",
         "packages/tools",
         "packages/workflow",
-        "packages/workflow/publication-format"
+        "packages/workflow/publication-format",
+        "packages/workflow/metrics-journal"
     ],
     "trustedDependencies": [],
     "scripts": {

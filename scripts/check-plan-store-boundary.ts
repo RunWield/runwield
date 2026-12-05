@@ -330,12 +330,12 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutPlanUpdates]: ["savePlanProse", "updatePlanFrontMatter"],
         [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
         "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
-        "src/plan-store/events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
+        "packages/plans/checkout-lifecycle-events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
         [checkoutExecution]: ["updatePlanFrontMatter"],
-        "src/plan-store/recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
+        "packages/plans/checkout-recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
         "src/plan-store/sibling-scopes.ts": ["updatePlanFrontMatter"],
-        "src/plan-store/transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
+        "packages/plans/checkout-transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
         "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
     },
@@ -430,7 +430,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
         [retentionLegacyArchive]: ["getArchivedPlansDir", "projectRelativePath"],
         [retentionDirectory + "legacy-prune.ts"]: ["getArchivedPlansDir"],
-        "src/plan-store/transitions.ts": ["readLocalArchivedPlan"],
+        "packages/plans/checkout-transitions.ts": ["readLocalArchivedPlan"],
         [recordingBacklink]: ["readLocalArchivedPlan"],
     },
     [projectPlanArtifacts]: {
@@ -541,8 +541,52 @@ const receiptDrivers = new Set([
     "packages/plans/operation-receipts.ts",
     "packages/plans/collaboration-operation-receipts.ts",
 ]);
+const checkoutTransitionOperations = "packages/plans/checkout-transition-operations.ts";
+const checkoutTransitionQualification = "packages/plans/testing/checkout-transitions.ts";
+const transitionJournalAccess = "packages/plans/transition-journal-access.ts";
+const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
+    "src/plan-store/doctor.ts": ["getTransitionJournalDir"],
+    "src/plan-store/lifecycle-review.ts": ["recoverAcceptedSequenceReview", "recoverOwnerReviewAnswer"],
+};
+const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
+    "src/plan-store.ts": ["writePlanDocumentAndController"],
+    "src/plan-store/archiving.ts": ["runArchiveTransition", "TransitionResult"],
+    "src/plan-store/project-lifecycle.ts": ["runArchiveTransition"],
+    "src/plan-store/decomposition.ts": ["runEpicDecompositionFinalizeTransition"],
+    "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
+    "src/shared/workflow/planning-worktree.ts": ["runExecutionPreparationTransition"],
+    "src/shared/workflow/planning-worktree-refresh.ts": ["runExecutionPreparationTransition"],
+    "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
+    "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
+    "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
+    "src/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
+    "src/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
+    "src/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
+    "src/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
+    "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
+    "src/shared/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
+    "src/shared/workflow/state-transition.test.ts": [
+        "runArchiveTransition",
+        "runExecutionPreparationTransition",
+        "runRecoveryTransition",
+        "TransitionResult",
+    ],
+    "src/shared/workflow/workflow-transition-attribution.test.ts": [
+        "runArchiveTransition",
+        "runEpicDecompositionFinalizeTransition",
+        "runExecutionPreparationTransition",
+        "runRecoveryTransition",
+    ],
+};
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
+    checkoutTransitionOperations,
+    checkoutTransitionQualification,
+    transitionJournalAccess,
+    "packages/plans/checkout-transitions.ts",
+    "packages/plans/checkout-completion-family.ts",
+    "packages/plans/checkout-lifecycle-events.ts",
+    "packages/plans/checkout-recovery.ts",
     "packages/plans/work-records/checkout-sources.ts",
     recording,
     recordingAuthority,
@@ -578,11 +622,13 @@ const privateMembers = new Set([
     checkoutPlanRead,
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
+    "packages/plans/checkout-lock-access.ts",
     "packages/plans/individual-review.ts",
     "packages/plans/sequence-review.ts",
     "packages/plans/lifecycle-metadata.ts",
     "packages/plans/transition-journal.ts",
     "packages/plans/workflow-controller.ts",
+    "packages/plans/workflow-controller-access.ts",
     "packages/plans/retained-publication-completion.ts",
     "packages/plans/package-publication-coverage.ts",
     projectStoreSurface,
@@ -676,7 +722,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [recordingBacklink]: ["withLocalProjectAction"],
-    "src/plan-store/transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "packages/plans/checkout-transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
     "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
@@ -772,7 +818,7 @@ const lifecycleDrivers = new Set([
     "packages/plans/live-review.ts",
     "src/plan-store.ts",
     checkoutMutations,
-    "src/plan-store/events.ts",
+    "packages/plans/checkout-lifecycle-events.ts",
     "src/plan-store/archiving.ts",
     "src/plan-store/project-lifecycle.ts",
     "src/plan-store/lifecycle-review.ts",
@@ -1243,6 +1289,32 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        if (target === transitionJournalAccess) {
+            if (
+                specifier !== "@runwield/plans/transition-journal" ||
+                !isAllowedNamedImport(node, transitionJournalImports[file])
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Plan journals expose only the named diagnostic and review recovery operations.",
+                });
+            }
+            return;
+        }
+        if (target === checkoutTransitionOperations) {
+            if (
+                specifier !== "@runwield/plans/checkout-transitions" ||
+                !isAllowedNamedImport(node, checkoutTransitionImports[file])
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Checkout effects use only their named Plan transaction operations.",
+                });
+            }
+            return;
+        }
         if (
             retiredRetentionFacades.has(target) ||
             ([
@@ -1602,7 +1674,13 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
             const members = documents
                 ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult"]
-                : ["checkoutImplementation", "CheckoutImplementationSource"];
+                : [
+                      "checkoutImplementation",
+                      "CheckoutImplementationExecution",
+                      "CheckoutImplementationRequest",
+                      "CheckoutImplementationSettlement",
+                      "CommittedImplementationCheckpoint",
+                  ];
             if (
                 !file.startsWith("packages/plans/") &&
                 (specifier !== `@runwield/plans/${entry}` || !isAllowedNamedImport(node, members))
@@ -1794,6 +1872,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== publishedSources &&
             target !== pureSurface &&
             target !== transitionRecovery &&
+            !(
+                (target === "packages/plans/checkout-lifecycle-events.ts" ||
+                    target === "packages/plans/checkout-completion-family.ts" ||
+                    target === "packages/plans/checkout-recovery.ts") &&
+                specifier === target.replace("packages/", "@runwield/").replace(/\.ts$/, "")
+            ) &&
             ownerMember(target) &&
             !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&
             !isWorkflowSnapshotImport(file, target, node) &&

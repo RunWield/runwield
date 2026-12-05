@@ -14,7 +14,7 @@ import { CLI_BIN } from "../../constants.ts";
 import { isProjectPlan } from "@runwield/plans/format";
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
-import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
+import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
 import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -22,10 +22,11 @@ import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/
 import { formatCommitHeadsUp } from "./plan-presentation.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
-import { confirmWorktreeAction, hasWorktreeContext, resolveRecoveryWorktree } from "./plan-recovery-worktree.ts";
+import { confirmWorktreeAction, hasWorktreeContext } from "./plan-recovery-worktree.ts";
+import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { cleanupConfirmedCheckoutWorktree, settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { detachPlanExecution } from "../../plan-store/index.ts";
+import { detachPlanExecution } from "@runwield/plans/checkout-recovery";
 
 import { completeUserVerification } from "./user-verification-completion.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -454,8 +455,7 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
         );
         return false;
     }
-    const transitionValue = (transition.value || {}) as { value?: PlanFrontMatter };
-    const updatedAttrs = transitionValue.value as PlanFrontMatter;
+    const updatedAttrs = transition.value.value;
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
     const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
     if (refreshed) Object.assign(plan, refreshed);

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import { deepEqual, equal } from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
     inspectPlanStoreImports,
     inspectPlanFormatGraph,
@@ -44,7 +45,7 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
     );
     equal(
         inspectPlanStoreImports(
-            "src/plan-store/events.ts",
+            "packages/plans/checkout-lifecycle-events.ts",
             'import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";',
         ).length,
         0,
@@ -72,7 +73,7 @@ test("checkout workflow preparation has one public Plans entry point", () => {
 test("only named checkout write adapters can import their assigned write operations", () => {
     const entry = "@runwield/plans/checkout-plan-writes";
     for (const [file, source] of [
-        ["src/plan-store/events.ts", `import { updatePlanFrontMatter } from "${entry}";`],
+        ["packages/plans/checkout-lifecycle-events.ts", `import { updatePlanFrontMatter } from "${entry}";`],
         ["src/plan-store/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 0, source);
@@ -81,14 +82,76 @@ test("only named checkout write adapters can import their assigned write operati
         ["src/plan-store/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
         ["src/ui/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
         ["src/plan-store/index.ts", `export { updatePlanFrontMatter } from "${entry}";`],
-        ["src/plan-store/events.ts", `await import("${entry}");`],
+        ["packages/plans/checkout-lifecycle-events.ts", `await import("${entry}");`],
         [
-            "src/plan-store/transitions.ts",
-            'import { writeObservedCheckoutMarkdown } from "../../packages/plans/checkout-markdown.ts";',
+            "packages/plans/checkout-transitions.ts",
+            'import { writeObservedCheckoutMarkdown } from "./checkout-markdown.ts";',
         ],
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }
+});
+
+test("checkout transaction hosts only import their named effects and qualification stays private", () => {
+    const entry = "@runwield/plans/checkout-transitions";
+    const qualification = "@runwield/plans/testing/checkout-transitions";
+    for (const [file, source] of [
+        ["src/shared/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        [
+            "src/shared/workflow/state-transition.test.ts",
+            `import { runPlanFrontMatterTransition } from "${qualification}";`,
+        ],
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 0, source);
+    }
+    for (const [file, source] of [
+        ["src/shared/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
+        ["src/ui/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        ["src/shared/workflow/execution-start.ts", `await import("${entry}");`],
+        ["src/plan-store/index.ts", `export { runRecoveryTransition } from "${entry}";`],
+        ["src/tools/example.ts", `import { runPlanFrontMatterTransition } from "${qualification}";`],
+        [
+            "src/tools/example.ts",
+            'import { runPlanFrontMatterTransition } from "../../packages/plans/checkout-transitions.ts";',
+        ],
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
+});
+
+test("Plan journals expose diagnosis and review recovery without raw writers", async () => {
+    const entry = "@runwield/plans/transition-journal";
+    equal(
+        inspectPlanStoreImports("src/plan-store/doctor.ts", `import { getTransitionJournalDir } from "${entry}";`)
+            .length,
+        0,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "src/plan-store/lifecycle-review.ts",
+            `import { recoverOwnerReviewAnswer, recoverAcceptedSequenceReview } from "${entry}";`,
+        ).length,
+        0,
+    );
+    for (const member of [
+        "writeJournal",
+        "removeJournal",
+        "compensateSequenceMetadata",
+        "runSequenceReviewTransition",
+    ]) {
+        const source = `import { ${member} } from "${entry}";`;
+        equal(inspectPlanStoreImports("src/plan-store/doctor.ts", source).length, 1, source);
+    }
+    equal(
+        inspectPlanStoreImports("src/tools/example.ts", `import { getTransitionJournalDir } from "${entry}";`).length,
+        1,
+    );
+    equal(
+        Object.keys(await import("@runwield/plans/transition-journal"))
+            .sort()
+            .join(","),
+        "getTransitionJournalDir,recoverAcceptedSequenceReview,recoverOwnerReviewAnswer",
+    );
 });
 
 test("applications import Plan catalog types through the package entry", () => {
@@ -162,7 +225,11 @@ test("direct lifecycle writes cannot be reexported through the Plan store", () =
         1,
     );
     equal(inspectPlanStoreImports(surface, 'export * from "./checkout-mutations.ts";').length, 1);
-    equal(inspectPlanStoreImports(surface, 'export { recordPlanEvent } from "./events.ts";').length, 1);
+    equal(
+        inspectPlanStoreImports(surface, 'export { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";')
+            .length,
+        1,
+    );
     equal(
         inspectPlanStoreImports(surface, 'export { serializePlanReviewVersion } from "./lifecycle-review.ts";').length,
         1,
@@ -181,7 +248,7 @@ test("direct lifecycle writes cannot be reexported through the Plan store", () =
 test("the Plan facade rejects aliased or private owner exports", () => {
     const facade = "src/plan-store/index.ts";
     const forbidden = [
-        'import { recordPlanEvent as event } from "./events.ts"; export { event as write };',
+        'import { recordPlanEvent as event } from "@runwield/plans/checkout-lifecycle-events"; export { event as write };',
         'export { applyWorkflowPlanEvent as event } from "./project-lifecycle.ts";',
         'export { archiveSavedPlan as archive } from "./archiving.ts";',
         'export { archivePlanPackage } from "@runwield/plans/package-storage";',
@@ -213,10 +280,8 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "project-plan-files",
         "package-storage",
         "checkout-locks",
-        "checkout-rollback",
         "checkout-plan-read",
         "workflow-controller",
-        "transition-journal",
         "lifecycle-metadata",
         "individual-review",
         "sequence-review",
@@ -228,6 +293,46 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, entry);
         equal(inspectPlanStoreImports("packages/plans/index.ts", source).length, 1, entry);
     }
+});
+
+interface PlansPackageManifest {
+    exports: Record<string, string>;
+}
+
+test("native lock and controller entry points expose only the operations their adapters use", async () => {
+    deepEqual(Object.keys(await import("@runwield/plans/checkout-locks")).sort(), [
+        "withOrderedTransitionResources",
+        "withPlanCatalogLock",
+        "withPlanLock",
+    ]);
+    deepEqual(Object.keys(await import("@runwield/plans/workflow-controller")).sort(), [
+        "assertControllerDocumentAvailable",
+        "controllerRecordPath",
+        "inspectControllerDocumentWorktrees",
+        "inspectControllerView",
+        "listControllerDocumentWorktrees",
+        "prepareControllerView",
+        "readControllerRecord",
+        "writeControllerState",
+    ]);
+    const manifest: PlansPackageManifest = JSON.parse(
+        await readFile(new URL("../packages/plans/package.json", import.meta.url), "utf8"),
+    );
+    equal(Object.hasOwn(manifest.exports, "./checkout-rollback"), false);
+    for (const source of [
+        'import { restoreOwnPlanWrite } from "../../packages/plans/checkout-rollback.ts";',
+        'import { restoreOwnControllerWrite, withControllerWriteTracking } from "../../packages/plans/workflow-controller.ts";',
+        'import { transitionResourceKey, withCheckoutPlanLock, withCheckoutCatalogLock } from "../../packages/plans/checkout-locks.ts";',
+    ]) {
+        equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1, source);
+    }
+    equal(
+        inspectPlanStoreImports(
+            "src/plan-store/review.ts",
+            'import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";',
+        ).length,
+        0,
+    );
 });
 
 test("checkout execution reads only its two controller queries", () => {
@@ -1034,6 +1139,19 @@ test("retained execution document evidence has one Plans entry point", async () 
         "matchesSealedRecordingEvidence",
         "recoverSealedFormatting",
     ]);
+});
+
+test("checkout implementation settlement and its types have one Plans entry point", () => {
+    const consumer = "packages/workflow/implementation-checkpoint.ts";
+    const entry = "@runwield/plans/checkout-implementation";
+    const grouped = `import { checkoutImplementation, type CheckoutImplementationExecution, type CheckoutImplementationRequest, type CheckoutImplementationSettlement, type CommittedImplementationCheckpoint } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const source of [
+        grouped.replace(entry, "../plans/checkout-implementation.ts"),
+        `import { settleImplementation } from "${entry}";`,
+        `export * from "${entry}";`,
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
 });
 
 test("checkout Plan publication has one owner entry point", async () => {

@@ -74,19 +74,18 @@
         "./individual-review": "./individual-review.ts",
         "./sequence-review": "./sequence-review.ts",
         "./lifecycle-metadata": "./lifecycle-metadata.ts",
-        "./transition-journal": "./transition-journal.ts",
+        "./transition-journal": "./transition-journal-access.ts",
         "./transition-recovery": "./transition-recovery.ts",
         "./project-plan-read-access": "./project-plan-read-access.ts",
         "./checkout-execution": "./checkout-execution.ts",
         "./checkout-execution-documents": "./checkout-execution-documents.ts",
         "./checkout-implementation": "./checkout-implementation.ts",
-        "./checkout-locks": "./checkout-locks.ts",
-        "./checkout-rollback": "./checkout-rollback.ts",
+        "./checkout-locks": "./checkout-lock-access.ts",
         "./checkout-plan-updates": "./checkout-plan-updates.ts",
         "./checkout-plan-writes": "./checkout-plan-writes.ts",
         "./checkout-plan-read": "./checkout-plan-read.ts",
         "./workflow-observations": "./workflow-observations.ts",
-        "./workflow-controller": "./workflow-controller.ts",
+        "./workflow-controller": "./workflow-controller-access.ts",
         "./live-review": "./live-review.ts",
         "./retained-plan-review": "./retained-plan-review.ts",
         "./catalog-lifecycle": "./catalog-lifecycle.ts",
@@ -94,7 +93,13 @@
         "./work-records": "./work-records.ts",
         "./work-record-index": "./work-record-index.ts",
         "./work-record-mnemoteca": "./work-record-mnemoteca.ts",
-        "./work-record-files": "./work-record-files.ts"
+        "./work-record-files": "./work-record-files.ts",
+        "./checkout-transitions": "./checkout-transition-operations.ts",
+        "./checkout-recovery": "./checkout-recovery.ts",
+        "./checkout-recovery-source": "./checkout-recovery-source.ts",
+        "./checkout-lifecycle-events": "./checkout-lifecycle-events.ts",
+        "./checkout-completion-family": "./checkout-completion-family.ts",
+        "./testing/checkout-transitions": "./testing/checkout-transitions.ts"
     },
     "dependencies": {
         "@runwield/parsing": "workspace:*",
@@ -106,6 +111,7 @@
         "@runwield/resources": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
-        "quikdown": "1.2.23"
+        "quikdown": "1.2.23",
+        "@runwield/workflow-metrics-journal": "workspace:*"
     }
 }

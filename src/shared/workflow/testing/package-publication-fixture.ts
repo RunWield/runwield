@@ -1,5 +1,5 @@
 import { equal, ok } from "node:assert/strict";
-import { stageValidationPassedInExecutionWorktree } from "../../../plan-store/index.ts";
+import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
 import { recordPlanEvent } from "../../testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";

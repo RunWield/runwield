@@ -8,7 +8,7 @@ import type { ProjectPlanDocument } from "@runwield/plans/store";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import type { PlanAuthoringInput } from "@runwield/plans/store";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { recordPlanEvent, type RecordPlanEventRequest } from "./events.ts";
+import { recordPlanEvent, type RecordPlanEventRequest } from "@runwield/plans/checkout-lifecycle-events";
 import { validatedRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 type SubmissionPlan = NonNullable<CheckoutPlanLocation["plan"]>;

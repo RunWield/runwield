@@ -41,7 +41,7 @@ import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
 import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
-import { stageValidationPassedInExecutionWorktree } from "../../plan-store/index.ts";
+import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 import {
     shouldContinueParentEpicAfterValidation,
     buildValidationUserMessage,

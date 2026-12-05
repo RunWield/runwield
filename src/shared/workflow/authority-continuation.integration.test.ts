@@ -28,7 +28,7 @@ import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { prepareSessionPlanningWorktree } from "./session-planning-worktree.ts";
-import { findCompletionSiblings, prepareCompletionSiblings } from "../../plan-store/index.ts";
+import { findCompletionSiblings, prepareCompletionSiblings } from "@runwield/plans/checkout-completion-family";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// app\n" });
 

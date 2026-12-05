@@ -2,21 +2,25 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
-import { applyIndividualReview, type IndividualReviewDecisionOptions } from "@runwield/plans/individual-review";
+import {
+    applyIndividualReview,
+    type IndividualReviewDecisionOptions,
+    type RetainedReviewObservation,
+    type RetainedReviewReplayEvidence,
+} from "@runwield/plans/individual-review";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 import { checkoutPlanAccess, type PlanAccess } from "@runwield/plans/checkout-access";
 
-import { recordPlanEvent } from "./events.ts";
-import { recordReviewTransitionOutcome } from "./transitions.ts";
+import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
 import type { SharedPlanReviewActionResult } from "@runwield/plans/operation-receipts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 export interface SharedPlanReviewActionOptions extends IndividualReviewDecisionOptions {
     packageSelection?: PlanAccess;
-    retainedReplay?: { required: boolean; refreshed: boolean };
+    retainedReplay?: RetainedReviewReplayEvidence;
 }
 
-const checkoutReviewObservation = {
+const checkoutReviewObservation: RetainedReviewObservation = {
     async admitCheckout(cwd: string, planName: string) {
         await checkoutWorkflowPreparation.prepareWorkflow(cwd, planName);
         const location = await checkoutPlanLocations.resolve(cwd, planName);
@@ -48,9 +52,7 @@ export async function applySharedPlanReviewDecision(
 async function applySharedPlanReviewDecisionInScope(
     options: SharedPlanReviewActionOptions,
 ): Promise<SharedPlanReviewActionResult> {
-    const { result, commit } = await applyIndividualReview(options, checkoutReviewObservation, options.retainedReplay);
-    if (commit) await recordReviewTransitionOutcome(commit.projectRoot, options.planName, commit, commit.attemptId);
-    return result;
+    return await applyIndividualReview(options, checkoutReviewObservation, options.retainedReplay);
 }
 
 /** Bind approval, readiness and the returned revision under the same owner locks. */

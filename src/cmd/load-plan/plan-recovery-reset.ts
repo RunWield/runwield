@@ -2,10 +2,10 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { createHash } from "node:crypto";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "../../plan-store/index.ts";
+import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "@runwield/plans/checkout-recovery";
 
 import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
-import { runPlanRecoveryEffects } from "../../plan-store/index.ts";
+import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "@runwield/workflow/decisions";
 import { restoreRetainedCheckout, retireLostCheckout } from "@runwield/project-runtime/retained-recovery";
 import { restoreWorktreeTree } from "@runwield/project-runtime/git-snapshot";
@@ -22,22 +22,8 @@ import {
 import { executeReadyPlanWithRepair } from "./plan-execution.ts";
 import { retainedWorktreeReference } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { RecoveryWorktreeContext } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { RecoveryActionContext, RecoveryActionOutcome } from "./plan-recovery-actions.ts";
-
-interface RecoveryPlanTransitionValue {
-    value?: PlanFrontMatter;
-}
-
-interface RecoveryRecreateTransitionResult {
-    attrs: PlanFrontMatter;
-    worktree: RecoveryWorktreeContext;
-}
-
-interface RecoveryRecreateTransitionValue {
-    value?: RecoveryRecreateTransitionResult;
-}
 
 type RecoveryExecutionContext = Pick<
     RecoveryActionContext,
@@ -95,8 +81,7 @@ export async function resetRecoveryPlan(
         if (transition.status !== "committed") {
             throw transitionFailureError(transition, `Recovery reset transaction failed for ${plan.planName}.`);
         }
-        const transitionValue = (transition.value || {}) as RecoveryPlanTransitionValue;
-        plan.attrs = transitionValue.value as PlanFrontMatter;
+        plan.attrs = transition.value.value;
         context.worktreeContext = null;
         uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "reset_done" }), false, "RunWield");
         await context.recordRecoveryResult("reset", "metadata_only", { gitState: gitState });
@@ -142,8 +127,7 @@ export async function resetRecoveryPlan(
         if (resetTransition.status !== "committed") {
             throw transitionFailureError(resetTransition, `Recovery reset transaction failed for ${plan.planName}.`);
         }
-        const resetTransitionValue = (resetTransition.value || {}) as RecoveryPlanTransitionValue;
-        plan.attrs = { ...plan.attrs, ...resetTransitionValue.value, status: "ready_for_work" };
+        plan.attrs = { ...plan.attrs, ...resetTransition.value.value, status: "ready_for_work" };
     }
     return await executeRecreatedRecovery(context);
 }
@@ -265,12 +249,8 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
         if (transition.status !== "committed") {
             throw new Error(transition.message || `Recovery recreate transaction failed for ${plan.planName}.`);
         }
-        const transitionValue = (transition.value || {}) as RecoveryRecreateTransitionValue;
-        plan.attrs = transitionValue.value?.attrs as PlanFrontMatter;
-        const recreated = transitionValue.value?.worktree;
-        if (!recreated) {
-            throw new Error(`Recovery recreate transaction returned no worktree for ${plan.planName}.`);
-        }
+        const { attrs, worktree: recreated } = transition.value.value;
+        plan.attrs = attrs;
         if (!recreated.path) throw new Error(`Recreated worktree has no path for ${plan.planName}.`);
         const refreshedPlan = await checkoutPlanDocuments.open(recreated.path).load(plan.planName);
         if (refreshedPlan?.revision) {

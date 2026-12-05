@@ -5,7 +5,7 @@ import {
     restoreRetainedCheckout,
     type RetainedWorktreeReference,
 } from "@runwield/project-runtime/retained-recovery";
-import type { RecoveryWorktreeContext } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 
 /** Preserve the attempt identity after confirmed discard, including retained rescue branches. */
 export async function settleDiscardedRecoveryAttempt(

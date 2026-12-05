@@ -1,3 +1,4 @@
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -13,13 +14,16 @@ import { workflowValidationContext } from "@runwield/workflow/validation-executi
 import {
     runArchiveTransition,
     runEpicDecompositionFinalizeTransition,
-    runPlanLifecycleEventTransition,
+    runExecutionPreparationTransition,
     runRecoveryTransition,
+} from "@runwield/plans/checkout-transitions";
+import {
+    runImplementationCheckpointTransition,
+    runPlanLifecycleEventTransition,
     runReviewReopenTransition,
     runSequenceReviewTransition,
     runValidationOutcomeTransition,
-} from "../../plan-store/transitions.ts";
-import { runExecutionPreparationTransition, runImplementationCheckpointTransition } from "../../plan-store/index.ts";
+} from "@runwield/plans/testing/checkout-transitions";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
 import { applySharedPlanReviewDecision } from "../../plan-store/review.ts";
 
@@ -124,7 +128,7 @@ const transitions = [
             runEpicDecompositionFinalizeTransition({
                 ...options,
                 projectRoot,
-                resources: [{ kind: "plan", id: "demo" }],
+                childPlanNames: [],
                 finalize: () => Promise.resolve({ childNames: [] }),
             }),
     },
@@ -166,6 +170,52 @@ for (const transition of transitions) {
         });
     });
 }
+
+test("Plans and Workflow use the same consent and event identity for a committed checkout transition", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const fixture = await makePublicationOutcomeFixture(projectRoot);
+        try {
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const prepare = () =>
+                    runExecutionPreparationTransition({
+                        ...options,
+                        projectRoot,
+                        expectedPlanEvent: false,
+                        prepare: () => Promise.resolve(),
+                    });
+                await setCustomSetting("workflowMetrics", false, "project", projectRoot);
+                const disabled = await prepare();
+                assertEquals(disabled.status, "committed");
+                assertEquals((await readMetrics()).length, 0);
+
+                await setCustomSetting("workflowMetrics", true, "project", projectRoot);
+                const committed = await prepare();
+                assertEquals(committed.status, "committed");
+                const replay = await workflowMetrics.outcomes.recordWithAttempt(projectRoot, {
+                    category: "recovery",
+                    event: "workflow_transition_committed",
+                    operation: committed.operation,
+                    operationId: committed.transitionId,
+                    transitionId: committed.transitionId,
+                    attemptId: options.worktreeId,
+                    planName: options.planName,
+                    outcome: "succeeded",
+                });
+                assertEquals(replay.persisted, true);
+                const rows = (await readMetrics()).filter((row) => row.event === "workflow_transition_committed");
+                assertEquals(rows.length, 1);
+                assertEquals(rows[0].eventId, workflowMetrics.outcomes.eventId(rows[0].event, committed.transitionId));
+                assertEquals([rows[0].attemptId, rows[0].planId], ["attempt-demo", "plan-demo"]);
+                assertEquals(
+                    [rows[0].planName, rows[0].managedSessionId, rows[0].segmentId],
+                    [undefined, undefined, undefined],
+                );
+            });
+        } finally {
+            await fixture.dispose();
+        }
+    });
+});
 
 test("restored execution Plan observation retains its committed attempt Plan association", async () => {
     await withWorkflowMetricsFixture(async (metrics) => {

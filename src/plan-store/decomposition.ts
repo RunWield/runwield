@@ -9,9 +9,9 @@ import { writePlanMarkdownWithRevision } from "@runwield/plans/checkout-plan-wri
 import { resolveChildPlanNames, type PlanWriteOptions } from "../plan-store.ts";
 import { withPlanCatalogLock } from "@runwield/plans/checkout-locks";
 import { isPlannedChangeClassification, isEpicPlan } from "@runwield/plans/format";
-import { recordPlanEvent } from "./events.ts";
+import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";
 import { authorPackageChildren } from "./children.ts";
-import { runEpicDecompositionFinalizeTransition } from "./transitions.ts";
+import { runEpicDecompositionFinalizeTransition } from "@runwield/plans/checkout-transitions";
 interface PlanChildSnapshot {
     name: string;
     path: string;
@@ -223,25 +223,14 @@ export async function finalizePlanDecomposition(
               const transition = await runEpicDecompositionFinalizeTransition({
                   projectRoot: cwd,
                   planName,
-                  resources: [
-                      { kind: "catalog" },
-                      { kind: "plan", id: planName },
-                      ...existingChildNames.map((name) => ({
-                          kind: "plan" as const,
-                          id: name,
-                      })),
-                      ...plannedChildNames.map((name) => ({
-                          kind: "plan" as const,
-                          id: name,
-                      })),
-                  ],
+                  childPlanNames: [...existingChildNames, ...plannedChildNames],
                   finalize: async () => await runFinalizeBody(),
               });
               if (transition.status !== "committed") {
                   throw new Error(transition.message || `Epic decomposition transaction failed for ${planName}.`);
               }
               return {
-                  ...(transition.value as Awaited<ReturnType<typeof runFinalizeBody>>),
+                  ...transition.value,
                   source: "checkout" as const,
               };
           });
