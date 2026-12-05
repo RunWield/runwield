@@ -67,7 +67,7 @@ At the December 4 main checkpoint `0d1809d81`, Workflow had 14 direct production
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
 traces imports and type references from their source and tests to root `src/` and checks production package
-cycles. Plans owns the Project Plan Store, including the Work Record collection and derived index, checked checkout
+cycles. Plans owns the Project Plan Store, including the Work Record collection, explicit import and derived index, checked checkout
 document reads, and published Plan and Work Record source reads. Workflow owns publication transitions and receipts.
 The application resolves command checkouts, admits Projects for host operations, supplies authenticated SSH transport,
 and wires local search. [Boundary check](../../scripts/check-package-boundaries.ts) · [Work Records](#work-records) ·
@@ -591,6 +591,25 @@ A document includes its typed front matter, title, summary, sections, body, orig
 
 Plans implements the bound collection, its passive checkout and registration adapters, and its retained checkout reads.
 The filesystem collection uses one Markdown format and case-insensitive ID lookup across hosts. The same driver reads a mounted root. Plans stores creation receipts and recognizes interrupted legacy creation by its original identity and result. [Collection](../../packages/plans/project-store-collections.ts) · [Filesystem driver](../../packages/plans/work-record-files.ts)
+
+#### Explicit Work Record import
+
+`checkoutWorkRecords.import(checkout, selection, mnemotecaPort)` from `@runwield/plans/checkout-work-records`
+opens the personal owner without a selected Plan. The caller supplies the selected file or directory and the Mnemoteca
+process port. Relative paths resolve from the checkout. With an existing owner scope, the selected checkout must
+match that scope. A home registration without a checkout cannot import. The CLI owns arguments and prints the returned paths and
+warnings. [Checkout interface](../../packages/plans/checkout-work-records.ts) · [CLI](../../src/cmd/wr/index.ts)
+
+Plans accepts regular Markdown files and rejects symlinks, including symlinks in the selected path's ancestors.
+It preserves the input bytes, identity, and status. A retry reuses identical canonical content and repairs missing
+source-location evidence. Conflicting content for the same ID leaves the canonical document intact.
+For a directory, Plans processes immediate Markdown files in filename order. A file error ends the operation
+and names the failed path. Earlier imports remain committed and later files are left for a retry.
+
+Each returned `WorkRecordImportResult` contains the saved `recordId`, canonical `path`, and an optional
+`indexWarning`. Plans skips pending-verification records when indexing. It saves the record and source location
+before indexing, so a warning can be retried by importing the same file again.
+[Import driver](../../packages/plans/work-records/import.ts) · [Import scenarios](../../src/shared/work-records/package-import.test.ts)
 
 #### Recorder generation and explicit retry
 

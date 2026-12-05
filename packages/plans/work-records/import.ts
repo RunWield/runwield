@@ -1,20 +1,52 @@
-import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
-/** Byte-preserving explicit import and durable record locations, independent of the derived index. */
 import fs from "node:fs/promises";
-import { basename, join, relative, resolve, isAbsolute } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { withLocalProjectAction } from "../local-plan-owner.ts";
+import { currentWorkRecordOwner, withWorkRecordMutation, withWorkRecordOwner } from "../work-record-files.ts";
+import type { WorkRecordMnemotecaPort } from "../work-record-mnemoteca.ts";
 import {
     listWorkRecords,
     restoreWorkRecordDocument,
     retainWorkRecordLocation,
     workRecordDigest,
-} from "@runwield/plans/work-record-store";
-import { currentWorkRecordOwner, withWorkRecordMutation } from "@runwield/plans/work-record-files";
-import { workRecordIndex, type WorkRecordIndexOptions } from "@runwield/plans/work-record-index";
+} from "../work-record-store.ts";
+import { documents } from "./documents.ts";
+import { syncWorkRecordToIndex } from "./index-storage.ts";
 
-export async function importWorkRecords(cwd: string, selection: string, options: WorkRecordIndexOptions) {
+/** The persisted identity and path for one selected file. */
+export interface WorkRecordImportResult {
+    recordId: string;
+    path: string;
+    /** Index write failure after the canonical record and its source location were saved. */
+    indexWarning?: string;
+}
+
+/** Import explicitly selected Markdown into the personal owner for this checkout. */
+export async function importWorkRecords(
+    cwd: string,
+    selection: string,
+    mnemotecaPort: WorkRecordMnemotecaPort,
+): Promise<WorkRecordImportResult[]> {
+    const run = () => importInOwner(cwd, selection, mnemotecaPort);
     const owner = currentWorkRecordOwner();
+    return owner ? await withWorkRecordOwner(cwd, owner, run) : await withLocalProjectAction(cwd, run);
+}
+
+async function importInOwner(
+    cwd: string,
+    selection: string,
+    mnemotecaPort: WorkRecordMnemotecaPort,
+): Promise<WorkRecordImportResult[]> {
+    const owner = projects.home.current() ?? currentWorkRecordOwner();
     if (!owner) throw new Error("Work Record import requires explicit personal-store admission.");
+    const checkout = projects.home.requireCheckout(owner);
+    const selected = projects.checkout.inspect(cwd);
+    if (
+        selected.kind !== "existing" ||
+        selected.identity.checkoutId !== checkout.checkoutId ||
+        selected.identity.checkoutRoot !== checkout.checkoutRoot
+    )
+        throw new Error("Work Record import must use the admitted checkout.");
     const source = resolve(cwd, selection);
     // External inputs are provenance only. Never follow symlinks, including ancestor links.
     for (let cursor = source; ; cursor = resolve(cursor, "..")) {
@@ -28,7 +60,7 @@ export async function importWorkRecords(cwd: string, selection: string, options:
               .sort()
               .map((name) => join(source, name))
         : [source];
-    const results = [];
+    const results: WorkRecordImportResult[] = [];
     for (const path of paths) {
         try {
             const file = await fs.lstat(path);
@@ -36,7 +68,7 @@ export async function importWorkRecords(cwd: string, selection: string, options:
                 throw new Error("Expected a regular Markdown file.");
             const bytes = await fs.readFile(path);
             const markdown = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-            const parsed = workRecords.documents.parse(markdown, { path, relativePath: basename(path) });
+            const parsed = documents.parse(markdown, { path, relativePath: basename(path) });
             const record = await withWorkRecordMutation(async () => {
                 const existing = (await listWorkRecords(cwd)).filter(
                     (item) => item.attrs.recordId.toLowerCase() === parsed.attrs.recordId.toLowerCase(),
@@ -51,10 +83,7 @@ export async function importWorkRecords(cwd: string, selection: string, options:
                         fileName: basename(path),
                         markdown,
                     }));
-                const repoPath = relative(projects.home.requireCheckout(owner).checkoutRoot, path).replaceAll(
-                    "\\",
-                    "/",
-                );
+                const repoPath = relative(checkout.checkoutRoot, path).replaceAll("\\", "/");
                 const contained = !isAbsolute(repoPath) && repoPath !== ".." && !repoPath.startsWith("../");
                 await retainWorkRecordLocation(record.attrs.recordId, {
                     kind: "import",
@@ -66,11 +95,11 @@ export async function importWorkRecords(cwd: string, selection: string, options:
             });
             let indexWarning: string | undefined;
             try {
-                await workRecordIndex.sync(cwd, record, options);
+                await syncWorkRecordToIndex(cwd, record, { mnemotecaPort });
             } catch (error) {
                 indexWarning = error instanceof Error ? error.message : String(error);
             }
-            results.push({ record, indexWarning });
+            results.push({ recordId: record.attrs.recordId, path: record.path, indexWarning });
         } catch (error) {
             throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
         }

@@ -682,7 +682,6 @@ test("retry after canonical unlink clears the old index and copy locations befor
         const { previewRecordRetention, confirmRetention } = await import("../../plan-store/index.ts");
         const { setCustomSetting } = await import("../settings.ts");
         const { readWorkRecordLocations } = await import("@runwield/plans/work-record-store");
-        const { importWorkRecords } = await import("./import.ts");
         const options = { mnemotecaPort: createWorkRecordMnemotecaFixture() };
         await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
         await withWorkRecordOwner(f.root, f.identity, async () => {
@@ -690,7 +689,7 @@ test("retry after canonical unlink clears the old index and copy locations befor
             const attrs = recordAttrs();
             const markdown = workRecords.documents.format(attrs, recordBody);
             await fs.writeFile(path, markdown);
-            const [{ record }] = await importWorkRecords(f.root, path, options);
+            const [record] = await checkoutWorkRecords.import(f.root, path, options.mnemotecaPort);
             const oldLocations = await readWorkRecordLocations(attrs.recordId);
             const [approved] = (await previewRecordRetention(f.root)).due;
             const owner = workRecordOwnerLayout()!;
@@ -721,7 +720,7 @@ test("retry after canonical unlink clears the old index and copy locations befor
                 join(owner.internal, "locations", attrs.recordId + ".json"),
                 JSON.stringify(oldLocations),
             );
-            await importWorkRecords(f.root, replacement, options);
+            await checkoutWorkRecords.import(f.root, replacement, options.mnemotecaPort);
             await confirmRetention(f.root, "records", approved.token, options.mnemotecaPort);
             const locations = (await readWorkRecordLocations(attrs.recordId))?.locations;
             equal(locations?.length, 1);
@@ -746,7 +745,6 @@ test(
             const { previewRecordRetention, confirmPruneRequest, pendingPruneRequest } =
                 await import("../../plan-store/index.ts");
             const { setCustomSetting } = await import("../settings.ts");
-            const { importWorkRecords } = await import("./import.ts");
             const port = createWorkRecordMnemotecaFixture();
             await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "project", f.root);
             await fs.mkdir(directory);
@@ -755,7 +753,7 @@ test(
                 const attrs = recordAttrs({ createdAt: "2001-01-01T00:00:00Z" });
                 const markdown = workRecords.documents.format(attrs, recordBody);
                 await fs.writeFile(path, markdown);
-                await importWorkRecords(f.root, path, { mnemotecaPort: port });
+                await checkoutWorkRecords.import(f.root, path, port);
                 await restoreWorkRecordDocument(f.root, recordAttrs({ createdAt: "2000-01-01T00:00:00Z" }), recordBody);
                 const approved = (await previewRecordRetention(f.root)).due.map(({ recordId, token }) => ({
                     label: recordId,

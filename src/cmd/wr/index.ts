@@ -6,7 +6,6 @@ import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import { previewRecordRetention, pendingPruneRequest, confirmPruneRequest } from "../../plan-store/index.ts";
 import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work-record-files";
-import { importWorkRecords } from "../../shared/work-records/import.ts";
 /**
  * @module cmd/wr
  * List, search, read, index, and backfill canonical Work Records.
@@ -255,8 +254,8 @@ async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordC
 
     if (subcommand === "import") {
         if (rest.length !== 1 || rest[0].startsWith("-")) throw new Error("Usage: wld wr import <path>");
-        for (const result of await importWorkRecords(getCwd(), rest[0], { mnemotecaPort })) {
-            console.log(`[RunWield] Imported Work Record: ${result.record.path}`);
+        for (const result of await checkoutWorkRecords.import(getCwd(), rest[0], mnemotecaPort)) {
+            console.log(`[RunWield] Imported Work Record: ${result.path}`);
             if (result.indexWarning) console.log(`[RunWield] Index warning: ${result.indexWarning}`);
         }
         return;

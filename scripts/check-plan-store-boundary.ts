@@ -22,6 +22,7 @@ const projectStoreBinding = "packages/plans/project-store-binding.ts";
 const projectWorkflowScope = "packages/plans/project-workflow-scope.ts";
 const checkoutWorkRecords = "packages/plans/checkout-work-records.ts";
 const workRecordBackfill = "packages/plans/work-records/backfill.ts";
+const workRecordImport = "packages/plans/work-records/import.ts";
 const workRecordEligibility = "packages/plans/work-records/eligibility.ts";
 const recording = "packages/plans/work-records/recording.ts";
 const recordingAuthority = "packages/plans/work-records/recording-authority.ts";
@@ -36,6 +37,7 @@ const checkoutWorkRecordExports = [
     "WorkRecordBackfillSkipped",
     "WorkRecordBackfillSource",
     "WorkRecordBackfillSourceKind",
+    "WorkRecordImportResult",
     "WorkRecordSkipReason",
     "WorkRecordRecorder",
     "WorkRecordRecorderResult",
@@ -165,11 +167,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/retention.ts": ["withWorkRecordMutation"],
     "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     [recordGeneration]: ["currentWorkRecordOwner", "requireOwnedWorkRecordFiles", "workRecordFiles"],
-    "src/shared/work-records/import.ts": [
-        "currentWorkRecordOwner",
-        "requireOwnedWorkRecordFiles",
-        "withWorkRecordMutation",
-    ],
+    [workRecordImport]: ["currentWorkRecordOwner", "withWorkRecordMutation", "withWorkRecordOwner"],
     [workRecordIndexStorage]: ["workRecordOwnerLayout"],
     "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
     "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
@@ -502,6 +500,7 @@ const privateMembers = new Set([
     recordingBacklink,
     recordGeneration,
     packageRecording,
+    workRecordImport,
     checkoutWorkRecords,
     checkoutWorktreeRegistry,
     workRecordStore,
@@ -630,6 +629,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkRecords]: ["withLocalProjectAction"],
     [workRecordBackfill]: ["inspectLocalHomeStore", "readLocalHomeStore"],
+    [workRecordImport]: ["withLocalProjectAction"],
     "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
     "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
@@ -970,28 +970,33 @@ function isAllowedNamedImport(specifier: ts.Node, allowed: readonly string[] | u
     );
 }
 
+function isWorkRecordProcessFixtureImport(file: string, specifier: ts.Node, member: string): boolean {
+    if (file !== workRecordProcessFixture) return false;
+    const statement = specifier.parent;
+    // The fixture installs its filesystem mock before loading the checkout operations.
+    if (!ts.isCallExpression(statement) || statement.expression.kind !== ts.SyntaxKind.ImportKeyword) return false;
+    const awaited = statement.parent;
+    if (!ts.isAwaitExpression(awaited)) return false;
+    const declaration = awaited.parent;
+    if (!ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name)) return false;
+    const [binding, ...rest] = declaration.name.elements;
+    return (
+        !!binding &&
+        rest.length === 0 &&
+        !binding.dotDotDotToken &&
+        ts.isIdentifier(binding.name) &&
+        binding.name.text === member &&
+        !binding.propertyName
+    );
+}
+
 function isWorkRecordFilesImport(file: string, specifier: ts.Node): boolean {
     const statement = specifier.parent;
     if (ts.isLiteralTypeNode(statement) && ts.isImportTypeNode(statement.parent)) {
         const { qualifier } = statement.parent;
         return !!qualifier && ts.isIdentifier(qualifier) && workRecordFileTypes.includes(qualifier.text);
     }
-    if (file === workRecordProcessFixture && ts.isCallExpression(statement)) {
-        // The fixture must install its filesystem mock before evaluating the driver.
-        const awaited = statement.parent;
-        if (statement.expression.kind !== ts.SyntaxKind.ImportKeyword || !ts.isAwaitExpression(awaited)) return false;
-        const declaration = awaited.parent;
-        if (!ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name)) return false;
-        const [binding, ...rest] = declaration.name.elements;
-        return (
-            !!binding &&
-            rest.length === 0 &&
-            !binding.dotDotDotToken &&
-            ts.isIdentifier(binding.name) &&
-            binding.name.text === "withWorkRecordOwner" &&
-            !binding.propertyName
-        );
-    }
+    if (isWorkRecordProcessFixtureImport(file, specifier, "withWorkRecordOwner")) return true;
     return isAllowedNamedImport(specifier, [...workRecordFileTypes, ...(workRecordFileImports[file] ?? [])]);
 }
 
@@ -1337,7 +1342,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             if (
                 !file.startsWith("packages/plans/") &&
                 (specifier !== `@runwield/plans/${entry}` ||
-                    (target === checkoutWorkRecords && !isAllowedNamedImport(node, checkoutWorkRecordExports)))
+                    (target === checkoutWorkRecords &&
+                        !isAllowedNamedImport(node, checkoutWorkRecordExports) &&
+                        !isWorkRecordProcessFixtureImport(file, node, "checkoutWorkRecords")))
             )
                 violations.push({
                     file,
