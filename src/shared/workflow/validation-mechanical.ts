@@ -5,7 +5,7 @@ import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
  * Repository CI and the repair loop that returns failures to the execution Agent.
  */
 
-import { recordOperationalRecoveryMetric, recordWorkflowOutcome } from "./outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { agentRegistry } from "@runwield/agents";
 
 import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
@@ -69,7 +69,7 @@ async function handleMechanicalOperationalFailure(
         policy: validationRecovery.readRetryPolicy(context.projectRoot),
         nextPhase: "mechanical",
     });
-    await recordOperationalRecoveryMetric(args, context.projectRoot);
+    await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
     emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
     if (decision.action === "retry" && args.hostTurn) {
         await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
@@ -268,7 +268,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                     ciResult.output ? "````text\n" + ciResult.output + "\n````" : "No command output recorded.",
                 ].join("\n\n"),
             );
-            await recordWorkflowOutcome(phase.context.projectRoot, {
+            await workflowMetrics.outcomes.capture(phase.context.projectRoot, {
                 category: "validation",
                 event: "validation_attempt",
                 operationId,

@@ -375,10 +375,21 @@ export type IsolatedAgentSessionOutcome =
           failure: ValidationOperationalFailure;
       };
 
-/** Host identity used to attribute content-free workflow metrics. */
-export interface OutcomeSession {
-    runwieldSessionId: string;
-    currentSegmentId?: string;
+/** Time and Plan facts captured by Workflow for the Session to check. */
+export interface WorkflowOutcomeScope {
+    ts: string;
+    planName?: string;
+    planId?: string;
+}
+
+/** Attribution from the managed Session and its committed transcript evidence. */
+export type WorkflowOutcomeAttribution =
+    | { managedSessionId: string; segmentId: string; planId?: string }
+    | { managedSessionId: string; segmentId?: never; planId?: never };
+
+/** Native host operation used to attribute content-free workflow metrics. */
+export interface WorkflowOutcomeSession {
+    resolveWorkflowOutcomeAttribution(scope: WorkflowOutcomeScope): WorkflowOutcomeAttribution | undefined;
 }
 
 /** Checkout and checkpoint facts required to save a host wait. */
@@ -475,7 +486,7 @@ export type ValidationSessionPort<
     assertLive(): void;
     /** The session's working directory. */
     readonly cwd: string;
-    readonly metricsSession?: OutcomeSession | null;
+    readonly metricsSession?: WorkflowOutcomeSession | null;
     /** The active attempt’s working validation state. */
     getActiveWorkflow(): ValidationWorkflowState | null;
     setActiveWorkflow(workflow: ValidationWorkflowState): void;

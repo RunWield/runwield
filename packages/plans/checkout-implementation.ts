@@ -227,9 +227,10 @@ export interface CheckoutImplementationSettlement {
     transitionId?: string;
 }
 
-/** Identifies a newly committed checkpoint and its worktree attempt, when present. */
+/** Identifies a newly committed checkpoint and its checked Plan and worktree attempt, when present. */
 export interface CommittedImplementationCheckpoint {
     transitionId: string;
+    planId?: string;
     attemptId?: string;
 }
 
@@ -249,6 +250,7 @@ async function settleImplementation(
         if (settlement.transitionId)
             await observeCommit({
                 transitionId: settlement.transitionId,
+                planId: source.currentPlan.attrs.planId || source.planId,
                 attemptId: options.executionContext?.worktreeId,
             });
         return settlement;

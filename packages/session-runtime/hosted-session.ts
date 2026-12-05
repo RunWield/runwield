@@ -1,7 +1,11 @@
 import type { PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
-import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
+import type {
+    WorkflowOutcomeAttribution,
+    WorkflowOutcomeScope,
+    WorkflowValidationResult,
+} from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type {
     WorkflowEventJournalReader,
@@ -62,6 +66,7 @@ import { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts
 import { BackgroundTasks } from "./background-tasks.ts";
 import { clearBackgroundSteeringForCompletion } from "./runtime/background-steering.ts";
 import { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
+import { readCommittedSessionPlanIdAtTime } from "./persistence.ts";
 
 const MAX_DELEGATED_READERS = 3;
 
@@ -600,6 +605,21 @@ export class HostedSession {
     /** Read a copy of the metadata for the current managed transcript. */
     getManagedMetadata() {
         return this.managed ? { ...this.managed } : null;
+    }
+
+    /** Resolve attribution from the current managed segment at the captured observation time. */
+    resolveWorkflowOutcomeAttribution(scope: WorkflowOutcomeScope): WorkflowOutcomeAttribution | undefined {
+        if (!this.managed) return undefined;
+        const { runwieldSessionId, currentSegmentId, projectId } = this.managed;
+        if (!currentSegmentId) return { managedSessionId: runwieldSessionId };
+        const attribution = { managedSessionId: runwieldSessionId, segmentId: currentSegmentId };
+        if (scope.planId || !scope.planName || !projectId) return attribution;
+        const planId = readCommittedSessionPlanIdAtTime(
+            runwieldSessionId,
+            { segmentId: currentSegmentId, ts: scope.ts, planName: scope.planName },
+            projectId,
+        );
+        return { ...attribution, planId };
     }
 
     /** Replace the writer's transcript segment and restore context from its successor. */

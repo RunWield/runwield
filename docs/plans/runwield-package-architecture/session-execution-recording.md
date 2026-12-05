@@ -45,3 +45,15 @@ and paths stay outside the journal. Only the measured sizes, classification, and
 [Committed Plan read](../../../packages/session-runtime/persistence.ts) ·
 [Execution recorder](../../../packages/session-runtime/recording/execution-recorder.ts) ·
 [Pi observer](../../../packages/session-runtime/recording/pi.ts)
+
+## Workflow outcome attribution
+
+A native `HostedSession` implements `WorkflowOutcomeSession.resolveWorkflowOutcomeAttribution(scope)`. Workflow
+supplies its captured observation time and optional Plan name and explicit Plan ID. The host returns the managed
+Session ID and current segment ID when available. For a segment with no explicit Plan ID, it reads the same
+`readCommittedSessionPlanIdAtTime` evidence used by model usage. Attribution requires a Plan name that matches the
+latest association. The association must be committed, unambiguous, and in that segment by the observation time. The observation must precede a
+segment seal. The host looks up the manifest using the managed Project ID. An explicit Plan ID or a missing Plan
+name skips the manifest read. Workflow owns checkout fallback and journal writes.
+[Native Session host](../../../packages/session-runtime/hosted-session.ts) ·
+[Workflow outcomes](langfuse-exporter.md#workflow-outcomes)

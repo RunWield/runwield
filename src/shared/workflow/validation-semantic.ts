@@ -6,7 +6,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
  * dispatch, and the round-limit decision when the automatic rounds are spent.
  */
 
-import { recordOperationalRecoveryMetric, recordWorkflowOutcome } from "./outcome-observations.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import { agentRegistry } from "@runwield/agents";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
@@ -348,7 +348,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             reviewMode,
             diffText,
         );
-        await recordWorkflowOutcome(context.projectRoot, {
+        await workflowMetrics.outcomes.capture(context.projectRoot, {
             category: "validation",
             event: "validation_attempt",
             operationId: reviewOperationId,
@@ -477,7 +477,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             repairBaselineTree,
             validationRepairGeneration: repairGeneration,
         });
-        await recordWorkflowOutcome(context.projectRoot, {
+        await workflowMetrics.outcomes.capture(context.projectRoot, {
             category: "recovery",
             event: "repair_round",
             operationId: repairGeneration,
@@ -691,7 +691,7 @@ export async function runReviewerRound(
                     if (accepted.coveredReview) {
                         const metricDetails = reviewCompletionMetricDetails(accepted.coveredReview);
                         if (metricDetails) {
-                            await recordWorkflowOutcome(context.projectRoot, {
+                            await workflowMetrics.outcomes.capture(context.projectRoot, {
                                 category: "validation",
                                 event: "review_complete",
                                 operationId: controllerRequestId,
@@ -728,7 +728,7 @@ export async function runReviewerRound(
                     policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot);
+                await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
                 emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
                 if (decision.action === "retry" && args.hostTurn) {
                     await validationHostEvidence.saveCheckpoint(args, { operationalAttempts: operationalAttempt });
@@ -807,7 +807,7 @@ export async function runReviewerRound(
                     policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot);
+                await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -847,7 +847,7 @@ export async function runReviewerRound(
                     policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot);
+                await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -892,7 +892,7 @@ export async function runReviewerRound(
                     policy: validationRecovery.readRetryPolicy(context.projectRoot),
                     nextPhase: "semantic",
                 });
-                await recordOperationalRecoveryMetric(args, context.projectRoot);
+                await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
                 if (decision.action === "correct") {
                     nudgeReason = decision.result.message;
                     continue;
@@ -936,7 +936,7 @@ export async function runReviewerRound(
                 policy: validationRecovery.readRetryPolicy(context.projectRoot),
                 nextPhase: "semantic",
             });
-            await recordOperationalRecoveryMetric(args, context.projectRoot);
+            await workflowMetrics.outcomes.recordOperationalRecovery(args, context.projectRoot);
             emitStatus(args, decision.result.message, decision.action === "halt" ? "error" : "warning");
             if (decision.action === "retry") {
                 const wait = await validationRecovery.waitForRetry(args, decision.delayMs, "semantic");

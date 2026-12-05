@@ -32,7 +32,6 @@ import {
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
 } from "./plan-review-recovery.ts";
-import { recordWorkflowOutcome } from "./outcome-observations.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
@@ -526,14 +525,14 @@ async function executePlanInScope({
         resumePreviousRequest,
     });
     if (!result.executionComplete) {
-        await recordWorkflowOutcome(projectRoot, {
+        await workflowMetrics.outcomes.capture(projectRoot, {
             category: "execution",
             event: "plan_execution_result",
             operationId: crypto.randomUUID(),
             planName,
             outcome: "ongoing",
             attemptId: result.executionContext?.worktreeId,
-            session: hostedSession?.getManagedMetadata(),
+            session: hostedSession,
         });
         return result;
     }
@@ -566,14 +565,14 @@ async function executePlanInScope({
         if (result.completionClaim) releaseTaskCompletion(hostedSession, result.completionClaim);
         const reason = error instanceof Error ? error.message : String(error);
         try {
-            await recordWorkflowOutcome(projectRoot, {
+            await workflowMetrics.outcomes.capture(projectRoot, {
                 category: "execution",
                 event: "implementation_checkpoint_failed",
                 operationId: crypto.randomUUID(),
                 planName,
                 outcome: "ongoing",
                 attemptId: result.executionContext?.worktreeId,
-                session: hostedSession?.getManagedMetadata(),
+                session: hostedSession,
             });
         } catch {
             // The checkpoint failure remains the authoritative error.
@@ -591,14 +590,14 @@ async function executePlanInScope({
             ...(result.completionReport ? { completionReport: result.completionReport } : {}),
         };
     }
-    await recordWorkflowOutcome(projectRoot, {
+    await workflowMetrics.outcomes.capture(projectRoot, {
         category: "execution",
         event: "plan_execution_result",
         operationId: crypto.randomUUID(),
         planName,
         outcome: "succeeded",
         attemptId: result.executionContext?.worktreeId,
-        session: hostedSession?.getManagedMetadata(),
+        session: hostedSession,
     });
 
     emitSystemStatus(hostedSession, `✅ Plan implementation complete and checkpointed: ${planName}`, {

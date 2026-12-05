@@ -2,13 +2,11 @@ import { checkoutImplementation, type CheckoutImplementationRequest } from "@run
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { WorkflowTaskCompletionHost } from "./events.ts";
 
-import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
-import type { OutcomeSession } from "./host-contract.ts";
+import { workflowMetrics } from "./metrics.ts";
+import type { WorkflowOutcomeSession } from "./host-contract.ts";
 
-/** Identify the managed Session that owns implementation. */
-export interface ImplementationCompletionHost extends WorkflowTaskCompletionHost {
-    getManagedMetadata(): OutcomeSession | null;
-}
+/** Receive implementation completion reports and resolve their Session attribution. */
+export type ImplementationCompletionHost = WorkflowTaskCompletionHost & WorkflowOutcomeSession;
 
 /** Supplies the captured execution context and revision checks used to checkpoint a completion report. */
 export interface FinalizePlanImplementationOptions extends CheckoutImplementationRequest {
@@ -35,16 +33,17 @@ export async function finalizePlanImplementation(
 ): Promise<PlanImplementationResult> {
     const { implementationCommit } = await checkoutImplementation.settle(
         options,
-        async ({ transitionId, attemptId }) => {
-            await recordWorkflowOutcome(options.projectRoot, {
+        async ({ transitionId, planId, attemptId }) => {
+            await workflowMetrics.outcomes.capture(options.projectRoot, {
                 category: "execution",
                 event: "implementation_finished",
                 operationId: transitionId,
                 transitionId,
+                planId,
                 attemptId,
                 planName: options.planName,
                 outcome: "succeeded",
-                session: options.hostedSession?.getManagedMetadata(),
+                session: options.hostedSession,
             });
         },
     );

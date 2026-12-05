@@ -111,11 +111,11 @@ follow the remaining production imports.
 Workflow owns command observations, outcome identity, observation redaction, the local write queue, the Project
 metrics journal, its recording and history boundaries, and durable export bookkeeping through
 `@runwield/workflow/metrics`. Native hosts and Session Runtime choose what to invoke and signal command phases.
-Session Runtime reads committed Plan evidence for native outcome and model usage capture. Workflow records confirmed
-publication, and Plans retains its delivery receipt and observation coverage. The boundary check traces the metrics,
-publication runtime, and Langfuse exporter entry points independently. The application owns capture adapters that
-coordinate multiple packages, package approval, destination consent, scheduling, worker dispatch, and the Usage
-report. Command observation tests run in Workflow. Installation, journal, Claude CLI, and Workspace integration
+Session Runtime reads committed Plan evidence for native outcome and model usage capture. Workflow captures outcomes
+from native Sessions and checkout attempts, including implementation checkpoints and confirmed publication. Plans retains
+publication delivery receipts and observation coverage. The boundary check traces the metrics, implementation checkpoint,
+publication runtime, and Langfuse exporter entry points independently. The application owns package approval, destination
+consent, scheduling, worker dispatch, and the Usage report. Command observation tests run in Workflow. Installation, journal, Claude CLI, and Workspace integration
 tests run from their application owners. [Workflow metrics](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 · [Workflow outcomes](runwield-package-architecture/langfuse-exporter.md#workflow-outcomes)
 · [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)

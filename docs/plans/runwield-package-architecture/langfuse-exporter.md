@@ -124,26 +124,35 @@ operation can report an attempt protected by live send ownership without blockin
 
 ### Workflow outcomes
 
-`workflowMetrics.outcomes.record(cwd, observation: WorkflowOutcome)` takes the checkout, event, category, operation
-identity, outcome, and optional counts, phase, resolved linkage, observation time, history epoch, and persistence
-deadline. It returns `JournalResult` with the persistence status and any failure reason or captured history epoch.
-The recorder defaults the time at capture, derives the event and recorder IDs from the stable operation identity,
-and uses the same sanitized v2 path as other metrics.
-`workflowMetrics.outcomes.eventId(event, operationId)` returns the same ID for controller coverage records. A retry
-with the same event and operation reuses the journal identity. Missing or expired recording leaves delivery authority
-with its original owner. [Outcome recorder](../../../packages/workflow/metrics-journal/metrics-outcomes.ts)
+Use `workflowMetrics.outcomes` from `@runwield/workflow/metrics`. Each write takes a checkout and content-free outcome
+facts. The journal returns `JournalResult` with the persistence status and any failure reason or captured history
+epoch.
 
-Native outcome capture accepts an optional Plan name and managed Session locator. An explicit Plan ID takes
-precedence. Otherwise, a Session segment can supply a Plan ID only from its committed association for that name and
-instant. Missing Session evidence leaves the Plan unassigned. Without a Session segment, the native adapter and
-Workflow's execution context resolver use `workflowMetrics.outcomes.recordWithAttempt(cwd, observation)`. This
-method uses registry evidence when the attempt was already recorded at the observation time and its name matches the
-supplied Plan name, if any. The name stays in the lookup. Outcome and model usage capture share Session Runtime's
-`readCommittedSessionPlanIdAtTime(runwieldSessionId, { segmentId, ts, planName }, projectId?)`. It uses the latest
-committed association in that segment at the observation time. The association must be unambiguous, its Plan name
-must match, and the observation must precede any segment seal. The optional Project ID uses the existing Session
-Project locator.
-[Native capture](../../../src/shared/workflow/outcome-observations.ts) · [Session persistence](../../../packages/session-runtime/persistence.ts)
+| Operation                                                     | Input and result                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `capture(cwd, observation: WorkflowOutcomeCapture)`           | Records an event, category, operation identity, outcome, and optional counts, phase, Plan name or ID, attempt ID, observation time, history epoch, and persistence deadline. A native host can supply its Session. Checkout and saved process workers can omit the Session and use the same operation. |
+| `recordOperationalRecovery(args, cwd)`                        | Records an ongoing recovery decision from the validation context, including its Plan name and active attempt. Uses the same optional Session attribution as `capture`.                                                                                                                                 |
+| `record(cwd, observation: WorkflowOutcome)`                   | Persists facts with known attribution. Publication provides its confirmed Plan ID, observation time, history epoch, and deadline.                                                                                                                                                                      |
+| `recordWithAttempt(cwd, observation: AttemptWorkflowOutcome)` | Records an outcome from a checkout attempt, with optional Plan name to check and managed Session identity without a segment.                                                                                                                                                                           |
+| `eventId(event, operationId)`                                 | Returns the stable event identity used in the journal and in controller coverage. Retries of the same event and operation keep that identity.                                                                                                                                                          |
+
+Workflow captures the time once when the caller omits it. An empty or invalid supplied time returns `invalid_record`
+before an attribution lookup. Workflow gives an explicit Plan ID precedence. With a managed Session segment,
+`WorkflowOutcomeSession.resolveWorkflowOutcomeAttribution` supplies the Session and segment IDs and reads the
+committed Plan association for the captured time and optional Plan name. Missing evidence leaves the Plan ID
+empty. With no segment, Workflow can supply a missing Plan ID from the attempt registry when the attempt
+already existed at the observation time and matches the Plan name, if supplied. The Plan name stays in the lookup.
+Workflow derives the same event and recorder IDs from the operation, then checks recording consent, the history epoch,
+and the deadline through the existing journal. [Outcome capture](../../../packages/workflow/outcome-observations.ts) ·
+[Outcome journal](../../../packages/workflow/metrics-journal/metrics-outcomes.ts) ·
+[Committed Session evidence](session-execution-recording.md#workflow-outcome-attribution)
+
+The implementation checkpoint records `implementation_finished` after the Plan transition commits under the attempt
+locks. Plans supplies the checked Plan ID, including for in-place attempts without a managed Session. Native review
+and validation record outcomes at their existing completion and recovery boundaries.
+Saved validation reports can record a repair receipt without a live Session.
+[Implementation checkpoint](../../../packages/workflow/implementation-checkpoint.ts) ·
+[Validation repair settlement](../../../src/shared/workflow/validation-supervisor.ts)
 
 Publication already holds the confirmed Plan ID, verification instant and retained history epoch. It calls the outcome
 recorder directly with those facts and its deadline. Workflow opens the attempt's retained completion through
@@ -156,11 +165,9 @@ The claimant flushes the claim before appending and writes a separate terminal r
 claim prevents replay. No lock is shared with delivery, the Plan or the catalog. Plans checks the deadline
 immediately before starting each filesystem commit. A commit already handed to the filesystem can finish after
 the deadline. Plans exposes the last known status through
-`checkoutPlanPublication.retainedCompletion.readPackageCoverage(owner, receipt)`. Implementation
-checkpoint still calls native capture from Workflow for committed Session evidence and the checkout fallback.
+`checkoutPlanPublication.retainedCompletion.readPackageCoverage(owner, receipt)`.
 [Publication machine](../../../packages/workflow/publication-machine.ts) ·
-[Publication receipts and coverage](../../../packages/plans/retained-publication-completion.ts) ·
-[Implementation checkpoint](../../../packages/workflow/implementation-checkpoint.ts)
+[Publication receipts and coverage](../../../packages/plans/retained-publication-completion.ts)
 
 ## Driver scope and evidence
 
