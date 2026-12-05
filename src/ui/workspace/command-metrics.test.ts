@@ -13,7 +13,6 @@ import {
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
-import { drainWorkflowMetrics } from "../../shared/workflow/metrics.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { basename, join } from "node:path";
@@ -119,7 +118,7 @@ test("Owner command observations require authentication, catalog names, and a re
                 ).status,
                 200,
             );
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const contents = await fsReadFile(workflowMetrics.projects.journalPath(canonicalRoot), "utf8");
             const records = contents
                 .trim()
@@ -148,7 +147,7 @@ test("Owner command observations require authentication, catalog names, and a re
                 (await send({ ...payload, invocationId: "cmd-alias", command: "model", alias: "models" })).status,
                 200,
             );
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const aliased = (await fsReadFile(workflowMetrics.projects.journalPath(canonicalRoot), "utf8"))
                 .trim()
                 .split("\n")

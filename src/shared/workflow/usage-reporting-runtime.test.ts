@@ -6,7 +6,6 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "./metrics.ts";
 import { UsageReporter } from "./usage-reporting.ts";
 
 test("a real managed text prompt records human activity independently of presentation events", async () => {
@@ -24,7 +23,7 @@ test("a real managed text prompt records human activity independently of present
                 initialRequest: "A private user prompt.",
             });
             assertEquals(result.ok, true);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const contents = await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8");
             const rows = contents
                 .trim()

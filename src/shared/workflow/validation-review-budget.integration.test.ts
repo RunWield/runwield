@@ -13,7 +13,6 @@ import { git as runGit, makeRepo } from "../worktree-test-helpers.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { LOOP_GUARD_MAX_MODEL_TURNS } from "../session/runaway-loop-guard.ts";
-import { drainWorkflowMetrics } from "./metrics.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { runReviewerRound } from "./validation-semantic.ts";
@@ -116,7 +115,7 @@ function requestText(messages: AgentMessage[]): string {
 
 async function readExecutionRecords(projectRoot: string): Promise<ExecutionRecord[]> {
     // Metrics writes queue in-process; flush before reading the real file.
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const text = await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
     return text
         .trim()

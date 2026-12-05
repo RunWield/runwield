@@ -6,7 +6,6 @@ import {
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import type { ProjectId } from "@runwield/projects";
 /** Read-only reporting over collected Project measurements. No Session or Plan reads. */
-import { readLegacyWorkflowMetric } from "./metrics.ts";
 
 export interface UsagePeriod {
     /** Inclusive local calendar date, YYYY-MM-DD. */
@@ -140,7 +139,7 @@ export interface UsageProjectReport {
     links: UsageLink[];
     incomplete: UsageLink[];
     ongoing: UsageLink[];
-    legacy: NonNullable<ReturnType<typeof readLegacyWorkflowMetric>>[];
+    legacy: NonNullable<ReturnType<typeof workflowMetrics.recording.readLegacy>>[];
     coverage: UsageProjectCoverage;
 }
 
@@ -694,7 +693,7 @@ export class UsageReporter {
                 links: selected.filter((row) => row.v === 2).map((row) => link(projectId, row)),
                 incomplete,
                 ongoing,
-                legacy: selected.map(readLegacyWorkflowMetric).filter((row) => row !== null),
+                legacy: selected.map(workflowMetrics.recording.readLegacy).filter((row) => row !== null),
                 coverage: {
                     corruptLines: cache.corruptLines,
                     incompleteTail: cache.incompleteTail,

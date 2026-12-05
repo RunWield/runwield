@@ -7,7 +7,6 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -19,7 +18,7 @@ import {
 } from "./session.ts";
 
 async function readMetrics(projectRoot: string) {
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     return (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
         .trim()
         .split("\n")
@@ -35,7 +34,7 @@ test("disabled recording leaves no Project JSONL after a real Agent turn", async
             const { sessionId } = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(sessionId, { agentName: "guide" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Answer briefly." })).ok, true);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             await assertRejects(() => fsStat(workflowMetrics.projects.journalPath(projectRoot)), Error, "ENOENT");
         } finally {
             await runtime.closeAllSessionsWhenIdle();

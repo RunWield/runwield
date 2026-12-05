@@ -25,7 +25,7 @@ import {
     shouldRunWorkflowValidation,
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
-import { recordWorkflowMetric } from "../workflow/metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "../workflow/validation.ts";
 import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
 import { switchActiveAgent } from "./agent-switching.ts";
@@ -65,7 +65,7 @@ const SAVED_EXECUTION_ORIGIN_REQUIRED =
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta;
 type PlanExecutionResult = import("../workflow/workflow.ts").PlanExecutionResult;
-type WorkflowMetric = Parameters<typeof recordWorkflowMetric>[0];
+type WorkflowMetric = WorkflowMetricV1Input;
 
 interface AgentHandlerOptions {
     hostedSession: HostedSession;
@@ -188,7 +188,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
     return async (userRequest, images, sessionManager, signal) => {
         const projectRoot = hostedSession.cwd;
         function recordWorkflowMetricImpl(metric: WorkflowMetric) {
-            return recordWorkflowMetric(metric, projectRoot);
+            return workflowMetrics.recording.record(metric, projectRoot);
         }
 
         // Interactive handlers must match the live root. A mismatched handler

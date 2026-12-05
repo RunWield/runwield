@@ -1,7 +1,11 @@
-import { invocationModels, type InvocationModelOptions } from "@runwield/pi-ai/invocation-models";
+import {
+    invocationModels,
+    type InvocationModelObservation,
+    type InvocationModelOptions,
+} from "@runwield/pi-ai/invocation-models";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
-import { recordWorkflowMetric } from "../workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 
 /** Connect invocation selection to the application's existing status and measurement writers. */
 export async function selectInvocationModel(
@@ -23,7 +27,7 @@ export async function selectInvocationModel(
         );
     }
     for (const observation of selection.observations) {
-        await recordWorkflowMetric(observation, options.projectRoot);
+        await workflowMetrics.recording.record<InvocationModelObservation["details"]>(observation, options.projectRoot);
     }
     if (!selection.ok) throw selection.error;
     return selection;

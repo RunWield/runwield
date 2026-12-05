@@ -1,4 +1,4 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
@@ -6,7 +6,6 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { UsageReporter } from "./usage-reporting.ts";
 import { ok as assert } from "node:assert/strict";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
@@ -373,7 +372,7 @@ test("parallel v2 persistence results match saved rows and report budget skips",
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         const results = await Promise.all(
             Array.from({ length: 32 }, (_, seq) =>
-                recordWorkflowMetric(
+                workflowMetrics.recording.record(
                     {
                         v: 2,
                         category: "tool_usage",
@@ -397,10 +396,32 @@ test("parallel v2 persistence results match saved rows and report budget skips",
     });
 });
 
+test("v2 observations require recorder identity and numeric token counts", async () => {
+    await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
+        const pending = {
+            v: 2,
+            category: "model_usage",
+            event: "model_usage",
+            recorderId: "contract",
+        } satisfies Omit<WorkflowMetricV2Input, "seq">;
+        // @ts-expect-error V2 requires a sequence before the observation can be recorded.
+        const missingSequence = await workflowMetrics.recording.record(pending, projectRoot);
+        assertEquals(missingSequence.reason, "invalid_record");
+        assertEquals(missingSequence.v, undefined);
+
+        const malformed = { ...pending, seq: 0, inputTokens: "42" };
+        // @ts-expect-error Token counts are numbers. A JavaScript caller can still supply a string.
+        const invalidCount = await workflowMetrics.recording.record(malformed, projectRoot);
+        assertEquals(invalidCount.persisted, true);
+        assertEquals((await readMetrics())[0].inputTokens, undefined);
+    });
+});
+
 test("v2 writer excludes private content in errors, links, and nested measurements", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         const secret = "PRIVATE-PROVIDER-ERROR /private/repo/file";
-        await recordWorkflowMetric(
+        // Exercise the decoder with malformed data from a JavaScript caller.
+        await Reflect.apply(workflowMetrics.recording.record, undefined, [
             {
                 v: 2,
                 category: "execution",
@@ -416,7 +437,7 @@ test("v2 writer excludes private content in errors, links, and nested measuremen
                 details: { secret },
             },
             projectRoot,
-        );
+        ]);
         const records = await readMetrics();
         assertEquals(records.length, 1);
         assertEquals(JSON.stringify(records).includes(secret), false);
@@ -742,7 +763,7 @@ test("execution created while recording is off cannot record model work after en
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         await recorder.recordModelUsage({ sourceId: "disabled-work", inputTokens: 7, outputTokens: 2 });
         assertEquals(await readMetrics(), []);
-        const result = await recordWorkflowMetric(
+        const result = await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "model_usage",

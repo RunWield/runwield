@@ -1,14 +1,13 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics, type WorkflowMetricCategory, type WorkflowMetricRecord } from "@runwield/workflow/metrics";
 import { readFile as fsReadFile, realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import type { WorkflowMetricCategory, WorkflowMetricRecord } from "./metrics.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "./metrics.ts";
+import { recordToolCallFinished, recordToolCallStarted } from "./tool-call-metrics.ts";
 
 type SanitizedPathDetails = {
     path: string;
@@ -32,7 +31,7 @@ test("metrics persist only for explicit boolean or object opt-in", async () => {
         ];
         for (const { value, saved } of settings) {
             await setCustomSetting("workflowMetrics", value, "project", projectRoot);
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 { category: "routing", event: "triage_reported", details: { routingIntent: "INQUIRY" } },
                 projectRoot,
             );
@@ -55,7 +54,7 @@ test("recordWorkflowMetric writes worktree events under the primary project", as
 
             const primaryRoot = await fsRealpath(projectRoot);
             await setCustomSetting("workflowMetrics", true, "project", primaryRoot);
-            await recordWorkflowMetric({ category: "execution", event: "task_completed" }, worktreePath);
+            await workflowMetrics.recording.record({ category: "execution", event: "task_completed" }, worktreePath);
 
             const contents = await fsReadFile(workflowMetrics.projects.journalPath(primaryRoot), "utf8");
             const metrics = contents
@@ -74,7 +73,7 @@ test("recordWorkflowMetric writes worktree events under the primary project", as
 
 test("recordWorkflowMetric writes sanitized JSONL when enabled", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const record = await recordWorkflowMetric(
+        const record = await workflowMetrics.recording.record(
             {
                 category: "validation",
                 event: "ci_attempt",
@@ -110,7 +109,7 @@ test("recordWorkflowMetric reports write failures without throwing", async () =>
         await fsRm(runwieldPath, { recursive: true }).catch(() => {});
         await fsWriteFile(runwieldPath, "blocks the metrics directory");
 
-        const record = await recordWorkflowMetric(
+        const record = await workflowMetrics.recording.record(
             { category: "routing", event: "dispatch_selected", details: { routingIntent: "PLANNED_CHANGE" } },
             projectRoot,
         );
@@ -124,7 +123,7 @@ test("recordWorkflowMetric reports write failures without throwing", async () =>
 test("persisted metrics redacts sensitive keys, paths, and long strings", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         const long = "x".repeat(400);
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "routing",
                 event: "triage_reported",
@@ -152,7 +151,7 @@ test("persisted metrics redacts sensitive keys, paths, and long strings", async 
 
 test("persisted metrics redacts generic relative paths but preserves affectedPaths metadata", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "routing",
                 event: "triage_reported",
@@ -173,7 +172,7 @@ test("persisted metrics redacts generic relative paths but preserves affectedPat
 
 test("persisted metrics omits non-plain objects instead of stringifying them", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "routing",
                 event: "triage_reported",
@@ -206,7 +205,7 @@ test("recordWorkflowMetric accepts each workflow metric category", async () => {
             "tool_usage",
         ];
         for (const category of categories) {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 { category: category, event: `${category}_event`, details: { ok: true } },
                 projectRoot,
             );
@@ -280,7 +279,7 @@ test("tool usage metrics omit raw commands, queries, file contents, messages, an
 
 test("dedicated Frontend Engineer metrics strip identity and content", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "frontend_runtime_style_resolved",
@@ -303,7 +302,7 @@ test("dedicated Frontend Engineer metrics strip identity and content", async () 
             },
             projectRoot,
         );
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "pair_checkpoint_decided",
@@ -321,7 +320,7 @@ test("dedicated Frontend Engineer metrics strip identity and content", async () 
             },
             projectRoot,
         );
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "frontend_execution_completed",
@@ -390,7 +389,7 @@ test("dedicated Frontend Engineer metrics strip identity and content", async () 
 
 test("dedicated Frontend Engineer metrics omit invalid values", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const record = await recordWorkflowMetric(
+        const record = await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "frontend_execution_completed",

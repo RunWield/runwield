@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { recordSlashCommandMetric, SlashCommandMetricsTracker } from "./command-metrics.ts";
-import { drainWorkflowMetrics } from "./metrics.ts";
 
 test("recordSlashCommandMetric records direct start and finish observations", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
@@ -160,7 +159,7 @@ for (const api of ["tracker", "direct"] as const) {
             } finally {
                 lock.close();
             }
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             assertEquals(await readMetrics(), [], "Releasing the lock must not replay the failed observation");
             await recordSlashCommandMetric({
                 projectRoot,

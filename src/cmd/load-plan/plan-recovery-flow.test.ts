@@ -54,7 +54,7 @@ import { type PlanSessionSurface } from "./plan-session-types.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { seedPlanState as updatePlanFrontMatter } from "../../shared/testing/plan-state-fixture.ts";
 import { planFixtureJournalDirectory as getTransitionJournalDir } from "../../shared/testing/plan-state-fixture.ts";
 
@@ -302,7 +302,7 @@ async function makeActionContext(
             return resolved;
         },
         recordRecoveryResult: async (action, result, details = {}) => {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     category: "recovery",
                     event: "recovery_action_result",

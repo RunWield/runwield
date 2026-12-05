@@ -49,7 +49,7 @@ import {
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { buildPostTriageRequest } from "./workflow-prompts.ts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
@@ -286,7 +286,7 @@ export async function dispatchPostTriage({
         throw new Error("dispatchPostTriage: hostedSession is required");
     }
     const projectRoot = hostedSession.cwd;
-    const recordMetric = (metric: Parameters<typeof recordWorkflowMetric>[0]) => {
+    const recordMetric = (metric: WorkflowMetricV1Input) => {
         if (
             metric.event === "feature_project_outcome" ||
             metric.event === "operation_completed_observed" ||
@@ -308,7 +308,7 @@ export async function dispatchPostTriage({
                 outcome: completed ? "succeeded" : "ongoing",
             });
         }
-        return recordWorkflowMetric(metric, projectRoot);
+        return workflowMetrics.recording.record(metric, projectRoot);
     };
 
     const route = routeInteractiveTriage(triage);

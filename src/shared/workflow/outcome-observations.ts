@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { planAssociationAtTime } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 
 import type { OutcomeSession } from "@runwield/workflow/host-contract";
 
 export interface WorkflowOutcome {
-    event: string;
+    event: WorkflowMetricV2Input["event"];
     category: "validation" | "recovery" | "execution";
     operationId: string;
     outcome: string;
@@ -73,7 +73,7 @@ export async function recordWorkflowOutcome(cwd: string, observation: WorkflowOu
     if (observation.persistenceDeadline && Date.now() >= observation.persistenceDeadline) {
         return { persisted: false, reason: "lock_timeout" };
     }
-    return await recordWorkflowMetric(
+    return await workflowMetrics.recording.record(
         {
             ...fields,
             ts,

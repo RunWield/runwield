@@ -6,7 +6,6 @@ import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
 test("one Pi execution links usage from successive model turns to its own turn", async () => {
@@ -22,7 +21,7 @@ test("one Pi execution links usage from successive model turns to its own turn",
             const { sessionId } = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(sessionId, { agentName: "engineer" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Read fixture." })).ok, true);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
@@ -61,7 +60,7 @@ test("Pi assistant usage keeps observed message timing before settlement", async
             const { sessionId } = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(sessionId, { agentName: "engineer" });
             assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Read fixture." })).ok, true);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")

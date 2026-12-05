@@ -13,7 +13,6 @@ import {
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { createGenerationGuard } from "./generation-guard.ts";
-import { drainWorkflowMetrics } from "../../shared/workflow/metrics.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { handleSlashCommand, type SlashContext } from "./slash-dispatch.ts";
 
@@ -136,7 +135,7 @@ test("TUI picker cancellation and unavailable init persist truthful command life
         const unavailable = context("/init");
         unavailable.initCommandAvailable = false;
         assertEquals(await handleSlashCommand(unavailable), true);
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
@@ -161,7 +160,7 @@ test("TUI caught export write error settles the built-in as failed", async () =>
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         await fsWriteFile(join(projectRoot, "not-a-directory"), "Preserve this file");
         await handleSlashCommand(context("/export not-a-directory/session.jsonl"));
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
@@ -214,7 +213,7 @@ test("handleSlashCommand shows expanded prompt template text from the Core runti
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         assertEquals(await handleSlashCommand(context("/review-fixture focus on tests")), true);
         assertEquals(submittedRequests, ["Review the fixture carefully.\n\nfocus on tests"]);
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")
@@ -246,7 +245,7 @@ test("handleSlashCommand submits skill slash text through the active runtime", a
 
         assertEquals(await handleSlashCommand(context("/skill:diagnose-fixture inspect the failure")), true);
         assertEquals(submittedRequests, ["/skill:diagnose-fixture inspect the failure"]);
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
             .trim()
             .split("\n")

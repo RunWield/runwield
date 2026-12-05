@@ -14,7 +14,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { extractYaml } from "../front-matter.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import {
@@ -126,7 +126,7 @@ export function getProjectRoot(args: ValidationLoopArgs): string {
 export async function recordMetric(
     args: ValidationLoopArgs,
     cwd: string,
-    metric: Parameters<typeof recordWorkflowMetric>[0],
+    metric: WorkflowMetricV1Input,
 ): Promise<void> {
     if (metric.event === "operational_recovery") {
         await recordWorkflowOutcome(cwd, {
@@ -140,7 +140,7 @@ export async function recordMetric(
         });
         return;
     }
-    await recordWorkflowMetric(metric, cwd);
+    await workflowMetrics.recording.record(metric, cwd);
 }
 
 export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {

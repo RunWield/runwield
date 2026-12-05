@@ -7,7 +7,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { toolRegistry, type TriageOutcome } from "@runwield/tools";
-import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";
 
 type TriageReportResult = AgentToolResult<TriageOutcome> & { terminate: boolean };
@@ -37,7 +37,7 @@ export function createTriageReportTool({ hostedSession }: TriageReportToolOption
                 `Summary: ${summary}`,
             ];
             if (hostedSession) {
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         category: "routing",
                         event: "triage_reported",

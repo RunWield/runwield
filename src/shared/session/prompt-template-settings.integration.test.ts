@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { fauxAssistantMessage, type FauxResponseFactory, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { openFileSessionStore } from "./file-session-store.ts";
@@ -174,7 +173,7 @@ test("a conflicting template can be canceled without changing planning or sendin
                 ["Open in new session", "Cancel"],
             );
             assertEquals(requests.length, 1);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")
@@ -243,7 +242,7 @@ test("a conflicting template opens an ordinary new Session and preserves plannin
             assertEquals(runtime.getSessionSnapshot(id)?.activeAgent, "planner");
             assertEquals(runtime.getSessionSnapshot(id)?.workflowContext, before?.workflowContext);
             assertEquals(runtime.getSessionSnapshot(result.replacementSessionId)?.activeAgent, "engineer");
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                 .trim()
                 .split("\n")

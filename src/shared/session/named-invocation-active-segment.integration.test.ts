@@ -17,7 +17,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import { createSessionRuntime } from "@runwield/session-runtime";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
@@ -234,7 +233,7 @@ test("Prompt Template invocation sends active Segment history plus the exact exp
                     initialImages: [],
                 });
                 assertEquals(second.ok, true);
-                await drainWorkflowMetrics();
+                await workflowMetrics.recording.drain();
                 const metrics = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
                     .trim()
                     .split("\n")

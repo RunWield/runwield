@@ -12,7 +12,6 @@ import { SessionHost } from "@runwield/session-runtime/host";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime as SessionRuntime,
@@ -28,7 +27,7 @@ interface UsageRow {
 }
 
 async function readUsage(projectRoot: string): Promise<UsageRow[]> {
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const rows: UsageRow[] = (await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
         .trim()
         .split("\n")

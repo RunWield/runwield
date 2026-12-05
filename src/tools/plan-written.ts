@@ -49,7 +49,7 @@ import { ensurePlanIdentity } from "../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
-import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
@@ -530,8 +530,8 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
 
                 updateToolBlock("Opening browser review UI.");
 
-                function recordWorkflowMetricFn(metric: Parameters<typeof recordWorkflowMetric>[0]) {
-                    return recordWorkflowMetric(metric, cwd);
+                function recordWorkflowMetricFn(metric: WorkflowMetricV1Input) {
+                    return workflowMetrics.recording.record(metric, cwd);
                 }
 
                 // Presenting changed meaning cancels an earlier approval. A formatter

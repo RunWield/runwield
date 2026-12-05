@@ -1,4 +1,4 @@
-import { workflowMetrics, type MetricsExportObservation } from "@runwield/workflow/metrics";
+import { workflowMetrics, type MetricsExportObservation, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { serveHttp } from "../shared/http-server.ts";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
@@ -14,7 +14,6 @@ import {
     grantMetricsExportDestination,
     type MetricsExportDestinationGrant,
 } from "../shared/workflow/metrics-export-grants.ts";
-import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
 
 export const FIXTURE_EXPORTER = `
 export async function deliver(o, c) {
@@ -43,7 +42,7 @@ export interface MetricsExportFixture {
     headers: string[];
     endpoint(path?: string): string;
     grant(path?: string, projectRoots?: string[]): Promise<MetricsExportDestinationGrant>;
-    record(event?: string, executionId?: string, project?: string): Promise<void>;
+    record(event?: WorkflowMetricV2Input["event"], executionId?: string, project?: string): Promise<void>;
     hold(): void;
     release(): void;
     waitForRequest(): Promise<void>;
@@ -156,8 +155,8 @@ export async function withMetricsExportFixture(run: (fixture: MetricsExportFixtu
                         allowInsecureLocalEndpoint: true,
                         projectRoots,
                     }),
-                async record(event = "model_usage", executionId, root = project) {
-                    const result = await recordWorkflowMetric(
+                async record(event: WorkflowMetricV2Input["event"] = "model_usage", executionId, root = project) {
+                    const result = await workflowMetrics.recording.record(
                         {
                             v: 2,
                             recorderId: "fixture",

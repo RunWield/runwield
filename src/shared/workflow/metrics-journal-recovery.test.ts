@@ -1,13 +1,19 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
 
-const metric = { v: 2, category: "command", event: "command_started", recorderId: "test", seq: 0, command: "help" };
+const metric: WorkflowMetricV2Input = {
+    v: 2,
+    category: "command",
+    event: "command_started",
+    recorderId: "test",
+    seq: 0,
+    command: "help",
+};
 const retained = (JSON.stringify({ v: 1, event: "legacy", padding: "x".repeat(1024) }) + "\n").repeat(4096);
 
 test("clear waits for automatic recovery and does not restore the removed history", async () => {
@@ -15,11 +21,11 @@ test("clear waits for automatic recovery and does not restore the removed histor
         const path = workflowMetrics.projects.journalPath(projectRoot);
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, retained);
-        assertEquals((await recordWorkflowMetric(metric, projectRoot)).reason, "recovery_pending");
+        assertEquals((await workflowMetrics.recording.record(metric, projectRoot)).reason, "recovery_pending");
         const cleared = await workflowMetrics.journal.clear(path, projectRoot);
         assertEquals(cleared.persisted, true);
         await workflowMetrics.journal.withLock(path, () => undefined);
-        assertEquals((await recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot)).persisted, true);
+        assertEquals((await workflowMetrics.recording.record({ ...metric, seq: 1 }, projectRoot)).persisted, true);
         const content = await readFile(path, "utf8");
         assertEquals(content.includes('"legacy"'), false);
         const rows = content
@@ -38,7 +44,7 @@ test("a bounded write starts automatic history recovery without more observation
         const path = workflowMetrics.projects.journalPath(projectRoot);
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, retained);
-        assertEquals((await recordWorkflowMetric(metric, projectRoot)).reason, "recovery_pending");
+        assertEquals((await workflowMetrics.recording.record(metric, projectRoot)).reason, "recovery_pending");
         // These reads do not advance the durable checkpoint. Recovery must make its own progress.
         const deadline = Date.now() + 10_000;
         const size = Buffer.byteLength(retained);
@@ -48,7 +54,7 @@ test("a bounded write starts automatic history recovery without more observation
             epoch = workflowMetrics.journal.resolveEpoch(path);
         }
         assert(epoch.journalBytes === size && !epoch.recoveryBytes, "History recovery did not finish");
-        const saved = await recordWorkflowMetric({ ...metric, seq: 1 }, projectRoot);
+        const saved = await workflowMetrics.recording.record({ ...metric, seq: 1 }, projectRoot);
         assertEquals(saved.persisted, true);
         const content = await readFile(path, "utf8");
         assert(content.startsWith(retained));
@@ -79,6 +85,6 @@ test("authorization recovers retained history and preserves corruption evidence 
         assertEquals(appended[0].corruptLines, [1]);
         assertEquals(appended[0].historyEpoch, epoch);
         assertEquals(workflowMetrics.journal.resolveEpoch(path).historyEpoch, epoch);
-        assertEquals((await recordWorkflowMetric(metric, projectRoot)).persisted, true);
+        assertEquals((await workflowMetrics.recording.record(metric, projectRoot)).persisted, true);
     });
 });

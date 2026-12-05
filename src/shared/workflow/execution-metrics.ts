@@ -7,7 +7,7 @@
  * usage reconciliation, context snapshots, and execution settlement.
  */
 
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
@@ -15,7 +15,7 @@ import {
     planAssociationAtTime,
     type AssociationTimeScope,
 } from "@runwield/session-runtime/transcript";
-import { classifyToolSubUsage, drainWorkflowMetrics, recordWorkflowMetric } from "./metrics.ts";
+import { classifyToolSubUsage } from "./tool-call-metrics.ts";
 
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
@@ -52,11 +52,8 @@ export class SessionContextMetricsRecorder {
         });
     }
 
-    private async record(
-        event: string,
-        fields: Record<string, string | number | ContextSnapshotObservation["staticCategoryCounts"] | null>,
-    ): Promise<void> {
-        await recordWorkflowMetric(
+    private async record(event: WorkflowMetricV2Input["event"], fields: Partial<WorkflowMetricV2Input>): Promise<void> {
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: event.startsWith("retry_") ? "execution" : "context",
@@ -90,7 +87,7 @@ export class SessionContextMetricsRecorder {
 
     async retryFinish(attempt: number, outcome: "succeeded" | "failed" | "canceled"): Promise<void> {
         await this.record("retry_finished", { retrySource: "summarization_retry", attempt, outcome });
-        await drainWorkflowMetrics(100);
+        await workflowMetrics.recording.drain(100);
     }
 
     async finish(
@@ -118,7 +115,7 @@ export class SessionContextMetricsRecorder {
             outcome === "success" ? "succeeded" : outcome === "canceled" ? "canceled" : "failed",
             "manual_compaction_completed",
         );
-        await drainWorkflowMetrics(100);
+        await workflowMetrics.recording.drain(100);
     }
 }
 
@@ -723,9 +720,9 @@ export class ExecutionMetricsRecorder {
         };
     }
 
-    private baseLinks() {
+    private baseLinks(): Omit<WorkflowMetricV2Input, "category" | "event" | "seq"> {
         return {
-            v: 2,
+            v: 2 as const,
             recorderId: this.recorderId,
             ...this.measurementBoundary(),
             executionId: this.executionId,
@@ -751,7 +748,7 @@ export class ExecutionMetricsRecorder {
 
     async recordExecutionStart(): Promise<void> {
         this.startedAt = Date.now();
-        const result = await recordWorkflowMetric(
+        const result = await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "execution",
@@ -793,7 +790,7 @@ export class ExecutionMetricsRecorder {
 
         const summarySeq = this.nextSeq();
         const itemSeqs = evaluatedTools.map(() => this.nextSeq());
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "tool_usage",
@@ -811,7 +808,7 @@ export class ExecutionMetricsRecorder {
 
         // One row per tool keeps inventories larger than 40 complete.
         for (const [index, item] of evaluatedTools.entries()) {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     ...this.baseLinks(),
                     category: "tool_usage",
@@ -891,7 +888,7 @@ export class ExecutionMetricsRecorder {
         )
             return;
         if (identity) this.nativeObservationIds.add(identity);
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "tool_usage",
@@ -935,7 +932,7 @@ export class ExecutionMetricsRecorder {
         const memoryOp = toolName.startsWith("memory") ? classifyMemoryOperation(toolName, args) : null;
         const operationSeqs = Array.from({ length: labels.length + (memoryOp ? 1 : 0) }, () => this.nextSeq());
 
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "tool_usage",
@@ -951,7 +948,7 @@ export class ExecutionMetricsRecorder {
 
         if (toolName === "bash") {
             for (let i = 0; i < labels.length; i++) {
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         ...this.baseLinks(),
                         category: "tool_usage",
@@ -966,7 +963,7 @@ export class ExecutionMetricsRecorder {
                 );
             }
         } else if (memoryOp) {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     ...this.baseLinks(),
                     category: "tool_usage",
@@ -1031,7 +1028,7 @@ export class ExecutionMetricsRecorder {
         if (batchOps.length > 0) {
             for (let i = 0; i < batchOps.length; i++) {
                 const op = batchOps[i];
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         ...this.baseLinks(),
                         category: "tool_usage",
@@ -1049,7 +1046,7 @@ export class ExecutionMetricsRecorder {
             }
         }
 
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "tool_usage",
@@ -1238,38 +1235,42 @@ export class ExecutionMetricsRecorder {
             }
         }
         const costAmount = usage.costAmount ?? usage.costUsd ?? null;
-        const result = await recordWorkflowMetric(
-            {
-                ...this.baseLinks(),
-                category: "model_usage",
-                event: "model_usage",
-                ts: workflowMetrics.export.normalizeObservedTime(usage.observedAt ?? usage.endedAt ?? "") ?? undefined,
-                ...(planId ? { planId } : {}),
-                seq: this.nextSeq(),
-                sourceId,
-                usageKind: usage.usageKind || "turn",
-                provider: usage.provider || this.provider,
-                model: usage.model || this.model,
-                inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                reasoningTokens: usage.reasoningTokens ?? null,
-                startedAt: usage.startedAt ?? null,
-                endedAt: usage.endedAt ?? null,
-                cacheReadTokens: usage.cacheReadTokens ?? null,
-                cacheWriteTokens: usage.cacheWriteTokens ?? null,
-                costAmount,
-                costCurrency: usage.costCurrency || "USD",
-                costSource: usage.costSource || (costAmount != null ? "calculated" : "unavailable"),
-                costAvailability: usage.costAvailability,
-                measurementAvailability: availability,
-                unavailableReason: usage.unavailableReason ?? null,
-                aggregationBasis: usage.aggregationBasis || "turn",
-                inputCacheBasis: usage.inputCacheBasis || "unknown",
-                turnId: usage.turnId !== undefined ? usage.turnId : (this.currentTurnId ?? this.turnId ?? null),
-                requestId: usage.requestId || this.requestId,
-            },
-            this.projectRoot,
-        ).finally(() => this.pendingUsageEntryIds.delete(sourceId));
+        const result = await workflowMetrics.recording
+            .record(
+                {
+                    ...this.baseLinks(),
+                    category: "model_usage",
+                    event: "model_usage",
+                    ts:
+                        workflowMetrics.export.normalizeObservedTime(usage.observedAt ?? usage.endedAt ?? "") ??
+                        undefined,
+                    ...(planId ? { planId } : {}),
+                    seq: this.nextSeq(),
+                    sourceId,
+                    usageKind: usage.usageKind || "turn",
+                    provider: usage.provider || this.provider,
+                    model: usage.model || this.model,
+                    inputTokens: usage.inputTokens,
+                    outputTokens: usage.outputTokens,
+                    reasoningTokens: usage.reasoningTokens ?? null,
+                    startedAt: usage.startedAt ?? null,
+                    endedAt: usage.endedAt ?? null,
+                    cacheReadTokens: usage.cacheReadTokens ?? null,
+                    cacheWriteTokens: usage.cacheWriteTokens ?? null,
+                    costAmount,
+                    costCurrency: usage.costCurrency || "USD",
+                    costSource: usage.costSource || (costAmount != null ? "calculated" : "unavailable"),
+                    costAvailability: usage.costAvailability,
+                    measurementAvailability: availability,
+                    unavailableReason: usage.unavailableReason ?? null,
+                    aggregationBasis: usage.aggregationBasis || "turn",
+                    inputCacheBasis: usage.inputCacheBasis || "unknown",
+                    turnId: usage.turnId !== undefined ? usage.turnId : (this.currentTurnId ?? this.turnId ?? null),
+                    requestId: usage.requestId || this.requestId,
+                },
+                this.projectRoot,
+            )
+            .finally(() => this.pendingUsageEntryIds.delete(sourceId));
         if (result.persisted) {
             this.reconciledUsageEntryIds.add(sourceId);
             if (availability !== "complete") this.usageIncomplete = true;
@@ -1326,7 +1327,7 @@ export class ExecutionMetricsRecorder {
         }
 
         if (currentUsage !== null && capacity !== null) this.observedContext = true;
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "context",
@@ -1346,7 +1347,7 @@ export class ExecutionMetricsRecorder {
         reason: "manual" | "threshold" | "overflow";
         beforeTokens?: number | null;
     }): Promise<void> {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "context",
@@ -1365,7 +1366,7 @@ export class ExecutionMetricsRecorder {
         afterTokens?: number | null;
         durationMs?: number | null;
     }): Promise<void> {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "context",
@@ -1417,7 +1418,7 @@ export class ExecutionMetricsRecorder {
         maxAttempts: number;
         delayMs: number;
     }): Promise<void> {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "execution",
@@ -1438,7 +1439,7 @@ export class ExecutionMetricsRecorder {
         outcome: "succeeded" | "failed" | "canceled";
         reason?: string | null;
     }): Promise<void> {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "execution",
@@ -1520,7 +1521,7 @@ export class ExecutionMetricsRecorder {
                 const links = this.baseLinks();
                 this.currentTurnId = undefined;
 
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         ...links,
                         category: "execution",
@@ -1543,7 +1544,7 @@ export class ExecutionMetricsRecorder {
         }
 
         const latency = latencyOrPhase as ResponseLatencyObservation;
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "execution",
@@ -1571,7 +1572,7 @@ export class ExecutionMetricsRecorder {
         this.missingToolEnds = this.openToolCalls.size > 0;
         for (const [callId, open] of this.openToolCalls.entries()) {
             this.completedToolCallIds.add(callId);
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     ...this.baseLinks(),
                     category: "tool_usage",
@@ -1596,7 +1597,7 @@ export class ExecutionMetricsRecorder {
         this.openToolCalls.clear();
 
         const elapsedMs = Math.max(0, Date.now() - this.startedAt);
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 ...this.baseLinks(),
                 category: "execution",
@@ -1624,7 +1625,7 @@ export class ExecutionMetricsRecorder {
     }
 
     async drain(): Promise<void> {
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
     }
 }
 
