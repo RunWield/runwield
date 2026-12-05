@@ -10,7 +10,7 @@ import {
     readLegacyActiveCheckoutWorktree,
     requireWorktreePlanId,
 } from "@runwield/project-runtime/retained-worktrees";
-import { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "../../plan-store/index.ts";
+import { checkoutExecutionBindings } from "@runwield/plans/checkout-execution";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 
 import { resolve } from "node:path";
@@ -402,7 +402,7 @@ async function resolveValidationExecutionContextInScope({
             );
         }
         if (plan && attrs.executionMode !== "non_git_in_place" && selected.source !== "durable_recovery") {
-            await restoreNonGitPlanExecution(projectRoot, planName, plan.revision);
+            await checkoutExecutionBindings.restoreNonGit({ projectRoot, planName, expectedRevision: plan.revision });
         }
         await recordResolutionMetric({
             cwd: projectRoot,
@@ -765,7 +765,11 @@ async function resolveValidationExecutionContextInScope({
 
     await enterProjectRuntime(canonicalWorktreePath);
     await checkoutWorkflowPreparation.prepareController(canonicalWorktreePath, planName);
-    const bindingRepair = await reconcilePlanExecutionBinding(canonicalWorktreePath, planName, worktreeId);
+    const bindingRepair = await checkoutExecutionBindings.reconcileWorktree({
+        executionCwd: canonicalWorktreePath,
+        planName,
+        worktreeId,
+    });
     if (bindingRepair.identityRepaired) selfHealNotices.push({ kind: "execution_plan_fixed", planName });
     const persistedLegacyExecutionMode = bindingRepair.legacyExecutionMode;
     // A host reviewer or repair continuation resolves the same round again. Its checkpoint

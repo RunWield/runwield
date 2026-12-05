@@ -230,7 +230,7 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
     }
 });
 
-test("checkout execution exposes only its two controller queries", () => {
+test("checkout execution reads only its two controller queries", () => {
     const facade = "packages/plans/checkout-execution.ts";
     const driver = 'from "./workflow-controller.ts";';
     equal(
@@ -241,6 +241,26 @@ test("checkout execution exposes only its two controller queries", () => {
         0,
     );
     equal(inspectPlanStoreImports(facade, `export { writeControllerState } ${driver}`).length, 1);
+});
+
+test("checkout execution binding recovery has one Plans entry point", async () => {
+    const consumer = "src/shared/workflow/execution-context.ts";
+    const entry = "@runwield/plans/checkout-execution";
+    const grouped = `import { checkoutExecutionBindings, type CheckoutExecutionBindings } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const source of [
+        grouped.replace("import", "export"),
+        grouped.replace(entry, "../../../packages/plans/checkout-execution.ts"),
+        `import { restoreNonGit, reconcileWorktree } from "${entry}";`,
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+    const execution = await import("@runwield/plans/checkout-execution");
+    deepEqual(Object.keys(execution).sort(), [
+        "checkoutExecutionBindings",
+        "listPlanExecutionDocuments",
+        "readPlanExecution",
+    ]);
+    deepEqual(Object.keys(execution.checkoutExecutionBindings), ["restoreNonGit", "reconcileWorktree"]);
 });
 
 test("the application facade keeps child receipts private and exposes the child authoring result type", () => {

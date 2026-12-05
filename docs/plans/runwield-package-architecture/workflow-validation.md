@@ -3,6 +3,19 @@
 Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Review and delivery. Plans owns the recorded attempt, checkpoint and user decisions. The interactive host binds Workflow's operations to a live Session. Attached and worker hosts can advance the same attempt through saved requests and reports. [Core validation requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery)
 
 
+## Checkout execution bindings
+
+Workflow establishes the execution context and delegates binding repairs to
+`checkoutExecutionBindings` in `@runwield/plans/checkout-execution`. Plans enters the
+existing checkout workflow scope and holds the Plan lock for each repair.
+
+| Method | Inputs and results |
+| --- | --- |
+| `restoreNonGit(request)` | Takes the Project directory, Plan name and observed revision. Records non-Git execution, clears delivery evidence and the validated commit. A stale revision rejects the repair. |
+| `reconcileWorktree(request)` | Takes the execution checkout, Plan name and previously verified worktree ID. Re-reads the registry and rejects changed evidence. Repairs a diverged Plan ID and restores a missing worktree ID. At `validated`, it leaves the worktree ID alone. Reports whether the identity was repaired and whether the loaded Plan lacked worktree mode. An absent Plan returns both flags false. |
+
+[Checkout execution](../../../packages/plans/checkout-execution.ts) · [Validation context resolver](../../../src/shared/workflow/execution-context.ts)
+
 ## Native Mechanical Validation
 
 | Operation | Caller and contract |

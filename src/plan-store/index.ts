@@ -65,7 +65,6 @@ export {
     type RetainedPublicationCompletion,
 } from "./publication-observations.ts";
 export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
-export { restoreNonGitPlanExecution, reconcilePlanExecutionBinding } from "./execution-recovery.ts";
 export { findCompletionSiblings, prepareCompletionSiblings } from "./family.ts";
 
 export {
