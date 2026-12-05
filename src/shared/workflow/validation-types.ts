@@ -3,20 +3,17 @@
  * Application composition for validation, including execution context, Plan writes,
  * the interactive Code Review conversation, and publication continuation. */
 
-import type { GitPort } from "@runwield/project-runtime/git-port";
 import type { ResolvedValidationContext } from "./execution-context.ts";
 import type {
     ValidationInteractionRequestMetadata,
-    ValidationLocalCIPort,
+    ValidationPhaseInput,
     ValidationSessionPort as WorkflowSessionPort,
     WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
-import type { TriageMeta, ValidationWorkflowState } from "@runwield/workflow/state";
+import type { ValidationWorkflowState } from "@runwield/workflow/state";
 import type { RuntimeInteractionRequestMetadata } from "@runwield/session-runtime/interactions";
-import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
-type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 type RecordPlanEventArgs = Parameters<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>[0];
 type RecordPlanEventResult = Awaited<
     ReturnType<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>
@@ -77,25 +74,11 @@ export interface CodeReviewConversationState {
  * modules. The session surface is the port; Plan Lifecycle, transitions, registry
  * and locks stay direct imports per the ownership heuristic.
  */
-export type ValidationLoopArgs = {
-    planName: string;
-    planContent: string;
-    triageMeta: TriageMeta;
+export interface ValidationLoopArgs extends ValidationPhaseInput<LiveValidationInteractionMetadata> {
     /** Presentation continuity across repair and CI; never validation authority. */
     codeReviewConversation?: CodeReviewConversationState;
-    session: ValidationSessionPort;
     finalAgentName?: string;
-    executionContext?: ValidationWorkflowState;
-    git: GitPort;
-    localCI: ValidationLocalCIPort;
-    workRecordMnemotecaPort: WorkRecordMnemotecaPort;
-    supportsSemanticRepairHandoff?: boolean;
-    hostTurn?: import("@runwield/workflow/host-contract").ValidationHostTurn;
-    /** Durable phase claimed by the validation supervisor. */
-    continuationPhase?: ValidationCheckpointPhase;
-    /** Durable attempt record claimed by the validation supervisor. */
-    validationCheckpoint?: ValidationCheckpoint;
-};
+}
 
 /** The resolved execution facts a phase runs against. */
 export type PhaseContext = {

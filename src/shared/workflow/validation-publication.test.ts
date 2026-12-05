@@ -293,7 +293,7 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                 let publication: PublicationAttempt | undefined;
                                 if (worktree && remoteRoot) {
                                     const delivery = openPublication(projectRoot);
-                                    let attempt = await delivery.attempt(worktree.id).start({
+                                    const sealed = await delivery.attempt(worktree.id).start({
                                         planName,
                                         targetBranch: "main",
                                         executionBranch: worktree.branch,
@@ -305,11 +305,11 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         worktreePath: worktree.path,
                                         branch: worktree.branch,
                                         planName,
-                                        mergeTargetRef: attempt.targetHeadAtSeal,
-                                        publicationAttemptId: attempt.attemptId,
+                                        mergeTargetRef: sealed.targetHeadAtSeal,
+                                        publicationAttemptId: sealed.attemptId,
                                         publicationPlanPaths: planPaths,
                                     });
-                                    attempt = await delivery.resume(attempt).advance("artifacts_committed", {
+                                    let attempt = await delivery.resume(sealed).advance("artifacts_committed", {
                                         artifactCommit: executionCommit,
                                         planPaths,
                                     });
@@ -347,6 +347,15 @@ for (const primaryCopy of ["stale", "missing"] as const) {
                                         "invalid.md",
                                     );
                                     await removeWorktreeGitArtifacts({ projectRoot, path: worktree.path, force: true });
+                                    assertEquals(await delivery.resume(sealed).retainFailedWorkRecord(), true);
+                                    const ownerId = epic ? "parent-plan" : "completed-plan";
+                                    assertEquals(
+                                        await git(projectRoot, [
+                                            "rev-parse",
+                                            `refs/runwield/record-sources/${ownerId}`,
+                                        ]),
+                                        executionCommit,
+                                    );
                                     assertEquals(
                                         (await checkoutPlanDocuments.open(projectRoot).load(ownerName))?.attrs
                                             .workRecord,

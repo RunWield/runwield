@@ -1,23 +1,30 @@
 import { createAgentRegistry } from "@runwield/agents";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { ValidationHostShutdown, type ValidationHostResume } from "@runwield/workflow/host-contract";
-import type { ValidationProgressRecord, ValidationWorkflowState } from "@runwield/workflow/state";
-import type { ValidationSessionPort } from "./validation-types.ts";
-import type { ValidationLoopArgs } from "./validation-types.ts";
+import {
+    assertHostValidationLive,
+    type ValidationHostResume,
+    type ValidationPhaseInput,
+    type ValidationSessionPort,
+} from "./host-contract.ts";
+import type { ValidationProgressRecord, ValidationWorkflowState } from "./state.ts";
 
 interface HostTurnCompositionOptions {
     projectRoot: string;
-    planName: string;
     resume?: ValidationHostResume;
     signal?: AbortSignal;
 }
+
+type HostTurnValidationPorts = Pick<
+    ValidationPhaseInput,
+    "session" | "git" | "localCI" | "workRecordMnemotecaPort" | "supportsSemanticRepairHandoff" | "hostTurn"
+>;
 
 // Host turns cache presentation metadata independently of Session lookups.
 const hostTurnAgentRegistry = createAgentRegistry();
 
 /** Compose the engine without starting or loading a Session. */
-export function createHostTurnPort(cwd: string, signal?: AbortSignal): ValidationSessionPort {
+function createHostTurnPort(cwd: string, signal?: AbortSignal): ValidationSessionPort {
     let workflow: ValidationWorkflowState | null = null;
     let progress: ValidationProgressRecord | undefined;
     const unexpected = () => {
@@ -26,7 +33,7 @@ export function createHostTurnPort(cwd: string, signal?: AbortSignal): Validatio
     return {
         cwd,
         assertLive() {
-            if (signal?.aborted) throw new ValidationHostShutdown();
+            assertHostValidationLive(signal);
         },
         getActiveWorkflow: () => workflow,
         setActiveWorkflow: (value) => {
@@ -53,15 +60,9 @@ export function createHostTurnPort(cwd: string, signal?: AbortSignal): Validatio
     };
 }
 
-/** Build the concrete Session-free engine composition for a claimed attempt. */
-export function createHostTurnValidationArgs(
-    args: HostTurnCompositionOptions,
-    claim: Pick<ValidationLoopArgs, "planContent" | "triageMeta">,
-): ValidationLoopArgs {
+/** Bind the engine's dependencies for one claimed, Session-free host turn. */
+export function createHostTurnValidationPorts(args: HostTurnCompositionOptions): HostTurnValidationPorts {
     return {
-        planName: args.planName,
-        planContent: claim.planContent,
-        triageMeta: claim.triageMeta,
         session: createHostTurnPort(args.projectRoot, args.signal),
         git: createGitPort(),
         localCI: {

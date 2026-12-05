@@ -8,12 +8,59 @@ import { agentRegistry } from "@runwield/agents";
 import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { getLockHostname } from "@runwield/resources/locks";
+import { rejects, throws } from "node:assert/strict";
 
-import { createHostTurnPort } from "./validation-host-composition.ts";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
+import { createValidationProgress, type ValidationWorkflowState } from "@runwield/workflow/state";
+import { createHostTurnValidationPorts } from "@runwield/workflow/validation-host-composition";
 import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 
 import process from "node:process";
+
+test("host workers keep separate validation state, check shutdown, and refuse interactive operations", () => {
+    const projectRoot = getCwd();
+    const controller = new AbortController();
+    const worker = createHostTurnValidationPorts({ projectRoot, signal: controller.signal });
+    worker.session.assertLive();
+    throws(() => worker.localCI.run({ cwd: projectRoot }), /Host-turn CI is owned by the engine/);
+    throws(() => worker.session.continueLastRepairTurn("Resume an interactive repair"), /unsupported host-turn wait/);
+
+    const workflow: ValidationWorkflowState = { planName: "first", triageMeta: {}, executionAgent: "engineer" };
+    const progress = createValidationProgress({ kind: "workflow", stage: "merge" });
+    worker.session.setActiveWorkflow(workflow);
+    worker.session.setCurrentProgress(progress);
+    const second = createHostTurnValidationPorts({ projectRoot });
+    assertEquals(worker.session.getActiveWorkflow(), workflow);
+    assertEquals(worker.session.getCurrentProgress(), progress);
+    assertEquals(second.session.getActiveWorkflow(), null);
+    assertEquals(second.session.getCurrentProgress(), undefined);
+
+    controller.abort();
+    throws(() => worker.session.assertLive(), ValidationHostShutdown);
+    second.session.assertLive();
+});
+
+test("an aborted host cannot claim validation through a resumed attempt", async () => {
+    const fixture = await hostFixture();
+    try {
+        const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
+        const attempt = await workflow.resumeAttempt();
+        const checkpoint = await fixture.checkpointBytes();
+        const evidence = await fixture.evidence();
+
+        await rejects(attempt.advanceHostValidation({ signal: AbortSignal.abort() }), ValidationHostShutdown);
+
+        assertEquals(await fixture.checkpointBytes(), checkpoint);
+        assertEquals(await fixture.evidence(), evidence);
+        assertEquals(await fixture.ciCount(), 0);
+        hostRequest(await attempt.advanceHostValidation(), "repair");
+        assertEquals(await fixture.ciCount(), 1);
+    } finally {
+        await fixture.close();
+    }
+});
 
 test("host turns keep their presentation cache separate from the Session registry", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "runwield-host-turn-agent-"));
@@ -27,12 +74,18 @@ test("host turns keep their presentation cache separate from the Session registr
 
         await fsWriteFile(definition, "---\nname: Host Router\n---\nRouter prompt.");
         assertEquals(agentRegistry.displayName(router, projectRoot), "Session Router");
-        assertEquals(createHostTurnPort(projectRoot).getAgentDisplayName(router, projectRoot), "Host Router");
+        assertEquals(
+            createHostTurnValidationPorts({ projectRoot }).session.getAgentDisplayName(router, projectRoot),
+            "Host Router",
+        );
 
         await fsWriteFile(definition, "---\nname: Updated Router\n---\nRouter prompt.");
         await agentRegistry.get(router, projectRoot);
         assertEquals(agentRegistry.displayName(router, projectRoot), "Updated Router");
-        assertEquals(createHostTurnPort(projectRoot).getAgentDisplayName(router, projectRoot), "Host Router");
+        assertEquals(
+            createHostTurnValidationPorts({ projectRoot }).session.getAgentDisplayName(router, projectRoot),
+            "Host Router",
+        );
     } finally {
         await rm(projectRoot, { recursive: true, force: true });
     }

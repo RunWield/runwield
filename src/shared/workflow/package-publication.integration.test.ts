@@ -32,7 +32,7 @@ import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { coverage } from "./testing/validation-host-fixture.ts";
-import type { ValidationHostResume } from "@runwield/workflow/host-contract";
+import { ValidationHostShutdown, type ValidationHostResume } from "@runwield/workflow/host-contract";
 import { readPlanPackage, readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
@@ -540,6 +540,11 @@ for (const [child, failRecording, historical] of [
                     const indexOptions = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
                     equal(await workRecordIndex.prune(root, recordId, indexOptions), undefined);
                     await rejects(attempt.advanceHostValidation(), /recorded in-place attempt changed/i);
+                    equal((await inspectWorkRecordIndex.documentIds(root, recordId, indexOptions)).length, 0);
+                    await rejects(
+                        second.advanceHostValidation({ signal: AbortSignal.abort() }),
+                        ValidationHostShutdown,
+                    );
                     equal((await inspectWorkRecordIndex.documentIds(root, recordId, indexOptions)).length, 0);
                     const advanced = await second.advanceHostValidation();
                     equal(advanced.kind, "verified");
