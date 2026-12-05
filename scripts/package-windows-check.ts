@@ -1,4 +1,4 @@
-import type { RunWieldPackageInstall } from "../src/shared/package-install.ts";
+import type { RunWieldPackageInstall } from "@runwield/resources/runtime-install";
 import { getCwd } from "../src/constants.ts";
 import { type NativeSpawnOptions, spawnNativeProcess } from "@runwield/resources/process";
 import { collectProcessOutput } from "../src/testing/subprocess-output.ts";

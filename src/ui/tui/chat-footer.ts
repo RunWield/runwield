@@ -8,7 +8,7 @@ import { getCwd, getHomeDir } from "../../constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
-import { readRunWieldPackageInstallSync } from "../../shared/package-install.ts";
+import { readRunWieldPackageInstallSync } from "@runwield/resources/runtime-install";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 

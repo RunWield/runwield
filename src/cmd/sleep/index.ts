@@ -12,7 +12,7 @@ import { agentRegistry } from "@runwield/agents";
 import { SLEEP_PROMPT_PATH } from "../../constants.ts";
 import { remotePersonalResourcesActive } from "../../shared/remote/personal-resources.ts";
 import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
-import { ensureMnemotecaBinary } from "../../shared/runtime-preflight.ts";
+import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { printCommandHelp } from "../help/index.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -45,7 +45,7 @@ export interface SleepCommandOptions {
 }
 
 export const SYSTEM_SLEEP_MNEMOTECA_PORT: MnemotecaPort = {
-    ensureAvailable: ensureMnemotecaBinary,
+    ensureAvailable: () => requireRuntimeBinary("mnemoteca"),
     run: (args) => captureForegroundProcess("mnemoteca", { args, cwd: getCwd() }),
 };
 

@@ -3,7 +3,7 @@ import { SessionTurnInProgressError } from "@runwield/session-runtime";
 
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../../cmd/init/init-state.ts";
-import { hasSnipBinary } from "../../shared/runtime-preflight.ts";
+import { hasSnipBinary } from "@runwield/resources/runtime-binaries";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 

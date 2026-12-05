@@ -1065,6 +1065,9 @@ The host admits MCP servers and chooses which connections travel through the lap
 Pi-AI owns [installed Pi code extension discovery](runwield-package-architecture/pi-package-code-extensions.md).
 The native Session uses the accepted paths, and the install command uses the same compatibility check for consent and its summary.
 
+Resources owns [runtime installation metadata, bundled helper exposure, and binary availability](runwield-package-architecture/runtime-helpers.md).
+Native callers choose when to expose or check helpers.
+
 ## Session Runtime and the Factory worker
 
 The interactive Session Runtime owns the live session, its writer, queued messages, subscriptions, and pending interactions. TUI, ACP, and Workspace use the same implementation. Clients call `createSession` to open a new Session, optionally selecting its initial agent. For a local project, `resumeSession` accepts either the stable RunWield Session ID or the Pi transcript ID and returns the reopened Session with its replay events. Omitting the ID selects the most recent unarchived Session. If none is available, the call returns `null`, so the TUI can start a new Session. [Session contract](../../packages/session-runtime/contract.ts)

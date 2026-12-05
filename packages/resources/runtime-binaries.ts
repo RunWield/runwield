@@ -1,25 +1,27 @@
 import { env } from "node:process";
-import { getCwd } from "../constants.ts";
-import { captureForegroundProcess } from "@runwield/resources/process";
-/**
- * @module shared/runtime-preflight
- * Shared startup/execution preflight checks.
- */
-
-import { readRunWieldPackageInstallSync } from "./package-install.ts";
+import { captureForegroundProcess } from "./captured-process.ts";
+import { getCwd } from "./home.ts";
+import { readRunWieldPackageInstallSync } from "./runtime-install.ts";
 
 const RUNWIELD_INSTALL_URL = "https://github.com/gandazgul/runwield#installation";
 const RUNWIELD_INSTALL_COMMAND =
     "curl -fsSL https://raw.githubusercontent.com/gandazgul/runwield/main/install.sh | bash";
 
-type RuntimeBinary = "mnemoteca" | "cymbal" | "ketch" | "snip";
+const REQUIRED_BINARY_NAMES = {
+    mnemoteca: "Mnemoteca",
+    cymbal: "Cymbal",
+    ketch: "Ketch",
+};
+
+type RequiredRuntimeBinary = keyof typeof REQUIRED_BINARY_NAMES;
+type RuntimeBinary = RequiredRuntimeBinary | "snip";
 
 interface BinaryCacheRecord {
     path: string;
     available: boolean;
 }
 
-const requiredBinaryCache = new Map<RuntimeBinary, BinaryCacheRecord>();
+const requiredBinaryCache = new Map<RequiredRuntimeBinary, BinaryCacheRecord>();
 
 async function hasBinary(binary: RuntimeBinary): Promise<boolean> {
     try {
@@ -30,7 +32,7 @@ async function hasBinary(binary: RuntimeBinary): Promise<boolean> {
     }
 }
 
-async function hasRequiredBinary(binary: RuntimeBinary): Promise<boolean> {
+async function hasRequiredBinary(binary: RequiredRuntimeBinary): Promise<boolean> {
     const path = env.PATH || "";
     const cached = requiredBinaryCache.get(binary);
     if (cached?.path === path) return cached.available;
@@ -60,19 +62,9 @@ function missingBinaryError(displayName: string): Error {
     );
 }
 
-/** Ensure Mnemoteca is available in PATH. */
-export async function ensureMnemotecaBinary(): Promise<void> {
-    if (!(await hasRequiredBinary("mnemoteca"))) throw missingBinaryError("Mnemoteca");
-}
-
-/** Ensure Cymbal is available in PATH. */
-export async function ensureCymbalBinary(): Promise<void> {
-    if (!(await hasRequiredBinary("cymbal"))) throw missingBinaryError("Cymbal");
-}
-
-/** Ensure Ketch is available in PATH. */
-export async function ensureKetchBinary(): Promise<void> {
-    if (!(await hasRequiredBinary("ketch"))) throw missingBinaryError("Ketch");
+/** Require a helper on PATH, with repair instructions for the current installation if it is missing. */
+export async function requireRuntimeBinary(binary: RequiredRuntimeBinary): Promise<void> {
+    if (!(await hasRequiredBinary(binary))) throw missingBinaryError(REQUIRED_BINARY_NAMES[binary]);
 }
 
 /** Check whether optional Snip is available in PATH without caching. */
