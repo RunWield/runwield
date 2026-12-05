@@ -151,6 +151,7 @@ export async function compileBun(
             await mkdir(dirname(join(staging, path)), { recursive: true });
             await cp(join(ROOT, path), join(staging, path), { recursive: true, errorOnExist: true, force: false });
         }
+        const codemodeWorker = "packages/session-runtime/native-pi-hooks/codemode-worker.ts";
         const plugins: BuildPlugin[] = [
             {
                 name: "runwield-bun-runtime-assets",
@@ -171,18 +172,19 @@ export async function compileBun(
                         loader: "js",
                     }));
                     // Owner-approved build adapter: upstream exposes neither asset option publicly.
-                    // Keep upstream execution intact; only initialize its embedded WASM path.
+                    // Supply the embedded worker and WASM paths while retaining upstream execution.
                     api.onLoad({ filter: /pi-coding-agent[\\/]dist[\\/]config\.js$/ }, async ({ path }) => {
                         const source = await readFile(path, "utf8");
+                        const workerPath = 'return "./src/extensions/codemode/worker.ts";';
                         if (
                             !source.includes("export function setEmbeddedQuickJSWasmPath(path)") ||
-                            !source.includes('return "./src/extensions/codemode/worker.ts";')
+                            !source.includes(workerPath)
                         ) {
                             throw new Error("Pi 1.6.0 codemode asset contract changed; requalify packaging.");
                         }
                         return {
                             contents:
-                                source +
+                                source.replace(workerPath, `return "./${codemodeWorker}";`) +
                                 '\nimport embeddedQuickJS from "quickjs-wasi/quickjs.wasm";\nsetEmbeddedQuickJSWasmPath(embeddedQuickJS);\n',
                             loader: "js",
                         };
@@ -238,7 +240,7 @@ export async function compileBun(
             entrypoints: [
                 entry,
                 join(ROOT, "src/utils/image-resize-worker.ts"),
-                join(ROOT, "src/extensions/codemode/worker.ts"),
+                join(ROOT, codemodeWorker),
                 join(ROOT, "packages/session-runtime/remote/session-save-worker.ts"),
                 join(ROOT, "src/shared/workflow/metrics-exporter-worker.ts"),
             ],

@@ -16,12 +16,7 @@ import {
     type HostedSession,
 } from "@runwield/session-runtime/host";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
-import type {
-    ToolDefinition,
-    AgentSession,
-    ContextEditableContent,
-    ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition, AgentSession, ContextEditableContent } from "@earendil-works/pi-coding-agent";
 import type { BashAllowedCommands } from "../bash-command-policy.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -37,7 +32,6 @@ import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/co
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 import { getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
-import { createRunWieldCodemodeExtension } from "./codemode.ts";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import { createSingleEditToolDefinition } from "../../tools/edit.ts";
 import { createEditDocsToolDefinition, createWriteDocsToolDefinition } from "../../tools/docs-file-tools.ts";
@@ -47,12 +41,8 @@ import { createRunWieldBashToolDefinition } from "../../tools/bash.ts";
 import { intersectBashAllowedCommands } from "../bash-command-policy.ts";
 import { basename } from "node:path";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import {
-    createClaudeCliCapabilityTools,
-    createPiCapabilityExtensions,
-} from "@runwield/session-runtime/host/native-capability-tools";
-import snipExtension from "../../extensions/snip/index.ts";
-import reAnchorExtension from "../../extensions/re-anchor/index.ts";
+import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
+import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
 import { ensureCymbalBinary, ensureMnemotecaBinary, hasSnipBinary } from "../runtime-preflight.ts";
 import { createUserInterviewTool } from "../../tools/user-interview.ts";
 import { createSeeImageTool } from "../../tools/see-image.ts";
@@ -729,22 +719,14 @@ export async function buildAgentSession({
         return [];
     });
     const packageExtensionResources = await resolveInstalledWldExtensionResources({ cwd: sessionCwd }).catch(() => []);
-    const extensionFactories = [
-        createRunWieldCodemodeExtension(effectiveSessionManager),
-        ...createPiCapabilityExtensions(),
-        // Pi persists prompt deltas across Agent switches. Replace the provider's
-        // leading instructions each run so a previous Agent's role cannot remain
-        // authoritative. Pi keeps the durable history and current tools intact.
-        codingAgent.systemPromptExtension,
-        // Re-anchoring is per-agent-session: the agent identity is fixed here, and
-        // the Plan pointer is read from live session state at compaction time.
-        (pi: ExtensionAPI) => reAnchorExtension(pi, { agentName, hostedSession: targetHostedSession }),
-    ];
     const mcpRootBinding = effectiveMcpIntegration?.bindRoot(tools);
-    if (mcpRootBinding) extensionFactories.push(mcpRootBinding.extensionFactory);
-    if (allowedCommands === undefined && (await hasSnipBinary())) {
-        extensionFactories.push((pi) => snipExtension(pi));
-    }
+    const extensionFactories = createNativePiExtensions({
+        sessionManager: effectiveSessionManager,
+        agentName,
+        hostedSession: targetHostedSession,
+        mcpExtension: mcpRootBinding?.extensionFactory,
+        snipEnabled: allowedCommands === undefined && (await hasSnipBinary()),
+    });
 
     const loader = await codingAgent.loadResources({
         cwd: sessionCwd,

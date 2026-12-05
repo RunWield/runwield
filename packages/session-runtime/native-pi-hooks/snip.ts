@@ -1,5 +1,5 @@
 /**
- * @module extensions/snip
+ * @module native-pi-hooks/snip
  * Optional Snip command prefix extension for RunWield agent invocations.
  */
 
@@ -208,9 +208,3 @@ export default function snipExtension(pi: ExtensionAPI): void {
         }
     });
 }
-
-export const __testing = {
-    getDenoValidationFailureLabel,
-    rewriteCommand,
-    withFilteredSnipStderr,
-};

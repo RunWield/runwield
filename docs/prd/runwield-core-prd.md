@@ -2653,6 +2653,7 @@ expansions. Failed or canceled compaction leaves the work available and reports 
 
 After compaction, RunWield adds a Plan or Epic re-anchor for supported Agents when their artifact is available.
 Other Agent IDs receive no Plan or Epic re-anchor.
+[Native Pi hooks](../plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
 
 Temporary turns that must preserve the existing history check capacity before dispatch, including the turn's
 instructions and supported attachments. If the turn exceeds the model window, RunWield explains the capacity limit
@@ -3045,6 +3046,7 @@ Successful script stores follow Session branches and resume. Failed scripts disc
 output, and do not roll back completed effects. Cancellation and worker admission preserve capacity until actual exit.
 Non-chat model calls use configured credentials and retain model-attributed usage without double counting. Source and
 standalone packaged execution must both run the actual upstream worker and WASM.
+[Native Pi hooks](../plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
 
 **Acceptance scenarios:**
 

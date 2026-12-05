@@ -14,6 +14,7 @@
         "./host-contract": "./host-contract.ts",
         "./interactions": "./interactions.ts",
         "./checkout": "./checkout.ts",
+        "./checkout-progress": "./checkout-progress.ts",
         "./legacy-checkout": "./legacy-checkout.ts",
         "./metrics": "./metrics.ts",
         "./plan-actions": "./plan-actions.ts",
