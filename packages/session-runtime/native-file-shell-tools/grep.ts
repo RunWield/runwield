@@ -1,16 +1,14 @@
-import { stat as fsStat } from "node:fs/promises";
 /**
- * @module tools/grep
- *
  * Wraps the pi-coding-agent `grep` tool so agents can use shell-shaped path
  * arguments such as "src/shared/session src/cmd" without those paths being
  * treated as one literal filesystem path.
  */
 
+import { stat as fsStat } from "node:fs/promises";
 import { createGrepToolDefinition, type GrepToolDetails, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
-import { getHomeDir } from "../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
 const grepSchema = Type.Object({
     pattern: Type.String({ description: "Search pattern (regex or literal string)." }),
@@ -44,11 +42,6 @@ interface SearchTarget {
     prefix?: string;
     fileBasename?: string;
     forcePrefix?: boolean;
-}
-
-interface RawGrepArguments {
-    path?: unknown;
-    paths?: unknown;
 }
 
 interface GrepContentPart {
@@ -149,18 +142,18 @@ function displayPath(targetPath: string, cwd: string): string {
     return targetPath.replace(/\\/g, "/");
 }
 
-function prepareGrepArguments(input: unknown): RunWieldGrepParams {
+const prepareGrepArguments: NonNullable<RunWieldGrepToolDefinition["prepareArguments"]> = (input) => {
     if (!input || typeof input !== "object") {
         return input as RunWieldGrepParams;
     }
 
-    const args = input as RawGrepArguments;
+    const args = input as Partial<RunWieldGrepParams>;
     if (args.path === undefined && Array.isArray(args.paths)) {
         return { ...args, path: args.paths } as RunWieldGrepParams;
     }
 
     return input as RunWieldGrepParams;
-}
+};
 
 async function normalizePathTokens(rawPath: RunWieldGrepParams["path"], cwd: string): Promise<string[]> {
     if (Array.isArray(rawPath)) {
@@ -266,7 +259,7 @@ function mergeDetails(results: Pick<GrepSearchResult, "details">[]): GrepToolDet
 export function createRunWieldGrepToolDefinition(cwd: string): RunWieldGrepToolDefinition {
     const original = createGrepToolDefinition(cwd);
     const originalExecute = original.execute;
-    const tool = original as unknown as RunWieldGrepToolDefinition;
+    const tool = original as ToolDefinition as RunWieldGrepToolDefinition;
 
     tool.description =
         "Search file contents for a pattern. Accepts one path, multiple paths, or shell-style path text such as 'src tests'. Respects .gitignore.";
@@ -325,9 +318,3 @@ export function createRunWieldGrepToolDefinition(cwd: string): RunWieldGrepToolD
 
     return tool;
 }
-
-export const __test = {
-    buildSearchTargets,
-    prepareGrepArguments,
-    splitShellLike,
-};

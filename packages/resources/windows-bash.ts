@@ -17,8 +17,10 @@ export function findWindowsBashPath(): string | undefined {
         .map((root) => join(root, "Git"));
     const localAppData = process.env["LOCALAPPDATA"];
     if (localAppData) roots.push(join(localAppData, "Programs", "Git"));
-    const pathDirs = (process.env["PATH"] || "").split(";")
-        .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean);
+    const pathDirs = (process.env["PATH"] || "")
+        .split(";")
+        .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+        .filter(Boolean);
     for (const dir of pathDirs) {
         if (isFile(join(dir, "git.exe"))) roots.push(join(dir, ".."));
     }

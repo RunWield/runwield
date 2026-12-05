@@ -158,7 +158,7 @@ Use this as an orientation map, not a directory inventory:
   work records, and runtime preflight helpers.
 - `packages/agents/definitions/`, `src/prompt-templates/`, and `src/skills/` are the bundled agent, slash-prompt, and skill
   layers. Project `.wld/` overrides home `~/.wld/`, which overrides these bundled defaults.
-- `packages/session-runtime/` owns built-in Pi hooks and native helper adapters for Memory, Cymbal, Ketch, and Snip.
+- `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
 - `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
 - `src/ui/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.ts`, and `src/ui/review/` are
   the browser Workspace and review surfaces. Shared visual language belongs in `src/ui/design-system/` and
@@ -238,7 +238,8 @@ Agent Session setup loads the [built-in Pi hooks](plans/runwield-package-archite
 from Session Runtime. These include Codemode, Plan re-anchoring after compaction, and Snip for eligible bash commands
 when the helper is available. Session Runtime also supplies the
 [native capability adapters](plans/runwield-package-architecture/session-native-capabilities.md) for Memory, Cymbal
-code intelligence, and Ketch web tools in Pi and Claude CLI.
+code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session setup also uses the
+[file and Bash bindings](plans/runwield-package-architecture/session-native-file-shell-tools.md) from Session Runtime.
 
 ## Code style
 

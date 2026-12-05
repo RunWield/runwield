@@ -3065,7 +3065,8 @@ delegate has shell access only when its parent has it. Guide and read delegates 
 delegates also inspect PRs, MRs, issues, and repositories through `gh` and `glab`. The same check applies to foreground
 and background shell starts. A denial states the reason, the allowed commands, and how to report a blocker. This is a
 best-effort workflow guard for RunWield's own shell tools. See
-[customization](../user-documentation/customization.md#agents).
+[customization](../user-documentation/customization.md#agents) and the
+[native tool interface](../plans/runwield-package-architecture/session-native-file-shell-tools.md#bash-options-and-shared-policy).
 
 **Requirement: One Skill catalog.** Core uses one catalog for listing, model advertising, and invocation, in this order:
 

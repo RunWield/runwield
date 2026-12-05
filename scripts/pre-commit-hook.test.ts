@@ -1,4 +1,4 @@
-import { findWindowsBashPath } from "../src/shared/windows-bash.ts";
+import { findWindowsBashPath } from "@runwield/resources/windows-bash";
 import { platform } from "node:process";
 import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";

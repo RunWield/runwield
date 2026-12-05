@@ -1,6 +1,4 @@
 /**
- * @module tools/edit
- *
  * Adapts the pi-coding-agent `edit` tool to RunWield's single-replacement schema.
  * Failed edits propagate the original error without appending file contents.
  *
@@ -20,7 +18,7 @@ export type SingleEditToolDefinition = ToolDefinition<typeof singleEditSchema, E
 export function createSingleEditToolDefinition(cwd: string): SingleEditToolDefinition {
     const original = createEditToolDefinition(cwd);
     const originalExecute = original.execute;
-    const tool: SingleEditToolDefinition = original as unknown as SingleEditToolDefinition;
+    const tool: SingleEditToolDefinition = original as ToolDefinition as SingleEditToolDefinition;
 
     tool.description =
         "Edit a single file by replacing one exact text block. Use multi_file_edit for multiple replacements or multiple files.";

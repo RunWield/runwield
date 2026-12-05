@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createSingleEditToolDefinition } from "./edit.ts";
+import { createSingleEditToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
 import { wrapPlanSafeFileTool } from "./plan-safe-file-tools.ts";
 
 test("portable Plan tools create once and preserve bytes after rejected edits", async () => {

@@ -16,6 +16,7 @@
         "./host/invocation-model": "./invocation-model-host.ts",
         "./host/memory": "./native-memory.ts",
         "./host/native-capability-tools": "./native-capability-tools.ts",
+        "./host/native-file-shell-tools": "./native-file-shell-tools.ts",
         "./host/native-pi-hooks": "./native-pi-hooks.ts",
         "./host/native-prompt-compaction": "./native-prompt-compaction.ts",
         "./host/native-request-guards": "./native-request-guards.ts",
@@ -56,6 +57,7 @@
         "@earendil-works/pi-codemode": "1.6.0",
         "@earendil-works/pi-coding-agent": "1.6.0",
         "@earendil-works/pi-mcp": "1.6.0",
+        "@earendil-works/pi-tui": "1.6.0",
         "@modelcontextprotocol/sdk": "1.32.2",
         "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
@@ -67,6 +69,7 @@
         "@runwield/resources": "workspace:*",
         "@runwield/session-files": "workspace:*",
         "@runwield/tools": "workspace:*",
-        "@runwield/workflow": "workspace:*"
+        "@runwield/workflow": "workspace:*",
+        "typebox": "1.4.7"
     }
 }

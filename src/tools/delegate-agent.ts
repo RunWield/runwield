@@ -18,7 +18,7 @@ import {
     type DelegatedRoleId,
     type DelegatedSubAgentDefinitionId,
 } from "@runwield/agents";
-import type { BashAllowedCommands } from "../shared/bash-command-policy.ts";
+import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import type { BackgroundTaskState, RunDelegatedAgentSession } from "@runwield/session-runtime/background-tasks";
 
