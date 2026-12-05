@@ -587,6 +587,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const retiredHttpServerPaths = new Set(
         ["http-server", "http-server.ts", "http-server.js"].map((file) => join(root, "src", "shared", file)),
     );
+    const retiredMcpTurnPaths = new Set(
+        [
+            "bridged-tools/mcp-bridge",
+            "bridged-tools/prompt",
+            "bridged-tools/tool-timeout",
+            "backends/claude-cli/mcp-bridge",
+        ].flatMap((file) =>
+            ["", ".ts", ".js"].map((extension) => join(rootSource, "shared", "session", file + extension)),
+        ),
+    );
     const session = byName.get("@runwield/session-runtime");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
@@ -598,6 +608,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ),
     );
     const mcpHostFile = session && join(session.directory, "mcp", "host.ts");
+    const mcpTurnDirectory = session && join(session.directory, "mcp", "turn");
+    const isMcpTurnFile = (file: string) => Boolean(mcpTurnDirectory && contains(mcpTurnDirectory, file));
     const nativeRequestGuardEntry = session && join(session.directory, "native-request-guards.ts");
     const nativeRequestGuardFiles = new Set(
         session && [
@@ -766,6 +778,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Import the HTTP server from @runwield/resources/http-server.",
                 });
             }
+            if ((direct && retiredMcpTurnPaths.has(direct)) || (actual && retiredMcpTurnPaths.has(actual))) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Import the Session MCP turn from @runwield/session-runtime/mcp/turn.",
+                });
+            }
             if (
                 workflowJournal &&
                 owner !== workflowJournal &&
@@ -919,6 +938,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Session MCP admission is available only to native hosts.",
                     });
                 }
+                if (path === "@runwield/session-runtime/mcp/turn" || destinations.some(isMcpTurnFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Session MCP turns are available only to native hosts.",
+                    });
+                }
                 if (
                     path === "@runwield/session-runtime/transcript/host" ||
                     destinations.some((destination) => destination === sessionRolloverFile)
@@ -1066,6 +1092,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !liveHostFiles.has(target) &&
                     !remoteSaveFiles.has(target) &&
                     target !== mcpHostFile &&
+                    !isMcpTurnFile(target) &&
                     target !== workflowSegmentHandoff &&
                     !executionEvidenceFiles.has(target) &&
                     !isNativeCommandFile(target) &&
@@ -1152,6 +1179,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 const runtimeDependencies = new Map(
                     [...fileDependencies].map(([file, edges]) => [file, edges.filter((edge) => !edge.typeOnly)]),
                 );
+                const sshDirectory = join(boundary.directory, "remote");
+                const sshEntries = files.filter(
+                    (file) => file === join(boundary.directory, "remote.ts") || contains(sshDirectory, file),
+                );
                 return [
                     ...checkRootSourceDependencies(
                         root,
@@ -1163,17 +1194,34 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         ),
                         fileDependencies,
                     ),
+                    ...checkRootSourceDependencies(root, rootSource, boundary, sshEntries, runtimeDependencies),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
                         boundary,
-                        files.filter(
-                            (file) =>
-                                file === join(boundary.directory, "remote.ts") ||
-                                contains(join(boundary.directory, "remote"), file),
-                        ),
+                        files.filter(isMcpTurnFile),
                         runtimeDependencies,
                     ),
+                    ...(mcpTurnDirectory
+                        ? checkRootSourceDependencies(
+                              root,
+                              mcpTurnDirectory,
+                              boundary,
+                              [
+                                  ...sshEntries,
+                                  ...[
+                                      "contract.ts",
+                                      "events.ts",
+                                      "interactions.ts",
+                                      "live/messages.ts",
+                                      "live/projection.ts",
+                                  ].map((file) => join(boundary.directory, file)),
+                              ],
+                              runtimeDependencies,
+                              () => true,
+                              "native Session MCP turn code",
+                          )
+                        : []),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
@@ -1185,7 +1233,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         root,
                         rootSource,
                         boundary,
-                        files.filter((file) => contains(join(boundary.directory, "mcp"), file)),
+                        files.filter((file) => contains(join(boundary.directory, "mcp"), file) && !isMcpTurnFile(file)),
                         fileDependencies,
                     ),
                     ...checkRootSourceDependencies(

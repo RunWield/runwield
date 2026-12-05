@@ -26,7 +26,6 @@ import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/sessi
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
 import { ClaudeCliBackendError } from "./backends/claude-cli/failure.ts";
-import { CLAUDE_CLI_MCP_PROVENANCE } from "./backends/claude-cli/mcp-bridge.ts";
 import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts";
 import { readLatestTriageOutcome } from "../workflow/orchestrator.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
@@ -424,7 +423,7 @@ test("Claude CLI root turn can set the Session Name through MCP", async () => {
             (message) => message.role === "toolResult" && message.toolName === "set_session_name",
         ) as ToolResultMessage | undefined;
         assertEquals(toolResult?.details?.name, "claude session");
-        assertEquals(toolResult?.details?.provenance, CLAUDE_CLI_MCP_PROVENANCE);
+        assertEquals(toolResult?.details?.provenance, "claude-cli-mcp");
     });
 });
 
@@ -725,7 +724,7 @@ test("^Claude CLI MCP lifecycle bridge black-box contract$", async () => {
         const accepted = toolResults.at(-1) as ToolResultMessage;
         assertEquals(accepted.details?.outcome, "task_completed");
         assertEquals(accepted.details?.message, "vertical accepted");
-        assertEquals(accepted.details?.provenance, CLAUDE_CLI_MCP_PROVENANCE);
+        assertEquals(accepted.details?.provenance, "claude-cli-mcp");
         const rejected = toolResults[0] as ToolResultMessage;
         assertEquals(rejected.isError, true);
         assertEquals("outcome" in (rejected.details || {}), false);

@@ -1,5 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { mcpAliasFor } from "./mcp-bridge.ts";
+import { advertisedMcpAlias } from "./tool-names.ts";
 
 /**
  * Maps a RunWield capability to a host-native tool name.
@@ -35,7 +35,7 @@ function entryMatchesDeclared(entry: ToolMapEntry, declared: Set<string>): boole
     return false;
 }
 
-function buildToolMappingSection(map: ToolMapEntry[], declaredTools?: string[]): string {
+function buildToolMappingSection(map: ToolMapEntry[], declaredTools?: readonly string[]): string {
     let entries = map;
     if (declaredTools) {
         const declared = new Set(declaredTools);
@@ -58,15 +58,22 @@ function buildToolMappingSection(map: ToolMapEntry[], declaredTools?: string[]):
     ].join("\n");
 }
 
-export function buildBridgedToolPromptAppendix(
-    bridgedTools: ToolDefinition[],
-    hostName: "Claude Code" | "Codex",
-    declaredTools?: string[],
-): string {
+export interface McpTurnPromptOptions {
+    host: "Claude Code" | "Codex";
+    /** Only the tool names are needed to describe tools exposed on this turn. */
+    bridgedTools?: readonly Pick<ToolDefinition, "name">[];
+    declaredTools?: readonly string[];
+}
+
+export function buildPromptAppendix({
+    host: hostName,
+    bridgedTools = [],
+    declaredTools,
+}: McpTurnPromptOptions): string {
     const map = hostName === "Codex" ? CODEX_TOOL_MAP : CLAUDE_TOOL_MAP;
     const toolMapping = buildToolMappingSection(map, declaredTools);
 
-    const eligibleAliases = bridgedTools.map((tool) => mcpAliasFor(tool.name));
+    const eligibleAliases = bridgedTools.map((tool) => advertisedMcpAlias(tool.name));
     if (eligibleAliases.length === 0) return toolMapping;
 
     const lines = [

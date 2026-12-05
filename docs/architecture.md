@@ -270,6 +270,10 @@ translates Pi events into the shared vocabulary for root and isolated Agents. Th
 message and tool call with its Pi turn. `SessionRuntime` installs the hosted-session sink and adds Session
 identity and timestamps before delivering events to consumers.
 
+For Claude CLI, the [native Session MCP turn](plans/runwield-package-architecture/session-mcp-turn.md)
+serves eligible RunWield tools and records their calls and results in the same Session. The bridge publishes
+tool events through the hosted-session sink and accepts terminating workflow results from the delegated tools.
+
 ### Flow map, one path at a time
 
 | Workflow                            | Inbound path                                                                 | Core path                                                                                                                                            | Outbound event or result                                                                                                                       | Consumer action                                                                            |

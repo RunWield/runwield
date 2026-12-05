@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
-import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "./bridged-tools/mcp-bridge.ts";
+import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
 
 test("authenticated bridge records admitted results and known-tool rejections in its execution", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
@@ -21,7 +21,7 @@ test("authenticated bridge records admitted results and known-tool rejections in
             execute: () =>
                 Promise.resolve({ content: [{ type: "text" as const, text: "SECRET-RESULT" }], details: {} }),
         });
-        const bridge = await startRunWieldMcpBridge({
+        const bridge = await sessionMcpTurn.openClaude({
             tools: [tool],
             cwd: projectRoot,
             sessionManager: SessionManager.inMemory(projectRoot),
@@ -29,10 +29,10 @@ test("authenticated bridge records admitted results and known-tool rejections in
                 observations.push(recorder.recordBridgeMessage(message));
             },
             assistantBase: { api: "anthropic-messages", provider: "anthropic", model: "claude-sonnet" },
-            provenance: CLAUDE_CLI_MCP_PROVENANCE,
         });
-        const transport = new StreamableHTTPClientTransport(new URL(bridge.url), {
-            requestInit: { headers: { Authorization: `Bearer ${bridge.token}` } },
+        const connection = bridge.config.mcpServers.runwield;
+        const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
+            requestInit: { headers: connection.headers },
         });
         const client = new Client({ name: "metrics-test", version: "1.0.0" });
         try {

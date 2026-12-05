@@ -6,6 +6,8 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { once } from "node:events";
+import { createConnection } from "node:net";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../testing/assertions.ts";
 import { Type } from "typebox";
 import { defineTool, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -16,7 +18,7 @@ import { createMultiFileEditTool } from "../../../../tools/multi_file_edit.ts";
 import type { RuntimeEventDraft } from "@runwield/session-runtime/events";
 import { HostedSession } from "@runwield/session-runtime/host";
 
-import { CLAUDE_CLI_MCP_PROVENANCE, startRunWieldMcpBridge } from "./mcp-bridge.ts";
+import { sessionMcpTurn, type ClaudeMcpTurn, type ClaudeMcpTurnConfig } from "@runwield/session-runtime/mcp/turn";
 
 type BridgeTools = ToolDefinition[] | ((session: HostedSession) => ToolDefinition[]);
 const completionTools = (session: HostedSession) => [
@@ -26,7 +28,8 @@ const completionTools = (session: HostedSession) => [
 interface BridgeTestContext {
     hostedSession: HostedSession;
     manager: SessionManager;
-    bridge: Awaited<ReturnType<typeof startRunWieldMcpBridge>>;
+    bridge: ClaudeMcpTurn;
+    connection: ClaudeMcpTurnConfig["mcpServers"]["runwield"];
     client: Client;
     transport: StreamableHTTPClientTransport;
     mirrored: unknown[];
@@ -53,7 +56,7 @@ async function withBridgeWithSignal(
         sessionManager: manager,
         eventSink: (event) => runtimeEvents.push(event),
     });
-    const bridge = await startRunWieldMcpBridge({
+    const bridge = await sessionMcpTurn.openClaude({
         tools: typeof tools === "function" ? tools(hostedSession) : tools,
         cwd,
         hostedSession,
@@ -64,15 +67,15 @@ async function withBridgeWithSignal(
         signal,
         readPendingSteering,
         assistantBase: { api: "anthropic-messages", provider: "anthropic", model: "claude-sonnet" },
-        provenance: CLAUDE_CLI_MCP_PROVENANCE,
     });
-    const transport = new StreamableHTTPClientTransport(new URL(bridge.url), {
-        requestInit: { headers: { Authorization: `Bearer ${bridge.token}` } },
+    const connection = bridge.config.mcpServers.runwield;
+    const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
+        requestInit: { headers: connection.headers },
     });
     const client = new Client({ name: "runwield-bridge-test", version: "1.0.0" });
     try {
         await client.connect(transport);
-        await callback({ manager, bridge, client, transport, mirrored, runtimeEvents, hostedSession });
+        await callback({ manager, bridge, connection, client, transport, mirrored, runtimeEvents, hostedSession });
     } finally {
         try {
             await client.close();
@@ -102,16 +105,107 @@ function recordedMessages(context: BridgeTestContext): unknown[] {
 
 test("workflow MCP bridge rejects requests without the Bearer token before protocol dispatch", async () => {
     await withBridge(completionTools, async (context) => {
-        const noAuth = await fetch(context.bridge.url, { method: "POST", body: "{}" });
+        const noAuth = await fetch(context.connection.url, { method: "POST", body: "{}" });
         assertEquals(noAuth.status, 401);
-        const wrongAuth = await fetch(context.bridge.url, {
+        const wrongAuth = await fetch(context.connection.url, {
             method: "POST",
             headers: { Authorization: "Bearer wrong" },
             body: "{}",
         });
         assertEquals(wrongAuth.status, 401);
-        assertEquals(context.bridge.token.length >= 32, true);
+        assertEquals(/^Bearer [0-9a-f]{64}$/.test(context.connection.headers.Authorization), true);
     });
+});
+
+test("each open MCP turn serves its own tools and rejects the other turn's credential", async () => {
+    const sharedName = "mcp__other__fixture_echo";
+    const executions: string[] = [];
+    const echoFor = (turn: string) =>
+        defineTool({
+            name: sharedName,
+            label: "Fixture Echo",
+            description: "A tool admitted from another MCP server.",
+            parameters: Type.Object({}),
+            execute() {
+                executions.push(turn);
+                return Promise.resolve({ content: [{ type: "text" as const, text: turn }], details: {} });
+            },
+        });
+    await withBridge(
+        (session) => [...completionTools(session), echoFor("first")],
+        async (first) => {
+            await withBridge([echoFor("second")], async (second) => {
+                assertEquals(first.connection.url === second.connection.url, false);
+                assertEquals(first.connection.headers.Authorization === second.connection.headers.Authorization, false);
+                for (const [target, other] of [
+                    [first, second],
+                    [second, first],
+                ]) {
+                    const denied = await fetch(target.connection.url, {
+                        method: "POST",
+                        headers: {
+                            ...other.connection.headers,
+                            "Content-Type": "application/json",
+                            Accept: "application/json, text/event-stream",
+                            "Mcp-Session-Id": target.transport.sessionId ?? "",
+                        },
+                        body: JSON.stringify({
+                            jsonrpc: "2.0",
+                            id: 900,
+                            method: "tools/call",
+                            params: { name: sharedName, arguments: {} },
+                        }),
+                    });
+                    assertEquals(denied.status, 401);
+                    await denied.body?.cancel();
+                }
+                assertEquals(
+                    (await first.client.listTools()).tools.map(({ name }) => name),
+                    ["runwield_task_completed", sharedName],
+                );
+                assertEquals(
+                    (await second.client.listTools()).tools.map(({ name }) => name),
+                    [sharedName],
+                );
+                assertEquals(executions, []);
+                assertEquals(recordedMessages(first), []);
+                assertEquals(recordedMessages(second), []);
+
+                const firstCall = await first.client.callTool({ name: sharedName, arguments: {} });
+                const secondCall = await second.client.callTool({ name: sharedName, arguments: {} });
+                assertEquals(firstCall.content, [{ type: "text", text: "first" }]);
+                assertEquals(secondCall.content, [{ type: "text", text: "second" }]);
+                assertEquals(executions, ["first", "second"]);
+                assertEquals(recordedMessages(first).length, 2);
+                assertEquals(recordedMessages(second).length, 2);
+
+                await assertRejects(
+                    () => second.client.callTool({ name: "runwield_task_completed", arguments: { message: "done" } }),
+                    McpError,
+                    "Unknown tool",
+                );
+                const terminal = await first.client.callTool({
+                    name: "runwield_task_completed",
+                    arguments: { message: "done" },
+                });
+                assertEquals(terminal.isError, false);
+                assertEquals(first.bridge.acceptedTerminal, true);
+                assertEquals(second.bridge.acceptedTerminal, false);
+                assertEquals(workflowEvents(first.hostedSession).pending().length, 1);
+                assertEquals(workflowEvents(second.hostedSession).pending().length, 0);
+                assertEquals(sessionMcpTurn.isClaudeToolName(sharedName, second.bridge), true);
+                assertEquals(sessionMcpTurn.isClaudeToolName(`mcp__runwield__${sharedName}`, second.bridge), true);
+                assertEquals(
+                    sessionMcpTurn.isClaudeToolName("mcp__runwield__runwield_task_completed", first.bridge),
+                    true,
+                );
+                assertEquals(
+                    sessionMcpTurn.isClaudeToolName("mcp__runwield__runwield_task_completed", second.bridge),
+                    false,
+                );
+            });
+        },
+    );
 });
 
 test("workflow MCP bridge records canonical messages, provenance, and a rejected call without advancement", async () => {
@@ -138,7 +232,7 @@ test("workflow MCP bridge records canonical messages, provenance, and a rejected
         assertEquals(result.toolName, "task_completed");
         assertEquals(result.isError, true);
         assertEquals("outcome" in (result.details || {}), false);
-        assertEquals(result.details?.provenance, CLAUDE_CLI_MCP_PROVENANCE);
+        assertEquals(result.details?.provenance, "claude-cli-mcp");
         assertEquals(workflowEvents(context.hostedSession).pending().length, 0);
     });
 });
@@ -162,7 +256,7 @@ test("workflow MCP bridge accepts a delegated result, stamps provenance, and ato
         const details = (results[0] as { details?: Record<string, unknown> }).details;
         assertEquals(details?.outcome, "task_completed");
         assertEquals(details?.message, "all done");
-        assertEquals(details?.provenance, CLAUDE_CLI_MCP_PROVENANCE);
+        assertEquals(details?.provenance, "claude-cli-mcp");
         const assistantMsg = messages.find(
             (msg) =>
                 (msg as { role?: string }).role === "assistant" &&
@@ -208,7 +302,7 @@ test("workflow MCP bridge serializes concurrent calls so only the first terminal
     });
 });
 
-test("workflow MCP bridge rejects an unknown tool and closes the listener deterministically", async () => {
+test("workflow MCP bridge rejects an unknown tool and closes an active connection", async () => {
     await withBridge(completionTools, async (context) => {
         const error = await assertRejects(
             () =>
@@ -223,13 +317,44 @@ test("workflow MCP bridge rejects an unknown tool and closes the listener determ
         assertEquals(error.code, ErrorCode.InvalidParams);
         assertEquals(recordedMessages(context), []);
 
-        const url = context.bridge.url;
-        await context.client.close();
-        await context.transport.close();
-        await context.bridge.close();
-        assertEquals(context.bridge.closed, true);
-        await context.bridge.close(); // idempotent
-        await assertRejects(() => fetch(url), TypeError);
+        const url = new URL(context.connection.url);
+        const socket = createConnection({ host: url.hostname, port: Number(url.port) });
+        try {
+            const timeout = AbortSignal.timeout(5_000);
+            await once(socket, "connect", { signal: timeout });
+            const connectionClosed = new Promise<void>((resolve, reject) => {
+                const onTimeout = () => reject(timeout.reason);
+                timeout.addEventListener("abort", onTimeout, { once: true });
+                socket.once("close", () => {
+                    timeout.removeEventListener("abort", onTimeout);
+                    resolve();
+                });
+                socket.once("error", (error: NodeJS.ErrnoException) => {
+                    if (error.code !== "ECONNRESET") reject(error);
+                });
+            });
+            socket.write(
+                [
+                    "POST / HTTP/1.1",
+                    `Host: ${url.host}`,
+                    `Authorization: ${context.connection.headers.Authorization}`,
+                    "Content-Type: application/json",
+                    "Content-Length: 10",
+                    "",
+                    "{",
+                ].join("\r\n"),
+            );
+
+            const firstClose = context.bridge.close();
+            const secondClose = context.bridge.close();
+            assertEquals(firstClose === secondClose, true);
+            await secondClose;
+            await connectionClosed;
+            await assertRejects(() => fetch(url), TypeError);
+            await firstClose;
+        } finally {
+            socket.destroy();
+        }
     });
 });
 
@@ -252,9 +377,8 @@ test("RunWield MCP bridge lists capability aliases and exposes timeout config", 
             listed.tools.map((tool) => tool.name),
             ["fixture_echo"],
         );
-        assertEquals(context.bridge.advertisedToolNames, ["fixture_echo"]);
-        const config = JSON.parse(context.bridge.config) as { mcpServers: { runwield: { timeout: number } } };
-        assertEquals(config.mcpServers.runwield.timeout, 24 * 60 * 60 * 1000);
+        assertEquals(context.bridge.allowedToolNames, ["fixture_echo", "mcp__runwield__fixture_echo"]);
+        assertEquals(context.connection.timeout, 24 * 60 * 60 * 1000);
         const result = await context.client.callTool({ name: "fixture_echo", arguments: { query: "plans" } });
         assertStringIncludes(resultText(result as { content: Array<{ type: string; text?: string }> }), "hit plans");
     });
@@ -283,12 +407,11 @@ test("RunWield MCP bridge rejects duplicate aliases", async () => {
     try {
         await assertRejects(
             () =>
-                startRunWieldMcpBridge({
+                sessionMcpTurn.openClaude({
                     tools: [toolA, toolB],
                     cwd,
                     sessionManager: SessionManager.inMemory(cwd),
                     assistantBase: { api: "anthropic-messages", provider: "anthropic", model: "claude-sonnet" },
-                    provenance: CLAUDE_CLI_MCP_PROVENANCE,
                 }),
             Error,
             "duplicate MCP alias",
@@ -471,14 +594,14 @@ test("RunWield MCP bridge preserves structured results and output schemas", asyn
 test("RunWield MCP bridge rejects foreign and opaque Origins on every HTTP method", async () => {
     await withBridge(completionTools, async (context) => {
         const headers = {
-            Authorization: `Bearer ${context.bridge.token}`,
+            Authorization: context.connection.headers.Authorization,
             Accept: "application/json, text/event-stream",
             "Content-Type": "application/json",
             "Mcp-Session-Id": context.transport.sessionId || "",
         };
         for (const method of ["POST", "GET", "DELETE"]) {
             for (const origin of ["https://untrusted.example", "null", "http://127.0.0.1:1"]) {
-                const response = await fetch(context.bridge.url, {
+                const response = await fetch(context.connection.url, {
                     method,
                     headers: { ...headers, Origin: origin },
                     ...(method === "POST" ? { body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "ping" }) } : {}),
@@ -487,9 +610,9 @@ test("RunWield MCP bridge rejects foreign and opaque Origins on every HTTP metho
                 await response.body?.cancel();
             }
         }
-        const allowed = await fetch(context.bridge.url, {
+        const allowed = await fetch(context.connection.url, {
             method: "POST",
-            headers: { ...headers, Origin: context.bridge.url },
+            headers: { ...headers, Origin: context.connection.url },
             body: JSON.stringify({ jsonrpc: "2.0", id: 100, method: "ping" }),
         });
         assertEquals(allowed.status, 200);
@@ -520,12 +643,12 @@ test("RunWield MCP bridge never starts a file edit cancelled while queued", asyn
             const first = context.client.callTool({ name: "wait", arguments: {} });
             await started.promise;
             const headers = {
-                Authorization: `Bearer ${context.bridge.token}`,
+                Authorization: context.connection.headers.Authorization,
                 Accept: "application/json, text/event-stream",
                 "Content-Type": "application/json",
                 "Mcp-Session-Id": context.transport.sessionId || "",
             };
-            const queued = await fetch(context.bridge.url, {
+            const queued = await fetch(context.connection.url, {
                 method: "POST",
                 headers,
                 body: JSON.stringify({
@@ -539,7 +662,7 @@ test("RunWield MCP bridge never starts a file edit cancelled while queued", asyn
                 }),
             });
             try {
-                const cancelled = await fetch(context.bridge.url, {
+                const cancelled = await fetch(context.connection.url, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({
@@ -692,10 +815,10 @@ for (const streamed of [false, true]) {
                       },
                   })
                 : bytes;
-            const response = await fetch(context.bridge.url, {
+            const response = await fetch(context.connection.url, {
                 method: "POST",
                 headers: {
-                    Authorization: `Bearer ${context.bridge.token}`,
+                    Authorization: context.connection.headers.Authorization,
                     "Content-Type": "application/json",
                 },
                 body,
@@ -713,10 +836,10 @@ for (const streamed of [false, true]) {
 test("RunWield MCP bridge accepts HTTP bodies at the request byte limit", async () => {
     await withBridge(completionTools, async (context) => {
         const ping = JSON.stringify({ jsonrpc: "2.0", id: 900, method: "ping" });
-        const response = await fetch(context.bridge.url, {
+        const response = await fetch(context.connection.url, {
             method: "POST",
             headers: {
-                Authorization: `Bearer ${context.bridge.token}`,
+                Authorization: context.connection.headers.Authorization,
                 Accept: "application/json, text/event-stream",
                 "Content-Type": "application/json",
                 "Mcp-Session-Id": context.transport.sessionId || "",
@@ -732,16 +855,16 @@ test("RunWield MCP bridge accepts HTTP bodies at the request byte limit", async 
 test("RunWield MCP bridge preserves authenticated bodyless GET and DELETE dispatch", async () => {
     await withBridge(completionTools, async (context) => {
         const headers = {
-            Authorization: `Bearer ${context.bridge.token}`,
+            Authorization: context.connection.headers.Authorization,
             Accept: "text/event-stream",
             "Mcp-Session-Id": context.transport.sessionId || "",
         };
-        const response = await fetch(context.bridge.url, { method: "GET", headers });
+        const response = await fetch(context.connection.url, { method: "GET", headers });
         // The SDK rejects a duplicate SSE stream if the client already opened one.
         assertEquals([200, 409].includes(response.status), true);
         await response.body?.cancel();
         await context.client.ping();
-        const deleted = await fetch(context.bridge.url, { method: "DELETE", headers });
+        const deleted = await fetch(context.connection.url, { method: "DELETE", headers });
         assertEquals(deleted.status, 200);
         await deleted.body?.cancel();
     });

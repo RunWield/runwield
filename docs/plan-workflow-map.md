@@ -685,7 +685,7 @@ Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts
 | Attached / AGY proposals | Not an implemented planner-to-merge path in this inspected code            | Design Plans and backend spikes do not establish operational coverage. Re-audit when wired into production.                                 |
 
 Sources: [tool events](../packages/workflow/events.ts),
-[Claude MCP bridge](../src/shared/session/backends/claude-cli/mcp-bridge.ts),
+[Claude MCP bridge](plans/runwield-package-architecture/session-mcp-turn.md),
 [Claude execution](../src/shared/session/backends/claude-cli/execution-session.ts),
 [delegation](../src/tools/delegate-agent.ts), [interview](../src/tools/user-interview.ts),
 [Init command](../src/tools/init-verification-command.ts).

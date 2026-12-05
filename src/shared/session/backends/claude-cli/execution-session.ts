@@ -8,12 +8,7 @@ import { normalizeRuntimeUsage } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import type { TurnImage } from "@runwield/pi-ai/turn";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
-import {
-    prepareClaudeCliCommand,
-    type PreparedClaudeCliCommand,
-    removeClaudeCliMcpConfigFile,
-    removeClaudeCliPromptFile,
-} from "./command.ts";
+import { prepareClaudeCliCommand, type PreparedClaudeCliCommand, removeClaudeCliFiles } from "./command.ts";
 import {
     buildBackendStatusEntry,
     ClaudeCliBackendError,
@@ -22,13 +17,7 @@ import {
 } from "./failure.ts";
 import { type ClaudeCliProcessResult, type ClaudeCliProcessStatus, DenoClaudeCliProcessPort } from "./process.ts";
 import { type ClaudeCliUsage, parseClaudeCliStream } from "./stream-parser.ts";
-import {
-    CLAUDE_CLI_MCP_PROVENANCE,
-    mcpAliasFor,
-    type RunWieldMcpBridgeHandle,
-    startRunWieldMcpBridge,
-} from "./mcp-bridge.ts";
-import { buildBridgedToolPromptAppendix } from "../../bridged-tools/prompt.ts";
+import { sessionMcpTurn, type ClaudeMcpTurn } from "@runwield/session-runtime/mcp/turn";
 import { readExternalCliConversation, serializeExternalCliConversation } from "../../external-cli-conversation.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { requireContextCapacity } from "@runwield/session-runtime/host/native-prompt-compaction";
@@ -232,7 +221,8 @@ export class ClaudeCliExecutionSession {
         const userMessage = makeUserMessage(options.userRequest);
         conversation.push({ role: "user", text: options.userRequest });
         const stdinText = serializeExternalCliConversation(conversation);
-        const systemPrompt = this.finalSystemPrompt + buildBridgedToolPromptAppendix(bridgedTools, "Claude Code");
+        const systemPrompt =
+            this.finalSystemPrompt + sessionMcpTurn.promptAppendix({ host: "Claude Code", bridgedTools });
         if (options.requireContextFit) {
             requireContextCapacity({
                 model: this.model,
@@ -240,7 +230,7 @@ export class ClaudeCliExecutionSession {
             });
         }
         const selector = this.model.id;
-        let bridge: RunWieldMcpBridgeHandle | null = null;
+        let bridge: ClaudeMcpTurn | null = null;
         let command: PreparedClaudeCliCommand | null = null;
         let process: ClaudeCliProcessResult | null = null;
         let statusEmitted = false;
@@ -312,15 +302,13 @@ export class ClaudeCliExecutionSession {
         let failureKind: string | undefined;
 
         let flushRuntimeDeltas = () => {};
-        const eligibleAliases = bridgedTools.map((tool) => mcpAliasFor(tool.name));
-        const eligibleAliasesSet = new Set(eligibleAliases);
         const nativeCallIds = new Set<string>();
         let firstTextDeltaRecorded = false;
         let parsed: Awaited<ReturnType<typeof parseClaudeCliStream>> | null = null;
         try {
             if (bridgedTools.length > 0) {
                 try {
-                    bridge = await startRunWieldMcpBridge({
+                    bridge = await sessionMcpTurn.openClaude({
                         tools: bridgedTools,
                         cwd: this.cwd,
                         hostedSession: this.hostedSession,
@@ -344,7 +332,6 @@ export class ClaudeCliExecutionSession {
                             provider: this.model.provider,
                             model: this.model.id,
                         },
-                        provenance: CLAUDE_CLI_MCP_PROVENANCE,
                         onUnexpectedDisconnect: () => {
                             emitFailure("bridge_disconnected", null);
                         },
@@ -363,7 +350,7 @@ export class ClaudeCliExecutionSession {
                 selector,
                 systemPrompt,
                 ...(bridge ? { mcpConfig: bridge.config } : {}),
-                allowedToolNames: eligibleAliases.flatMap((alias) => [alias, `mcp__runwield__${alias}`]),
+                allowedToolNames: bridge?.allowedToolNames,
             });
             const processPort = new DenoClaudeCliProcessPort();
             try {
@@ -481,7 +468,7 @@ export class ClaudeCliExecutionSession {
                     },
                     onNativeToolStart: (call) => {
                         observe(recorder.recordResponseLatency("first_response"));
-                        if (!isBridgedTool(call.toolName, eligibleAliasesSet)) {
+                        if (!sessionMcpTurn.isClaudeToolName(call.toolName, bridge)) {
                             nativeCallIds.add(call.callId);
                             observe(recorder.recordToolStart(call.callId, call.toolName, call.args));
                         }
@@ -586,15 +573,15 @@ export class ClaudeCliExecutionSession {
             process?.kill();
             this.isStreaming = false;
             this.turnAbortController = null;
-            if (command) {
-                await removeClaudeCliPromptFile(command);
-                await removeClaudeCliMcpConfigFile(command);
+            try {
+                if (command) await removeClaudeCliFiles(command);
+            } finally {
+                if (bridge) await bridge.close();
+                observe(recorder.recordResponseLatency("turn_finish"));
+                await Promise.allSettled([...pendingObservations]);
+                await recorder.settleExecution(executionOutcome, failureKind);
+                this.hostedSession?.forgetExecutionToolCalls(recorder.executionId);
             }
-            if (bridge) await bridge.close();
-            observe(recorder.recordResponseLatency("turn_finish"));
-            await Promise.allSettled([...pendingObservations]);
-            await recorder.settleExecution(executionOutcome, failureKind);
-            this.hostedSession?.forgetExecutionToolCalls(recorder.executionId);
         }
     }
 
@@ -654,13 +641,4 @@ function toPiUsage(usage: ClaudeCliUsage): Usage {
 
 function isAuthFailure(stderr: string): boolean {
     return /authenticate|not signed in|oauth|api key|login|expired/i.test(stderr);
-}
-
-function isBridgedTool(toolName: string, eligibleAliases: Set<string>): boolean {
-    if (!toolName) return false;
-    if (toolName.startsWith("mcp__runwield__")) return true;
-    if (eligibleAliases.has(toolName)) return true;
-    const stripped = toolName.replace(/^mcp__[^_]+__/, "");
-    if (eligibleAliases.has(stripped)) return true;
-    return false;
 }

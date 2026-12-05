@@ -1,14 +1,14 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "node:process";
-import { chmod as fsChmod, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import { RUNWIELD_MCP_TOOL_TIMEOUT_MS } from "../../bridged-tools/tool-timeout.ts";
+import { open as fsOpen, rm as fsRm } from "node:fs/promises";
+import { sessionMcpTurn, type ClaudeMcpTurnConfig } from "@runwield/session-runtime/mcp/turn";
 
 export interface ClaudeCliCommandRequest {
     selector: string;
     systemPrompt: string;
-    /** JSON content of the additive Claude MCP config (mcpServers map). */
-    mcpConfig?: string;
+    /** Additive Claude MCP config for this turn. */
+    mcpConfig?: ClaudeMcpTurnConfig;
     /** Claude Code tool names pre-authorized for this non-interactive turn. */
     allowedToolNames?: readonly string[];
 }
@@ -38,21 +38,19 @@ const CLAUDE_CLI_PROJECT_TOOL_NAMES = [
     "EnterWorktree",
 ];
 
-function resolveMcpToolIdleTimeoutEnv(): string {
-    const inherited = Number(env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT);
-    if (Number.isFinite(inherited) && inherited > RUNWIELD_MCP_TOOL_TIMEOUT_MS) {
-        return String(Math.trunc(inherited));
-    }
-    return String(RUNWIELD_MCP_TOOL_TIMEOUT_MS);
-}
-
 async function writeOwnerOnlyTempFile(prefix: string, suffix: string, content: string): Promise<string> {
     const path = join(tmpdir(), `${prefix}${crypto.randomUUID()}${suffix}`);
-    await fsWriteFile(path, content, { mode: 0o600, flag: "wx" });
+    const file = await fsOpen(path, "wx", 0o600);
     try {
-        await fsChmod(path, 0o600);
-    } catch {
-        // Best effort on platforms without chmod support.
+        await file.writeFile(content);
+        await file.chmod(0o600).catch(() => {
+            // Best effort on platforms without chmod support.
+        });
+        await file.close();
+    } catch (error) {
+        await file.close().catch(() => {});
+        await fsRm(path, { force: true }).catch(() => {});
+        throw error;
     }
     return path;
 }
@@ -80,7 +78,16 @@ export async function prepareClaudeCliCommand(request: ClaudeCliCommandRequest):
     ];
     let mcpConfigPath: string | undefined;
     if (request.mcpConfig) {
-        mcpConfigPath = await writeOwnerOnlyTempFile("runwield-claude-mcp-", ".json", request.mcpConfig);
+        try {
+            mcpConfigPath = await writeOwnerOnlyTempFile(
+                "runwield-claude-mcp-",
+                ".json",
+                JSON.stringify(request.mcpConfig),
+            );
+        } catch (error) {
+            await fsRm(promptFilePath, { force: true }).catch(() => {});
+            throw error;
+        }
         // Additive on purpose: user/project MCP servers must stay available, so
         // `--strict-mcp-config` is deliberately never passed.
         args.push("--mcp-config", mcpConfigPath);
@@ -93,7 +100,9 @@ export async function prepareClaudeCliCommand(request: ClaudeCliCommandRequest):
         command: "claude",
         args,
         promptFilePath,
-        env: { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: resolveMcpToolIdleTimeoutEnv() },
+        env: {
+            CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: sessionMcpTurn.claudeIdleTimeout(env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT),
+        },
         ...(mcpConfigPath ? { mcpConfigPath } : {}),
     };
 }
@@ -112,5 +121,13 @@ export async function removeClaudeCliMcpConfigFile(command: PreparedClaudeCliCom
         await fsRm(command.mcpConfigPath);
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+}
+
+export async function removeClaudeCliFiles(command: PreparedClaudeCliCommand): Promise<void> {
+    try {
+        await removeClaudeCliPromptFile(command);
+    } finally {
+        await removeClaudeCliMcpConfigFile(command);
     }
 }
