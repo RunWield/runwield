@@ -5,13 +5,13 @@ import {
     releaseTaskCompletion,
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
+import type { RuntimeExecutePlanOptions } from "@runwield/session-runtime/services";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
 import { readFrozenPlanExecutionDocuments } from "../../plan-store/index.ts";
-import { type PlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
@@ -77,19 +77,13 @@ export interface PlanExecutionResult extends PostExecutionReport {
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
 }
 
-export interface ExecutePlanOptions {
-    packageSelection?: PlanAccess;
+export interface ExecutePlanOptions extends Omit<
+    RuntimeExecutePlanOptions,
+    "triageMeta" | "expectedGeneration" | "initialRequest" | "planContent"
+> {
     planName: string;
     triageMeta?: Partial<PlanFrontMatter>;
-    sessionManager?: SessionManager;
     hostedSession: HostedSession;
-    routerMessage?: string;
-    reviewFeedback?: string;
-    reviewImages?: Array<{ base64: string; mimeType: string }>;
-    approvalImageSegmentId?: string;
-    approvalEvidence?: PlanActionEvidence;
-    prepareSegmentHandoff?: boolean;
-    resumePreviousRequest?: boolean;
 }
 
 export interface ExecuteSingleEngineerPlanOptions {

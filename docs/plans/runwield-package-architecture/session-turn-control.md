@@ -16,6 +16,47 @@ handoff use the same control module through `@runwield/session-runtime/host/turn
 | `clearQueuedMessages`                            | Releases input that can be discarded and publishes each queue change.                                                                                |
 | `cancelSession`                                  | Requests cancellation and reports whether the Session interrupted work.                                                                              |
 
+## Active Agent handler
+
+In-process hosts use `AgentHandler` and `AgentTurnResult` from `@runwield/session-runtime/host`.
+
+```ts
+type AgentHandler = (
+    userRequest: string,
+    images: ImageAttachment[],
+    sessionManager: SessionManager,
+    signal?: AbortSignal,
+) => Promise<AgentTurnResult>;
+
+interface AgentTurnResult {
+    kind: "complete";
+    validationResult?: WorkflowValidationResult;
+    executionToStart?: RuntimeExecutePlanOptions;
+}
+```
+
+Agent activation installs the handler for the selected root Agent. HostedSession stores one active handler and
+returns it from `getActiveOnMessage()`. Passing `null` to `setActiveOnMessage()` clears it. The runtime calls the
+handler with the prepared model request, persisted attachments where applicable, the current root Pi
+`SessionManager`, and the prompt's cancellation signal or managed operation's signal if available. If the turn
+rejects, Runtime follows its existing error and cancellation paths and settles the turn.
+[Host interface](../../../packages/session-runtime/host.ts) · [Activation](../../../src/shared/session/agent-switching.ts) ·
+[Runtime turns](../../../packages/session-runtime/runtime/turns.ts)
+
+A result with only `kind: "complete"` ends the turn. With `executionToStart`, the managed prompt releases its
+planning writer before starting the approved execution. Those execution options can carry the Plan name and content,
+package selection, triage fields, transcript manager, Router and user request text, review feedback and image data,
+approval evidence and image segment ID, expected Session generation, and segment handoff or resume flags.
+`validationResult` carries the [Workflow validation outcome](workflow-validation.md#validation-result). Runtime
+continues a pending Semantic Repair or an Epic when the enclosing prompt can do so. Runtime handles these results
+within the turn and reports the ordinary prompt result, including a replacement Session ID when an Epic opens one.
+[Execution inputs](../../../packages/session-runtime/runtime/workflow-options.ts) · [Managed prompt](../../../packages/session-runtime/runtime/turns.ts)
+
+The native handler implementation still lives in the application. It checks the root identity, runs the Agent,
+and dispatches follow-up Workflow actions from accepted tool outcomes. Runtime owns the handler slot and invocation.
+Workflow owns the validation outcome and Epic decision.
+[Native handler](../../../src/shared/session/agent-handler.ts)
+
 ## Delivery and recall
 
 `RuntimeQueues` retains the Session queue, submission order, and backend subscriptions. Steering is tracked before

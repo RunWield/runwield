@@ -15,8 +15,8 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createTaskCompletedTool } from "../../tools/task-completed.ts";
-import { type AgentHandler, createAgentHandler } from "./agent-handler.ts";
-import { HostedSession } from "@runwield/session-runtime/host";
+import { createAgentHandler } from "./agent-handler.ts";
+import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "./session.ts";
 import { RuntimeEventTypes, type RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "../settings.ts";

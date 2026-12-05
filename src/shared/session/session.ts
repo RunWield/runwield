@@ -16,6 +16,7 @@ import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
     recordExecutionWorkflowSnapshot,
+    type AgentHandler,
     type DisposableLike,
     type HostedSession,
 } from "@runwield/session-runtime/host";
@@ -38,7 +39,6 @@ import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
 import type { ExecutionSession } from "./execution-backend.ts";
-import type { AgentMessageHandler } from "./agent-handler.ts";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage, AssistantMessage } from "@earendil-works/pi-ai";
@@ -301,7 +301,7 @@ export interface EnsureRootAgentSessionOptions {
     cwd?: string;
     projectStateContext?: string;
     includeEditFallback?: boolean;
-    activeHandler?: AgentMessageHandler;
+    activeHandler?: AgentHandler;
     debugLogPath?: string;
     managedOperationCapability?: ManagedOperationCapability;
 }

@@ -1,6 +1,7 @@
 import type { PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
+import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type {
     WorkflowEventJournalReader,
@@ -33,7 +34,7 @@ import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { McpRequestServer } from "./mcp/host.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
-import type { AgentHandler } from "../../src/shared/session/agent-handler.ts";
+import type { RuntimeExecutePlanOptions } from "./runtime/workflow-options.ts";
 import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
 import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
@@ -133,6 +134,21 @@ export interface MinimalSessionManagerShape
 
 /** A Pi session manager or a compatible transcript adapter. */
 export type MinimalSessionManagerLike = MinimalSessionManagerShape | (SessionManager & SessionManagerExtensions);
+
+/** The active Agent finished its turn and may have Workflow work for Runtime to continue. */
+export interface AgentTurnResult {
+    kind: "complete";
+    validationResult?: WorkflowValidationResult;
+    executionToStart?: RuntimeExecutePlanOptions;
+}
+
+/** Run the active Agent with the root transcript and the turn's cancellation signal. */
+export type AgentHandler = (
+    userRequest: string,
+    images: ImageAttachment[],
+    sessionManager: SessionManager,
+    signal?: AbortSignal,
+) => Promise<AgentTurnResult>;
 
 /** A pending request and its answer and cancellation handlers. */
 export interface ActiveInteractionRecord {
@@ -488,13 +504,13 @@ export class HostedSession {
     }
 
     /** Install the active Agent's message handler. */
-    setActiveOnMessage(handler: AgentHandler | null) {
+    setActiveOnMessage(handler: AgentHandler | null): void {
         this.assertActive();
         this.activeOnMessage = handler;
     }
 
     /** Read the current Agent's message handler. */
-    getActiveOnMessage() {
+    getActiveOnMessage(): AgentHandler | null {
         return this.activeOnMessage;
     }
 

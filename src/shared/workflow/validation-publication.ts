@@ -10,7 +10,11 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { preparePlanWorkflow } from "../../plan-store/index.ts";
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
-import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
+import {
+    ValidationHostRejected,
+    ValidationHostWait,
+    type EpicContinuationResolution,
+} from "@runwield/workflow/host-contract";
 import { runHostRecorder } from "./validation-host-recorder.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
@@ -57,7 +61,6 @@ import type {
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
-import type { EpicContinuationResolution } from "./epic-continuation.ts";
 import { MAX_AGENT_MERGE_REPAIRS } from "@runwield/workflow/decisions";
 import {
     annotatePublicationStage,
@@ -1016,7 +1019,7 @@ export async function runPostVerificationHandoffs(
 export async function buildVerifiedResult(
     args: ValidationLoopArgs,
     projectRoot: string,
-    epicResolution?: import("./epic-continuation.ts").EpicContinuationResolution,
+    epicResolution?: EpicContinuationResolution,
     targetBranch?: string,
     publication?: PublicationAttempt,
 ): Promise<ValidationPhaseResult> {

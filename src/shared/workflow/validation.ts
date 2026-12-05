@@ -28,9 +28,12 @@ import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { ReviewerInput } from "@runwield/session-runtime/validation-feedback";
 import type { SemanticReviewPort } from "./validation-session-adapter.ts";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
-import type { ValidationSessionPort } from "./validation-types.ts";
-import type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
-import type { ValidationLoopArgs as EngineValidationLoopArgs } from "./validation-types.ts";
+import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
+import type {
+    ValidationLoopArgs as EngineValidationLoopArgs,
+    ValidationPhaseResult,
+    ValidationSessionPort,
+} from "./validation-types.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 
@@ -38,7 +41,7 @@ export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
 export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
 
-export type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
+export type { ValidationPhaseResult } from "./validation-types.ts";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;

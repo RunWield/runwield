@@ -16,7 +16,7 @@ import {
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "./agent-switching.ts";
 import { __getRootSessionMetadataForTests } from "./session.ts";
-import { HostedSession } from "@runwield/session-runtime/host";
+import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { buildPostTriageRequest } from "../workflow/workflow-prompts.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
@@ -579,15 +579,16 @@ test("switchActiveAgent replaces a stale handler without rebuilding the matching
         const { hostedSession, sessionManager } = makeSession(projectRoot);
         await switchActiveAgent(hostedSession, { agentName: "guide", sessionManager });
         const previousRoot = hostedSession.getRootAgentSession();
-        const staleHandler: NonNullable<ReturnType<HostedSession["getActiveOnMessage"]>> = () =>
-            Promise.resolve({ kind: "complete" });
+        const staleHandler: AgentHandler = () => Promise.resolve({ kind: "complete" });
         hostedSession.setActiveOnMessage(staleHandler);
 
         const result = await switchActiveAgent(hostedSession, { agentName: "guide" });
 
         assertEquals(result.changed, true);
         assertStrictEquals(hostedSession.getRootAgentSession(), previousRoot);
-        assertEquals(hostedSession.getActiveOnMessage() === staleHandler, false);
+        const replacementHandler = hostedSession.getActiveOnMessage();
+        assertStrictEquals(typeof replacementHandler, "function");
+        assert(replacementHandler !== staleHandler);
         hostedSession.dispose();
     });
 });
