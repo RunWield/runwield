@@ -1,12 +1,16 @@
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { isRecoverableWorktreeStatus, isTerminalArchivableStatus, type PlanId } from "./format.ts";
+import { readRetainedManagedExecution } from "./managed-retained-execution-files.ts";
 import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "./lifecycle.ts";
 import {
     archivePlanPackage,
     packageWorkflowRevision,
+    readPlanImportEvidence,
     restorePlanPackage,
     withPlanPackageLocks,
 } from "./package-storage.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
+import { planStorePreconditions } from "./project-store-binding.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { PlanNotFoundError, StalePlanWriteError } from "./store-errors.ts";
 
@@ -38,9 +42,19 @@ export const catalogPlanLifecycle = {
             const sourceRevision = packageWorkflowRevision(source);
             requireObservedRevision(options.expectedRevision, sourceRevision);
             const { name, definition, references, workflow } = source.metadata;
-            if (!projects.home.isOwner(owner) && references.legacyImport && !workflow?.legacySettlement) {
-                const { retained } = await files.selectLifecycleSource(planId);
-                if (retained) throw new Error(`Cannot archive ${name} before its original execution is settled.`);
+            if (references.legacyImport && !workflow?.legacySettlement) {
+                if (projects.home.isOwner(owner)) {
+                    const evidence = await readPlanImportEvidence(owner, references.legacyImport, planId);
+                    for (const attempt of evidence.attempts) {
+                        if (attempt.status === "validated" || attempt.status === "abandoned") continue;
+                        const retained = await readRetainedManagedExecution(owner, planId, attempt.id);
+                        if (!retained?.cleanupComplete && !retained?.abandonmentComplete)
+                            throw new Error(`Cannot archive ${name} before its original execution is settled.`);
+                    }
+                } else {
+                    const { retained } = await files.selectLifecycleSource(planId);
+                    if (retained) throw new Error(`Cannot archive ${name} before its original execution is settled.`);
+                }
             }
             const worktreeStatus = options.abandonedWorktree ? "abandoned" : await files.archiveWorktreeStatus(source);
             if (isRecoverableWorktreeStatus(worktreeStatus))
@@ -80,3 +94,19 @@ export const catalogPlanLifecycle = {
         });
     },
 };
+
+/** Resolve the observed canonical or retained generation for a Project lifecycle transition. */
+export async function observeCatalogPlan(planId: PlanId, expectedRevision: string, archived = false) {
+    const owner = currentPackageProject();
+    if (!owner) throw new Error("Plan lifecycle requires its canonical Project owner.");
+    const { selected: plan, retained } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(planId);
+    const activeArchive = Boolean(plan.metadata.archive && !plan.metadata.archive.restoredAt);
+    if (activeArchive !== archived) throw new PlanNotFoundError(planId);
+    // Workflow observations still carry the legacy document byte revision.
+    if (expectedRevision !== retained?.revision)
+        planStorePreconditions.checkRevision(
+            expectedRevision,
+            retained?.projectRevision ?? packageWorkflowRevision(plan),
+        );
+    return { owner, name: plan.metadata.name, retained };
+}

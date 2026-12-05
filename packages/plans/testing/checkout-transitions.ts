@@ -1,5 +1,6 @@
 /** Qualify the real journal at interrupted effects and retained write boundaries. */
 export {
+    runArchiveTransition,
     runImplementationCheckpointTransition,
     runPlanFrontMatterTransition,
     runPlanLifecycleEventTransition,

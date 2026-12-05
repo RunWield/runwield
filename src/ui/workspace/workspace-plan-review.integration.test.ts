@@ -1,3 +1,4 @@
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -819,7 +820,6 @@ test("owner requests retain admitted document identity and reject stale saves wi
         equal((await save("# Revised acceptance criteria\n", ready.revision)).status, 200);
         equal((await checkoutPlanDocuments.open(f.root).load("one"))?.attrs.status, "draft");
         assert((await save("# Stale approval\n", ready.revision)).status >= 400);
-        const { archivePlan } = await import("../../shared/testing/plan-query-fixture.ts");
         const admission = await checkoutPlanAccess.select(f.root, "one");
         await archivePlan(f.root, "one", { force: true, reason: "retired" });
         const archived = await read(f.identity);

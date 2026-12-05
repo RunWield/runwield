@@ -83,6 +83,10 @@ const checkoutWorkRecordExports = [
     "WorkRecordRecordingStage",
     "WorkRecordRecordingTarget",
 ];
+const checkoutArchive = "packages/plans/checkout-archive.ts";
+const checkoutArchiveOperations = "packages/plans/checkout-archive/operations.ts";
+const checkoutArchiveQualification = "packages/plans/testing/checkout-archive.ts";
+const catalogLifecycle = "packages/plans/catalog-lifecycle.ts";
 const retentionSurface = "packages/plans/retention.ts";
 const retentionDirectory = "packages/plans/retention/";
 const retentionOperations = retentionDirectory + "operations.ts";
@@ -199,6 +203,7 @@ const workflowScopeMembers = [
 ];
 const familyLockMembers = [...workflowScopeMembers, "packageWorkflowLocks", "selectedPackage"];
 const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
+    [checkoutArchiveOperations]: ["currentPackageProject", "selectedPackage"],
     [checkoutWorkflowReference]: ["currentPackageProject"],
     [reviewDisplay]: ["currentPackageSelection"],
     [reviewSnapshots]: ["currentPackageSelection"],
@@ -329,6 +334,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [checkoutPlanWrites]: {
         [recordingBacklink]: ["updateArchivedPlanFrontMatter", "updatePlanFrontMatter"],
+        [checkoutArchiveOperations]: ["prepareControllerMetadata"],
         [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision", "PlanIdentityPrecondition"],
         [reviewDisplay]: ["PlanIdentityPrecondition"],
         [sequenceReviewDisplay]: ["PlanIdentityPrecondition"],
@@ -377,6 +383,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [checkoutMarkdown]: {
         [workRecordBackfill]: ["readExactRetainedPlanMarkdown"],
+        [checkoutArchiveOperations]: ["readExactRetainedPlanMarkdown"],
         [checkoutExecutionDocuments]: ["writeObservedCheckoutMarkdown"],
         [checkoutRetainedDocumentEvidence]: ["writeObservedCheckoutMarkdown"],
         [checkoutPlanWrites]: [
@@ -463,7 +470,13 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readLocalArchivedPlan",
             "projectRelativePath",
         ],
-        "src/plan-store/archiving.ts": ["readLocalArchivedPlan"],
+        [checkoutArchiveOperations]: [
+            "ARCHIVED_DIR_NAME",
+            "getArchivedPlanLocation",
+            "listPlans",
+            "projectRelativePath",
+            "readLocalArchivedPlan",
+        ],
         [retentionLegacyArchive]: ["getArchivedPlansDir", "projectRelativePath"],
         [retentionDirectory + "legacy-prune.ts"]: ["getArchivedPlansDir"],
         "packages/plans/checkout-transitions.ts": ["readLocalArchivedPlan"],
@@ -537,7 +550,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [managedRetainedFiles]: {
         [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
-        "src/plan-store/archiving.ts": ["readRetainedManagedExecution"],
+        [catalogLifecycle]: ["readRetainedManagedExecution"],
         [retentionOperations]: ["readRetainedManagedExecution"],
         [workflowObservations]: ["readRetainedManagedExecutionBatch"],
     },
@@ -586,8 +599,6 @@ const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
 };
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
-    "src/plan-store/archiving.ts": ["runArchiveTransition", "TransitionResult"],
-    "src/plan-store/project-lifecycle.ts": ["runArchiveTransition"],
     "src/plan-store/decomposition.ts": ["runEpicDecompositionFinalizeTransition"],
     "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
@@ -600,13 +611,11 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
     "src/shared/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/state-transition.test.ts": [
-        "runArchiveTransition",
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
         "TransitionResult",
     ],
     "src/shared/workflow/workflow-transition-attribution.test.ts": [
-        "runArchiveTransition",
         "runEpicDecompositionFinalizeTransition",
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
@@ -615,6 +624,8 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
 const publicStoreErrors = new Set(["PlanNotFoundError", "StalePlanBodyError", "StalePlanWriteError"]);
 const privateMembers = new Set([
     checkoutTransitionOperations,
+    checkoutArchiveOperations,
+    checkoutArchiveQualification,
     checkoutTransitionQualification,
     transitionJournalAccess,
     "packages/plans/checkout-transitions.ts",
@@ -750,7 +761,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanLocations]: ["inspectLocalHomeStore"],
     "src/plan-store/access.ts": ["inspectLocalHomeStore"],
     "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/archiving.ts": ["withLocalProjectAction"],
+    [checkoutArchiveOperations]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     [workflowEpicArtifacts]: ["inspectLocalHomeStore"],
     "src/plan-store/children.ts": ["withLocalProjectAction"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
@@ -856,7 +867,7 @@ const lifecycleDrivers = new Set([
     "src/plan-store.ts",
     checkoutMutations,
     "packages/plans/checkout-lifecycle-events.ts",
-    "src/plan-store/archiving.ts",
+    checkoutArchiveOperations,
     "src/plan-store/project-lifecycle.ts",
     "src/plan-store/lifecycle-review.ts",
     "src/plan-store/review.ts",
@@ -1326,6 +1337,45 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        if (
+            target === checkoutArchive ||
+            target === checkoutArchiveOperations ||
+            target === checkoutArchiveQualification
+        ) {
+            const allowed =
+                (target === checkoutArchive &&
+                    specifier === "@runwield/plans/checkout-archive" &&
+                    ts.isImportDeclaration(node.parent) &&
+                    isAllowedNamedImport(node, [
+                        "checkoutPlanArchive",
+                        "ArchiveEpicFamilyResult",
+                        "ArchivePlanResult",
+                        "ArchivedPlanObservation",
+                        "BulkArchiveOptions",
+                        "BulkArchivePlansResult",
+                        "BulkArchiveSelection",
+                        "ObservedArchiveOptions",
+                    ])) ||
+                (target === checkoutArchiveOperations &&
+                    (file === checkoutArchive || file === checkoutArchiveQualification)) ||
+                (target === checkoutArchiveQualification &&
+                    specifier === "@runwield/plans/testing/checkout-archive" &&
+                    isTestCaller(file) &&
+                    isAllowedNamedImport(node, [
+                        "archivePlan",
+                        "archiveSavedPlan",
+                        "observeBulkArchiveSelection",
+                        "restoreArchivedPlan",
+                        "restoreSavedPlan",
+                    ]));
+            if (!allowed)
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Use the named checkout archive operations from @runwield/plans/checkout-archive.",
+                });
+            return;
+        }
         if (target === transitionJournalAccess) {
             if (
                 specifier !== "@runwield/plans/transition-journal" ||

@@ -250,7 +250,7 @@ test("the Plan facade rejects aliased or private owner exports", () => {
     const forbidden = [
         'import { recordPlanEvent as event } from "@runwield/plans/checkout-lifecycle-events"; export { event as write };',
         'export { applyWorkflowPlanEvent as event } from "./project-lifecycle.ts";',
-        'export { archiveSavedPlan as archive } from "./archiving.ts";',
+        'export { checkoutPlanArchive as archive } from "@runwield/plans/checkout-archive";',
         'export { archivePlanPackage } from "@runwield/plans/package-storage";',
         'export { restorePlanPackage } from "@runwield/plans/package-storage";',
         'export { archivePlanPackage as archive } from "@runwield/plans/package-storage";',
@@ -504,7 +504,7 @@ test("local Plan owner operations are limited to their named adapters", () => {
     for (const file of ["src/plan-store/access.ts", reads, "packages/plans/project-plan-authoring.ts"])
         equal(inspectPlanStoreImports(file, inspection).length, 0, file);
     equal(inspectPlanStoreImports(store, mutation).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/archiving.ts", mutation).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-archive/operations.ts", mutation).length, 0);
     equal(inspectPlanStoreImports("packages/plans/work-record-store.ts", mutation).length, 0);
     equal(inspectPlanStoreImports(reads, mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/access.ts", mutation).length, 1);
@@ -943,6 +943,23 @@ test("retention callers use the grouped Plans entry", () => {
         equal(violation?.message.includes("@runwield/plans/retention"), true, source);
     }
     equal(inspectPlanStoreImports(caller, 'import { projectRetention } from "@runwield/plans/retention";').length, 0);
+});
+
+test("checkout archive callers use only named archive operations", () => {
+    const caller = "src/cmd/plans/archive.ts";
+    equal(
+        inspectPlanStoreImports(caller, 'import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";')
+            .length,
+        0,
+    );
+    for (const source of [
+        'import { archivePlan } from "../../../packages/plans/checkout-archive/operations.ts";',
+        'import { archivePlan } from "@runwield/plans/testing/checkout-archive";',
+        'import { runArchiveTransition } from "@runwield/plans/checkout-transitions";',
+        'import * as archive from "@runwield/plans/checkout-archive";',
+    ]) {
+        equal(inspectPlanStoreImports(caller, source).length, 1, source);
+    }
 });
 
 test("only qualification code can import Plan mutation fixtures through test support", () => {

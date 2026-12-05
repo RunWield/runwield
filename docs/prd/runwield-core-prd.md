@@ -838,6 +838,7 @@ User Verified and RunWield Verified Plans share one terminal menu: Archive, Re-o
 check the Plan ID and observed revision. Restoring a Plan returns its current saved content to the active catalog
 under the same name and ID. Restoring a historical version is a separate document edit. A lifecycle transition
 acknowledges the Plan ID and committed revision. Clients that display current content read it from the Plan store.
+[Checkout archive contract](../plans/runwield-package-architecture/checkout-plan-archive.md)
 
 **Requirement: Archive without blocking the conversation.** After required confirmations, Load Plan runs Plan and
 Epic archive writes and retention checks in the background. It reopens the Load Plan menu with pending archives
@@ -854,6 +855,17 @@ verification.
 
 - Given a Plan changed since it was opened, a stale catalog archive or restore leaves its current catalog entry
   intact. A restore against the current archived revision returns the original ID to the active catalog.
+- Given an exact-status bulk archive confirmation, a parent whose body changed and its children stay active while
+  other eligible confirmed Plans can archive. The command reports the stale parent alongside successful moves.
+- Given a retained Plan that has no ID and is replaced while archive confirmation is open, the replacement stays
+  active and keeps its bytes. Confirming the unchanged document allows Core to record its identity and archive it.
+- Given a bulk archive candidate whose classification or Epic parent changes before Core observes its revision,
+  Core reports that child as changed and leaves it active. An unrelated interrupted Plan does not block a
+  healthy match or trigger recovery for an empty bulk selection.
+- Given a child changes identity, classification, or parent during a Load Plan Epic archive confirmation,
+  Core reports the change in the background and leaves the family active.
+- Given a named archive or restore in an unadmitted matching clone, linking the Project permits the requested
+  action. Canceling leaves the clone unadmitted. Archive listing and an empty bulk selection leave identity untouched.
 - Given a managed archive commits and its reply is lost, retrying the outstanding request acknowledges the original
   archive revision even if another client has already restored the Plan. The restored Plan stays active.
 - Given a saved `feedback` or `in_review` Plan, the board and load-plan show and handle it as draft without changing

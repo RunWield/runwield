@@ -21,7 +21,7 @@ import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from 
 import { dirname, join } from "node:path";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 
-import { archivePlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";

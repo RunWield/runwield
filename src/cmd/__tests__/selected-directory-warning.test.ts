@@ -2,6 +2,9 @@ import { projects } from "@runwield/projects";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { importPlans } from "../../plan-store/index.ts";
 import { realpath } from "node:fs/promises";
+import { Terminal, spawn as spawnPty } from "bun";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import {
     cpSync,
     renameSync,
@@ -105,6 +108,126 @@ for (const command of ["load-plan", "plans"]) {
         });
     }
 }
+
+test(
+    "bulk archive keeps its displayed Plan generations across real directory consent",
+    { skip: process.platform === "win32" ? "POSIX PTY acceptance" : false, timeout: 45_000 },
+    async () => {
+        await withRuntimeCommandFixture("bulk-archive-directory-consent-", async ({ homeDir: home }) => {
+            const project = await realpath(await fixture.checkout());
+            try {
+                await attachHomeWorktree(project, home, "epic-original");
+                mkdirSync(join(home, "docs/plans"), { recursive: true });
+                const source = join(home, "docs/plans/epic.md");
+                const original =
+                    "---\nplanId: epic-id\nclassification: PROJECT\nstatus: verified\n---\n# Epic before consent\n";
+                writeText(source, original);
+                mkdirSync(join(project, "docs/plans"), { recursive: true });
+                writeText(join(project, "docs/plans/epic.md"), original);
+                await withRetainedPlanFixture(project, async () => {
+                    await addEntry(project, {
+                        id: "epic-original-attempt",
+                        planId: "epic-id",
+                        planName: "epic",
+                        path: home,
+                        branch: "epic-original",
+                        baseBranch: "main",
+                        baseRef: "main",
+                        baseCommit: await git(project, ["rev-parse", "HEAD"]),
+                        status: "planning",
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                    });
+                    await seedPlan(project, "epic/child", "# Child stays active", {
+                        classification: "PLANNED_CHANGE",
+                        parentPlan: "epic",
+                        status: "draft",
+                    });
+                    await seedPlan(project, "healthy", "# Healthy", { status: "verified" });
+                });
+                // Establish the retained-document owner before entering the native plans command.
+                const launch = join(project, "archive-fixture.ts");
+                writeText(
+                    launch,
+                    `import { withRetainedPlanFixture } from ${JSON.stringify(moduleUrl("../../shared/testing/retained-plan-fixture.ts"))};
+import { runPlansCommand } from ${JSON.stringify(moduleUrl("../plans/index.ts"))};
+await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(process.argv.slice(2)));`,
+                );
+
+                let output = "";
+                const prompt = Promise.withResolvers<void>();
+                const terminal = new Terminal({
+                    cols: 140,
+                    rows: 36,
+                    data(_terminal, bytes) {
+                        output += Buffer.from(bytes).toString();
+                        if (
+                            output.includes("System or home folder detected. Continue?") &&
+                            output.includes("Type to search, arrows to navigate")
+                        )
+                            prompt.resolve();
+                    },
+                });
+                const child = spawnPty(
+                    [
+                        process.execPath,
+                        "--no-env-file",
+                        "--no-install",
+                        launch,
+                        "archive",
+                        "--all",
+                        "--status",
+                        "verified",
+                    ],
+                    { cwd: project, terminal, env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: "0" } },
+                );
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    const timeout = new Promise<never>((_resolve, reject) => {
+                        timer = setTimeout(
+                            () => reject(new Error(`Bulk archive CLI did not complete:\n${output}`)),
+                            15_000,
+                        );
+                    });
+                    await Promise.race([
+                        prompt.promise,
+                        child.exited.then((code) => {
+                            throw new Error(`Archive exited before directory consent (${code}):\n${output}`);
+                        }),
+                        timeout,
+                    ]);
+                    const revised = readText(source).replace(
+                        "# Epic before consent",
+                        "# Epic edited during directory consent",
+                    );
+                    const childPath = join(project, "docs/plans/epic/child.md");
+                    const existingChild = readText(childPath);
+                    assertStringIncludes(revised, "# Epic edited during directory consent");
+                    writeText(source, revised);
+                    terminal.write("\x1b[B\r");
+                    assertEquals(await Promise.race([child.exited, timeout]), 1, output);
+                    assertStringIncludes(output, "Failed epic (");
+                    assertStringIncludes(output, "changed on disk after this operation loaded it");
+                    assertStringIncludes(output, "Archived 1/3 matching Plan(s); 1 failed.");
+                    assertEquals(readText(source), revised);
+                    assertEquals(readText(childPath), existingChild);
+                    await withRetainedPlanFixture(project, async () => {
+                        const documents = checkoutPlanDocuments.open(project);
+                        assertEquals(await documents.archived("epic"), null);
+                        assertEquals(await documents.archived("epic/child"), null);
+                        assertEquals((await documents.archived("healthy"))?.body, "# Healthy");
+                    });
+                } finally {
+                    clearTimeout(timer);
+                    child.kill("SIGKILL");
+                    terminal.close();
+                }
+            } finally {
+                rmSync(project, { recursive: true });
+            }
+        });
+    },
+);
 
 test("direct chat startup checks the primary checkout before runtime writers", async () => {
     const home = await realpath(await fixture.checkout());

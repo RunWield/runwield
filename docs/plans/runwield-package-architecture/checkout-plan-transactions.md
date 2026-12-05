@@ -2,7 +2,8 @@
 
 Plans holds the ordered checkout locks, checks the Plan revision and execution attempt, records effects and
 compensation, and retires committed journals. The application uses named operations to select actions and run
-external checkout effects. Interrupted writes retain the evidence needed for recovery or a safe retry.
+external checkout effects. Plans owns the checkout archive and restore moves. Interrupted writes retain the
+evidence needed for recovery or a safe retry.
 
 ## Native checkout operations
 
@@ -20,7 +21,7 @@ Qualified tests can call the real runner and inspect its journal paths when arra
 | --- | --- | --- |
 | `runExecutionPreparationTransition` | Checkout, Plan name and expected revision, optional attempt and target ref, bounded preparation effect and typed verification evidence. Returns the prepared execution or planning value. | Native execution start, planning-worktree preparation and target refresh. |
 | `runEpicDecompositionFinalizeTransition` | Checkout, Plan name, expected revision, current and proposed child Plan names, and the existing finalize effect. Returns the finalization result and uses its child names and readiness for journal evidence. | The native Epic decomposition adapter. |
-| `runArchiveTransition` | Checkout, Plan reference and revision, archive or restore action, and the retained move effect. Returns the move value and action receipt. | Native archive and restore, including their Project lifecycle adapters. |
+| [`checkoutPlanArchive`](checkout-plan-archive.md) | Checkout with an observed Plan, Epic family or prepared bulk selection. The Project lifecycle adapter supplies the admitted Plan ID and revision. | Native archive, restore and Project lifecycle. |
 | `runRecoveryTransition` | Checkout, Plan name and revision, optional exact attempt, action (recover, reset, recreate, or abandon), and the bounded recovery effect. Returns the action receipt with the typed recovery value. | The native recovery, hold, and User Verification flows, and the Plans handoff for an accepted document. |
 | `recordPlanHumanReview` | Checkout, Plan name and the review mode, decision, and time. Returns after the update commits. | Workflow Code Review settlement. |
 | `writePlanDocumentAndController` | Checkout, Plan name, collaboration update or clear operation, Markdown and controller updates, and both observed revisions. Returns after both writes commit. | The native collaboration storage adapter. |

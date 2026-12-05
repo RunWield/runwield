@@ -4,7 +4,7 @@ import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixt
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 
-import { archivePlan } from "../../shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
 import { runPlansReadCommand } from "./read.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";

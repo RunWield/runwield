@@ -19,7 +19,7 @@ import { join } from "node:path";
 
 import { savePlanBodyById } from "../../plan-store/index.ts";
 
-import { archivePlan, restoreArchivedPlan } from "../testing/plan-query-fixture.ts";
+import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";

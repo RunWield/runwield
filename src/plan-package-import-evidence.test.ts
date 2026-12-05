@@ -14,7 +14,7 @@ import {
     restorePlanPackage,
     savePlanPackageDocument,
 } from "@runwield/plans/package-storage";
-import { archivePlan } from "./shared/testing/plan-query-fixture.ts";
+import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { addEntry, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";

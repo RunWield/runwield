@@ -12,12 +12,12 @@ import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics
 import { git } from "../git-test-fixture.ts";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
-    runArchiveTransition,
     runEpicDecompositionFinalizeTransition,
     runExecutionPreparationTransition,
     runRecoveryTransition,
 } from "@runwield/plans/checkout-transitions";
 import {
+    runArchiveTransition,
     runImplementationCheckpointTransition,
     runPlanLifecycleEventTransition,
     runReviewReopenTransition,

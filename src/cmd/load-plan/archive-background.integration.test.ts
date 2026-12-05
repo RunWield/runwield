@@ -1,11 +1,11 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { holdPlanFixtureCatalogLock } from "../../shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanState } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
-import { assertEquals } from "../../testing/assertions.ts";
-
-import { archiveObservedPlan } from "../../plan-store/index.ts";
+import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -123,15 +123,169 @@ test("an Epic edited while its menu is open keeps its catalog entry and its chil
     });
 });
 
+test("the Load Plan Epic menu refuses a listed child whose authoritative document already names another Epic", async () => {
+    await withRuntimeCommandFixture("archive-epic-stale-child-list-", async ({ projectRoot }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await git(projectRoot, ["config", "user.email", "tests@example.com"]);
+        await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
+        return await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "epic", "# Epic", {
+                classification: "PROJECT",
+                status: "verified",
+                targetBranch: "epic-published",
+            });
+            await seedPlan(projectRoot, "other", "# Other Epic", { classification: "PROJECT", status: "draft" });
+            await seedPlan(projectRoot, "epic/child", "# Published child", {
+                classification: "PLANNED_CHANGE",
+                parentPlan: "epic",
+                status: "draft",
+                planId: "child-id",
+            });
+            await git(projectRoot, ["add", "docs"]);
+            await git(projectRoot, ["commit", "-m", "Publish original Epic family"]);
+            await git(projectRoot, ["branch", "epic-published"]);
+            const documents = checkoutPlanDocuments.open(projectRoot);
+            const child = (await documents.load("epic/child"))!;
+            await seedPlanState(
+                projectRoot,
+                "epic/child",
+                { parentPlan: "other" },
+                {},
+                { expectedRevision: child.revision },
+            );
+            const listed = await documents.children("epic");
+            assertEquals(
+                listed.map(({ name, attrs }) => [name, attrs.parentPlan]),
+                [["epic/child", "epic"]],
+            );
+            const authority = await checkoutPlanLocations.inspect(projectRoot, "epic/child");
+            assertEquals(authority.plan?.attrs.parentPlan, "other");
+            const messages: string[] = [];
+            const runtime = createSessionRuntime();
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "router" });
+            let showedArchiveChoice = false;
+            let showedConfirmation = false;
+            const uiAPI: UiAPI = {
+                abortActivePrompt: () => {},
+                appendSystemMessage: (message) => messages.push(message),
+                appendAgentMessageStart: () => ({ appendText: () => {} }),
+                requestRender: () => {},
+                promptSelect(title, options) {
+                    if (!showedArchiveChoice && options.some(({ value }) => value === "archive_epic")) {
+                        showedArchiveChoice = true;
+                        return Promise.resolve("archive_epic");
+                    }
+                    if (title === "Archive this Epic and its child Plans?") showedConfirmation = true;
+                    return Promise.resolve(null);
+                },
+                promptText: () => Promise.resolve(null),
+                showModelSelector: () => {},
+            };
+            try {
+                await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI });
+                assertEquals(showedArchiveChoice, true);
+                assertEquals(
+                    showedConfirmation,
+                    false,
+                    "The stale membership must be detected before asking to archive it.",
+                );
+                assertStringIncludes(messages.join("\n"), "Plan changed while selecting Plans to archive: epic/child");
+                assertEquals((await documents.load("epic"))?.body, "# Epic");
+                assertEquals((await documents.load("epic/child"))?.attrs.parentPlan, "other");
+                assertEquals(await documents.archives(), []);
+            } finally {
+                runtime.closeAllSessions();
+            }
+        });
+    });
+});
+
+test("load-plan keeps an Epic family active when a child changes parent during archive confirmation", async () => {
+    await withRuntimeCommandFixture("archive-epic-reparented-child-", async ({ projectRoot }) => {
+        await withRetainedPlanFixture(projectRoot, async () => {
+            await seedPlan(projectRoot, "epic", "# Original Epic", { classification: "PROJECT", status: "verified" });
+            await seedPlan(projectRoot, "other", "# Other Epic", { classification: "PROJECT", status: "draft" });
+            await seedPlan(projectRoot, "epic/01-unchanged", "# First child", {
+                classification: "PLANNED_CHANGE",
+                parentPlan: "epic",
+                order: 1,
+                status: "draft",
+            });
+            await seedPlan(projectRoot, "epic/02-reparented", "# Second child", {
+                classification: "PLANNED_CHANGE",
+                parentPlan: "epic",
+                order: 2,
+                status: "draft",
+            });
+            const documents = checkoutPlanDocuments.open(projectRoot);
+            const failure = Promise.withResolvers<string>();
+            const runtime = createSessionRuntime();
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "router" });
+            let showedArchiveChoice = false;
+            let showedConfirmation = false;
+            const uiAPI: UiAPI = {
+                abortActivePrompt: () => {},
+                appendSystemMessage: (message) => {
+                    if (message.startsWith("Archive failed")) failure.resolve(message);
+                },
+                appendAgentMessageStart: () => ({ appendText: () => {} }),
+                requestRender: () => {},
+                async promptSelect(title, options) {
+                    if (!showedArchiveChoice && options.some(({ value }) => value === "archive_epic")) {
+                        showedArchiveChoice = true;
+                        return "archive_epic";
+                    }
+                    if (title === "Archive this Epic and its child Plans?") {
+                        showedConfirmation = true;
+                        const child = (await documents.load("epic/02-reparented"))!;
+                        await seedPlanState(
+                            projectRoot,
+                            "epic/02-reparented",
+                            { parentPlan: "other" },
+                            {},
+                            { expectedRevision: child.revision },
+                        );
+                        return "confirm";
+                    }
+                    return null;
+                },
+                promptText: () => Promise.resolve(null),
+                showModelSelector: () => {},
+            };
+            try {
+                await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI });
+                assertEquals(showedArchiveChoice, true);
+                assertEquals(showedConfirmation, true);
+                const timeout = AbortSignal.timeout(30_000);
+                const message = await Promise.race([
+                    failure.promise,
+                    new Promise<string>((_, reject) =>
+                        timeout.addEventListener(
+                            "abort",
+                            () => reject(new Error("Archive did not report the changed child")),
+                            {
+                                once: true,
+                            },
+                        ),
+                    ),
+                ]);
+                assertStringIncludes(message, "Plan changed after archive confirmation opened: epic/02-reparented");
+                assertEquals((await documents.load("epic"))?.body, "# Original Epic");
+                assertEquals((await documents.load("epic/01-unchanged"))?.body, "# First child");
+                assertEquals((await documents.load("epic/02-reparented"))?.attrs.parentPlan, "other");
+                assertEquals(await documents.archives(), []);
+            } finally {
+                runtime.closeAllSessions();
+            }
+        });
+    });
+});
+
 test("stale archive metadata blocks without claiming an interrupted Plan update", async () => {
     await withRuntimeCommandFixture("archive-stale-metadata-", async ({ projectRoot }) => {
         await seedPlan(projectRoot, "finished", "# Finished", { status: "verified" });
         await rejects(
-            archiveObservedPlan(
-                projectRoot,
-                { planName: "finished", revision: "unread-revision", status: "verified" },
-                {},
-            ),
+            checkoutPlanArchive.archiveObserved(projectRoot, { planName: "finished", revision: "unread-revision" }, {}),
             (error: Error) => {
                 assertEquals(error.message.includes("changed after this operation read it"), true);
                 assertEquals(error.message.includes("Reload the Plan and retry"), true);

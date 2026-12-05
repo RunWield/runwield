@@ -40,6 +40,7 @@
         "./checkout-workflow-preparation": "./checkout-workflow-preparation.ts",
         "./checkout-workflow-reference": "./checkout-workflow-reference.ts",
         "./checkout-plan-identity": "./checkout-plan-identity.ts",
+        "./checkout-archive": "./checkout-archive.ts",
         "./checkout-plan-documents": "./checkout-plan-documents.ts",
         "./session-artifacts": "./session-artifacts.ts",
         "./checkout-plan-locations": "./checkout-plan-locations.ts",
@@ -102,6 +103,7 @@
         "./checkout-recovery-source": "./checkout-recovery-source.ts",
         "./checkout-lifecycle-events": "./checkout-lifecycle-events.ts",
         "./checkout-completion-family": "./checkout-completion-family.ts",
+        "./testing/checkout-archive": "./testing/checkout-archive.ts",
         "./testing/checkout-transitions": "./testing/checkout-transitions.ts"
     },
     "dependencies": {

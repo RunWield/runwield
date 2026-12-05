@@ -55,7 +55,8 @@ import {
     savePlanBodyById,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";
-import { archivePlansByStatus, archivePlan, restoreArchivedPlan } from "./shared/testing/plan-query-fixture.ts";
+import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
+import { archivePlansByStatus } from "./shared/testing/plan-query-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 
 type PlanOrderingFixture = [string, PlanFrontMatter["classification"], PlanFrontMatter["status"]];
@@ -1250,16 +1251,12 @@ testWithFs("archivePlansByStatus keeps archiving safe matches when other matches
     });
 });
 
-testWithFs("archivePlansByStatus validates requested lifecycle status", async () => {
+testWithFs("archivePlansByStatus reports no match for an unrecognized status", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
-            await assertRejects(
-                // @ts-expect-error CLI input can contain a misspelled status.
-                () => archivePlansByStatus(cwd, "verfied"),
-                Error,
-                "Unknown Plan status",
-            );
+            const result = await archivePlansByStatus(cwd, "verfied");
+            assertEquals(result, { matched: [], archived: [], failed: [] });
         } finally {
             await fsRm(cwd, { recursive: true });
         }

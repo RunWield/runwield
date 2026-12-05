@@ -529,6 +529,9 @@ It matches the observed Plan generation to the accepted approval and the Project
 the accepted actions through its checkout transaction journal.
 [Plan checkout transactions](runwield-package-architecture/checkout-plan-transactions.md)
 
+Plans owns checked archive and restore, Epic family moves and bulk selection for the native CLI and Load Plan.
+[Checkout Plan archive contract](runwield-package-architecture/checkout-plan-archive.md)
+
 Plans resolves the saved evidence and execution roots used by Workflow progress and Workspace activity. [Plan workflow observation contract](runwield-package-architecture/plan-workflow-observations.md)
 
 Plans resolves the frozen delivery evidence used by Workflow and Work Record retry.

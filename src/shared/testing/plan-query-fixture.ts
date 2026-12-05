@@ -1,9 +1,10 @@
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-export { archiveSavedPlan, restoreSavedPlan, archivePlansByStatus } from "../../plan-store/archiving.ts";
+import { checkoutPlanArchive, type BulkArchiveOptions } from "@runwield/plans/checkout-archive";
 import { plans } from "@runwield/plans";
 
-/** Checkout mutations used by retained and managed integration fixtures. */
-export { archivePlan, restoreArchivedPlan } from "../../plan-store/checkout-mutations.ts";
+export async function archivePlansByStatus(cwd: string, status: string, options: BulkArchiveOptions = {}) {
+    return await (await checkoutPlanArchive.prepareBulk(cwd, status)).archive(options);
+}
 
 export {
     applyPlanReviewForExecution,
