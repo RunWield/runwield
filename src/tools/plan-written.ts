@@ -1,5 +1,7 @@
 import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
+import { StalePlanWriteError } from "@runwield/plans/store-errors";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
@@ -346,6 +348,22 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                               },
                           }),
             };
+            const readForRevision = `Call plan_written with {"planName":${JSON.stringify(planName)},"readForRevision":true} to read the saved prose and its exact expectedRevision without opening review.`;
+            const planNotFound = `plan_written: Plan ${planName} not found. Create it with plan_written contextMarkdown or import it first.`;
+            if (params.readForRevision) {
+                const store = checkoutPlanStore.open(cwd);
+                if (submission.expectedProjectId && store?.projectId !== submission.expectedProjectId)
+                    throw new Error("Plan authoring belongs to another Session Project.");
+                const saved = await store?.resolveAuthoredPlan(planName, submission.expectedPlanId);
+                if (!saved) return textResult(planNotFound);
+                return textResult(
+                    `Plan name: ${saved.name}\nexpectedRevision: ${JSON.stringify(saved.revision)}\n\n${saved.body}`,
+                    { planName, revision: saved.revision },
+                );
+            }
+            if (contextMarkdown === undefined && params.expectedRevision !== undefined) {
+                return textResult(`expectedRevision requires contextMarkdown to revise the Plan. ${readForRevision}`);
+            }
             const runReview = async ({
                 cwd,
                 documentRoot: reviewCwd,
@@ -772,7 +790,7 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                                   round: 1,
                                   planName,
                                   feedback: accepted.feedback,
-                              }),
+                              }) + `\n\n${readForRevision}`,
                         { ...result, approvalAction: accepted.approvalAction },
                         accepted.approved,
                     );
@@ -893,10 +911,10 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                         reviewResult.conversationTurn ? buildPlanConversationRequest : buildFeedbackRequestText
                     )({ round: 1, planName, feedback: reviewResult.feedback });
                     const revisionGuidance = reviewResult.revision
-                        ? `\n\nBefore revising, read the saved Plan at \`${planPath}\` to include any edits from the review. When you submit replacement prose with \`contextMarkdown\`, pass \`expectedRevision: ${JSON.stringify(reviewResult.revision)}\` exactly as shown.`
+                        ? `\n\nReview saved \`${planPath}\` with \`expectedRevision: ${JSON.stringify(reviewResult.revision)}\`.`
                         : "";
                     return textResult(
-                        appendPlanAssociationFailure(feedbackRequest + revisionGuidance),
+                        appendPlanAssociationFailure(`${feedbackRequest}${revisionGuidance}\n\n${readForRevision}`),
                         details,
                         false,
                         reviewResult.images,
@@ -1142,12 +1160,12 @@ export function createPlanWrittenTool({ triageMeta, agentName = "planner", hoste
                     reviewResult.images,
                 );
             };
-            return (
-                (await withPlanSubmission(cwd, planName, submission, runReview)) ??
-                textResult(
-                    `plan_written: Plan ${planName} not found. Create it with plan_written contextMarkdown or import it first.`,
-                )
-            );
+            try {
+                return (await withPlanSubmission(cwd, planName, submission, runReview)) ?? textResult(planNotFound);
+            } catch (error) {
+                if (!(error instanceof StalePlanWriteError) || contextMarkdown === undefined) throw error;
+                return textResult(`${error.message} ${readForRevision} Include any saved edits before retrying.`);
+            }
         },
     });
 }

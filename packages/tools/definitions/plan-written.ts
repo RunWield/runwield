@@ -30,8 +30,16 @@ const TOOL_PARAMS = Type.Object({
     validationMarkdown: Type.Optional(
         Type.String({ description: "Verification instructions as Markdown without front matter." }),
     ),
+    readForRevision: Type.Optional(
+        Type.Literal(true, {
+            description: "With only planName, read the saved prose and write token without opening review.",
+        }),
+    ),
     expectedRevision: Type.Optional(
-        Type.String({ description: "Current Plan revision, required when replacing existing prose." }),
+        Type.String({
+            description:
+                "Required with contextMarkdown when replacing existing prose. Copy the exact token from readForRevision, not from Plan metadata.",
+        }),
     ),
     parentPlan: Type.Optional(Type.String()),
     dependencies: Type.Optional(Type.Array(Type.String())),
