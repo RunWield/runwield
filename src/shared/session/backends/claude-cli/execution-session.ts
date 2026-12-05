@@ -31,6 +31,8 @@ import {
 import { buildBridgedToolPromptAppendix } from "../../bridged-tools/prompt.ts";
 import { readExternalCliConversation, serializeExternalCliConversation } from "../../external-cli-conversation.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
+import { requireContextCapacity } from "@runwield/session-runtime/host/native-prompt-compaction";
+import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
 
 type SessionAppendMessage = Parameters<SessionManager["appendMessage"]>[0];
 
@@ -51,6 +53,8 @@ export interface ClaudeCliExecutionSessionOptions {
 
 export interface ClaudeCliRunOptions {
     userRequest: string;
+    /** Reject an oversized native turn before launching Claude CLI. */
+    requireContextFit?: boolean;
     images?: { base64: string; mimeType: string }[];
     signal?: AbortSignal;
     requestId?: string;
@@ -227,6 +231,14 @@ export class ClaudeCliExecutionSession {
         const conversation = readExternalCliConversation(this.sessionManager);
         const userMessage = makeUserMessage(options.userRequest);
         conversation.push({ role: "user", text: options.userRequest });
+        const stdinText = serializeExternalCliConversation(conversation);
+        const systemPrompt = this.finalSystemPrompt + buildBridgedToolPromptAppendix(bridgedTools, "Claude Code");
+        if (options.requireContextFit) {
+            requireContextCapacity({
+                model: this.model,
+                estimatedInputTokens: estimateContextTextTokens(systemPrompt) + estimateContextTextTokens(stdinText),
+            });
+        }
         const selector = this.model.id;
         let bridge: RunWieldMcpBridgeHandle | null = null;
         let command: PreparedClaudeCliCommand | null = null;
@@ -349,11 +361,10 @@ export class ClaudeCliExecutionSession {
             }
             command = await prepareClaudeCliCommand({
                 selector,
-                systemPrompt: this.finalSystemPrompt + buildBridgedToolPromptAppendix(bridgedTools, "Claude Code"),
+                systemPrompt,
                 ...(bridge ? { mcpConfig: bridge.config } : {}),
                 allowedToolNames: eligibleAliases.flatMap((alias) => [alias, `mcp__runwield__${alias}`]),
             });
-            const stdinText = serializeExternalCliConversation(conversation);
             const processPort = new DenoClaudeCliProcessPort();
             try {
                 process = processPort.run(command, this.cwd, combinedSignal);

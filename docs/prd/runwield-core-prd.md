@@ -2613,6 +2613,10 @@ completion, failure, and whether input is needed; Escape cancels. Compaction kee
 progress, relevant file context, recent activity, and saved [Named Invocation](#agent-and-skill-customization)
 expansions. Failed or canceled compaction leaves the work available and reports its real outcome.
 
+Temporary turns that must preserve the existing history check capacity before dispatch, including the turn's
+instructions and supported attachments. If the turn exceeds the model window, RunWield explains the capacity limit
+and how to proceed. [Native prompt compaction](../plans/runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
+
 **Requirement: Images reach the model.** Vision-capable models receive images directly. With a text-only model, users
 can select a vision fallback globally or in a model preset; the preset takes precedence. Users see which model describes
 the image. Missing fallback setup explains the fix and keeps typed text and image previews, including after a model
@@ -2634,6 +2638,10 @@ access to their own attachments. **Target:** deleting a Session also removes its
 
 - Given an Engineer-family Agent with a 128,000-token window, its early threshold is 76,800 tokens; with 200,000 tokens
   or more, it is 120,000.
+- Given a temporary isolated Claude CLI turn that must preserve history, the complete RunWield instructions and
+  conversation sent to Claude CLI count toward the capacity limit, including messages saved before a Pi compaction.
+  RunWield reports an oversized turn before launching Claude CLI. An attached image receives the existing
+  unsupported-attachment guidance.
 - Given a successful compaction, the resumed Session keeps its goal, decisions, constraints, Named Invocation expansion,
   and progress, and Pair checkpoints stay available.
 - Given linked checkouts with different settings, resuming a saved Session without a runnable historical model uses

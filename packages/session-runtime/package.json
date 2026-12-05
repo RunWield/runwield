@@ -11,6 +11,7 @@
         "./execution-recording": "./execution-recording.ts",
         "./host/image-attachments": "./image-attachments.ts",
         "./host/invocation-model": "./invocation-model-host.ts",
+        "./host/native-prompt-compaction": "./native-prompt-compaction.ts",
         "./host/native-request-guards": "./native-request-guards.ts",
         "./host/pair-checkpoint": "./pair-checkpoint-tool.ts",
         "./host": "./host.ts",

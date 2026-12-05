@@ -1,6 +1,7 @@
 import { text as readStreamText } from "node:stream/consumers";
 import { createInterface } from "node:readline";
 import process from "node:process";
+import { appendFileSync } from "node:fs";
 import { readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 /**
  * @module shared/session/backends/claude-cli/testing/fake-claude-mcp-client
@@ -179,6 +180,8 @@ try {
 }
 
 async function main(): Promise<void> {
+    const launchLog = process.env["RUNWIELD_CLAUDE_FIXTURE_LAUNCH_LOG"];
+    if (launchLog) appendFileSync(launchLog, "started\n");
     const streamed = process.argv.includes("--input-format");
     const lines = streamed ? createInterface({ input: process.stdin })[Symbol.asyncIterator]() : null;
     const initialLine = lines ? (await lines.next()).value || "" : "";

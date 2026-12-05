@@ -11,12 +11,10 @@ import {
 import type { ImageAttachment, RuntimeEventDraft, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
-import type { JsonValue } from "@runwield/parsing/jsonc";
 import {
     emitHostedSessionRuntimeEvent,
     emitSystemStatus,
     type RootAgentRebuildOptions,
-    recordExecutionWorkflowSnapshot,
     type AgentHandler,
     type HostedSession,
 } from "@runwield/session-runtime/host";
@@ -51,11 +49,8 @@ import {
     createLsToolDefinition,
     createReadToolDefinition,
     createWriteToolDefinition,
-    estimateTokens,
     SessionManager,
-    shouldCompact,
 } from "@earendil-works/pi-coding-agent";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { codingAgent, withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
@@ -99,10 +94,7 @@ import {
     completeRequestDispatch,
     failRequestDispatch,
     prepareRequestDispatch,
-    readRequestAttemptEntries,
-    recordRequestAttemptSnapshot,
 } from "@runwield/session-runtime/request-attempts";
-import { readCurrentPairCheckpoint, recordPairCheckpointSnapshot } from "@runwield/session-runtime/pair-checkpoints";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
@@ -126,6 +118,7 @@ import {
     nativePiRequestGuards,
     RunawayLoopGuardStoppedError,
 } from "@runwield/session-runtime/host/native-request-guards";
+import { nativePiPromptCompaction } from "@runwield/session-runtime/host/native-prompt-compaction";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -428,15 +421,6 @@ export function resolveEffectiveSessionToolNames(
         toolName === "multi_replace_file_content" ? "multi_file_edit" : toolName,
     );
     return [...new Set(normalizedTools)];
-}
-
-function contextCapacityGuidance(
-    model: { provider?: string; id?: string } | undefined,
-    totalTokens: number,
-    contextWindow: number,
-) {
-    const modelLabel = `${model?.provider || ""}/${model?.id || ""}`.replace(/^\//, "") || "the selected model";
-    return `The current Session history does not fit ${modelLabel}. Estimated input: ${totalTokens} tokens; context window: ${contextWindow} tokens. Compact the Session, start a fresh Session, or choose a larger model.`;
 }
 
 function removePromptPlaceholders(text: string): string {
@@ -1277,9 +1261,7 @@ export async function buildAgentSession({
     (session as SessionModelContext).runWieldModelRegistry = modelRegistry;
     (session as SessionModelContext).runWieldProjectRoot = sessionCwd;
     nativePiRequestGuards.preserveToolCallHook(session);
-    installEngineerAutoCompactionThreshold(session, agentName);
-    installTaskCompletedAutoCompactionExclusion(session);
-    installPairCheckpointAutoCompactionPreservation(session, targetHostedSession);
+    nativePiPromptCompaction.install({ session, agentName, hostedSession: targetHostedSession });
 
     const configuredTemperature = agentName ? modelPreferences.forAgent(sessionCwd, agentName).temperature : undefined;
     const temperatureSource =
@@ -1628,304 +1610,6 @@ export interface SubscriberState {
     endThinking: () => void;
     /** Detach the subscription. */
     unsubscribe: () => void;
-}
-
-interface PreparedPromptImage {
-    base64?: string;
-    mimeType?: string;
-    type?: string;
-}
-
-export interface PreparedPromptContent {
-    text: string;
-    images?: PreparedPromptImage[];
-}
-
-export interface AssistantToolCallContent {
-    type?: string;
-    name?: string;
-    input?: JsonValue;
-    arguments?: JsonValue;
-}
-
-export interface AssistantMessageLike {
-    role?: string;
-    content?: AssistantToolCallContent[] | string;
-    stopReason?: string;
-}
-
-export interface AutoCompactionSessionPatch {
-    _checkCompaction?: (
-        assistantMessage: AssistantMessageLike,
-        skipAbortedCheck?: boolean,
-    ) => Promise<boolean> | boolean;
-    _runAutoCompaction?: (reason: string, willRetry: boolean) => Promise<boolean>;
-    __runWieldTaskCompletedAutoCompactionExcluded?: boolean;
-    __runWieldEngineerAutoCompactionInstalled?: boolean;
-    __runWieldPairCheckpointCompactionPreserved?: boolean;
-}
-
-export interface EngineerCompactionState {
-    armed: boolean;
-    postCompactionBaselineTokens: number | null;
-}
-
-const ENGINEER_COMPACTION_CONTEXT_RATIO = 0.6;
-const ENGINEER_COMPACTION_MAX_TOKENS = 120_000;
-const ENGINEER_COMPACTION_REARM_GROWTH_RATIO = 0.05;
-const ENGINEER_COMPACTION_REARM_MAX_GROWTH_TOKENS = 8_000;
-const ENGINEER_AGENT_NAMES: ReadonlySet<string> = new Set([
-    primaryAgentIds.ENGINEER,
-    primaryAgentIds.PLAN_ENGINEER,
-    primaryAgentIds.FRONTEND_ENGINEER,
-    primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-]);
-
-export type PiAgentSession = AgentSession;
-
-export interface EngineerCompactionContext {
-    model: Pick<NonNullable<PiAgentSession["model"]>, "contextWindow"> | undefined;
-    settingsManager: Pick<PiAgentSession["settingsManager"], "getCompactionSettings">;
-}
-
-export type EngineerCompactionSession = EngineerCompactionContext &
-    Pick<PiAgentSession, "subscribe" | "getContextUsage">;
-
-const engineerCompactionStates: WeakMap<EngineerCompactionSession, EngineerCompactionState> = new WeakMap();
-
-/**
- * Return the early compaction threshold for an Engineer execution session.
- * Other agents use Pi's configured reserve-token threshold.
- */
-export function getEngineerCompactionThreshold(agentName: string, contextWindow: number): number | null {
-    if (!ENGINEER_AGENT_NAMES.has(agentName) || !Number.isFinite(contextWindow) || contextWindow <= 0) return null;
-    return Math.min(Math.floor(contextWindow * ENGINEER_COMPACTION_CONTEXT_RATIO), ENGINEER_COMPACTION_MAX_TOKENS);
-}
-
-function getEngineerCompactionState(session: EngineerCompactionSession): EngineerCompactionState {
-    let state = engineerCompactionStates.get(session);
-    if (!state) {
-        state = { armed: true, postCompactionBaselineTokens: null };
-        engineerCompactionStates.set(session, state);
-    }
-    return state;
-}
-
-/**
- * Prevent repeated compaction when a summary itself remains above the early
- * threshold. Re-arm immediately below the threshold. Above it, require new
- * context equal to 5% of the window, capped at 8K tokens.
- */
-function shouldRunEngineerCompaction(
-    session: EngineerCompactionSession,
-    currentTokens: number,
-    totalTokens: number,
-    threshold: number,
-    contextWindow: number,
-): boolean {
-    const state = getEngineerCompactionState(session);
-    if (!state.armed) {
-        if (currentTokens < threshold) {
-            state.armed = true;
-            state.postCompactionBaselineTokens = null;
-        } else if (state.postCompactionBaselineTokens === null) {
-            state.postCompactionBaselineTokens = currentTokens;
-            return false;
-        } else {
-            const requiredGrowth = Math.min(
-                Math.max(1, Math.floor(contextWindow * ENGINEER_COMPACTION_REARM_GROWTH_RATIO)),
-                ENGINEER_COMPACTION_REARM_MAX_GROWTH_TOKENS,
-            );
-            if (currentTokens - state.postCompactionBaselineTokens < requiredGrowth) return false;
-            state.armed = true;
-            state.postCompactionBaselineTokens = null;
-        }
-    }
-    return totalTokens >= threshold;
-}
-
-function markEngineerCompactionComplete(session: EngineerCompactionSession) {
-    const state = getEngineerCompactionState(session);
-    state.armed = false;
-    state.postCompactionBaselineTokens = null;
-}
-
-/**
- * Add the Engineer threshold to Pi's normal post-response compaction check.
- * Pi runs first so overflow recovery and its configured threshold stay intact.
- */
-export function installEngineerAutoCompactionThreshold(session: EngineerCompactionSession, agentName: string) {
-    if (!ENGINEER_AGENT_NAMES.has(agentName)) return;
-
-    const target = session as unknown as AutoCompactionSessionPatch;
-    if (target.__runWieldEngineerAutoCompactionInstalled || typeof target._checkCompaction !== "function") return;
-
-    session.subscribe((event) => {
-        if (event.type === "compaction_end" && event.result && !event.aborted) {
-            markEngineerCompactionComplete(session);
-        }
-    });
-
-    const originalCheckCompaction = target._checkCompaction;
-    target._checkCompaction = async function (assistantMessage, skipAbortedCheck = true) {
-        const shouldContinue = await originalCheckCompaction.call(this, assistantMessage, skipAbortedCheck);
-        if (shouldContinue) return true;
-
-        const message = assistantMessage;
-        if (skipAbortedCheck && message.stopReason === "aborted") return false;
-        if (!session.settingsManager?.getCompactionSettings?.()?.enabled) return false;
-
-        const contextWindow = session.model?.contextWindow ?? 0;
-        const activeThreshold = getEngineerCompactionThreshold(agentName, contextWindow);
-        const usage = session.getContextUsage?.();
-        const currentTokens = typeof usage?.tokens === "number" ? usage.tokens : null;
-        if (activeThreshold === null || currentTokens === null) return false;
-        if (!shouldRunEngineerCompaction(session, currentTokens, currentTokens, activeThreshold, contextWindow)) {
-            return false;
-        }
-        if (typeof target._runAutoCompaction !== "function") return false;
-
-        // Pi returns whether queued messages require continuation, not compaction success.
-        return await target._runAutoCompaction.call(this, "threshold", false);
-    };
-    target.__runWieldEngineerAutoCompactionInstalled = true;
-}
-
-export function shouldBypassAutoCompactionForAssistantMessage(message: AssistantMessageLike): boolean {
-    const typedMessage = message;
-    if (typedMessage.role !== "assistant" || !Array.isArray(typedMessage.content)) return false;
-
-    return typedMessage.content.some((block) => {
-        const typedBlock = block;
-        return (
-            (typedBlock.type === "tool_use" || typedBlock.type === "toolCall") && typedBlock.name === "task_completed"
-        );
-    });
-}
-
-/**
- * Pi checks threshold auto-compaction after each assistant message, including
- * assistant messages that only exist to call a tool. `task_completed` is usually
- * a terminal workflow signal, so compacting immediately before the session ends
- * burns an extra model call without preserving useful future context. Other
- * tool calls keep Pi's normal auto-compaction behavior.
- */
-function installTaskCompletedAutoCompactionExclusion(session: AgentSession) {
-    const target = session as unknown as AutoCompactionSessionPatch;
-    if (target.__runWieldTaskCompletedAutoCompactionExcluded || typeof target._checkCompaction !== "function") return;
-
-    const originalCheckCompaction = target._checkCompaction;
-    target._checkCompaction = function (assistantMessage, skipAbortedCheck = true) {
-        if (shouldBypassAutoCompactionForAssistantMessage(assistantMessage)) return Promise.resolve(false);
-        return originalCheckCompaction.call(this, assistantMessage, skipAbortedCheck);
-    };
-    target.__runWieldTaskCompletedAutoCompactionExcluded = true;
-}
-
-/**
- * Keep hidden Pair authority and an active user-turn attempt on the live branch
- * when Pi compacts before or after a prompt.
- */
-export function installPairCheckpointAutoCompactionPreservation(
-    session: AgentSession,
-    hostedSession: HostedSession | null,
-) {
-    if (!hostedSession) return;
-    const target = session as unknown as AutoCompactionSessionPatch;
-    if (target.__runWieldPairCheckpointCompactionPreserved || typeof target._runAutoCompaction !== "function") return;
-
-    const originalRunAutoCompaction = target._runAutoCompaction;
-    target._runAutoCompaction = async function (reason, willRetry) {
-        const sessionManager = (hostedSession.getRootSessionManager?.() || null) as SessionManager | null;
-        const checkpoint = readCurrentPairCheckpoint(hostedSession);
-        const requestAttempt = sessionManager ? readRequestAttemptEntries(sessionManager).at(-1) : null;
-        const unsubscribe = session.subscribe((event) => {
-            if (event.type !== "compaction_end" || !event.result || event.aborted) return;
-            if (checkpoint) recordPairCheckpointSnapshot(hostedSession, checkpoint);
-            recordExecutionWorkflowSnapshot(hostedSession);
-            if (sessionManager && requestAttempt?.phase === "started") {
-                recordRequestAttemptSnapshot(sessionManager, requestAttempt);
-            }
-        });
-        try {
-            return await originalRunAutoCompaction.call(this, reason, willRetry);
-        } finally {
-            unsubscribe();
-        }
-    };
-    target.__runWieldPairCheckpointCompactionPreserved = true;
-}
-
-/**
- * Pi's built-in threshold compaction checks the last assistant response before
- * adding the next user prompt. That can miss a large incoming prompt: the
- * previous turn is under the threshold, but previous context + new prompt no
- * longer leaves enough reserve tokens and the provider rejects it before Pi can
- * compact. RunWield performs a pre-prompt threshold check that includes the
- * prepared user message, then delegates to Pi's auto-compaction path so normal
- * compaction events and extension hooks still fire with reason "threshold".
- */
-function estimatePendingPromptTokens(prepared: PreparedPromptContent): number {
-    const pendingUserMessage = {
-        role: "user",
-        content: [{ type: "text", text: prepared.text }, ...(prepared.images || [])],
-        timestamp: Date.now(),
-    };
-    return estimateTokens(pendingUserMessage as UserMessage);
-}
-
-function estimateCurrentContextTokens(session: AgentSession): number {
-    const usage = session.getContextUsage?.();
-    // Pi includes trailing messages and skips aborted usage. Do not override its
-    // count with accumulated instructions that the provider does not receive.
-    if (typeof usage?.tokens === "number") return usage.tokens;
-    const messages = session.sessionManager.buildSessionContext().messages;
-    const currentSystem = getCurrentSystemMessage(messages);
-    const systemTokens = estimateTokens({
-        role: "system",
-        content: session.systemPrompt,
-        toolsAdded: currentSystem?.toolsAdded,
-        timestamp: Date.now(),
-    });
-    return systemTokens + codingAgent.estimateMessageTokens(messages.filter((message) => message.role !== "system"));
-}
-
-function assertPreparedPromptFitsContext(
-    session: AgentSession,
-    prepared: PreparedPromptContent,
-    model: RunWieldModel | undefined,
-) {
-    const contextWindow = model?.contextWindow ?? session.model?.contextWindow ?? 0;
-    if (typeof contextWindow !== "number" || contextWindow <= 0) return;
-    const totalTokens = estimateCurrentContextTokens(session) + estimatePendingPromptTokens(prepared);
-    if (totalTokens <= contextWindow) return;
-    throw new Error(contextCapacityGuidance(model || session.model, totalTokens, contextWindow));
-}
-
-async function compactBeforePromptIfNeeded(
-    session: AgentSession,
-    prepared: PreparedPromptContent,
-    agentName: string,
-): Promise<void> {
-    const settings = session.settingsManager?.getCompactionSettings?.();
-    if (!settings?.enabled) return;
-    if (session.isStreaming || session.isCompacting) return;
-
-    const contextWindow = session.model?.contextWindow ?? 0;
-    if (typeof contextWindow !== "number" || contextWindow <= 0) return;
-
-    const currentTokens = estimateCurrentContextTokens(session);
-    const totalTokens = currentTokens + estimatePendingPromptTokens(prepared);
-    const engineerThreshold = getEngineerCompactionThreshold(agentName, contextWindow);
-    const needsCompaction =
-        engineerThreshold === null
-            ? shouldCompact(totalTokens, contextWindow, settings)
-            : shouldRunEngineerCompaction(session, currentTokens, totalTokens, engineerThreshold, contextWindow);
-    if (!needsCompaction) return;
-
-    const runAutoCompaction = (session as unknown as AutoCompactionSessionPatch)._runAutoCompaction;
-    if (typeof runAutoCompaction !== "function") return;
-    await runAutoCompaction.call(session, "threshold", false);
 }
 
 /**
@@ -2476,24 +2160,14 @@ export async function runPrompt({
                 if (!preparedImages.ok) throw new Error(preparedImages.message);
             }
 
-            if (!disableAutoCompaction) {
-                await compactBeforePromptIfNeeded(
+            if (disableAutoCompaction) {
+                nativePiPromptCompaction.requirePromptFit({
                     session,
-                    {
-                        text: preparedImages.text,
-                        images: preparedImages.images,
-                    },
-                    agentName,
-                );
+                    prompt: preparedImages,
+                    model: resolvedModel ?? session.model,
+                });
             } else {
-                assertPreparedPromptFitsContext(
-                    session,
-                    {
-                        text: preparedImages.text,
-                        images: preparedImages.images,
-                    },
-                    resolvedModel,
-                );
+                await nativePiPromptCompaction.preparePrompt({ session, prompt: preparedImages, agentName });
             }
             signal?.throwIfAborted();
             if (!hostedSession) break;
@@ -3101,20 +2775,11 @@ export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptio
         try {
             let messages;
             if (executionSession?.kind === "claude-cli") {
-                if (opts.disableAutoCompaction === true) {
-                    assertPreparedPromptFitsContext(
-                        session as AgentSession,
-                        {
-                            text: dispatch.userRequest,
-                            images: opts.images || [],
-                        },
-                        resolvedModel,
-                    );
-                }
                 messages = await workflowEvents(hostedSession).withSource(steeringTarget, () =>
                     executionSession.session.runTurn({
                         userRequest: dispatch.userRequest,
                         images: opts.images,
+                        requireContextFit: opts.disableAutoCompaction === true,
                         signal: opts.signal,
                         requestId: dispatch.requestId,
                         attemptId: dispatch.attemptId,

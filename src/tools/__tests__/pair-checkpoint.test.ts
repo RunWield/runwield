@@ -11,7 +11,12 @@ import { attachSessionEventSubscribers, buildAgentSession, runPrompt } from "../
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
-import { readRequestAttemptEntries, recordRequestAttemptSnapshot } from "@runwield/session-runtime/request-attempts";
+import {
+    prepareRequestDispatch,
+    readRequestAttemptEntries,
+    recordRequestAttemptSnapshot,
+    INTERRUPTED_CONTINUATION_REQUEST,
+} from "@runwield/session-runtime/request-attempts";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -351,6 +356,8 @@ for (const resolved of [false, true]) {
                 response.usage.totalTokens = 120_100 + response.usage.output;
                 sessionManager.appendMessage(response);
                 sessionManager.appendMessage({ role: "user", content: "Recent task", timestamp: Date.now() });
+                const requestOptions = { userRequest: "Continue", backend: "pi", dispatchKind: "interactive" } as const;
+                const interrupted = prepareRequestDispatch(sessionManager, requestOptions);
                 fixture.setModelResponse("Summary and continuation.");
                 const built = await buildAgentSession({
                     agentName: "engineer",
@@ -376,6 +383,34 @@ for (const resolved of [false, true]) {
                     });
                     assertEquals(sessionManager.getEntries().filter((entry) => entry.type === "compaction").length, 1);
                     const reopened = SessionManager.open(sessionManager.getSessionFile()!);
+                    const branch = reopened.getBranch();
+                    const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
+                    assertEquals(
+                        branch
+                            .slice(compactionIndex + 1)
+                            .flatMap((entry) => (entry.type === "custom" ? [entry.customType] : []))
+                            .filter((type) =>
+                                [
+                                    "runwield.pair_checkpoint",
+                                    "runwield.execution_workflow",
+                                    "runwield.request_attempt",
+                                ].includes(type),
+                            ),
+                        [
+                            "runwield.pair_checkpoint",
+                            ...(resolved ? ["runwield.pair_checkpoint"] : []),
+                            "runwield.execution_workflow",
+                            "runwield.request_attempt",
+                        ],
+                    );
+                    assertEquals(readRequestAttemptEntries(reopened).at(-1)?.attemptId, interrupted.attemptId);
+                    const resumed = prepareRequestDispatch(reopened, {
+                        ...requestOptions,
+                        resumePreviousRequest: true,
+                    });
+                    assertEquals(resumed.requestId, interrupted.requestId);
+                    assertEquals(resumed.attemptId === interrupted.attemptId, false);
+                    assertEquals(resumed.userRequest, INTERRUPTED_CONTINUATION_REQUEST);
                     const restored = new HostedSession({
                         id: crypto.randomUUID(),
                         cwd: fixture.projectRoot,
@@ -399,10 +434,6 @@ for (const resolved of [false, true]) {
                         );
                         assertEquals(accepted.details.outcome, "resolved");
                     }
-                    assertEquals(
-                        readRequestAttemptEntries(reopened).some((entry) => entry.phase === "started"),
-                        true,
-                    );
                     await restored.dispose();
                 } finally {
                     subscriber.unsubscribe();
