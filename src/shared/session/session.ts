@@ -47,7 +47,7 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
 import { createNativePiExtensions } from "@runwield/session-runtime/host/native-pi-hooks";
 import { hasSnipBinary, requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
-import { createUserInterviewTool } from "../../tools/user-interview.ts";
+import { createUserInterviewTool } from "@runwield/session-runtime/host/user-interview";
 import { createSeeImageTool } from "../../tools/see-image.ts";
 import { createImageTool } from "../../tools/create-image.ts";
 import { resolveImageGenerationSettings } from "../image-generation-settings.ts";

@@ -687,7 +687,7 @@ Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts
 Sources: [tool events](../packages/workflow/events.ts),
 [Claude MCP bridge](plans/runwield-package-architecture/session-mcp-turn.md),
 [Claude execution](plans/runwield-package-architecture/session-claude-cli-execution.md),
-[delegation](../src/tools/delegate-agent.ts), [interview](../src/tools/user-interview.ts),
+[delegation](../src/tools/delegate-agent.ts), [interview](../packages/session-runtime/user-interview-tool.ts),
 [Init command](../src/tools/init-verification-command.ts).
 
 ## Maintaining this map

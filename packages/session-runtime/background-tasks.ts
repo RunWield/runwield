@@ -6,8 +6,8 @@ import { spawnForegroundShell } from "@runwield/resources/process";
 import { extractAssistantOutput } from "./session-agent-output.ts";
 import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";
 import type { HostedSession } from "./hosted-session.ts";
+import type { BackgroundTaskState } from "./events.ts";
 
-export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 export type BackgroundTaskKind = "shell" | "delegate";
 export interface BackgroundTaskStatus {
     task_id: string;

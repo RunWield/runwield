@@ -1,7 +1,4 @@
-/**
- * @module user-interview
- * Structured user interview tool for planning agents.
- */
+/** Native Session binding for the Tools registry's structured interview. */
 
 import {
     toolRegistry,
@@ -10,11 +7,14 @@ import {
     type InterviewResultDetails,
     type PreparedInterviewAnswer,
 } from "@runwield/tools";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
-import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import { defineTool, type AgentToolResult, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { requestHostedSessionInteraction, type HostedInteractionSession } from "./interaction-broker.ts";
+import {
+    RuntimeInteractionOutcomes,
+    RuntimeInteractionTypes,
+    type RuntimeInteractionRequest,
+    type RuntimeInteractionResponse,
+} from "./interactions.ts";
 
 const userInterview = toolRegistry.get("user_interview");
 
@@ -22,15 +22,17 @@ type InterviewAnswer = { canceled: true } | PreparedInterviewAnswer;
 
 type UserInterviewResult = AgentToolResult<InterviewResultDetails>;
 
-interface UserInterviewToolOptions {
-    hostedSession?: HostedSession;
+/** Supplies the Session that brokers interview questions and owns managed interaction authority. */
+export interface UserInterviewToolOptions {
+    hostedSession?: HostedInteractionSession;
 }
 
+/** Bind the interview definition to a Session. Valid questions without a Session report an unsupported interaction. */
 export function createUserInterviewTool(
     opts: UserInterviewToolOptions = {},
-): ToolDefinition<typeof userInterview.definition.parameters, InterviewResultDetails> {
+): ToolDefinition<typeof userInterview.definition.parameters, InterviewResultDetails, never> {
     const hostedSession = opts.hostedSession;
-    return defineTool<typeof userInterview.definition.parameters, InterviewResultDetails>({
+    return defineTool<typeof userInterview.definition.parameters, InterviewResultDetails, never>({
         ...userInterview.definition,
 
         async execute(_toolCallId, params): Promise<UserInterviewResult> {
@@ -102,7 +104,7 @@ export function createUserInterviewTool(
 }
 
 async function askBrokered(
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedInteractionSession | undefined,
     request: RuntimeInteractionRequest,
 ): Promise<RuntimeInteractionResponse> {
     if (!hostedSession) {
@@ -145,7 +147,7 @@ function brokerFailureToAnswer(
 async function askSelect(
     question: InterviewQuestion,
     options: InterviewChoiceOption[],
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedInteractionSession | undefined,
     defaultValue?: string,
 ): Promise<InterviewAnswer> {
     const brokerResponse = await askBrokered(hostedSession, {
@@ -168,7 +170,7 @@ async function askSelect(
 
 async function askOther(
     question: InterviewQuestion,
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedInteractionSession | undefined,
 ): Promise<InterviewAnswer> {
     const followUpPrompt = `Please specify your answer for: "${question.prompt}"`;
     const otherResponse = await askBrokered(hostedSession, {
@@ -185,7 +187,7 @@ async function askOther(
 
 async function askQuestion(
     question: InterviewQuestion,
-    hostedSession: HostedSession | undefined,
+    hostedSession: HostedInteractionSession | undefined,
 ): Promise<InterviewAnswer> {
     if (question.type !== "text") {
         const options = userInterview.choiceOptions(question);

@@ -1,4 +1,3 @@
-import type { PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
 import type {
@@ -12,7 +11,8 @@ import type {
     WorkflowEventJournalRecord,
     WorkflowEventJournalWriter,
 } from "@runwield/workflow/events";
-import type { SessionHostEventSink } from "./host.ts";
+import type { SessionHostEventSink } from "./event-publication.ts";
+import type { ActiveInteractionRecord, HostedInteractionSession, PlanReviewLookup } from "./interaction-broker.ts";
 import { RootAgentState, type RootAgentReads, type RootAgentRegistration } from "./root-agent.ts";
 import type { ThinkingLevel } from "./named-invocation-record.ts";
 import type { ContextUsageState } from "./session-context-report.ts";
@@ -26,12 +26,7 @@ import type {
     WorkflowContext,
 } from "./events.ts";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type {
-    ReviewConversation,
-    RuntimeInteractionAdapter,
-    RuntimeInteractionRequest,
-    RuntimeInteractionResponse,
-} from "./interactions.ts";
+import type { ReviewConversation, RuntimeInteractionAdapter } from "./interactions.ts";
 import type { RemoteSessionRecords } from "./remote/protocol.ts";
 import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workflow-context-session.ts";
 import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
@@ -156,15 +151,6 @@ export type AgentHandler = (
     signal?: AbortSignal,
 ) => Promise<AgentTurnResult>;
 
-/** A pending request and its answer and cancellation handlers. */
-export interface ActiveInteractionRecord {
-    request?: RuntimeInteractionRequest;
-    abortController?: AbortController;
-    lastPlanReview?: import("@runwield/session-runtime/persistence").LastPlanReviewReference;
-    planReviewSubmissionSource?: PlanReviewSubmissionSource;
-    answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
-}
-
 /** Initial identity, transcript, and adapters for a hosted session. */
 export interface HostedSessionOptions {
     id?: string;
@@ -208,11 +194,6 @@ interface ManagedTranscriptSegment {
     transcriptPath: string;
     currentSegmentId: string;
     sessionManager: MinimalSessionManagerLike;
-}
-
-interface PlanReviewLookup {
-    planId: string;
-    planningAgentName: string;
 }
 
 interface WorkflowContextReplacementOptions {
@@ -284,7 +265,7 @@ function disposeIfPresentAsync(value: DisposableLike | null | undefined) {
 }
 
 /** Owns per-session agent, interaction, workflow, and transcript state. */
-export class HostedSession {
+export class HostedSession implements HostedInteractionSession {
     declare readonly id: string;
     declare cwd: string;
     declare disposed: boolean;
