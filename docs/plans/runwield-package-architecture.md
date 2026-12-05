@@ -845,8 +845,9 @@ settings retain their existing owners. [Workflow execution preferences](../../pa
 
 ### Validation contract
 
-Workflow owns the phase decisions, progress record, and host evidence checks used by validation. Plans owns the saved
-checkpoint and decisions. Session and Attached hosts carry out the requested work. [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
+Workflow owns the phase inputs, phase decisions, progress record, and host evidence checks used by validation. It
+composes the validation host that advances saved requests. The application binds the separate live Session adapter.
+Plans owns the saved checkpoint and decisions. [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
 
 ### Review and delivery reports
 

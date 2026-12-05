@@ -39,13 +39,13 @@ import {
     type ValidationCheckpoint,
     type ValidationHostReportReceipt,
 } from "@runwield/plans/controller-state";
-import { retryValidationLater } from "./validation-recovery.ts";
 import { logValidationFailure, ValidationStateError } from "./validation-state-errors.ts";
-import { executionRoles, validationUserMessage } from "@runwield/workflow/decisions";
+import { executionRoles, retryValidationLater, validationUserMessage } from "@runwield/workflow/decisions";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import {
+    assertHostValidationLive,
     hostReportReceipt,
     hostValidationPause,
     sameHostIdentity,
@@ -88,6 +88,14 @@ export type RunValidationAttemptArgs = {
     runtime: ValidationRuntime;
 };
 
+function assertValidationLive(runtime: ValidationRuntime): void {
+    if (runtime.kind === "host") {
+        assertHostValidationLive(runtime.signal);
+    } else {
+        runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
+    }
+}
+
 class ValidationAlreadyRunningError extends Error {}
 
 type ClaimResult =
@@ -125,7 +133,10 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
     const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
     const canonical = checkoutPlanAccess.hasCanonicalAccess();
     const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
-    if (selected && !selected.attrs.planId) await ensurePlanIdentity(planCwd, args.planName);
+    if (selected && !selected.attrs.planId) {
+        assertValidationLive(args.runtime);
+        await ensurePlanIdentity(planCwd, args.planName);
+    }
     for (let attempt = 0; attempt < 3; attempt += 1) {
         const plan = await checkoutPlanDocuments.open(planCwd).load(args.planName);
         if (!plan) throw new ValidationStateError("plan_missing");
@@ -182,8 +193,7 @@ async function claimValidation(args: RunValidationAttemptArgs): Promise<ClaimRes
             reviewState: compatible ? prior.reviewState : undefined,
         });
         try {
-            if (args.runtime.kind === "core")
-                args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
+            assertValidationLive(args.runtime);
             await checkoutPlanUpdates.saveValidationCheckpoint(planCwd, args.planName, checkpoint, {
                 expectedPlanId: plan.attrs.planId,
                 expectedRevision: plan.revision,
@@ -513,6 +523,7 @@ function pausedResult(
 
 /** Reconcile canonical Plan state, claim one owner, run, and durably settle. */
 export async function runValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
+    if (args.runtime.kind === "host") assertHostValidationLive(args.runtime.signal);
     if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
         return await checkoutPlanAccess.withWorkflow(
             args.projectRoot,
@@ -531,7 +542,7 @@ async function continueValidationAttempt(
     args: RunValidationAttemptArgs,
     retry: number,
 ): Promise<WorkflowValidationResult> {
-    if (args.runtime.kind === "core") args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
+    assertValidationLive(args.runtime);
     let claim: ValidationAttemptClaim | undefined;
     try {
         const projectRoot = args.projectRoot;
@@ -571,6 +582,7 @@ async function continueValidationAttempt(
             if (checkpoint.lastSettledOperationId !== resume.identity.repairGeneration) {
                 // The receipt proves the repair reported completion, not that validation
                 // consumed it. A crash between receipt and claim must still run CI.
+                assertValidationLive(args.runtime);
                 await recordValidationRepairCompletion({
                     projectRoot: cwd,
                     planName: args.planName,
@@ -598,9 +610,9 @@ async function continueValidationAttempt(
         }
         // Repair provable RunWield bookkeeping before it can block validation. Doctor
         // never resets working changes or removes an unmerged worktree.
-        if (args.runtime.kind === "core")
-            args.runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive();
+        assertValidationLive(args.runtime);
         await runPlansDoctor(projectRoot, true);
+        assertValidationLive(args.runtime);
         const claimed = await claimValidation(args);
         if (claimed.kind === "active") {
             const message = validationUserMessage("already_running");
@@ -632,16 +644,12 @@ async function continueValidationAttempt(
         const composition =
             args.runtime.kind === "core"
                 ? (await import("./validation.ts")).createEngineValidationArgs(args.runtime.args)
-                : (await import("./validation-host-composition.ts")).createHostTurnValidationArgs(
-                      {
-                          projectRoot: args.projectRoot,
-                          planName: args.planName,
-                          resume: args.hostResume,
-                          signal: args.runtime.signal,
-                      },
-                      claim,
-                  );
-        const engineArgs = {
+                : (await import("@runwield/workflow/validation-host-composition")).createHostTurnValidationPorts({
+                      projectRoot: args.projectRoot,
+                      resume: args.hostResume,
+                      signal: args.runtime.signal,
+                  });
+        const engineArgs: ValidationLoopArgs = {
             ...composition,
             planName: args.planName,
             planContent: claim.planContent,

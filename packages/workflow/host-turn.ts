@@ -1,16 +1,14 @@
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { createHostTurnPort } from "../../src/shared/workflow/validation-host-composition.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { resolveReviewTarget } from "./review-target.ts";
 import {
+    assertHostValidationLive,
     hostReportReceipt,
     hostValidationPause,
     sameHostIdentity,
@@ -25,10 +23,8 @@ import {
     hostReviewerReportWasConsumed,
     requireDisplayedPlan,
 } from "./host-checkpoint-evidence.ts";
-import { buildVerifiedResult } from "../../src/shared/workflow/validation-publication.ts";
-import { retryValidationLater } from "../../src/shared/workflow/validation-recovery.ts";
+import { retryValidationLater } from "./validation-policy.ts";
 import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
-import type { ValidationLoopArgs } from "../../src/shared/workflow/validation-types.ts";
 import { tryCleanupConfirmedPublication } from "./publication-machine.ts";
 import { isPublicationCleanupPending } from "./publication-attempt.ts";
 import type { WorkflowLocation } from "./workflow-source.ts";
@@ -48,6 +44,7 @@ type ContinueHostTurnValidationArgs = {
 };
 
 async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs): Promise<HostTurnValidationResult> {
+    assertHostValidationLive(args.signal);
     if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
         return await checkoutPlanAccess.withWorkflow(
             args.projectRoot,
@@ -60,6 +57,7 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
         throw new ValidationHostRejected("Plan selection does not match the requested Plan.");
 
     if (source.plan?.attrs.status === "verified" && source.plan.attrs.deliveryEvidence?.mode === "non_git_in_place") {
+        assertHostValidationLive(args.signal);
         const workRecord = await checkoutWorkRecords.settleInPlace(
             source.documentRoot,
             args.planName,
@@ -82,9 +80,15 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
 
     // Cleanup can remove the execution document before saving its final receipt.
     // Resume with the recorded authority and the sealed delivery artifacts.
+    assertHostValidationLive(args.signal);
     const publicationRecovery =
         publication && isPublicationCleanupPending(publication)
-            ? await tryCleanupConfirmedPublication(args.projectRoot, publication, SYSTEM_WORK_RECORD_MNEMOTECA_PORT)
+            ? await tryCleanupConfirmedPublication(
+                  args.projectRoot,
+                  publication,
+                  SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                  args.signal,
+              )
             : undefined;
     if (publicationRecovery?.kind === "unavailable")
         return hostValidationPause(
@@ -93,33 +97,11 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             retryValidationLater("remote_unavailable", publicationRecovery.reason, "delivery"),
         );
     if (publicationRecovery?.kind === "cleanup") {
-        const cleanup = publicationRecovery.result;
-        const sealed = await readPublishedDeliverySources(args.projectRoot, cleanup.attempt);
-        const engineArgs: ValidationLoopArgs = {
-            planName: args.planName,
-            planContent: sealed.delivered.markdown,
-            triageMeta: sealed.delivered.attrs,
-            session: createHostTurnPort(args.projectRoot, args.signal),
-            git: createGitPort(),
-            localCI: {
-                run() {
-                    throw new Error("Proven publication does not rerun CI.");
-                },
-            },
-            workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-        };
-        await buildVerifiedResult(
-            engineArgs,
-            args.projectRoot,
-            undefined,
-            cleanup.attempt.targetBranch,
-            cleanup.attempt,
-        );
         return {
             kind: "verified",
             planName: args.planName,
             completionMode: "publication",
-            workRecord: sealed.workRecordOwner?.attrs.workRecord,
+            workRecord: publicationRecovery.workRecord,
         };
     }
     if (source.plan?.attrs.publicationReceipt && !registered) {
@@ -258,6 +240,7 @@ export function createHostValidationAttempt(
     }
 
     async function advance(response?: ValidationHostResume, options?: HostValidationOptions) {
+        assertHostValidationLive(options?.signal);
         try {
             const { source, attrs } = await validateBinding(response);
             const { resume, outcome } = await resolveHostResponse(attrs, response, options?.recover);

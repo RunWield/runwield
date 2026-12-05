@@ -3,6 +3,8 @@ export type HostDeliveryMode = "publication" | "in_place";
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PackageAttemptContinuation } from "@runwield/plans/store";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+import type { GitPort } from "@runwield/project-runtime/git-port";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -12,6 +14,7 @@ import type {
     PendingHostRepair,
     SettledHostOutcome,
     ValidationCheckpoint,
+    ValidationCheckpointPhase,
     ValidationDecisionIdentity,
     ValidationHostIdentity,
     ValidationHostReportReceipt,
@@ -23,7 +26,7 @@ import type {
     ValidationRecoveryResult,
 } from "@runwield/plans/controller-state";
 
-import type { ValidationPosition, ValidationProgressRecord, ValidationWorkflowState } from "./state.ts";
+import type { TriageMeta, ValidationPosition, ValidationProgressRecord, ValidationWorkflowState } from "./state.ts";
 import type { ValidationInteractionType } from "./validation-policy.ts";
 
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
@@ -175,6 +178,26 @@ export interface HostValidationAttempt {
 }
 export type ValidationHostTurn = { resume?: ValidationHostResume; consumed?: boolean; signal?: AbortSignal };
 
+/** Inputs to a validation phase after the host and saved Plan have been selected. */
+export interface ValidationPhaseInput<
+    Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
+> {
+    planName: string;
+    planContent: string;
+    triageMeta: TriageMeta;
+    session: ValidationSessionPort<Metadata>;
+    git: GitPort;
+    localCI: ValidationLocalCIPort;
+    workRecordMnemotecaPort: WorkRecordMnemotecaPort;
+    supportsSemanticRepairHandoff?: boolean;
+    hostTurn?: ValidationHostTurn;
+    executionContext?: ValidationWorkflowState;
+    /** Durable phase claimed by the validation supervisor. */
+    continuationPhase?: ValidationCheckpointPhase;
+    /** Durable attempt record claimed by the validation supervisor. */
+    validationCheckpoint?: ValidationCheckpoint;
+}
+
 /** Check that both host requests carry the same identity fields and values. */
 export function sameHostIdentity(
     left: ValidationHostIdentity | ValidationReviewerIdentity | ValidationDecisionIdentity | ValidationRepairIdentity,
@@ -202,6 +225,11 @@ export class ValidationHostShutdown extends Error {
     constructor() {
         super("The validation host stopped.");
     }
+}
+
+/** Stop before starting another validation effect after host shutdown. */
+export function assertHostValidationLive(signal?: AbortSignal): void {
+    if (signal?.aborted) throw new ValidationHostShutdown();
 }
 
 /** The accepted verdict supplied to validation by a review host. */

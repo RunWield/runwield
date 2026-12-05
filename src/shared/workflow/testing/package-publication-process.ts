@@ -2,7 +2,9 @@
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import { mock } from "bun:test";
+import { rejects } from "node:assert/strict";
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const shutdown = new AbortController();
 const rename = fs.renameSync;
 mock.module("node:fs", () => ({
     ...fs,
@@ -57,7 +59,17 @@ mock.module("node:fs/promises", () => ({
             if (config.crashAfter === "revalidation_intent" && attempt?.revalidation) process.exit(86);
             if (config.crashAfter === "candidate_receipt" && attempt?.phase === "candidate_sealed") process.exit(86);
             if (config.crashAfter === "artifact_receipt" && attempt?.phase === "artifacts_committed") process.exit(86);
+            if (config.crashAfter === "abort_at_cleanup_receipt" && attempt?.phase === "cleanup_complete")
+                shutdown.abort();
         }
     },
 }));
-await import("./publication-process-driver.ts");
+if (config.crashAfter === "abort_at_cleanup_receipt") {
+    const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
+    const { ValidationHostShutdown } = await import("@runwield/workflow/host-contract");
+    const workflow = await openCheckoutWorkflow({ cwd: config.projectRoot, planName: config.planName });
+    const attempt = await workflow.resumeAttempt({ attemptId: config.attemptId });
+    await rejects(attempt.advanceHostValidation({ signal: shutdown.signal }), ValidationHostShutdown);
+} else {
+    await import("./publication-process-driver.ts");
+}

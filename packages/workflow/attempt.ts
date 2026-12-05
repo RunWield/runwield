@@ -11,7 +11,7 @@ import {
 } from "./implementation-checkpoint.ts";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";
 import { observeWorkflowAttempt, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
-import type { HostValidationAttempt } from "./host-contract.ts";
+import { assertHostValidationLive, type HostValidationAttempt } from "./host-contract.ts";
 import { deliveredWorkflowAttemptId } from "./publication-receipt.ts";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions, type WorkflowProgress } from "./progress.ts";
 import type { WorkflowProjectBinding } from "./workflow-project.ts";
@@ -129,12 +129,15 @@ export function bindAttempt(
             );
         },
         async advanceHostValidation(options) {
+            assertHostValidationLive(options?.signal);
             return await execute(async () => (await hostValidation()).advanceHostValidation(options));
         },
         async continueHostValidation(report, options) {
+            assertHostValidationLive(options?.signal);
             return await execute(async () => (await hostValidation()).continueHostValidation(report, options));
         },
         async answerInteraction(answer, options) {
+            assertHostValidationLive(options?.signal);
             return await execute(async () => (await hostValidation()).answerInteraction(answer, options));
         },
         async preflightHostValidation(response, options) {

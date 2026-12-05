@@ -9,6 +9,82 @@ import { create, read } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { addEntry, findById, pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+
+test("a saved host attempt exports sealed evidence after shutdown during proved publication cleanup", async () => {
+    const { publicationFixture } = await import("./testing/package-publication-fixture.ts");
+    const fixture = await publicationFixture(true);
+    try {
+        const currentPlanPath = join(fixture.p.path, "context.md");
+        const approvedPlan = await fs.readFile(currentPlanPath, "utf8");
+        const stopped = await fixture.drive("package_settlement");
+        equal(stopped.code, 86, stopped.text);
+        const attemptId = fixture.config.attemptId;
+        ok(await findById(fixture.root, attemptId));
+        const evidenceDirectory = join(
+            resolveProjectRuntimeLayout(fixture.root).primary.deliveryEvidenceRoot,
+            "one",
+            encodeURIComponent(attemptId),
+        );
+        await rejects(fs.access(join(evidenceDirectory, "publication.md")));
+
+        await fixture.scope(async () => {
+            const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "one" });
+            const attempt = await workflow.resumeAttempt({ attemptId });
+            const registered = await findById(fixture.root, attemptId);
+            await rejects(attempt.advanceHostValidation({ signal: AbortSignal.abort() }), ValidationHostShutdown);
+            deepEqual(await findById(fixture.root, attemptId), registered);
+            await rejects(fs.access(join(evidenceDirectory, "publication.md")));
+        });
+
+        const interrupted = await fixture.drive("abort_at_cleanup_receipt");
+        equal(interrupted.code, 0, interrupted.text);
+        const cleaned = await findById(fixture.root, attemptId);
+        equal(cleaned?.publication?.phase, "cleanup_complete");
+        const publicationPath = join(evidenceDirectory, "publication.md");
+        await rejects(fs.access(publicationPath));
+
+        const editedPlan = "# Edited after publication and shutdown\n";
+        await fs.writeFile(currentPlanPath, editedPlan);
+        const planPath = join(evidenceDirectory, "plan.md");
+        await fs.mkdir(planPath, { recursive: true });
+        const advance = () =>
+            fixture.scope(async () => {
+                const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "one" });
+                const attempt = await workflow.resumeAttempt({ attemptId });
+                const result = await attempt.advanceHostValidation();
+                ok(result.kind === "verified", JSON.stringify(result));
+                equal(result.completionMode, "publication");
+                return result;
+            });
+        const sealed = (await read(fixture.identity)).metadata.workflow?.delivery;
+        ok(sealed);
+
+        const obstructed = await advance();
+        ok((await fs.stat(planPath)).isDirectory());
+        deepEqual(await findById(fixture.root, attemptId), cleaned);
+        const receipt = await fs.readFile(publicationPath, "utf8");
+        ok(receipt.includes(sealed.publishedCommit));
+
+        await fs.rmdir(planPath);
+        deepEqual(await advance(), obstructed);
+        equal(await findById(fixture.root, attemptId), null);
+        equal(await fs.readFile(planPath, "utf8"), approvedPlan);
+        await rejects(fs.access(join(evidenceDirectory, "work-record.md")));
+
+        deepEqual(await advance(), obstructed);
+        equal(await findById(fixture.root, attemptId), null);
+        equal(await fs.readFile(publicationPath, "utf8"), receipt);
+        equal(await fs.readFile(planPath, "utf8"), approvedPlan);
+        equal(await fs.readFile(currentPlanPath, "utf8"), editedPlan);
+        deepEqual((await read(fixture.identity)).metadata.workflow?.delivery, sealed);
+        equal(await git(fixture.remote, ["rev-parse", "main"]), sealed.publishedCommit);
+    } finally {
+        await fixture.cleanup();
+    }
+});
 
 test("pruned publication can resume only with a matching retained delivery receipt", async () => {
     const { publicationFixture } = await import("./testing/package-publication-fixture.ts");

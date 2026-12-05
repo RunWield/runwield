@@ -3,7 +3,6 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -18,12 +17,7 @@ import {
 import { runHostRecorder } from "./validation-host-recorder.ts";
 import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
 import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
-import {
-    writeDeliveryEvidenceArtifacts,
-    saveDeliveredPlanEvidence,
-    saveDeliveredWorkRecordEvidence,
-    savePublicationEvidence,
-} from "@runwield/workflow/delivery-evidence";
+import { preparePublishedDeliveryEvidence, writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evidence";
 import { relative } from "node:path";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
@@ -1024,10 +1018,9 @@ export async function buildVerifiedResult(
     publication?: PublicationAttempt,
 ): Promise<ValidationPhaseResult> {
     const workRecordFailed = publication
-        ? await openPublication(projectRoot).resume(publication).workRecordFailed()
+        ? await openPublication(projectRoot).resume(publication).retainFailedWorkRecord()
         : (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===
           "failed";
-    if (workRecordFailed && publication) await checkoutWorkRecords.retainPublishedSource(projectRoot, publication);
     const message =
         buildValidationUserMessage({ kind: "verified", planName: args.planName, targetBranch }) +
         (workRecordFailed
@@ -1039,35 +1032,20 @@ export async function buildVerifiedResult(
     // Close the panel out on the way past. Without this the last thing the user
     // sees is a merge still "running", on a run that finished successfully.
     const current = args.session.getCurrentProgress();
-    const sealed = publication ? await readPublishedDeliverySources(projectRoot, publication) : undefined;
-    const local = sealed ? undefined : await checkoutPlanDocuments.open(projectRoot).load(args.planName);
+    const published = publication
+        ? await preparePublishedDeliveryEvidence(projectRoot, args.planName, publication)
+        : undefined;
+    const local = published ? undefined : await checkoutPlanDocuments.open(projectRoot).load(args.planName);
     const recordingOwner =
-        sealed?.workRecordOwner ||
+        published?.sources.workRecordOwner ||
         (!publication ? (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source : undefined);
-    const deliveredAttrs = sealed?.delivered.attrs || local?.attrs || args.triageMeta;
-    const evidence = await writeDeliveryEvidenceArtifacts(
-        projectRoot,
-        args.planName,
-        publication?.attemptId || args.triageMeta.worktreeId || "in-place",
-    );
-    const publicationArtifact = publication ? await savePublicationEvidence(projectRoot, publication) : null;
-    if (publicationArtifact) evidence.artifacts.push(publicationArtifact);
-    const planArtifact =
-        publication && sealed
-            ? await saveDeliveredPlanEvidence(projectRoot, publication, sealed.delivered.markdown)
-            : null;
-    if (planArtifact) evidence.artifacts.push(planArtifact);
-    const recordPath = recordingOwner?.attrs.workRecord?.path;
-    const recordMarkdown =
-        publication && recordPath ? await readPublishedRecordMarkdown(projectRoot, publication, recordPath) : null;
-    const recordArtifact =
-        publication && recordMarkdown
-            ? await saveDeliveredWorkRecordEvidence(projectRoot, publication, recordMarkdown)
-            : null;
-    if (recordArtifact) evidence.artifacts.push(recordArtifact);
+    const deliveredAttrs = published?.sources.delivered.attrs || local?.attrs || args.triageMeta;
+    const evidence =
+        published?.evidence ??
+        (await writeDeliveryEvidenceArtifacts(projectRoot, args.planName, args.triageMeta.worktreeId || "in-place"));
     const backlink = recordingOwner?.attrs.workRecord;
     const displayedPath = publication
-        ? recordArtifact?.path
+        ? published?.workRecordArtifactPath
         : await checkoutWorkRecords.resolveBacklinkPath(projectRoot, backlink);
     const deliveryReport = buildDeliveryReport({
         planName: args.planName,

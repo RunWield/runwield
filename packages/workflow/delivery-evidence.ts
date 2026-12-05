@@ -5,6 +5,7 @@ import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } fr
 import type { PublicationAttempt } from "./publication.ts";
 import { join, relative } from "node:path";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { readPublishedDeliverySources, readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 import type {
     DeliveryEvidenceEntry,
     DeliveryEvidenceKind,
@@ -187,6 +188,33 @@ export async function writeDeliveryEvidenceArtifacts(
         /* Readable receipts still survive a missing report export. */
     }
     return { entries, artifacts };
+}
+
+/** Export the checks and sealed documents for a proved delivery. */
+export async function preparePublishedDeliveryEvidence(
+    root: string,
+    planName: string,
+    publication: PublicationAttempt,
+) {
+    const sources = await readPublishedDeliverySources(root, publication);
+    const evidence = await writeDeliveryEvidenceArtifacts(root, planName, publication.attemptId);
+    const publicationArtifact = await savePublicationEvidence(root, publication);
+    if (publicationArtifact) evidence.artifacts.push(publicationArtifact);
+    const planArtifact = await saveDeliveredPlanEvidence(root, publication, sources.delivered.markdown);
+    if (planArtifact) evidence.artifacts.push(planArtifact);
+    const recordPath = sources.workRecordOwner?.attrs.workRecord?.path;
+    const recordMarkdown = recordPath ? await readPublishedRecordMarkdown(root, publication, recordPath) : null;
+    const recordArtifact =
+        recordMarkdown === null ? null : await saveDeliveredWorkRecordEvidence(root, publication, recordMarkdown);
+    if (recordArtifact) evidence.artifacts.push(recordArtifact);
+    return {
+        sources,
+        evidence,
+        workRecordArtifactPath: recordArtifact?.path,
+        sealedArtifactsWritten: Boolean(
+            publicationArtifact && planArtifact && (recordMarkdown === null || recordArtifact),
+        ),
+    };
 }
 
 /** A readable publication receipt links exact commits without guessing a forge URL. */

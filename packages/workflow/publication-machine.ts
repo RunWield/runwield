@@ -2,7 +2,7 @@ import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
+import { publishedWorkRecordFailed, readPublishedDeliverySources } from "@runwield/plans/published-sources";
 /**
  * The worktree registry entry is the only mutable publication authority. Plan
  * front matter remains validation truth, and Git refs and commits prove each
@@ -38,6 +38,8 @@ import {
 } from "@runwield/project-runtime/publication-registry";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
+import { preparePublishedDeliveryEvidence } from "./delivery-evidence.ts";
+import { assertHostValidationLive, type VerifiedHostValidationResult } from "./host-contract.ts";
 import type { JournalResult } from "./metrics.ts";
 import { recordWorkflowOutcome } from "../../src/shared/workflow/outcome-observations.ts";
 
@@ -743,8 +745,18 @@ async function observeConfirmedPublication(
     }
 }
 
+/** Preserve failed recording input from the authoritative publication record. */
+export async function retainFailedPublishedWorkRecord(
+    projectRoot: string,
+    attempt: PublicationAttempt,
+): Promise<boolean> {
+    const failed = await publishedWorkRecordFailed(projectRoot, attempt);
+    if (failed) await checkoutWorkRecords.retainPublishedSource(projectRoot, attempt);
+    return failed;
+}
+
 type ConfirmedPublicationCleanup =
-    | { kind: "cleanup"; result: PublicationCleanupResult }
+    | { kind: "cleanup"; workRecord: VerifiedHostValidationResult["workRecord"] }
     | { kind: "unproven" }
     | { kind: "unavailable"; reason: string };
 
@@ -753,6 +765,7 @@ export async function tryCleanupConfirmedPublication(
     projectRoot: string,
     snapshot: PublicationAttempt,
     port: WorkRecordMnemotecaPort,
+    signal?: AbortSignal,
 ): Promise<ConfirmedPublicationCleanup> {
     const { record, registered } = await readPublicationForResume(projectRoot, snapshot, true);
     if (record.phase !== "publication_verified" && record.phase !== "cleanup_complete") return { kind: "unproven" };
@@ -763,7 +776,22 @@ export async function tryCleanupConfirmedPublication(
         observation.evidence.publicationMode !== record.publicationMode
     )
         return { kind: "unproven" };
-    return { kind: "cleanup", result: await cleanupStoredPublication(projectRoot, record, port, registered) };
+    assertHostValidationLive(signal);
+    const cleanup = await finishPublicationCleanup(projectRoot, record, port, registered);
+    // A restarted host needs the registered attempt to finish exporting the
+    // sealed evidence if shutdown arrives after the checkout is removed.
+    assertHostValidationLive(signal);
+    await retainFailedPublishedWorkRecord(projectRoot, cleanup.attempt);
+    assertHostValidationLive(signal);
+    const { sources, sealedArtifactsWritten } = await preparePublishedDeliveryEvidence(
+        projectRoot,
+        cleanup.attempt.planName,
+        cleanup.attempt,
+    );
+    if (cleanup.complete && registered && sealedArtifactsWritten) {
+        await prunePublicationRegistryEntry(projectRoot, cleanup.attempt.attemptId);
+    }
+    return { kind: "cleanup", workRecord: sources.workRecordOwner?.attrs.workRecord };
 }
 
 /**
@@ -776,6 +804,17 @@ export async function cleanupStoredPublication(
     initial: PublicationAttempt,
     workRecordMnemotecaPort: WorkRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     registered = true,
+): Promise<PublicationCleanupResult> {
+    const cleanup = await finishPublicationCleanup(projectRoot, initial, workRecordMnemotecaPort, registered);
+    if (cleanup.complete && registered) await prunePublicationRegistryEntry(projectRoot, cleanup.attempt.attemptId);
+    return cleanup;
+}
+
+async function finishPublicationCleanup(
+    projectRoot: string,
+    initial: PublicationAttempt,
+    workRecordMnemotecaPort: WorkRecordMnemotecaPort,
+    registered: boolean,
 ): Promise<PublicationCleanupResult> {
     // Reconciliation validates before inspecting Git or changing any receipt.
     let attempt = await reconcileStoredPublication(projectRoot, initial);
@@ -819,7 +858,6 @@ export async function cleanupStoredPublication(
     }
     if (attempt.phase === "cleanup_complete") {
         await observeConfirmedPublication(projectRoot, attempt, completion, planKinds.get(attempt.planId));
-        if (registered) await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
     if (attempt.phase !== "publication_verified") {
@@ -865,6 +903,5 @@ export async function cleanupStoredPublication(
     attempt = await advanceStoredPublication(projectRoot, attempt, "cleanup_complete", {
         cleanedAt: new Date().toISOString(),
     });
-    await prunePublicationRegistryEntry(projectRoot, attempt.attemptId);
     return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
 }
