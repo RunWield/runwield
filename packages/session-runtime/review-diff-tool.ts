@@ -4,6 +4,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { workflowEvents } from "@runwield/workflow/events";
 import { createReviewDiffReader, type ReviewDiffDetails, type ReviewDiffTexts } from "@runwield/workflow/review";
 import type { HostedSession } from "./hosted-session.ts";
+import type { ValidationReviewData } from "@runwield/workflow/host-contract";
 import type { ReviewInspection } from "@runwield/workflow/state";
 
 const definition = toolRegistry.get("review_diff").definition;
@@ -67,4 +68,14 @@ export function createReviewDiffTool(
     });
     // Existing Agent-session fixtures inspect the bound patches.
     return Object.assign(tool, { __runwieldReviewDiffs: diffs });
+}
+
+/** Bind the diff scopes and inspection supplied by one validation request. */
+export function createValidationReviewDiffTool(
+    hostedSession: HostedSession,
+    review: ValidationReviewData,
+): ReviewDiffTool {
+    const hasRepairScope = review.hasRepairScope ?? (review.requiredScope === "repair" || Boolean(review.repairDiff));
+    const diffs = hasRepairScope ? { full: review.fullDiff, repair: review.repairDiff } : { full: review.fullDiff };
+    return createReviewDiffTool(diffs, { hostedSession, inspection: review.inspection });
 }

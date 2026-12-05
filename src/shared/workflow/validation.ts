@@ -25,7 +25,8 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 import { validationUserMessage } from "@runwield/workflow/decisions";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
-import type { ReviewerInput, SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { ReviewerInput } from "@runwield/session-runtime/validation-feedback";
+import type { SemanticReviewPort } from "./validation-session-adapter.ts";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
 import type { ValidationSessionPort } from "./validation-types.ts";
 import type { ValidationPhaseResult, WorkflowValidationResult } from "./validation-types.ts";
