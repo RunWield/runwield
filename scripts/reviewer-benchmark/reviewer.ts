@@ -1,7 +1,6 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { drainWorkflowMetrics } from "../../src/shared/workflow/metrics.ts";
 import { runStandaloneReviewerRound } from "../../src/shared/workflow/standalone-reviewer.ts";
 import type { StandaloneReviewerResult } from "../../src/shared/workflow/standalone-reviewer.ts";
 import type { ReviewerConfigurationOptions } from "../../src/shared/workflow/reviewer-configuration.ts";
@@ -35,7 +34,7 @@ export async function runFixtureReview(
     const startedAt = performance.now();
     const timeoutMs = options.timeoutMs ?? fixture.manifest.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Reviewer timeout must be positive");
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const journalBefore = await readJournal(project.cwd);
     const result = await runStandaloneReviewerRound({
         ...options,
@@ -45,7 +44,7 @@ export async function runFixtureReview(
         diffText: project.diffText,
         timeoutMs,
     });
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const journal = await readJournal(project.cwd);
     return {
         ...result,

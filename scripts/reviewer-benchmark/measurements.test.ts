@@ -5,7 +5,6 @@ import { readFile } from "node:fs/promises";
 import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
 import { setExactProjectCustomSetting } from "../../src/shared/settings.ts";
 import { ExecutionMetricsRecorder } from "../../src/shared/workflow/execution-metrics.ts";
-import { drainWorkflowMetrics } from "../../src/shared/workflow/metrics.ts";
 import { readReviewMeasurements } from "./measurements.ts";
 
 interface TestObservation {
@@ -148,7 +147,7 @@ test("the production recorder's native turn and alternative records yield one us
         await child.recordModelUsage({ ...usage, sourceId: "child-total", aggregationBasis: "turn" });
         await child.settleExecution();
         await recorder.settleExecution();
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const result = readReviewMeasurements(
             await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"),
         );

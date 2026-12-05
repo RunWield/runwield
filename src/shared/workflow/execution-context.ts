@@ -32,7 +32,7 @@ import {
 } from "@runwield/project-runtime/layout";
 import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import {
     hasImplementationDiff,
@@ -224,15 +224,17 @@ async function recordResolutionMetric({
         });
         return;
     }
-    await recordWorkflowMetric(
-        {
-            category: "validation",
-            event: "execution_context_resolution",
-            planName,
-            details: { reason, recovered, planFileRestored },
-        },
-        cwd,
-    ).catch(() => {});
+    await workflowMetrics.recording
+        .record(
+            {
+                category: "validation",
+                event: "execution_context_resolution",
+                planName,
+                details: { reason, recovered, planFileRestored },
+            },
+            cwd,
+        )
+        .catch(() => {});
 }
 
 /** One validation context resolution verifies each checkout's runtime layout once. */

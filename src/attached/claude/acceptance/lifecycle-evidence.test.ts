@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { setCustomSetting } from "../../../shared/settings.ts";
-import { drainWorkflowMetrics } from "../../../shared/workflow/metrics.ts";
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "../../../shared/attached/coordinator.ts";
 import {
     planWrittenInput,
@@ -82,7 +81,7 @@ test("Core Plan review decision metrics satisfy lifecycle evidence without inven
             ).kind,
             "approved",
         );
-        await drainWorkflowMetrics();
+        await workflowMetrics.recording.drain();
         const actual: JsonMap[] = (await readFile(workflowMetrics.projects.journalPath(root), "utf8"))
             .trim()
             .split("\n")

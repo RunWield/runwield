@@ -19,7 +19,6 @@ import { __resetSettingsForTests, setCustomSetting } from "../../shared/settings
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import {
     type LangfuseReadback,
     attributes,
@@ -114,7 +113,7 @@ test("real absolute-directory install, owner approval, grant, journal, and worke
                     let seq = 0;
                     const record = async (partial = false) => {
                         const executionId = `local-execution-${seq}`;
-                        const started = await recordWorkflowMetric(
+                        const started = await workflowMetrics.recording.record(
                             {
                                 v: 2,
                                 recorderId: "langfuse-test",
@@ -128,7 +127,7 @@ test("real absolute-directory install, owner approval, grant, journal, and worke
                             project,
                         );
                         assert(started.persisted, started.reason || "Execution start was not persisted");
-                        const recorded = await recordWorkflowMetric(
+                        const recorded = await workflowMetrics.recording.record(
                             {
                                 v: 2,
                                 recorderId: "langfuse-test",

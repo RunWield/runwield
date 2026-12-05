@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
 import { setCustomSetting } from "../settings.ts";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-import { drainWorkflowMetrics } from "./metrics.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import {
     makeRecordedSession,
@@ -75,7 +74,7 @@ async function makeReviewFixture(semanticRound = 2, mode: "always" | "ask" | "no
 }
 
 async function decisionMetrics(projectRoot: string): Promise<MetricRecord[]> {
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     let serialized: string;
     try {
         serialized = await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");

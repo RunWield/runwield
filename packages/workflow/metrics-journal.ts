@@ -50,6 +50,11 @@ export type JournalResult = {
     deliveryInFlight?: boolean;
 };
 
+/** A failed append retains the consent and epochs captured with the observation. */
+export type JournalAppendResult<Observation extends JournalObservation> = Observation &
+    JournalResult &
+    ({ persisted: true } | { persisted: false; collectionEpoch: string; collectionEnabledAtCall: boolean });
+
 /** Local checkpoint for the active history, collection consent, and journal recovery. */
 export interface JournalEpochState {
     v: number;
@@ -757,7 +762,7 @@ export async function appendWorkflowMetric<T extends JournalObservation>(
     projectRoot: string,
     record: T,
     invocation: JournalInvocation,
-): Promise<T & JournalResult> {
+): Promise<JournalAppendResult<T>> {
     // Failure metadata lets an explicit retry retain its original boundary and identity.
     const failedRecord = {
         ...record,

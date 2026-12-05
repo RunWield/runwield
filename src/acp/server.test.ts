@@ -48,7 +48,6 @@ import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixtur
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { __resetSettingsForTests, setCustomSetting } from "../shared/settings.ts";
-import { drainWorkflowMetrics } from "../shared/workflow/metrics.ts";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
@@ -1527,7 +1526,7 @@ test("ACP /plan-review reports when this Session has no saved review", async () 
             const result = await readThroughResponse(handle, "plan-review-command");
             assertStringIncludes(joinedAgentText(result.messages), "no previous Plan review");
             assertEquals(result.response.result!.stopReason, "end_turn");
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const rows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
@@ -1637,7 +1636,7 @@ test("ACP /plan-review returns the live Plan Review URL while the original promp
             const original = await readThroughResponse(handle, "original-review-turn");
             assertEquals(original.response.result!.stopReason, "end_turn");
             assertEquals(modelTurns, 1);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
@@ -1758,7 +1757,7 @@ test("ACP /plan-review does not replace a prompt whose response is still pending
                 result.messages.some((message) => message.id === "original-turn"),
                 "Original prompt must finish.",
             );
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             const commandRows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                 .trim()
                 .split("\n")
@@ -3594,7 +3593,7 @@ for (const cancellation of ["cancel", "session/cancel", "Cancel option"]) {
             try {
                 const { sessionId } = await createSession(handle, fixture.projectRoot);
                 await chatPrompt(handle, sessionId, "/load-plan");
-                await drainWorkflowMetrics();
+                await workflowMetrics.recording.drain();
                 const metricsPath = workflowMetrics.projects.journalPath(fixture.projectRoot);
                 const openedMetrics = await fsReadFile(metricsPath, "utf8");
                 assert(!openedMetrics.includes('"command_finished"'));
@@ -3630,7 +3629,7 @@ for (const cancellation of ["cancel", "session/cancel", "Cancel option"]) {
                     joinedAgentText((await chatPrompt(handle, sessionId, "Hello again")).messages),
                     "Available after cancel.",
                 );
-                await drainWorkflowMetrics();
+                await workflowMetrics.recording.drain();
                 const rows = (await fsReadFile(metricsPath, "utf8"))
                     .trim()
                     .split("\n")
@@ -3814,7 +3813,7 @@ test("ACP no-form model selection records opened and dispatched and changes the 
                     joinedAgentText((await chatPrompt(handle, sessionId, "Hello")).messages),
                     "The selected model answered.",
                 );
-                await drainWorkflowMetrics();
+                await workflowMetrics.recording.drain();
                 const rows = (await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8"))
                     .trim()
                     .split("\n")

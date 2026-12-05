@@ -9,7 +9,7 @@ import process from "node:process";
 import { __resetSettingsForTests, setCustomSetting } from "../../shared/settings.ts";
 import { approveMetricsExporter, listInstalledMetricsExporters } from "../../shared/extensions/metrics-exporter.ts";
 import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
 
 export async function checkPackagedMetricsExport(): Promise<void> {
@@ -59,7 +59,7 @@ export async function checkPackagedMetricsExport(): Promise<void> {
         const base = `http://127.0.0.1:${server.addr.port}`;
         await grantMetricsExportDestination({ ...input, endpoint: `${base}/accept` });
         const record = async (seq: number) => {
-            const result = await recordWorkflowMetric(
+            const result = await workflowMetrics.recording.record(
                 {
                     v: 2,
                     event: "model_usage",

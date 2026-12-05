@@ -24,7 +24,7 @@ import {
     validateAiReviewResult,
     type AiReviewValue,
 } from "../../../../shared/standalone-review/ai-review.ts";
-import { recordWorkflowMetric } from "../../../../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import {
     createReviewWidgetStore,
@@ -621,7 +621,7 @@ async function recordGuideJobMetric(state: ReviewAgentState, entry: ReviewGuideJ
         }
     }
     const event = info.provider === "ai-review" ? "ai_review_generation_result" : "guided_review_generation_result";
-    await recordWorkflowMetric(
+    await workflowMetrics.recording.record(
         {
             ...entry.metricsRecorder?.measurementBoundary(),
             v: 2,

@@ -8,7 +8,6 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
-import { drainWorkflowMetrics } from "./metrics.ts";
 import { git } from "../git-test-fixture.ts";
 import { resolveValidationExecutionContext } from "./execution-context.ts";
 import {
@@ -150,7 +149,7 @@ for (const transition of transitions) {
                     const result = await transition.run(metrics.projectRoot);
                     assertEquals(result.status, "committed");
                     // Archive transitions use the Plan document root as their observation directory.
-                    await drainWorkflowMetrics();
+                    await workflowMetrics.recording.drain();
                     const observationRoot = transition.name === "archive" ? fixture.executionCwd : metrics.projectRoot;
                     const contents = await fsReadFile(workflowMetrics.projects.journalPath(observationRoot), "utf8");
                     const records: WorkflowMetricFixtureRecord[] = contents

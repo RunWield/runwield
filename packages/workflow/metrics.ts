@@ -41,8 +41,18 @@ import {
 } from "./metrics-export-storage.ts";
 import { MetricsExportDestination, readMetricsExportDestination } from "./metrics-export-destination.ts";
 
+import { drainWorkflowMetrics, readLegacyWorkflowMetric, recordWorkflowMetric } from "./metrics-recording.ts";
+
 /** Native owner of Project journals and local metrics export bookkeeping. */
 export const workflowMetrics = {
+    recording: {
+        /** Sanitize and queue a Project observation under the effective recording consent. */
+        record: recordWorkflowMetric,
+        /** Wait for process-local queued writes up to the deadline. */
+        drain: drainWorkflowMetrics,
+        /** Read permitted reporting fields from a legacy journal row. */
+        readLegacy: readLegacyWorkflowMetric,
+    },
     projects: {
         /** Admit a checkout and find its Project journal. */
         admit: admitMeasurementProject,
@@ -119,6 +129,7 @@ export const workflowMetrics = {
 
 export type { MetricsDeliveryItem } from "./metrics-export-ledger.ts";
 export type {
+    JournalAppendResult,
     JournalEpochState,
     JournalInvocation,
     JournalObservation,
@@ -142,3 +153,15 @@ export type {
     MetricsExportProjectSnapshot,
     MetricsExportProjectSource,
 } from "./metrics-export-destination.ts";
+
+export {
+    type LegacyWorkflowMetricInput,
+    type LegacyWorkflowMetricReport,
+    type WorkflowMetricCategory,
+    type WorkflowMetricInput,
+    type WorkflowMetricV1Input,
+    type WorkflowMetricV2Input,
+    type WorkflowMetricRecord,
+    type WorkflowMetricReplayResult,
+    type WorkflowMetricResult,
+} from "./metrics-recording.ts";

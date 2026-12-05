@@ -56,6 +56,19 @@ epoch, and write deadline. Append returns the observation and `JournalResult`, i
 identity. `resolveEpoch(filePath, enabledAtCall?, projectOverride?)` returns `JournalEpochState`.
 `readReportEpoch(filePath)` returns the saved epoch, and `captureExportStart(filePath)` returns `MetricsExportJournalStart`.
 
+Session, command, Workflow, and Workspace capture adapters send observations to `workflowMetrics.recording`.
+The recorder resolves the admitted primary Project from the checkout, reads effective recording consent, and preserves
+capture epochs and deadlines when supplied. It applies legacy redaction or v2 event and field allowlists. It sends
+sanitized rows through a single process write queue to the Project journal. The journal rechecks consent and history
+before append. Capture adapters attach observations to their sessions, commands, attempts, or Plans. The export host
+authorizes destinations and dispatches delivery. [Recorder](../../../packages/workflow/metrics-recording.ts)
+
+| Recording operation | Input and result |
+| --- | --- |
+| `record(metric: WorkflowMetricInput<Details>, cwd: string): Promise<WorkflowMetricResult>` | Accept a checkout and a `WorkflowMetricV1Input` or `WorkflowMetricV2Input`. V1 requires an event and may carry legacy details. V2 requires version 2, a supported category and event, a recorder ID, and a sequence. It accepts the named measurement and linkage fields, including an optional event ID and timestamp. The recorder verifies field values and checks that the event belongs to the category before writing. A caller can pass consent, collection epoch, history epoch, and a deadline captured earlier. When the journal returns observation evidence, `WorkflowMetricReplayResult` carries the sanitized row, settlement, and captured metadata. A caller can check `result.v` before passing that same result to `record` again. Failures before the recorder calls the journal append return a reason without a version or replay evidence. |
+| `drain(timeoutMs?: number): Promise<void>` | Wait for the process-local write queue as it stands at the call, for up to 5 seconds by default. Native shutdown and test callers share the same queue. |
+| `readLegacy(record: LegacyWorkflowMetricInput): LegacyWorkflowMetricReport \| null` | Check the version, timestamp, and event name. Return the timestamp, a reporting-safe event name, and the `legacy/partial` marker for supported v1 observations. The Usage report calls this while reading existing history. |
+
 Both `destination.scanProject(source, signal?)` and `snapshot.inspectProject(source)` accept
 `MetricsExportProjectSource` with the journal path, Project reference, grant ID, starting history epoch, and byte offset.
 The locked scan returns a `MetricsExportProject` handle. The passive read returns a `MetricsExportProjectSnapshot`.

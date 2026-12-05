@@ -33,7 +33,7 @@ import { requestHostedSessionInteraction } from "@runwield/session-runtime/host"
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 
 import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
@@ -433,7 +433,7 @@ export async function runMechanicalValidation(
     const metricProjectRoot = projectRoot;
     const validationCwd = cwd || hostedSession?.getActiveExecutionCwd?.() || projectRoot;
     const validationOperationId = crypto.randomUUID();
-    function recordWorkflowMetricImpl(metric: Parameters<typeof recordWorkflowMetric>[0]) {
+    function recordWorkflowMetricImpl(metric: WorkflowMetricV1Input) {
         if (metric.event === "mechanical_validation_finished") {
             const details = metric.details;
             return recordWorkflowOutcome(metricProjectRoot, {
@@ -447,7 +447,7 @@ export async function runMechanicalValidation(
                 session: hostedSession?.getManagedMetadata(),
             });
         }
-        return recordWorkflowMetric(metric, metricProjectRoot);
+        return workflowMetrics.recording.record(metric, metricProjectRoot);
     }
     /** @param {string} agentName */
     const activateAgent = async (agentName: string) => {

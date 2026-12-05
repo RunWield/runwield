@@ -18,7 +18,6 @@ import { setCustomSetting } from "../../shared/settings.ts";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../../shared/workflow/metrics-export-grants.ts";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
 import { ExecutionMetricsRecorder } from "../../shared/workflow/execution-metrics.ts";
 import { openNativeFileLock } from "../../shared/native-file-lock.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
@@ -411,7 +410,7 @@ test("owner recording control fences captures across off and on without an inter
             seq: 0,
             command: "help",
         };
-        assertEquals((await recordWorkflowMetric(metric, root)).persisted, true);
+        assertEquals((await workflowMetrics.recording.record(metric, root)).persisted, true);
         const state = workflowMetrics.journal.resolveEpoch(path, true);
         const capture = {
             collectionEnabledAtCall: true,
@@ -420,10 +419,10 @@ test("owner recording control fences captures across off and on without an inter
         };
         assertEquals((await f.post("recording", { enabled: false })).status, 200);
         assertEquals((await f.post("recording", { enabled: true })).status, 200);
-        const stale = await recordWorkflowMetric({ ...metric, ...capture, seq: 1 }, root);
+        const stale = await workflowMetrics.recording.record({ ...metric, ...capture, seq: 1 }, root);
         assertEquals(stale.persisted, false);
         assertEquals(stale.reason, "collection_boundary");
-        const fresh = await recordWorkflowMetric({ ...metric, seq: 2 }, root);
+        const fresh = await workflowMetrics.recording.record({ ...metric, seq: 2 }, root);
         assertEquals(fresh.persisted, true);
         assert(fresh.collectionEpoch !== capture.collectionEpoch);
     });

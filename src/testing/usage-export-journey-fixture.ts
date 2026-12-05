@@ -17,7 +17,6 @@ import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { ClaudeCliExecutionSession } from "../shared/session/backends/claude-cli/execution-session.ts";
 import { ExecutionMetricsRecorder } from "../shared/workflow/execution-metrics.ts";
-import { drainWorkflowMetrics } from "../shared/workflow/metrics.ts";
 import {
     cleanupReviewAgentState,
     createReviewAgentState,
@@ -219,7 +218,7 @@ export async function runJourneyGuide(root: string) {
 }
 
 export async function journeyRows(root: string): Promise<MetricsJournalRow[]> {
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     return (await readFile(workflowMetrics.projects.journalPath(root), "utf8"))
         .trim()
         .split("\n")

@@ -19,7 +19,7 @@ import {
     validationUserMessage,
 } from "@runwield/workflow/decisions";
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input, type WorkflowMetricResult } from "@runwield/workflow/metrics";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { isUserVerifiableStatus } from "./plan-hold.ts";
@@ -88,12 +88,12 @@ export interface HandlePlanRecoveryOptions {
 }
 
 export interface RecoveryFlowPorts {
-    recordWorkflowMetric: typeof recordWorkflowMetric;
+    recordWorkflowMetric(metric: WorkflowMetricV1Input, cwd: string): Promise<WorkflowMetricResult>;
     probeGitRepository: typeof probeGitRepository;
 }
 
 export const SYSTEM_RECOVERY_FLOW_PORTS: RecoveryFlowPorts = Object.freeze({
-    recordWorkflowMetric,
+    recordWorkflowMetric: workflowMetrics.recording.record,
     probeGitRepository,
 });
 

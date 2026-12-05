@@ -1,9 +1,12 @@
-/**
- * @module shared/workflow/metrics
- * Local-only workflow metrics recording helpers.
- */
-
-import { workflowMetrics, type JournalResult } from "@runwield/workflow/metrics";
+import {
+    appendWorkflowMetric,
+    hasWorkflowMetricsEnablementOverride,
+    isWorkflowMetricsEnabled,
+    resolveCollectionEpoch,
+    type JournalAppendResult,
+} from "./metrics-journal.ts";
+import { admitMeasurementProject, hashMetricCwd, inspectMeasurementProject } from "./metrics-measurement-project.ts";
+import { normalizeObservedTime } from "./metrics-export-record.ts";
 import { projects } from "@runwield/projects";
 import { isAbsolute } from "node:path";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
@@ -20,14 +23,9 @@ export type WorkflowMetricCategory =
     | "model_usage"
     | "context";
 
-export type SafeMetricDetails = JsonValue;
-type MetricFields = Record<string, unknown>;
+type MetricValue = string | boolean | number | null | MetricFields | MetricValue[] | undefined;
+type MetricFields = { [key: string]: MetricValue };
 type FrontendMetricDetails = Record<string, string | number | boolean>;
-
-interface ActiveToolCall {
-    subUsage: string;
-    startedAt: number;
-}
 
 export type WorkflowMetricRecord = {
     v: 1;
@@ -39,24 +37,88 @@ export type WorkflowMetricRecord = {
     sessionId?: string;
     planName?: string;
     agentName?: string;
-    details?: SafeMetricDetails;
+    details?: JsonValue;
 };
 
-interface WorkflowMetricV2Record {
-    [key: string]: string | number | boolean | null | MetricFields | undefined;
-    v: 2;
+interface WorkflowMetricV2Record extends WorkflowMetricV2Input {
     ts: string;
     eventId: string;
-    recorderId: string;
-    seq: number;
-    category: string;
-    event: string;
     cwdHash: string;
+    details?: never;
 }
 
-export type WorkflowMetricsSettings = {
-    enabled?: boolean;
-};
+interface WorkflowMetricCapture {
+    collectionEnabledAtCall?: boolean;
+    collectionEpoch?: string;
+    historyEpoch?: string;
+    persistenceDeadline?: number;
+}
+
+export interface WorkflowMetricV1Input<Details = MetricValue> extends WorkflowMetricCapture {
+    v?: 1;
+    category?: string;
+    event: string;
+    sessionId?: string | null;
+    planName?: string;
+    agentName?: string;
+    details?: Details;
+}
+
+interface ReviewCounts {
+    standards?: number;
+    spec?: number;
+    tests?: number;
+}
+
+interface ExecutionCoverage {
+    tools?: string;
+    usage?: string;
+    context?: string;
+}
+
+interface StaticCategoryCounts {
+    systemTokens?: number;
+    toolsTokens?: number;
+    messagesTokens?: number;
+}
+
+interface WorkflowMetricV2Fields {
+    startedAt?: string | null;
+    endedAt?: string | null;
+    costAmount?: number | null;
+    isError?: boolean | null;
+    truncated?: boolean | null;
+    userInitiated?: boolean | null;
+    counts?: ReviewCounts;
+    coverage?: ExecutionCoverage;
+    staticCategoryCounts?: StaticCategoryCounts | null;
+    unavailableReason?: string | null;
+    estimatorVersion?: string;
+    command?: string;
+    alias?: string;
+    agent?: string;
+    provider?: string;
+    model?: string;
+    backend?: string;
+    dispatchKind?: string;
+    toolName?: string;
+    subUsage?: string;
+}
+
+export type WorkflowMetricV2Input = WorkflowMetricCapture &
+    WorkflowMetricV2Fields &
+    Partial<Record<(typeof V2_LINK_FIELDS)[number] | keyof typeof V2_ENUMS, string | null>> &
+    Partial<Record<(typeof V2_NUMBER_FIELDS)[number], number | null>> & {
+        v: 2;
+        ts?: string;
+        eventId?: string;
+        recorderId: string;
+        seq: number;
+        category: (typeof V2_EVENT_CATEGORIES)[keyof typeof V2_EVENT_CATEGORIES];
+        event: keyof typeof V2_EVENTS;
+    };
+
+export type WorkflowMetricInput<Details = MetricValue> = WorkflowMetricV1Input<Details> | WorkflowMetricV2Input;
 
 const MAX_STRING_LENGTH = 240;
 const MAX_ARRAY_LENGTH = 40;
@@ -90,9 +152,15 @@ const PAIR_CHECKPOINT_REASONS = new Set([
 const FRONTEND_COMPLETION_PHASES = new Set(["implementation", "validation_repair"]);
 const BROWSER_PREFLIGHT_OUTCOMES = new Set(["succeeded", "failed", "externally_blocked"]);
 
-const activeToolCalls = new Map<string, ActiveToolCall>();
+function hasField<Value, Key extends PropertyKey>(record: Value, key: Key): key is Key & keyof Value {
+    return record !== null && typeof record === "object" && key in record;
+}
 
-function isPlainObject(value: unknown): value is MetricFields {
+function readField<Value>(record: Value, key: string) {
+    return hasField(record, key) ? record[key] : undefined;
+}
+
+function isPlainObject<Value>(value: Value): value is Value & MetricFields {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
@@ -109,7 +177,7 @@ function looksLikeRelativePath(value: string): boolean {
     return value.startsWith("./") || value.startsWith("../") || value.includes("/") || value.includes("\\");
 }
 
-function sanitizeMetricValue(key: string, value: unknown): SafeMetricDetails | undefined {
+function sanitizeMetricValue<Value>(key: string, value: Value): JsonValue | undefined {
     if (value === undefined) return undefined;
     if (SENSITIVE_KEY_PATTERN.test(key)) return REDACTED;
     if (value == null) return null;
@@ -138,32 +206,27 @@ function sanitizeMetricValue(key: string, value: unknown): SafeMetricDetails | u
     return undefined;
 }
 
-export function sanitizeMetricDetails(details: unknown): SafeMetricDetails | undefined {
-    return sanitizeMetricValue("details", details);
+function allowEnum<Value>(value: Value, allowed: Set<string>): string | undefined {
+    return typeof value === "string" && allowed.has(value) ? value : undefined;
 }
 
-function isString(value: unknown): value is string {
-    return typeof value === "string";
-}
-
-function allowEnum(value: unknown, allowed: Set<string>): string | undefined {
-    return isString(value) && allowed.has(value) ? value : undefined;
-}
-
-function allowNonNegativeInteger(value: unknown): number | undefined {
+function allowNonNegativeInteger<Value>(value: Value): number | undefined {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-function allowPositiveInteger(value: unknown): number | undefined {
+function allowPositiveInteger<Value>(value: Value): number | undefined {
     return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function setAllowedEnum(output: FrontendMetricDetails, key: string, value: unknown, allowed: Set<string>) {
+function setAllowedEnum(output: FrontendMetricDetails, key: string, value: MetricValue, allowed: Set<string>) {
     const normalized = allowEnum(value, allowed);
     if (normalized !== undefined) output[key] = normalized;
 }
 
-function sanitizeDedicatedFrontendMetricDetails(event: string, details: unknown): FrontendMetricDetails | undefined {
+function sanitizeDedicatedFrontendMetricDetails<Details>(
+    event: string,
+    details: Details,
+): FrontendMetricDetails | undefined {
     if (!isPlainObject(details)) return undefined;
     const output: FrontendMetricDetails = {};
     if (event === "frontend_runtime_style_resolved") {
@@ -194,7 +257,7 @@ function sanitizeDedicatedFrontendMetricDetails(event: string, details: unknown)
 }
 
 // Each event owns its fields. Nothing from an unrecognized event is persisted.
-const V2_EVENTS: Record<string, string[]> = {
+const V2_EVENTS = {
     mechanical_validation_finished: ["outcome"],
     operation_completed_observed: ["outcome"],
     quick_fix_completed_observed: ["outcome"],
@@ -346,7 +409,7 @@ const V2_EVENTS: Record<string, string[]> = {
         "phase",
     ],
 };
-const V2_EVENT_CATEGORIES: Record<string, string> = {
+const V2_EVENT_CATEGORIES = {
     mechanical_validation_finished: "validation",
     operation_completed_observed: "execution",
     quick_fix_completed_observed: "execution",
@@ -383,8 +446,8 @@ const V2_EVENT_CATEGORIES: Record<string, string> = {
     command_started: "command",
     command_dispatched: "command",
     command_finished: "command",
-};
-const V2_ENUMS: Record<string, Set<string>> = {
+} as const;
+const V2_ENUMS = {
     planKind: new Set(["PLANNED_CHANGE", "PROJECT", "QUICK_FIX", "OPERATION"]),
     outcome: new Set([
         "succeeded",
@@ -623,7 +686,7 @@ for (const manager of ["npm", "pnpm", "yarn", "bun"]) {
         V2_ENUMS.commandLabel.add(`${manager} run ${task}`);
     }
 }
-const V2_LINKS = new Set([
+const V2_LINK_FIELDS = [
     "planId",
     "transitionId",
     "roundId",
@@ -644,8 +707,8 @@ const V2_LINKS = new Set([
     "callId",
     "parentCallId",
     "sourceId",
-]);
-const V2_NUMBERS = new Set([
+] as const;
+const V2_NUMBER_FIELDS = [
     "reasoningTokens",
     "sectionCount",
     "annotationCount",
@@ -691,7 +754,9 @@ const V2_NUMBERS = new Set([
     "firstResponseLatencyMs",
     "firstVisibleTextLatencyMs",
     "totalLatencyMs",
-]);
+] as const;
+const V2_LINKS = new Set<string>(V2_LINK_FIELDS);
+const V2_NUMBERS = new Set<string>(V2_NUMBER_FIELDS);
 const V2_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const V2_NAME = /^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/;
 let metricsWriteQueue = Promise.resolve();
@@ -716,9 +781,10 @@ export function drainWorkflowMetrics(timeoutMs: number = 5000) {
     return waitForMetrics(metricsWriteQueue, timeoutMs);
 }
 
-function sanitizeV2MetricRecord(metric: MetricFields, cwdHash: string): WorkflowMetricV2Record | null {
-    const event = typeof metric.event === "string" ? metric.event : "";
-    if (!Object.hasOwn(V2_EVENTS, event) || metric.category !== V2_EVENT_CATEGORIES[event]) return null;
+function sanitizeV2MetricRecord(metric: WorkflowMetricV2Input, cwdHash: string): WorkflowMetricV2Record | null {
+    const event = metric.event;
+    if (typeof event !== "string" || !Object.hasOwn(V2_EVENTS, event) || metric.category !== V2_EVENT_CATEGORIES[event])
+        return null;
     if (typeof metric.recorderId !== "string" || !V2_IDENTIFIER.test(metric.recorderId)) return null;
     const seq = allowNonNegativeInteger(metric.seq);
     if (seq === undefined) return null;
@@ -738,6 +804,7 @@ function sanitizeV2MetricRecord(metric: MetricFields, cwdHash: string): Workflow
         category: metric.category,
         cwdHash,
     };
+    const measurements: MetricFields = {};
     const fields = [
         ...V2_EVENTS[event],
         ...V2_LINKS,
@@ -750,92 +817,123 @@ function sanitizeV2MetricRecord(metric: MetricFields, cwdHash: string): Workflow
         "mode",
     ];
     for (const key of fields) {
-        const value = metric[key];
+        const value = readField(metric, key);
         if (key === "startedAt" || key === "endedAt") {
             // Observed UTC ISO instants only. Invalid or missing edges are unavailable, not write time.
-            record[key] = typeof value === "string" ? workflowMetrics.export.normalizeObservedTime(value) : null;
+            measurements[key] = typeof value === "string" ? normalizeObservedTime(value) : null;
         } else if (V2_LINKS.has(key)) {
-            if (typeof value === "string" && V2_IDENTIFIER.test(value)) record[key] = value;
-            else if (value === null) record[key] = null;
+            if (typeof value === "string" && V2_IDENTIFIER.test(value)) measurements[key] = value;
+            else if (value === null) measurements[key] = null;
         } else if (Object.hasOwn(V2_ENUMS, key)) {
-            const allowed = V2_ENUMS[key];
-            if (typeof value === "string" && allowed.has(value)) record[key] = value;
-            else if (value === null) record[key] = null;
+            const allowed = readField(V2_ENUMS, key);
+            if (typeof value === "string" && allowed instanceof Set && allowed.has(value)) measurements[key] = value;
+            else if (value === null) measurements[key] = null;
         } else if (V2_NUMBERS.has(key)) {
-            if (value === null) record[key] = null;
+            if (value === null) measurements[key] = null;
             else if (key === "costAmount" && typeof value === "number" && Number.isFinite(value) && value >= 0) {
-                record[key] = value;
+                measurements[key] = value;
             } else {
                 const number = allowNonNegativeInteger(value);
-                if (number !== undefined) record[key] = number;
+                if (number !== undefined) measurements[key] = number;
             }
         } else if (key === "costAmount") {
-            if (value === null) record[key] = null;
-            else if (typeof value === "number" && Number.isFinite(value) && value >= 0) record[key] = value;
+            if (value === null) measurements[key] = null;
+            else if (typeof value === "number" && Number.isFinite(value) && value >= 0) measurements[key] = value;
         } else if (key === "isError" || key === "truncated" || key === "userInitiated") {
-            if (typeof value === "boolean" || value === null) record[key] = value;
+            if (value === null) measurements[key] = null;
+            else if (typeof value === "boolean") measurements[key] = value;
         } else if (key === "counts" && isPlainObject(value)) {
-            record.counts = Object.fromEntries(
+            measurements.counts = Object.fromEntries(
                 ["standards", "spec", "tests"]
                     .filter((axis) => allowNonNegativeInteger(value[axis]) !== undefined)
                     .map((axis) => [axis, value[axis]]),
             );
         } else if (key === "coverage" && isPlainObject(value)) {
-            record.coverage = Object.fromEntries(
+            measurements.coverage = Object.fromEntries(
                 ["tools", "usage", "context"]
                     .filter((part) => typeof value[part] === "string" && V2_ENUMS.availability.has(value[part]))
                     .map((part) => [part, value[part]]),
             );
         } else if (key === "staticCategoryCounts" && isPlainObject(value)) {
-            record.staticCategoryCounts = Object.fromEntries(
+            measurements.staticCategoryCounts = Object.fromEntries(
                 ["systemTokens", "toolsTokens", "messagesTokens"]
                     .filter((part) => allowNonNegativeInteger(value[part]) !== undefined)
                     .map((part) => [part, value[part]]),
             );
         } else if (key === "unavailableReason") {
-            if (value === null || value === "not_reported" || value === "source_unavailable") record[key] = value;
+            if (value === null) measurements[key] = null;
+            else if (typeof value === "string" && (value === "not_reported" || value === "source_unavailable"))
+                measurements[key] = value;
         } else if (key === "estimatorVersion") {
-            if (value === "1") record[key] = value;
+            if (value === "1") measurements[key] = "1";
         } else if (key === "command" || key === "alias") {
-            if (typeof value === "string" && V2_NAME.test(value)) record[key] = value;
-            else if (value !== undefined) record[key] = "unknown";
+            if (typeof value === "string" && V2_NAME.test(value)) measurements[key] = value;
+            else if (value !== undefined) measurements[key] = "unknown";
         } else if (["agent", "provider", "model", "backend", "dispatchKind", "toolName", "subUsage"].includes(key)) {
-            if (typeof value === "string" && V2_NAME.test(value)) record[key] = value;
+            if (typeof value === "string" && V2_NAME.test(value)) measurements[key] = value;
         }
     }
-    return record;
+    return { ...record, ...measurements };
 }
 
-export type WorkflowMetricResult = JournalResult & Pick<WorkflowMetricRecord, "details">;
+/** A journal settlement carries the sanitized observation and its original replay fields. */
+export type WorkflowMetricReplayResult = JournalAppendResult<WorkflowMetricRecord | WorkflowMetricV2Record>;
 
-export async function recordWorkflowMetric(metric: MetricFields, cwd: string): Promise<WorkflowMetricResult> {
+interface WorkflowMetricFailure {
+    persisted: false;
+    reason: "disabled" | "invalid_record" | "storage_failure";
+    v?: never;
+    eventId?: never;
+    collectionEpoch?: never;
+    historyEpoch?: never;
+    collectionEnabledAtCall?: never;
+    coverageGap?: never;
+    deliveryInFlight?: never;
+    details?: never;
+}
+
+export type WorkflowMetricResult = WorkflowMetricReplayResult | WorkflowMetricFailure;
+
+export function recordWorkflowMetric(metric: WorkflowMetricV2Input, cwd: string): Promise<WorkflowMetricResult>;
+export function recordWorkflowMetric<Details>(
+    metric: WorkflowMetricV1Input<Details>,
+    cwd: string,
+): Promise<WorkflowMetricResult>;
+export function recordWorkflowMetric<Details>(
+    metric: WorkflowMetricInput<Details>,
+    cwd: string,
+): Promise<WorkflowMetricResult>;
+export async function recordWorkflowMetric<Details>(
+    metric: WorkflowMetricInput<Details>,
+    cwd: string,
+): Promise<WorkflowMetricResult> {
     try {
         if (!cwd) throw new Error("recordWorkflowMetric: cwd is required");
         // Git and Plan storage can load without booting the agent package.
         // Actual metric writes still read the real settings and honor opt-out.
         const { getCustomSetting, getMergedCustomSetting } = await import("@runwield/pi-ai/settings");
-        const inspected = workflowMetrics.projects.inspect(cwd);
+        const inspected = inspectMeasurementProject(cwd);
         const candidateRoot = inspected?.root ?? projects.checkout.primaryRoot(cwd);
         if (
             !inspected &&
             metric.collectionEnabledAtCall !== true &&
-            !workflowMetrics.journal.isEnabled(getMergedCustomSetting("workflowMetrics", candidateRoot))
+            !isWorkflowMetricsEnabled(getMergedCustomSetting("workflowMetrics", candidateRoot))
         )
             return { persisted: false, reason: "disabled" };
-        const project = inspected ?? (await workflowMetrics.projects.admit(cwd));
+        const project = inspected ?? (await admitMeasurementProject(cwd));
         const projectRoot = project.root;
         const resolvedSetting = getMergedCustomSetting("workflowMetrics", projectRoot);
         const filePath = project.journalPath;
-        const epochState = workflowMetrics.journal.resolveEpoch(
+        const epochState = resolveCollectionEpoch(
             filePath,
-            workflowMetrics.journal.isEnabled(resolvedSetting),
-            workflowMetrics.journal.hasEnablementOverride(getCustomSetting("workflowMetrics", "project", projectRoot)),
+            isWorkflowMetricsEnabled(resolvedSetting),
+            hasWorkflowMetricsEnablementOverride(getCustomSetting("workflowMetrics", "project", projectRoot)),
         );
         const invocation = {
             enabled:
                 typeof metric.collectionEnabledAtCall === "boolean"
                     ? metric.collectionEnabledAtCall
-                    : workflowMetrics.journal.isEnabled(resolvedSetting),
+                    : isWorkflowMetricsEnabled(resolvedSetting),
             epoch: typeof metric.collectionEpoch === "string" ? metric.collectionEpoch : epochState.collectionEpoch.id,
             historyEpoch: typeof metric.historyEpoch === "string" ? metric.historyEpoch : epochState.historyEpoch,
             deadline:
@@ -843,7 +941,7 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
                     ? Math.min(Date.now() + 1000, metric.persistenceDeadline)
                     : Date.now() + 1000,
         };
-        const cwdHash = await workflowMetrics.projects.hashRoot(projectRoot);
+        const cwdHash = await hashMetricCwd(projectRoot);
 
         let record: WorkflowMetricRecord | WorkflowMetricV2Record | null;
         if (metric.v === 2) {
@@ -870,14 +968,12 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
                         ? { details: dedicatedDetails }
                         : {}
                     : metric.details !== undefined
-                      ? { details: sanitizeMetricDetails(metric.details) }
+                      ? { details: sanitizeMetricValue("details", metric.details) }
                       : {}),
             };
         }
 
-        const pending = metricsWriteQueue.then(() =>
-            workflowMetrics.journal.append(filePath, projectRoot, record, invocation),
-        );
+        const pending = metricsWriteQueue.then(() => appendWorkflowMetric(filePath, projectRoot, record, invocation));
         metricsWriteQueue = pending.then(
             () => {},
             () => {},
@@ -886,107 +982,6 @@ export async function recordWorkflowMetric(metric: MetricFields, cwd: string): P
     } catch {
         return { persisted: false, reason: "storage_failure" };
     }
-}
-
-function classifyBashCommand(command: string): string {
-    const trimmed = command.trim();
-    if (/^(deno|npm|pnpm|yarn|bun|make|ninja|cargo|go|pytest|python\s+-m\s+pytest|mvn|gradle)\b/.test(trimmed)) {
-        return /(test|check|lint|fmt|format|ci|build|pytest)/.test(trimmed) ? "validation_command" : "package_manager";
-    }
-    if (/^git\b/.test(trimmed)) return "git";
-    if (/^(ls|find|grep|rg|cat|sed|awk|pwd|mkdir|rm|cp|mv|touch|chmod)\b/.test(trimmed)) return "filesystem";
-    return "shell_other";
-}
-
-export function classifyToolSubUsage(toolName: string, args: unknown = undefined): string {
-    if (toolName === "bash") {
-        const command = isPlainObject(args) && typeof args.command === "string" ? args.command : "";
-        return classifyBashCommand(command);
-    }
-    if (toolName === "code_search") return "search";
-    if (toolName === "code_show") return "read";
-    if (toolName === "code_outline") return "outline";
-    if (toolName === "code_refs") return "refs";
-    if (toolName === "code_impact") return "impact";
-    if (toolName === "code_trace" || toolName === "code_investigate" || toolName === "code_impls") return "trace";
-    if (toolName === "code_batch") return "read";
-    if (toolName === "code_importers" || toolName === "code_structure") return "search";
-    if (toolName === "memory_recall" || toolName === "memory_recall_global") return "read";
-    if (toolName === "memory") {
-        const action = isPlainObject(args) && typeof args.action === "string" ? args.action : "recall";
-        if (action === "recall") return "read";
-        return action === "delete" ? "delete" : "write";
-    }
-    if (toolName === "memory_write") {
-        const action = isPlainObject(args) && typeof args.action === "string" ? args.action : "store";
-        return action === "delete" ? "delete" : "write";
-    }
-    if (toolName === "memory_store" || toolName === "memory_store_global") return "write";
-    if (toolName === "memory_delete") return "delete";
-    if (toolName === "read") return "read";
-    if (toolName === "grep") return "search";
-    if (toolName === "find" || toolName === "ls") return "list";
-    if (toolName === "edit" || toolName === "edit_docs") return "edit";
-    if (toolName === "multi_file_edit") return "multi_edit";
-    if (toolName === "write" || toolName === "write_docs") return "write";
-    if (toolName === "triage_report") return "triage";
-    if (toolName === "plan_written") return "plan_written";
-    if (toolName === "task_completed") return "task_completed";
-    if (toolName === "user_interview") return "user_interview";
-    if (/browser|agent-browser|screenshot|navigate|click|type/i.test(toolName)) {
-        if (/screenshot/i.test(toolName)) return "screenshot";
-        if (/navigate|open|goto/i.test(toolName)) return "navigate";
-        if (/click|type|fill|press|select|interact/i.test(toolName)) return "interact";
-        if (/inspect|snapshot|console|network/i.test(toolName)) return "inspect";
-        return "browser_other";
-    }
-    return "other";
-}
-
-export function recordToolCallStarted(
-    toolCallId: string,
-    toolName: string,
-    args: unknown,
-    cwd: string,
-    agentName?: string,
-): Promise<JournalResult> {
-    const subUsage = classifyToolSubUsage(toolName, args);
-    activeToolCalls.set(toolCallId, { subUsage, startedAt: Date.now() });
-    return recordWorkflowMetric(
-        {
-            category: "tool_usage",
-            event: "tool_call_started",
-            agentName,
-            details: { toolName, subUsage },
-        },
-        cwd,
-    );
-}
-
-export function recordToolCallFinished(
-    toolCallId: string,
-    toolName: string,
-    isError: boolean,
-    cwd: string,
-    agentName?: string,
-): Promise<JournalResult> {
-    const started = activeToolCalls.get(toolCallId);
-    activeToolCalls.delete(toolCallId);
-    const now = Date.now();
-    return recordWorkflowMetric(
-        {
-            category: "tool_usage",
-            event: "tool_call_finished",
-            agentName,
-            details: {
-                toolName,
-                subUsage: started?.subUsage || classifyToolSubUsage(toolName),
-                isError,
-                durationMs: started ? now - started.startedAt : undefined,
-            },
-        },
-        cwd,
-    );
 }
 
 export type LegacyWorkflowMetricInput = Pick<WorkflowMetricRecord, "ts" | "event"> & { v: number };

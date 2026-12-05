@@ -14,7 +14,7 @@ import {
     recordPairCheckpointReport,
     resolvePairCheckpoint,
 } from "@runwield/session-runtime/pair-checkpoints";
-import { recordWorkflowMetric } from "../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 
 const pairCheckpoint = toolRegistry.get("pair_checkpoint");
 const { definition } = pairCheckpoint;
@@ -146,7 +146,7 @@ export function createPairCheckpointTool({ hostedSession }: PairCheckpointToolOp
                 });
             }
             hostedSession.setActiveExecutionWorkflow(nextWorkflow);
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     category: "execution",
                     event: "pair_checkpoint_decided",

@@ -21,7 +21,6 @@ import { getModelRuntime } from "@runwield/pi-ai/models";
 import { buildAgentSession, runIsolatedAgentSession } from "./session.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
-import { drainWorkflowMetrics } from "../workflow/metrics.ts";
 
 interface VisionCoverage {
     usage: MeasurementAvailability;
@@ -149,7 +148,7 @@ async function configureVision(fixture: VisionFixture, scenario: VisionScenario 
 }
 
 async function readMetrics(fixture: VisionFixture): Promise<VisionMetric[]> {
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const contents = await fsReadFile(workflowMetrics.projects.journalPath(fixture.projectRoot), "utf8");
     return contents
         .trim()

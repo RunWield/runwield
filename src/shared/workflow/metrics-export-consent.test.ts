@@ -82,10 +82,10 @@ test("start boundaries exclude old operations and include only explicitly grante
         );
         await setCustomSetting("workflowMetrics", false, "project", f.project);
         // A disabled interval has no journal payload to export.
-        const { recordWorkflowMetric } = await import("./metrics.ts");
+        const { workflowMetrics } = await import("@runwield/workflow/metrics");
         assertEquals(
             (
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         v: 2,
                         recorderId: "off",

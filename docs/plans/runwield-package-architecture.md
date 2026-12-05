@@ -95,10 +95,10 @@ follow the remaining production imports.
 [Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
 [SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
 
-Workflow owns the Project metrics journal, its recording and history boundaries, and durable export bookkeeping through
-`@runwield/workflow/metrics`. Publication now takes its journal result type from Workflow. The boundary check traces the
-metrics entry and the Langfuse exporter independently. The application owns capture adapters, package approval, destination
-consent, scheduling, worker dispatch, and the Usage report. Installation, journal, Claude CLI, and Workspace integration
+Workflow owns observation redaction, the local write queue, the Project metrics journal, its recording and history
+boundaries, and durable export bookkeeping through `@runwield/workflow/metrics`. Publication takes its journal result
+type from Workflow. The boundary check traces the metrics entry and the Langfuse exporter independently. The application
+owns capture adapters, package approval, destination consent, scheduling, worker dispatch, and the Usage report. Installation, journal, Claude CLI, and Workspace integration
 tests run from their application owners. [Workflow metrics interface](runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 · [Metrics exporter contract and ownership](runwield-package-architecture/langfuse-exporter.md)
 

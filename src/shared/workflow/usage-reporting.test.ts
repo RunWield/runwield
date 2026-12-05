@@ -1,4 +1,4 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
 import { getCwd } from "../../constants.ts";
@@ -19,7 +19,6 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertThrows } from "../../testing/assertions.ts";
 import { basename, dirname, join } from "node:path";
 import { withCollidingMetricProjects, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
 import { ExecutionMetricsRecorder } from "./execution-metrics.ts";
 import { UsageReporter, usageProjectIdentityForRoot } from "./usage-reporting.ts";
 import { openNativeFileLock } from "../native-file-lock.ts";
@@ -36,6 +35,17 @@ const period = { start: "2026-11-01", end: "2026-11-05" };
 const zone = "America/New_York";
 function row(event: string, ts: string, fields: Record<string, string | number | boolean | null> = {}): FixtureRow {
     return { v: 2, event, ts, eventId: `${event}:${crypto.randomUUID()}`, ...fields };
+}
+function recordedCommand(
+    fields: Pick<WorkflowMetricV2Input, "category" | "recorderId" | "seq">,
+): WorkflowMetricV2Input {
+    return {
+        v: 2,
+        event: "command_dispatched",
+        ts: new Date().toISOString(),
+        eventId: `command_dispatched:${crypto.randomUUID()}`,
+        ...fields,
+    };
 }
 function usage(ts: string, fields: Record<string, string | number | boolean | null> = {}) {
     return row("model_usage", ts, {
@@ -327,7 +337,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
         const otherBytes = await fsReadFile(workflowMetrics.projects.journalPath(other));
         const artifact = join(projectRoot, "plan.md");
         await fsWriteFile(artifact, "Plan and Session survive");
-        const metric = {
+        const metric: WorkflowMetricV2Input = {
             v: 2,
             category: "command",
             event: "command_started",
@@ -336,7 +346,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
             command: "help",
             eventId: "command_started:old",
         };
-        assert((await recordWorkflowMetric(metric, projectRoot)).persisted);
+        assert((await workflowMetrics.recording.record(metric, projectRoot)).persisted);
         const path = workflowMetrics.projects.journalPath(projectRoot);
         await fsWriteFile(path, JSON.stringify(row("old", "1999-01-01T00:00:00Z", { v: 1 })) + "\n", {
             flag: "a",
@@ -358,7 +368,10 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
                 .legacy,
             [],
         );
-        assert((await recordWorkflowMetric({ ...metric, eventId: "command_started:new" }, projectRoot)).persisted);
+        assert(
+            (await workflowMetrics.recording.record({ ...metric, eventId: "command_started:new" }, projectRoot))
+                .persisted,
+        );
         const newRows = (await fsReadFile(path, "utf8"))
             .trim()
             .split("\n")
@@ -368,7 +381,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
             false,
         );
         // Reusing an identity in the NEW epoch is new evidence, not a stale offset lookup.
-        assert((await recordWorkflowMetric(metric, projectRoot)).persisted);
+        assert((await workflowMetrics.recording.record(metric, projectRoot)).persisted);
         assertEquals(
             new UsageReporter().query([projectRoot], { start: "2020-01-01", end: "2030-01-01" }, zone).totals
                 .activeDays,
@@ -379,7 +392,7 @@ test("clear keeps other Projects and source artifacts, then accepts fresh observ
 
 test("a real paused second process cannot settle into cleared history", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
-        await recordWorkflowMetric({ category: "command", event: "first" }, projectRoot);
+        await workflowMetrics.recording.record({ category: "command", event: "first" }, projectRoot);
         const path = workflowMetrics.projects.journalPath(projectRoot);
         const script = join(projectRoot, "paused.ts");
         await fsWriteFile(
@@ -498,7 +511,7 @@ test("cache observes another reporter's clear and missing classification is excl
 
 test("interrupted clear hides old rows and the next writer completes deletion", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        const first = await recordWorkflowMetric(
+        const first = await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -540,7 +553,7 @@ test("interrupted clear hides old rows and the next writer completes deletion", 
         assertEquals(fenced.projects[0].links, []);
         assert(
             (
-                await recordWorkflowMetric(
+                await workflowMetrics.recording.record(
                     {
                         v: 2,
                         category: "command",
@@ -566,7 +579,7 @@ test("disk failure stays fail-open with explicit unavailable report and failed c
         await fsMkdir(join(homeDir, ".wld"), { recursive: true });
         await fsWriteFile(metricsDirectory, "blocks storage");
         assertEquals(
-            (await recordWorkflowMetric({ category: "command", event: "help" }, projectRoot)).persisted,
+            (await workflowMetrics.recording.record({ category: "command", event: "help" }, projectRoot)).persisted,
             false,
         );
         const reporter = new UsageReporter();
@@ -625,8 +638,8 @@ test("concurrent processes report every persisted identity once across refreshes
         const script = join(projectRoot, "concurrent.ts");
         await fsWriteFile(
             script,
-            `import { recordWorkflowMetric } from ${JSON.stringify(new URL("./metrics.ts", import.meta.url).href)};
-for (let seq=0;seq<6;seq++) console.log(JSON.stringify(await recordWorkflowMetric({v:2,category:"command",event:"command_started",recorderId:(await import("node:process")).argv.slice(2)[1],seq,command:"help"},(await import("node:process")).argv.slice(2)[0])));`,
+            `import { workflowMetrics } from ${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))};
+for (let seq=0;seq<6;seq++) console.log(JSON.stringify(await workflowMetrics.recording.record({v:2,category:"command",event:"command_started",recorderId:(await import("node:process")).argv.slice(2)[1],seq,command:"help"},(await import("node:process")).argv.slice(2)[0])));`,
         );
         const outputs = await Promise.all(
             ["a", "b"].map((id) =>
@@ -951,7 +964,7 @@ test("R2-1: lossy-name Projects keep separate reports and clear histories", asyn
                 await setCustomSetting("workflowMetrics", true, "project", root);
                 assert(
                     (
-                        await recordWorkflowMetric(
+                        await workflowMetrics.recording.record(
                             {
                                 v: 2,
                                 category: "model_usage",
@@ -1058,7 +1071,7 @@ test("passive reporting and recorder startup leave an unadmitted Project untouch
         assertEquals(new UsageReporter().query([projectRoot], period, zone).projects, []);
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
         assertEquals(
-            (await recordWorkflowMetric({ category: "command", event: "help" }, projectRoot)).reason,
+            (await workflowMetrics.recording.record({ category: "command", event: "help" }, projectRoot)).reason,
             "disabled",
         );
         assertEquals(projects.checkout.inspect(projectRoot).kind, "fresh");
@@ -1121,7 +1134,7 @@ test("R2-1: real-root and symlink spellings share the canonical Project ID and j
             if (id.kind !== "existing") throw new Error("Expected admitted Project");
             assertEquals(basename(dirname(path)), id.identity.projectId);
             assertEquals(usageProjectIdentityForRoot(alias), id.identity.projectId);
-            assert((await recordWorkflowMetric({ category: "command", event: "alias" }, alias)).persisted);
+            assert((await workflowMetrics.recording.record({ category: "command", event: "alias" }, alias)).persisted);
             const rows = (await fsReadFile(path, "utf8"))
                 .trim()
                 .split("\n")
@@ -1151,7 +1164,7 @@ test("R2-1: busy legacy adoption withholds history and retries without changing 
             assertEquals(report.coverage.unavailableProjects, 1);
             assertEquals(report.totals.tokens.value, 0);
             assertEquals(
-                (await recordWorkflowMetric({ category: "command", event: "busy" }, projectRoot)).persisted,
+                (await workflowMetrics.recording.record({ category: "command", event: "busy" }, projectRoot)).persisted,
                 false,
             );
             assertEquals(await fsReadFile(join(legacy, "metrics.jsonl"), "utf8"), bytes);
@@ -1209,8 +1222,8 @@ for (const priorRecordingCycle of [false, true]) {
                 setSystemTime(new Date("2026-11-04T00:00:00Z"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "new-history",
                                 seq: 0,
@@ -1222,8 +1235,8 @@ for (const priorRecordingCycle of [false, true]) {
                 setSystemTime(new Date("2026-11-05T00:00:00Z"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "new-history-watermark",
                                 seq: 0,
@@ -1248,8 +1261,8 @@ for (const priorRecordingCycle of [false, true]) {
                 setSystemTime(new Date("2026-11-05T00:00:00Z"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "new-history",
                                 seq: 1,
@@ -1275,8 +1288,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 await workflowMetrics.journal.setRecording(true);
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "recording-gaps",
                                 seq: 0,
@@ -1301,8 +1314,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 if (rebuildCheckpoint) await fsRm(join(dirname(path), "state.json"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "recording-gaps",
                                 seq: 1,
@@ -1323,8 +1336,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 // Repeated appends must not replay the same boundaries again.
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "recording-gaps",
                                 seq: 2,
@@ -1350,8 +1363,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 setSystemTime(new Date("2026-11-01T00:00:00Z"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "existing-history",
                                 seq: 0,
@@ -1372,8 +1385,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 if (rebuildCheckpoint) await fsRm(join(dirname(path), "state.json"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "existing-history",
                                 seq: 1,
@@ -1395,8 +1408,8 @@ for (const rebuildCheckpoint of [false, true]) {
                 if (rebuildCheckpoint) await fsRm(join(dirname(path), "state.json"));
                 assert(
                     (
-                        await recordWorkflowMetric(
-                            row("command_dispatched", new Date().toISOString(), {
+                        await workflowMetrics.recording.record(
+                            recordedCommand({
                                 category: "command",
                                 recorderId: "existing-history",
                                 seq: 2,
@@ -1420,7 +1433,10 @@ for (const clearWhileDisabled of [false, true]) {
             try {
                 setSystemTime(new Date("2026-11-01T00:00:00Z"));
                 await workflowMetrics.journal.setRecording(true);
-                assert((await recordWorkflowMetric({ category: "command", event: "before" }, projectRoot)).persisted);
+                assert(
+                    (await workflowMetrics.recording.record({ category: "command", event: "before" }, projectRoot))
+                        .persisted,
+                );
                 setSystemTime(new Date("2026-11-02T00:00:00Z"));
                 await workflowMetrics.journal.setRecording(false);
                 if (!clearWhileDisabled) {
@@ -1433,7 +1449,10 @@ for (const clearWhileDisabled of [false, true]) {
                 setSystemTime(new Date("2026-11-05T00:00:00Z"));
                 if (clearWhileDisabled) await workflowMetrics.journal.setRecording(true);
                 setSystemTime(new Date("2026-11-06T00:00:00Z"));
-                assert((await recordWorkflowMetric({ category: "command", event: "after" }, projectRoot)).persisted);
+                assert(
+                    (await workflowMetrics.recording.record({ category: "command", event: "after" }, projectRoot))
+                        .persisted,
+                );
                 const report = reporter.query([projectRoot], { start: "2026-11-04", end: "2026-11-06" }, "UTC");
                 assertEquals(
                     report.daily.map((day) => day.gaps),

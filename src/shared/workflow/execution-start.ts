@@ -69,7 +69,7 @@ import {
 } from "./execution-preparation-progress.ts";
 import { applyWorkflowPlanEvent } from "../../plan-store/project-lifecycle.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics, type WorkflowMetricV1Input, type WorkflowMetricResult } from "@runwield/workflow/metrics";
 import { runExecutionPreparationTransition } from "../../plan-store/index.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { executionRoles } from "@runwield/workflow/decisions";
@@ -161,7 +161,7 @@ export interface ExecutionStartPorts {
     resolveCurrentCheckoutBranch: typeof resolveCurrentCheckoutBranch;
     resolveTargetBranchName: typeof resolveTargetBranchName;
     loadCanonicalExecutionPlanSource: typeof checkoutExecutionDocuments.inspect;
-    recordWorkflowMetric: typeof recordWorkflowMetric;
+    recordWorkflowMetric(metric: WorkflowMetricV1Input, cwd: string): Promise<WorkflowMetricResult>;
     probeGitRepository: typeof probeGitRepository;
     now: () => number;
 }
@@ -173,7 +173,7 @@ export function createExecutionStartPorts(): ExecutionStartPorts {
         resolveCurrentCheckoutBranch,
         resolveTargetBranchName,
         loadCanonicalExecutionPlanSource: checkoutExecutionDocuments.inspect,
-        recordWorkflowMetric,
+        recordWorkflowMetric: workflowMetrics.recording.record,
         probeGitRepository,
         now: () => Date.now(),
     };

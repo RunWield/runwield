@@ -32,7 +32,7 @@ import {
     SESSION_COMPLETE_GUIDANCE,
 } from "./plan-review-recovery.ts";
 import { recordWorkflowOutcome } from "./outcome-observations.ts";
-import { recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -159,7 +159,7 @@ async function executePlanInScope({
             level: "error",
             header: "RunWield",
         });
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "plan_execution_rejected",
@@ -423,7 +423,7 @@ async function executePlanInScope({
     const policy = resolvePlanExecutionPolicy(effectiveMeta);
     if (!policy.ok && policy.reason !== "project_epic") {
         emitSystemStatus(hostedSession, `ERROR: ${policy.error}`, { level: "error", header: "RunWield" });
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "plan_execution_rejected",
@@ -437,7 +437,7 @@ async function executePlanInScope({
     if (!policy.ok) {
         const error = `Plan ${planName} is a PROJECT Epic container and cannot be executed directly.`;
         emitSystemStatus(hostedSession, `ERROR: ${error}`, { level: "error", header: "RunWield" });
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "plan_execution_rejected",
@@ -461,7 +461,7 @@ async function executePlanInScope({
     if (!isExecutablePlanStatus(plan.attrs.status) && !continuingAcceptedPreparation) {
         const error = `Plan ${planName} is not ready for work (status: ${plan.attrs.status}).`;
         emitSystemStatus(hostedSession, `ERROR: ${error}`, { level: "error", header: "RunWield" });
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "plan_execution_rejected",
@@ -482,7 +482,7 @@ async function executePlanInScope({
         );
     }
     if (policy.policy.executionAgent === primaryAgentIds.FRONTEND_ENGINEER) {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 category: "execution",
                 event: "frontend_runtime_style_resolved",
@@ -498,7 +498,7 @@ async function executePlanInScope({
         );
     }
 
-    await recordWorkflowMetric(
+    await workflowMetrics.recording.record(
         {
             category: "execution",
             event: "plan_execution_started",

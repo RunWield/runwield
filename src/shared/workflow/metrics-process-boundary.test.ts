@@ -5,7 +5,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { openNativeFileLock } from "../native-file-lock.ts";
-import { drainWorkflowMetrics, recordWorkflowMetric } from "./metrics.ts";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -16,14 +15,12 @@ import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixtu
 
 test("a producer lost after a flushed call start leaves no fabricated terminal row", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const metricsModule = new URL("./metrics.ts", import.meta.url).href;
-        const script = `const { recordWorkflowMetric, drainWorkflowMetrics } = await import(${JSON.stringify(
-            metricsModule,
-        )});
-            await recordWorkflowMetric({ v: 2, category: "tool_usage", event: "tool_call_started",
+        const metricsModule = import.meta.resolve("@runwield/workflow/metrics");
+        const script = `const { workflowMetrics } = await import(${JSON.stringify(metricsModule)});
+            await workflowMetrics.recording.record({ v: 2, category: "tool_usage", event: "tool_call_started",
                 recorderId: "crashed_execution", seq: 0, executionId: "crashed_execution",
                 callId: "lost_call", toolName: "read" }, (await import("node:process")).argv.slice(2)[0]);
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             (await import("node:process")).exit(0);`;
         const child = spawnNativeProcess(process.execPath, {
             args: runtimeSourceArgs(["run", "-A", "--no-check", "-", projectRoot]),
@@ -47,10 +44,8 @@ test("a producer lost after a flushed call start leaves no fabricated terminal r
 
 test("two local producers preserve saved observations and report lock budget skips", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-        const metricsModule = new URL("./metrics.ts", import.meta.url).href;
-        const script = `const { recordWorkflowMetric, drainWorkflowMetrics } = await import(${JSON.stringify(
-            metricsModule,
-        )});
+        const metricsModule = import.meta.resolve("@runwield/workflow/metrics");
+        const script = `const { workflowMetrics } = await import(${JSON.stringify(metricsModule)});
             const { existsSync, writeFileSync } = await import("node:fs");
             const { join } = await import("node:path");
             const [project, producer] = (await import("node:process")).argv.slice(2);
@@ -62,11 +57,11 @@ test("two local producers preserve saved observations and report lock budget ski
             }
             const outcomes = [];
             for (let seq = 0; seq < 64; seq++) {
-                outcomes.push(await recordWorkflowMetric({ v: 2, category: "command", event: "command_started",
+                outcomes.push(await workflowMetrics.recording.record({ v: 2, category: "command", event: "command_started",
                     recorderId: (await import("node:process")).argv.slice(2)[1], commandId: (await import("node:process")).argv.slice(2)[1], seq, command: "help",
                     kind: "builtin", sourceSurface: "tui" }, (await import("node:process")).argv.slice(2)[0]));
             }
-            await drainWorkflowMetrics();
+            await workflowMetrics.recording.drain();
             console.log(JSON.stringify(outcomes));`;
         const run = (id: string) =>
             spawnNativeProcess(process.execPath, {
@@ -148,7 +143,7 @@ test("metrics remain bounded under an external writer lock and resume after rele
         lock.lockSync(true);
         let held = true;
         try {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     v: 2,
                     category: "command",
@@ -162,11 +157,11 @@ test("metrics remain bounded under an external writer lock and resume after rele
                 },
                 projectRoot,
             );
-            await drainWorkflowMetrics(2500);
+            await workflowMetrics.recording.drain(2500);
             assertEquals(await readMetrics(), []);
             lock.close();
             held = false;
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 {
                     v: 2,
                     category: "command",

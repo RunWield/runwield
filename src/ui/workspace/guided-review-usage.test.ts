@@ -5,7 +5,7 @@ import process from "node:process";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { setCustomSetting } from "../../shared/settings.ts";
-import { recordWorkflowMetric } from "../../shared/workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { clearUsageHistory, UsageReporter } from "../../shared/workflow/usage-reporting.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
@@ -261,7 +261,7 @@ test("a Guided Review capacity hint does not make absent measurements available"
 for (const internal of [false, true]) {
     test(`${internal ? "wld" : "external"} Guided Review cannot settle across a history clear`, async () => {
         await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
-            await recordWorkflowMetric(
+            await workflowMetrics.recording.record(
                 { v: 2, event: "guided_review_generation_result", category: "validation", recorderId: "seed", seq: 0 },
                 projectRoot,
             );

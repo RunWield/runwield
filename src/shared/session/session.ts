@@ -128,7 +128,8 @@ import {
     resolveInstalledPackagePromptResources,
 } from "@runwield/pi-ai/package-resources";
 import { getWldExtensionPaths, resolveInstalledWldExtensionResources } from "../extensions/wld-extension-manifest.ts";
-import { recordToolCallFinished, recordToolCallStarted, recordWorkflowMetric } from "../workflow/metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
+import { recordToolCallFinished, recordToolCallStarted } from "../workflow/tool-call-metrics.ts";
 import { ExecutionMetricsRecorder, SessionContextMetricsRecorder } from "../workflow/execution-metrics.ts";
 import { installEarlySteeringInterruption } from "./early-steering.ts";
 import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
@@ -1355,7 +1356,7 @@ export async function buildAgentSession({
     session.setActiveToolsByName([...new Set([...tools, ...session.getActiveToolNames()])]);
 
     const imageMode = activeModelSupportsImages ? "direct" : visionFallbackModelRef ? "fallback" : "blocked";
-    await recordWorkflowMetric(
+    await workflowMetrics.recording.record(
         {
             category: "model_selection",
             event: "session_configured",
@@ -1607,7 +1608,7 @@ export async function buildExecutionSession(
         mcpIntegration: effectiveMcpIntegration,
         persistModelChange: opts.persistModelChange !== false,
     });
-    await recordWorkflowMetric(
+    await workflowMetrics.recording.record(
         {
             category: "model_selection",
             event: "session_configured",

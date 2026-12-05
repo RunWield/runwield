@@ -3,7 +3,7 @@
  * Records structured observation events for slash commands across TUI, ACP, and Workspace.
  */
 
-import { drainWorkflowMetrics, recordWorkflowMetric } from "./metrics.ts";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 
 export type SlashCommandKind = "builtin" | "template" | "skill";
 export type SlashCommandSurface = "tui" | "workspace" | "acp";
@@ -65,7 +65,7 @@ export class SlashCommandMetricsTracker {
 
     async recordStart(phase: "start" | "opened" = "start"): Promise<void> {
         this.startedAt = Date.now();
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -89,7 +89,7 @@ export class SlashCommandMetricsTracker {
     async recordDispatched(): Promise<void> {
         if (this.finished || this.dispatched) return;
         this.dispatched = true;
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -118,7 +118,7 @@ export class SlashCommandMetricsTracker {
         if (this.finished) return;
         this.finished = true;
         const durationMs = Math.max(0, Date.now() - this.startedAt);
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -140,7 +140,7 @@ export class SlashCommandMetricsTracker {
             },
             this.projectRoot,
         );
-        await drainWorkflowMetrics(100);
+        await workflowMetrics.recording.drain(100);
     }
 }
 
@@ -155,7 +155,7 @@ export async function recordSlashCommandMetric(
 ): Promise<void> {
     const invocationId = event.invocationId || `cmd_${crypto.randomUUID()}`;
     if (event.phase !== "finish") {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -175,7 +175,7 @@ export async function recordSlashCommandMetric(
             event.projectRoot,
         );
     } else {
-        await recordWorkflowMetric(
+        await workflowMetrics.recording.record(
             {
                 v: 2,
                 category: "command",
@@ -198,5 +198,5 @@ export async function recordSlashCommandMetric(
             event.projectRoot,
         );
     }
-    if (event.phase === "finish") await drainWorkflowMetrics(100);
+    if (event.phase === "finish") await workflowMetrics.recording.drain(100);
 }
