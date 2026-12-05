@@ -209,6 +209,7 @@ export async function finalizePlanDecomposition(
                 ? writeResults.map((result) => `${result.action}: ${result.name}`).join("\n")
                 : "No child planned change drafts were written.",
             alreadyReady: before?.attrs.status === "ready_for_work",
+            source: "plan_store" as const,
         };
     };
     return localOwner.kind === "local" || localOwner.kind === "empty"
@@ -239,6 +240,9 @@ export async function finalizePlanDecomposition(
               if (transition.status !== "committed") {
                   throw new Error(transition.message || `Epic decomposition transaction failed for ${planName}.`);
               }
-              return transition.value as Awaited<ReturnType<typeof runFinalizeBody>>;
+              return {
+                  ...(transition.value as Awaited<ReturnType<typeof runFinalizeBody>>),
+                  source: "checkout" as const,
+              };
           });
 }
