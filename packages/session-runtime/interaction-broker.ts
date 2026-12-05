@@ -1,6 +1,6 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { emitHostedSessionRuntimeEvent } from "./event-publication.ts";
-import { RuntimeEventTypes } from "./events.ts";
+import { emitHostedSessionRuntimeEvent, type HostedSessionEventPublisher } from "./event-publication.ts";
+import { RuntimeEventTypes, type NotificationSurface } from "./events.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
 
 import type { ParsePlanFrontMatterResult } from "@runwield/plans";
@@ -8,16 +8,52 @@ import { planReviewSubmissionMatchesInteraction, type PlanReviewSubmissionSource
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { LastPlanReviewReference, PlanReviewImages } from "@runwield/session-runtime/persistence";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
-import type { ActiveInteractionRecord, HostedSession } from "./hosted-session.ts";
+import type { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
 import type {
+    ReviewConversation,
+    RuntimeInteractionAdapter,
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
     RuntimeInteractionSurface,
 } from "./interactions.ts";
 
+/** A pending request and its answer and cancellation handlers. */
+export interface ActiveInteractionRecord {
+    request?: RuntimeInteractionRequest;
+    abortController?: AbortController;
+    lastPlanReview?: LastPlanReviewReference;
+    planReviewSubmissionSource?: PlanReviewSubmissionSource;
+    answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
+}
+
+export interface PlanReviewLookup {
+    planId: string;
+    planningAgentName: string;
+}
+
+interface ManagedInteractionSessionIdentity {
+    runwieldSessionId: string;
+}
+
+/** Hosted Session state used by the interaction broker for requests and answers. */
+export interface HostedInteractionSession extends HostedSessionEventPublisher {
+    readonly cwd: string;
+    readonly planReviewConversations: Pick<PlanReviewConversationOwner, "rememberReviewBase" | "stopCapture">;
+    readonly localInputSurface: NotificationSurface | null;
+    notificationSurface: NotificationSurface | null;
+    getInteractionAdapter(): RuntimeInteractionAdapter | null;
+    getManagedOperationCapability(): ManagedOperationCapability | null;
+    getManagedMetadata(): ManagedInteractionSessionIdentity | null;
+    getPlanReviewConversation(review: PlanReviewLookup): ReviewConversation;
+    getActiveInteractions(): ReadonlyMap<string, ActiveInteractionRecord>;
+    addActiveInteraction(id: string, record: ActiveInteractionRecord): void;
+    removeActiveInteraction(id: string): void;
+    setLiveCodeReviewUrl(url: string): void;
+}
+
 /** Check whether a Hosted Session's current adapter advertises the interaction kind. */
 export function supportsHostedSessionInteraction(
-    hostedSession: HostedSession | undefined | null,
+    hostedSession: HostedInteractionSession | undefined | null,
     type: string,
 ): boolean {
     const adapter = hostedSession?.getInteractionAdapter?.();
@@ -54,7 +90,7 @@ function normalizeInteractionResponse(
 
 /** Bind a final answer to the active Session review before Plans accepts it. */
 export function recordHostedPlanReviewSubmission(
-    hostedSession: HostedSession,
+    hostedSession: HostedInteractionSession,
     interactionId: string,
     submission: ReviewAnswerReference,
     action: "record" | "release" = "record",
@@ -98,7 +134,7 @@ export function recordHostedPlanReviewSubmission(
 
 /** Route a prompt through the Hosted Session and settle it on answer or cancellation. */
 export async function requestHostedSessionInteraction(
-    hostedSession: HostedSession,
+    hostedSession: HostedInteractionSession,
     request: RuntimeInteractionRequest,
     signal?: AbortSignal,
     capability: ManagedOperationCapability | null = null,
@@ -115,7 +151,7 @@ export async function requestHostedSessionInteraction(
 }
 
 async function requestHostedSessionInteractionInScope(
-    hostedSession: HostedSession,
+    hostedSession: HostedInteractionSession,
     request: RuntimeInteractionRequest,
     signal?: AbortSignal,
     capability: ManagedOperationCapability | null = null,

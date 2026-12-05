@@ -1881,3 +1881,39 @@ test("runtime installation and binary checks use the Resources entries", async (
         ],
     );
 });
+
+test("native interviews stay behind the Session host entry", async (context) => {
+    const runtime = "packages/session-runtime";
+    const specifier = "@runwield/session-runtime/host/user-interview";
+    const entry = `${runtime}/user-interview-tool.ts`;
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/interview.ts";
+    const host = "src/interview-host.ts";
+    const rootTypes = "src/interview-types.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/user-interview": "./user-interview-tool.ts" },
+        }),
+        [entry]: 'import type { Answer } from "../../src/interview-types.ts"; export type Interview = Answer;',
+        [worker]: 'import "../user-interview-tool.ts";',
+        [browser]: `import type { Interview } from "${specifier}";\nimport "${specifier}";`,
+        [host]: `import "${specifier}";\nawait import("./tools/user-interview.ts");\nimport "../${entry}";`,
+        [rootTypes]: "export type Answer = string;",
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [{ file: browser, line: 2, message: "The interview tool binding is available only to native Session hosts." }],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line, message }) => [line, message]),
+        [
+            [2, `Import from ${specifier}.`],
+            [3, `Import from ${specifier}.`],
+        ],
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${normalize(entry)} -> ${normalize(rootTypes)}`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(entry)}`)));
+});
