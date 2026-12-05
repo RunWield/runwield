@@ -1,5 +1,7 @@
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
+import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
+import { mergeFrontMatterText } from "@runwield/plans/format";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { test } from "node:test";
@@ -12,7 +14,6 @@ import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics
 import { git } from "../git-test-fixture.ts";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
-    runEpicDecompositionFinalizeTransition,
     runExecutionPreparationTransition,
     runRecoveryTransition,
 } from "@runwield/plans/checkout-transitions";
@@ -124,13 +125,23 @@ const transitions = [
     },
     {
         name: "Epic decomposition",
-        run: (projectRoot: string) =>
-            runEpicDecompositionFinalizeTransition({
-                ...options,
-                projectRoot,
-                childPlanNames: [],
-                finalize: () => Promise.resolve({ childNames: [] }),
-            }),
+        beforeExecution: true,
+        run: async (projectRoot: string, documentRoot: string) => {
+            const path = join(documentRoot, "docs/plans/demo.md");
+            await fsWriteFile(
+                path,
+                mergeFrontMatterText(await fsReadFile(path, "utf8"), {
+                    classification: "PROJECT",
+                    type: "epic",
+                    status: "ready_for_work",
+                }),
+            );
+            const result = await checkoutEpicDecomposition.finalize(projectRoot, options.planName, [
+                { title: "Child", summary: "Child", affectedPaths: [], dependencies: [], content: "# Child" },
+            ]);
+            assertEquals(result.childNames, ["demo/child"]);
+            return { status: "committed" };
+        },
     },
     {
         name: "recovery",
@@ -145,16 +156,20 @@ const transitions = [
 ];
 
 for (const transition of transitions) {
-    test(`${transition.name} observation retains its committed attempt Plan association`, async () => {
+    const association = transition.beforeExecution ? "Plan association" : "attempt and Plan associations";
+    test(`${transition.name} observation retains its committed ${association}`, async () => {
         await withWorkflowMetricsFixture(async (metrics) => {
             const fixture = await makePublicationOutcomeFixture(metrics.projectRoot);
             return await withRetainedPlanFixture(metrics.projectRoot, async () => {
                 try {
-                    const result = await transition.run(metrics.projectRoot);
+                    const result = await transition.run(metrics.projectRoot, fixture.executionCwd);
                     assertEquals(result.status, "committed");
-                    // Archive transitions use the Plan document root as their observation directory.
+                    // Archive and decomposition record from the Plan document's authoritative checkout.
                     await workflowMetrics.recording.drain();
-                    const observationRoot = transition.name === "archive" ? fixture.executionCwd : metrics.projectRoot;
+                    const observationRoot =
+                        transition.name === "archive" || transition.name === "Epic decomposition"
+                            ? fixture.executionCwd
+                            : metrics.projectRoot;
                     const contents = await fsReadFile(workflowMetrics.projects.journalPath(observationRoot), "utf8");
                     const records: WorkflowMetricFixtureRecord[] = contents
                         .trim()
@@ -162,7 +177,8 @@ for (const transition of transitions) {
                         .map((line) => JSON.parse(line));
                     const rows = records.filter((row) => row.event === "workflow_transition_committed");
                     assertEquals(rows.length, 1);
-                    assertEquals([rows[0].attemptId, rows[0].planId], ["attempt-demo", "plan-demo"]);
+                    assertEquals(rows[0].planId, "plan-demo");
+                    assertEquals(rows[0].attemptId, transition.beforeExecution ? undefined : options.worktreeId);
                 } finally {
                     await fixture.dispose();
                 }

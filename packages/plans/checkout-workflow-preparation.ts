@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { readExactRetainedPlanMarkdown } from "./checkout-markdown.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     executionWorktreePathExists,
@@ -7,7 +8,8 @@ import {
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { checkoutPlanAccess, type PlanAccess } from "./checkout-access.ts";
-import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { checkoutPlanDocuments, type PlanDependencyInput } from "./checkout-plan-documents.ts";
+import { checkoutEpicBranches } from "./checkout-epic-branches.ts";
 import { writePlanMarkdownWithRevisionLocked } from "./checkout-plan-writes.ts";
 import { ensurePlanIdentity } from "./checkout-plan-identity.ts";
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "./checkout-plan-locations.ts";
@@ -15,7 +17,7 @@ import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { prepareWorktreeRegistry } from "./checkout-worktree-registry.ts";
 import { isAdmittedSequenceExecutionInput } from "./sequence-review.ts";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "./execution.ts";
-import { isProjectPlan, mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
+import { isProjectPlan, isSequencePlan, mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import {
     loadPackageWorkflowPlan,
     packageWorkflowLocks,
@@ -126,7 +128,9 @@ async function preparePlanWorkflowInScope(projectRoot: string, planName: string)
         await preparePlanPublication(projectRoot, planName, location.plan);
         const branch = effectiveDeliveryBranch(location.plan.attrs);
         const target =
-            branch && (location.planningNotStarted || location.publishedSnapshot)
+            branch &&
+            location.plan.attrs.inheritEpicTargetBranch !== false &&
+            (location.planningNotStarted || location.publishedSnapshot)
                 ? await findTargetBranchPlan(projectRoot, branch, planName)
                 : null;
         if (target) await preparePlanPublication(projectRoot, planName, target);
@@ -142,17 +146,23 @@ async function preparePlanPublication(projectRoot: string, planName: string, pla
     if (await readLegacyActiveCheckoutWorktree(projectRoot, planName)) return;
     const identity = { planId: raw.planId, planName };
     const before = await readControllerRecord(projectRoot, identity);
-    const proof = await planPublicationRecovery
-        .inspectRecorded(
-            projectRoot,
-            { ...raw, ...plan.attrs, status: raw.status },
-            {
-                planName,
-                markdown: plan.markdown,
-            },
-        )
-        .catch(() => ({ published: false }));
-    if (!proof.published) return;
+    if ((before?.revision ?? 0) !== plan.controllerRevision) return;
+    const parent = raw.parentPlan && (await checkoutPlanLocations.inspect(projectRoot, raw.parentPlan)).plan;
+    const published =
+        raw.parentPlan && parent && isProjectPlan(parent.attrs) && !isSequencePlan(parent.attrs)
+            ? await checkoutEpicBranches
+                  .isRetainedChildPublished(projectRoot, planName, raw.parentPlan, plan)
+                  .catch(() => false)
+            : (
+                  await planPublicationRecovery
+                      .inspectRecorded(
+                          projectRoot,
+                          { ...raw, ...plan.attrs, status: raw.status },
+                          { planName, markdown: plan.markdown },
+                      )
+                      .catch(() => ({ published: false }))
+              ).published;
+    if (!published) return;
     await writeControllerState(
         projectRoot,
         identity,
@@ -167,6 +177,25 @@ async function preparePlanDependencies(projectRoot: string, parentPlan: string) 
     for (const child of await checkoutPlanDocuments.open(projectRoot).children(parentPlan)) {
         await preparePlanWorkflow(projectRoot, child.name);
     }
+}
+
+async function prepareSelectedPlanDependencies(
+    projectRoot: string,
+    parentPlan: string,
+    dependencies: PlanDependencyInput,
+) {
+    const documents = checkoutPlanDocuments.open(projectRoot);
+    const observed = await documents.siblingDependencies(parentPlan, dependencies);
+    const pendingNames = new Set(
+        observed.flatMap((dependency) =>
+            dependency.state === "unverified" && dependency.planName ? [dependency.planName] : [],
+        ),
+    );
+    if (pendingNames.size === 0) return observed;
+    for (const name of pendingNames) {
+        await preparePlanWorkflow(projectRoot, name);
+    }
+    return await documents.siblingDependencies(parentPlan, dependencies);
 }
 
 function executionRepositoryRoot(identity: ProjectStoreIdentity): string {
@@ -350,11 +379,15 @@ interface RepairDraftPreparation {
 async function observeRepairDraft(projectRoot: string, planName: string): Promise<RepairDraftPreparation> {
     const location = await checkoutPlanLocations.inspect(projectRoot, planName);
     const observed = location.planningNotStarted && !location.publishedSnapshot ? location.plan : null;
-    const source = observed && { markdown: observed.markdown, planId: observed.attrs.planId };
+    const source = observed && { markdown: observed.markdown, planId: observed.attrs.planId, path: observed.path };
     return {
         location,
         async preserve(writable) {
             if (!source || !writable.plan) return writable;
+            const original = await readExactRetainedPlanMarkdown(source.path);
+            if (original.kind !== "read" || original.markdown !== source.markdown) {
+                throw new Error("The repair draft changed while preparing its checkout.");
+            }
             const current = await checkoutPlanLocations.inspect(projectRoot, planName);
             const planId = current.plan?.attrs.planId;
             if (
@@ -388,6 +421,7 @@ export const checkoutWorkflowPreparation = {
     observeRepairDraft,
     /** Prepare each child's workflow state before the host checks sibling dependencies. */
     prepareDependencies: preparePlanDependencies,
+    prepareSelectedDependencies: prepareSelectedPlanDependencies,
     /** Run execution preparation under the admitted package locks and execution journal scope. */
     withExecutionAdmission: withPlanExecutionAdmission,
     /** Bind the resolved target and reviewed input under the Plan owner's locks and return the attempt ID. */

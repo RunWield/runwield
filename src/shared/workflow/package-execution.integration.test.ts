@@ -3,6 +3,8 @@ import {
     checkoutWorkflowPreparation,
 } from "@runwield/plans/checkout-workflow-preparation";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
@@ -23,11 +25,18 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { executePlan } from "./plan-executor.ts";
 import { runValidationAttempt } from "./validation-supervisor.ts";
+import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
+import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { createEngineValidationArgs } from "./validation.ts";
+import { resolvePhaseContext } from "./validation-context.ts";
+import { runPublicationPhase } from "./validation-publication.ts";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -39,6 +48,8 @@ import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
+import { openEpicGateMenuFixture } from "./epic-integration-test-fixture.ts";
+import { readEpicDeliveryState, reconcileEpicDelivery } from "./epic-integration.ts";
 
 interface ExecutionContinuationOutcome {
     kind: string;
@@ -177,65 +188,488 @@ test("package execution prepares an isolated code worktree without materializing
     }
 });
 
-test("first execution prepares the default Epic branch while honoring the saved review", async () => {
-    const fixture = await packageFixture();
-    const { identity, root } = fixture;
-    try {
-        const parent = await create(identity, {
-            planId: "epic-id",
-            name: "epic",
-            definition: { classification: "PROJECT", status: "ready_for_work" },
-        });
-        const child = await create(identity, {
-            planId: "child-id",
-            name: "epic/child",
-            parentPlanId: parent.metadata.planId,
-            definition: {
-                classification: "PLANNED_CHANGE",
-                status: "draft",
-                order: 1,
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            },
-        });
-        const workflow = await withPackageWorkflow(
-            root,
-            { identity, planId: child.metadata.planId, expectedRevision: child.metadata.revision },
-            async () => {
-                await recordPlanEvent({
-                    cwd: root,
-                    planName: child.metadata.name,
-                    event: "review_approved",
-                    currentStatus: "draft",
-                });
-                await recordPlanEvent({
-                    cwd: root,
-                    planName: child.metadata.name,
-                    event: "readiness_passed",
-                    currentStatus: "approved",
-                });
-                equal(await git(root, ["branch", "--list", "epic/epic"]), "");
-                const plan = await loadPackageWorkflowPlan(child.metadata.name);
-                return await startActiveExecutionWorkflow({
-                    cwd: root,
-                    planName: child.metadata.name,
-                    triageMeta: plan.attrs,
-                    currentStatus: "ready_for_work",
-                    ports: createExecutionStartPorts(),
-                });
-            },
-        );
-        const executionCwd = workflow.executionCwd;
-        ok(executionCwd);
+for (const optsOut of [false, true]) {
+    test(`first child execution ${optsOut ? "uses the repository target after an explicit Epic branch opt-out" : "prepares the default Epic branch"}`, async () => {
+        const fixture = await packageFixture();
+        const { identity, root } = fixture;
         try {
-            equal(await git(root, ["rev-parse", "epic/epic"]), await git(root, ["rev-parse", "main"]));
-            const [attempt] = (await inspectWorktreeRegistry(root)).entries;
-            equal(attempt.baseBranch, "epic/epic");
-            deepEqual((await read(identity, parent.metadata.planId)).metadata.definition, parent.metadata.definition);
-            equal((await read(identity, child.metadata.planId)).metadata.definition.targetBranch, "epic/epic");
-            await rejects(fs.access(join(executionCwd, "docs/plans/epic/child.md")));
+            const parent = await create(identity, {
+                planId: "epic-id",
+                name: "epic",
+                definition: { classification: "PROJECT", status: "ready_for_work" },
+            });
+            const [authored] = await checkoutEpicDecomposition.materializeDrafts(root, "epic", [
+                {
+                    title: "Child",
+                    summary: "Child",
+                    affectedPaths: [],
+                    dependencies: [],
+                    content: "# Child",
+                    order: 1,
+                    executionAgent: "engineer",
+                    collaborationRecommendation: "autonomous",
+                    ...(optsOut ? { targetBranch: null } : {}),
+                },
+            ]);
+            const document = await checkoutPlanDocuments.open(root).load(authored.name);
+            ok(document?.attrs.planId);
+            const child = await read(identity, document.attrs.planId);
+            const expectedBranch = optsOut ? "main" : "epic/epic";
+            const workflow = await withPackageWorkflow(
+                root,
+                { identity, planId: child.metadata.planId, expectedRevision: child.metadata.revision },
+                async () => {
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: child.metadata.name,
+                        event: "review_approved",
+                        currentStatus: "draft",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: child.metadata.name,
+                        event: "readiness_passed",
+                        currentStatus: "approved",
+                    });
+                    equal(await git(root, ["branch", "--list", "epic/epic"]), "");
+                    const plan = await loadPackageWorkflowPlan(child.metadata.name);
+                    return await startActiveExecutionWorkflow({
+                        cwd: root,
+                        planName: child.metadata.name,
+                        triageMeta: plan.attrs,
+                        currentStatus: "ready_for_work",
+                        ports: createExecutionStartPorts(),
+                    });
+                },
+            );
+            const executionCwd = workflow.executionCwd;
+            ok(executionCwd);
+            try {
+                if (optsOut) equal(await git(root, ["branch", "--list", "epic/epic"]), "");
+                else equal(await git(root, ["rev-parse", "epic/epic"]), await git(root, ["rev-parse", "main"]));
+                const [attempt] = (await inspectWorktreeRegistry(root)).entries;
+                equal(attempt.baseBranch, expectedBranch);
+                deepEqual(
+                    (await read(identity, parent.metadata.planId)).metadata.definition,
+                    parent.metadata.definition,
+                );
+                equal((await read(identity, child.metadata.planId)).metadata.definition.targetBranch, expectedBranch);
+                const active = await checkoutPlanDocuments.open(root).load(authored.name);
+                equal(active?.attrs.deliveryBranch || active?.attrs.targetBranch, expectedBranch);
+                await rejects(fs.access(join(executionCwd, "docs/plans/epic/child.md")));
+            } finally {
+                await git(root, ["worktree", "remove", "--force", executionCwd]);
+            }
         } finally {
-            await git(root, ["worktree", "remove", "--force", executionCwd]);
+            await fixture.cleanup();
+        }
+    });
+}
+
+for (const [branchChoice, epicBranch, authoredTarget] of [
+    ["default", "epic/family", undefined],
+    ["qualified alias", "release", "origin/release"],
+    ["literal qualified", "origin/release", "origin/release"],
+] as const) {
+    test(`canonical repair delivery keeps its ${branchChoice} Epic target and records Epic QA`, async () => {
+        const fixture = await packageFixture();
+        const { identity, root } = fixture;
+        const hostedSession = attachRecorder(new HostedSession({ id: `repair-${branchChoice}`, cwd: root }), makeUi());
+        try {
+            const parent = await create(identity, {
+                planId: "canonical-family",
+                name: "family",
+                definition: {
+                    classification: "PROJECT",
+                    type: "epic",
+                    status: "approved",
+                    ...(authoredTarget ? { targetBranch: authoredTarget } : {}),
+                },
+            });
+            await checkoutEpicDecomposition.finalize(root, "family", [
+                {
+                    title: "First child",
+                    summary: "Initial decomposition",
+                    affectedPaths: [],
+                    dependencies: [],
+                    content: "# First child",
+                },
+            ]);
+            const before = await git(root, ["rev-parse", "main"]);
+            await git(root, ["branch", epicBranch]);
+            if (branchChoice === "literal qualified") {
+                await git(root, ["branch", "release"]);
+                const [separate] = await checkoutEpicDecomposition.materializeDrafts(root, "family", [
+                    {
+                        title: "Separate release",
+                        summary: "Deliver to the distinct local branch",
+                        affectedPaths: [],
+                        dependencies: [],
+                        content: "# Separate release",
+                        targetBranch: "release",
+                    },
+                ]);
+                equal(separate.metadata.inheritEpicTargetBranch, false);
+            }
+            const repair = await checkoutEpicDecomposition.writeRepairDraft(root, "family", {
+                branch: epicBranch,
+                commit: before,
+                reportPath: "report.md",
+                findingCount: 1,
+                findingsMarkdown: "Fix the integration failure.",
+                observedChildren: [],
+            });
+            ok(repair.attrs.planId);
+            equal(repair.attrs.parentPlan, "family");
+            equal(repair.attrs.targetBranch, epicBranch);
+            equal(repair.attrs.inheritEpicTargetBranch, undefined);
+            equal((await checkoutPlanDocuments.open(root).load(repair.name))?.attrs.status, "draft");
+            const packagePlan = await read(identity, repair.attrs.planId);
+            equal(packagePlan.metadata.parentPlanId, parent.metadata.planId);
+            await withPackageWorkflow(
+                root,
+                { identity, planId: repair.attrs.planId, expectedRevision: packagePlan.metadata.revision },
+                async () => {
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: repair.name,
+                        event: "review_approved",
+                        currentStatus: "draft",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: repair.name,
+                        event: "readiness_passed",
+                        currentStatus: "approved",
+                    });
+                    const workflow = await startActiveExecutionWorkflow({
+                        cwd: root,
+                        planName: repair.name,
+                        expectedPlanId: repair.attrs.planId,
+                        hostedSession,
+                        ports: createExecutionStartPorts(),
+                    });
+                    const executionCwd = workflow.executionCwd;
+                    ok(executionCwd);
+                    equal(workflow.worktreeBaseBranch, epicBranch);
+                    await fs.writeFile(join(executionCwd, "repair.txt"), "Repair delivered.\n");
+                    const attempt = await (
+                        await openCheckoutWorkflow({ cwd: root, planName: repair.name })
+                    ).resumeAttempt({
+                        attemptId: workflow.packageAttemptId || workflow.worktreeId,
+                    });
+                    await attempt.acceptCompletion({});
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: repair.name,
+                        event: "mechanical_validation_passed",
+                        currentStatus: "implemented",
+                    });
+                    await recordPlanEvent({
+                        cwd: root,
+                        planName: repair.name,
+                        event: "semantic_review_passed",
+                        currentStatus: "implemented",
+                    });
+                    const saved = await loadPackageWorkflowPlan(repair.name);
+                    equal(saved.attrs.status, "reviewed");
+                    let qaRequests = 0;
+                    const args = createEngineValidationArgs({
+                        hostedSession,
+                        planName: repair.name,
+                        planContent: saved.markdown,
+                        triageMeta: saved.attrs,
+                        git: createGitPort(),
+                        localCI: sessionMechanicalValidation,
+                        workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                        semanticReviewPort: {
+                            runIsolatedAgentSession: async (options) => {
+                                qaRequests++;
+                                await executeWorkflowTestTools(options, [
+                                    {
+                                        name: "qa_checklist_generated",
+                                        arguments: {
+                                            checklistMarkdown: `Manual verification steps for ${repair.name}\n\n- [ ] Verify the integration fix.`,
+                                        },
+                                    },
+                                ]);
+                                return [];
+                            },
+                        },
+                    });
+                    const phase = await resolvePhaseContext(args);
+                    ok(phase.kind === "ok");
+                    const outcome = await runPublicationPhase(args, phase.context, {
+                        humanReviewMode: "none",
+                        humanReviewDecision: "not_required",
+                        humanReviewedAt: null,
+                    });
+                    equal(outcome.result.kind, "verified", JSON.stringify(outcome));
+                    equal(qaRequests, 1);
+                    const savedParent = await read(identity, parent.metadata.planId);
+                    const checklist = await fs.readFile(join(savedParent.path, "manual-qa.md"), "utf8");
+                    ok(checklist.includes("Verify the integration fix."));
+                    ok(checklist.includes(repair.name));
+                    equal((await loadPackageWorkflowPlan(repair.name)).attrs.status, "verified");
+                    equal(await git(root, ["show", `${epicBranch}:repair.txt`]), "Repair delivered.");
+                    equal(await git(root, ["rev-parse", "main"]), before);
+                    if (branchChoice === "literal qualified") {
+                        equal(await git(root, ["rev-parse", "refs/heads/release"]), before);
+                    }
+                },
+            );
+        } finally {
+            hostedSession.dispose();
+            await fixture.cleanup();
+        }
+    });
+}
+
+type PackageDeliveryFixture = Awaited<ReturnType<typeof packageFixture>>;
+
+async function publishEpicFixtureChild(
+    { root, identity }: PackageDeliveryFixture,
+    hostedSession: HostedSession,
+    name: string,
+    branch: string,
+    fileName: string,
+): Promise<number> {
+    const document = await checkoutPlanDocuments.open(root).load(name);
+    ok(document?.attrs.planId);
+    const planId = document.attrs.planId;
+    const child = await read(identity, planId);
+    let qaRequests = 0;
+    await withPackageWorkflow(root, { identity, planId, expectedRevision: child.metadata.revision }, async () => {
+        await recordPlanEvent({ cwd: root, planName: name, event: "review_approved", currentStatus: "draft" });
+        await recordPlanEvent({ cwd: root, planName: name, event: "readiness_passed", currentStatus: "approved" });
+        const workflow = await startActiveExecutionWorkflow({
+            cwd: root,
+            planName: name,
+            expectedPlanId: planId,
+            hostedSession,
+            ports: createExecutionStartPorts(),
+        });
+        ok(workflow.executionCwd);
+        equal(workflow.worktreeBaseBranch, branch);
+        await fs.writeFile(
+            join(workflow.executionCwd, fileName),
+            `Delivered ${name}.
+`,
+        );
+        const attempt = await (
+            await openCheckoutWorkflow({ cwd: root, planName: name })
+        ).resumeAttempt({
+            attemptId: workflow.packageAttemptId || workflow.worktreeId,
+        });
+        await attempt.acceptCompletion({});
+        await recordPlanEvent({
+            cwd: root,
+            planName: name,
+            event: "mechanical_validation_passed",
+            currentStatus: "implemented",
+        });
+        await recordPlanEvent({
+            cwd: root,
+            planName: name,
+            event: "semantic_review_passed",
+            currentStatus: "implemented",
+        });
+        const saved = await loadPackageWorkflowPlan(name);
+        const args = createEngineValidationArgs({
+            hostedSession,
+            planName: name,
+            planContent: saved.markdown,
+            triageMeta: saved.attrs,
+            git: createGitPort(),
+            localCI: sessionMechanicalValidation,
+            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+            semanticReviewPort: {
+                runIsolatedAgentSession: async (options) => {
+                    qaRequests++;
+                    await executeWorkflowTestTools(options, [
+                        {
+                            name: "qa_checklist_generated",
+                            arguments: {
+                                checklistMarkdown: `Manual verification for ${name}
+
+- [ ] Check the inherited delivery.`,
+                            },
+                        },
+                    ]);
+                    return [];
+                },
+            },
+        });
+        const phase = await resolvePhaseContext(args);
+        ok(phase.kind === "ok");
+        const outcome = await runPublicationPhase(args, phase.context, {
+            humanReviewMode: "none",
+            humanReviewDecision: "not_required",
+            humanReviewedAt: null,
+        });
+        equal(outcome.result.kind, "verified", JSON.stringify(outcome));
+        const delivered = await loadPackageWorkflowPlan(name);
+        equal(delivered.attrs.status, "verified");
+        equal(delivered.attrs.deliveryEvidence?.mode, "worktree_merge");
+        equal(await git(root, ["show", `${branch}:${fileName}`]), `Delivered ${name}.`);
+    });
+    return qaRequests;
+}
+
+async function retrySoleIndependentGateThroughLoadPlan(root: string) {
+    // This real setup command pauses the gate before checks or an Agent turn.
+    await setCustomSetting("worktree_setup_command", "echo retryable-gate-setup >&2; exit 7", "project", root);
+    const menu = await openEpicGateMenuFixture(root);
+    try {
+        for (let run = 0; run < 2; run++) {
+            const view = await menu.open("family", true);
+            equal(view.optionsShown.filter(({ value }) => value === "integration_gate").length, 1);
+            equal(
+                view.messages.some((message) => message.includes("retryable-gate-setup")),
+                true,
+                view.messages.join("\n"),
+            );
+        }
+        equal((await checkoutPlanDocuments.open(root).load("family"))?.attrs.status, "implemented");
+    } finally {
+        menu.close();
+    }
+}
+
+for (const scenario of ["sole explicit", "sole legacy regeneration", "independent then inherited"] as const) {
+    test(`canonical Epic reconciliation after ${scenario} publication uses the owning branches`, async () => {
+        await withRuntimeCommandFixture("canonical-epic-menu-", async () => {
+            const fixture = await packageFixture();
+            const { root, identity } = fixture;
+            const session = attachRecorder(new HostedSession({ id: scenario, cwd: root }), makeUi());
+            try {
+                const main = await git(root, ["rev-parse", "main"]);
+                await git(root, ["branch", "release"]);
+                const parent = await create(identity, {
+                    planId: "canonical-independent-family",
+                    name: "family",
+                    definition: { classification: "PROJECT", type: "epic", status: "approved" },
+                });
+                const legacy = scenario === "sole legacy regeneration";
+                if (legacy) {
+                    await create(identity, {
+                        planId: "legacy-release-child",
+                        name: "family/independent",
+                        parentPlanId: parent.metadata.planId,
+                        definition: {
+                            classification: "PLANNED_CHANGE",
+                            status: "draft",
+                            targetBranch: "release",
+                            order: 1,
+                        },
+                    });
+                }
+                const separate = {
+                    title: "Independent",
+                    summary: "Publish separately",
+                    affectedPaths: [],
+                    dependencies: [],
+                    content: "# Updated independent draft",
+                    order: 1,
+                    ...(legacy ? {} : { targetBranch: "release" }),
+                };
+                const mixed = scenario === "independent then inherited";
+                const finalized = await checkoutEpicDecomposition.finalize(root, "family", [
+                    separate,
+                    ...(mixed ? [{ ...separate, title: "Inherited", targetBranch: undefined, order: 2 }] : []),
+                ]);
+                equal(finalized.status, "ready_for_work");
+                const independent = await checkoutPlanDocuments.open(root).load("family/independent");
+                equal(independent?.attrs.targetBranch, "release");
+                equal(independent?.attrs.inheritEpicTargetBranch, false);
+                if (legacy) equal(independent?.attrs.planId, "legacy-release-child");
+
+                equal(
+                    await publishEpicFixtureChild(fixture, session, "family/independent", "release", "independent.txt"),
+                    0,
+                );
+                const release = await git(root, ["rev-parse", "release"]);
+                ok(release !== main);
+                equal(await git(root, ["rev-parse", "main"]), main);
+                equal((await readEpicDeliveryState(root, "family"))?.head ?? null, null);
+                equal(await git(root, ["branch", "--list", "epic/family"]), "");
+                const savedParent = await read(identity, parent.metadata.planId);
+                await rejects(fs.access(join(savedParent.path, "manual-qa.md")));
+                equal(savedParent.metadata.definition.status, "ready_for_work");
+
+                if (scenario === "sole explicit") {
+                    await git(root, ["update-ref", "refs/heads/release", main, release]);
+                    const unproven = await reconcileEpicDelivery(root, "family");
+                    equal(unproven.gateReady, false);
+                    equal(unproven.status, "ready_for_work");
+                    equal(unproven.state?.children[0]?.settled, false);
+                    await git(root, ["update-ref", "refs/heads/release", release, main]);
+                }
+                if (mixed) {
+                    equal(
+                        await publishEpicFixtureChild(
+                            fixture,
+                            session,
+                            "family/inherited",
+                            "epic/family",
+                            "inherited.txt",
+                        ),
+                        1,
+                    );
+                }
+                const reconciled = await reconcileEpicDelivery(root, "family");
+                equal(reconciled.gateReady, true, JSON.stringify(reconciled));
+                equal(reconciled.status, "implemented");
+                deepEqual(
+                    reconciled.state?.children.map(({ name, settled, independentTarget }) => [
+                        name,
+                        settled,
+                        independentTarget,
+                    ]),
+                    [
+                        ["family/independent", true, "release"],
+                        ...(mixed ? [["family/inherited", true, undefined]] : []),
+                    ],
+                );
+                equal(await git(root, ["rev-parse", "release"]), release);
+                equal(await git(root, ["rev-parse", "main"]), main);
+                equal(await git(root, ["ls-tree", "--name-only", "epic/family", "independent.txt"]), "");
+                equal(await git(root, ["ls-tree", "--name-only", "epic/family", "docs/plans"]), "");
+                if (!mixed) equal(await git(root, ["rev-parse", "epic/family"]), main);
+                if (legacy) await retrySoleIndependentGateThroughLoadPlan(root);
+                const branchHead = await git(root, ["rev-parse", "epic/family"]);
+                equal((await reconcileEpicDelivery(root, "family")).gateReady, true);
+                equal(await git(root, ["rev-parse", "epic/family"]), branchHead);
+            } finally {
+                session.dispose();
+                await fixture.cleanup();
+            }
+        });
+    });
+}
+
+test("canonical legacy draft regeneration resolves aliases and preserves literal branch targets", async () => {
+    const fixture = await packageFixture();
+    const { root, identity } = fixture;
+    try {
+        await git(root, ["branch", "release"]);
+        await create(identity, {
+            planId: "aliased-family",
+            name: "family",
+            definition: { classification: "PROJECT", type: "epic", status: "approved", targetBranch: "release" },
+        });
+        const draft = { summary: "Legacy branch spelling", affectedPaths: [], dependencies: [], content: "# Draft" };
+        for (const title of ["Alias", "Literal"]) {
+            if (title === "Literal") await git(root, ["branch", "origin/release"]);
+            await create(identity, {
+                planId: `draft-${title.toLowerCase()}`,
+                name: `family/${title.toLowerCase()}`,
+                parentPlanId: "aliased-family",
+                definition: { classification: "PLANNED_CHANGE", status: "draft", targetBranch: "origin/release" },
+            });
+            const [saved] = await checkoutEpicDecomposition.materializeDrafts(root, "family", [{ ...draft, title }]);
+            equal(saved.metadata.targetBranch, "origin/release");
+            equal(saved.metadata.inheritEpicTargetBranch, title === "Literal" ? false : undefined);
         }
     } finally {
         await fixture.cleanup();

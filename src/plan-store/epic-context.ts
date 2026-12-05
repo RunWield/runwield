@@ -189,6 +189,8 @@ export function withIntegrationNotes(markdown: string, childPlanName: string, no
 /** Rebuild the Epic projection from the authoritative child in this checkout. */
 export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPlanName: string): Promise<string | null> {
     const child = await checkoutPlanDocuments.open(checkoutRoot).load(childPlanName);
+    // Epic projections belong on the inherited delivery branch.
+    if (child?.attrs.inheritEpicTargetBranch === false) return null;
     const epicPlanName = child?.attrs.parentPlan?.trim();
     if (!epicPlanName) return null;
     const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);

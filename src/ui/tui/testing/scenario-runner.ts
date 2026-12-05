@@ -1661,7 +1661,7 @@ async function runComposedTuiScenarioInScope(
         try {
             // Every scripted turn is served through the faux provider, including the
             // Slicer's. Excluding it meant the harness consumed that turn itself and
-            // called saveChildFeaturePlans directly, so the real
+            // wrote child drafts directly, so the real
             // slicer_finalize_decomposition tool and the Epic decomposition
             // transaction never ran in any Golden scenario.
             // Extra slots allow ancillary Recorder calls; they must still pass

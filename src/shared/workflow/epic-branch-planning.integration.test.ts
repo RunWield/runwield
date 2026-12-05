@@ -1,5 +1,7 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -256,6 +258,63 @@ test("Starting an anonymous Epic child session creates a durable identity and re
     });
 });
 
+test("Legacy child publication requires committed Plan bytes and any recorded commit on the Epic branch", async () => {
+    const repo = await journeyFixture.checkout();
+    await withRetainedPlanFixture(repo, async () => {
+        await git(repo, ["commit", "--allow-empty", "-m", "unpublished validation"]);
+        const unpublished = await git(repo, ["rev-parse", "HEAD"]);
+        await git(repo, ["switch", "epic-target"]);
+        const childPath = join(repo, "docs/plans/epic/01-done.md");
+        const markdown = await fsReadFile(childPath, "utf8");
+        const childStatus = async () =>
+            (await checkoutEpicBranches.inspectRetainedFamily(repo, "epic"))?.children.find(
+                (child) => child.name === "epic/01-done",
+            )?.attrs.status;
+
+        assertEquals(await childStatus(), "verified");
+        await fsWriteFile(childPath, `${markdown}\nUnpublished edit.\n`);
+        assertEquals(await childStatus(), "reviewed");
+
+        await fsWriteFile(childPath, markdown.replace("---\n", `---\nvalidatedCommit: ${unpublished}\n`));
+        await git(repo, ["add", "."]);
+        await git(repo, ["commit", "-m", "record validation from another branch"]);
+        assertEquals(await childStatus(), "reviewed");
+    });
+});
+
+test("A different user-verified Plan at a published child's name cannot satisfy a dependency", async () => {
+    const repo = await journeyFixture.checkout();
+    await withRetainedPlanFixture(repo, async () => {
+        await git(repo, ["switch", "epic-target"]);
+        const child = "epic/01-done";
+        const path = join(repo, "docs/plans", `${child}.md`);
+        const committed = await fsReadFile(path, "utf8");
+        const conflicting = committed
+            .replace("plan-child-01", "different-plan-01")
+            .replace("validated", "user_verified");
+        await fsWriteFile(path, conflicting);
+
+        await assertRejects(
+            () => checkoutWorkflowPreparation.prepareSelectedDependencies(repo, "epic", ["01-done"]),
+            Error,
+            `Published Epic child ${child} conflicts`,
+        );
+        assertEquals(await fsReadFile(path, "utf8"), conflicting);
+        assertEquals(await git(repo, ["show", `HEAD:docs/plans/${child}.md`]), committed.trimEnd());
+    });
+});
+
+test("Epic dependency preparation without a selection prepares the whole saved family", async () => {
+    const repo = await journeyFixture.checkout();
+    await withRetainedPlanFixture(repo, async () => {
+        const child = "epic/01-done";
+        const inspect = () => checkoutPlanLocations.inspect(repo, child, { loadFromTarget: true });
+        assertEquals((await inspect()).plan?.attrs.status, "reviewed");
+        await checkoutWorkflowPreparation.prepareDependencies(repo, "epic");
+        assertEquals((await inspect()).plan?.attrs.status, "verified");
+    });
+});
+
 test("Concurrent preparation assigns one identity to an anonymous target child", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
@@ -438,6 +497,49 @@ test("Epic branch target lookup preserves non-Git child Plan loading", async () 
         assertEquals(loaded.documentRoot, repo);
         assertEquals(loaded.plan?.attrs.planId, "plain-child");
     });
+});
+
+test("Epic dependency preparation verifies a legacy unstamped child in a confirmed non-Git project", async () => {
+    const repo = await fsMkdtemp(join(tmpdir(), "non-git-epic-completion-"));
+    try {
+        await withRetainedPlanFixture(repo, async () => {
+            await writePlan(
+                repo,
+                "epic",
+                { planId: "portable-epic", classification: "PROJECT", status: "ready_for_work" },
+                "# Portable Epic",
+            );
+            await writePlan(
+                repo,
+                "epic/01-done",
+                {
+                    planId: "portable-child",
+                    classification: "PLANNED_CHANGE",
+                    status: "validated",
+                    parentPlan: "epic",
+                    order: 1,
+                },
+                "# Completed without Git",
+            );
+            const deps = ["01-done"];
+            const documents = checkoutPlanDocuments.open(repo);
+            assertEquals((await documents.siblingDependencies("epic", deps))[0]?.state, "unverified");
+            const child = await documents.load("epic/01-done");
+            assert(child);
+            const damagedGit = join(repo, ".git");
+            await fsMkdir(damagedGit);
+            const damagedProof = await checkoutEpicBranches
+                .isRetainedChildPublished(repo, "epic/01-done", "epic", child)
+                .catch(() => false);
+            assertEquals(damagedProof, false);
+            await fsRm(damagedGit, { recursive: true });
+            const prepared = await checkoutWorkflowPreparation.prepareSelectedDependencies(repo, "epic", deps);
+            assertEquals(prepared[0]?.state, "verified");
+            assert((await documents.load("epic/01-done"))?.attrs.verifiedAt);
+        });
+    } finally {
+        await fsRm(repo, { recursive: true, force: true });
+    }
 });
 
 test("Epic branch manual load and cancel creates no child worktree", async () => {

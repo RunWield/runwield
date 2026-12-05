@@ -1,3 +1,4 @@
+import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { projectPlanType } from "./format.ts";
 import type { PlanFrontMatter } from "./document.ts";
@@ -32,6 +33,17 @@ export function isSequenceEpic(attrs: Partial<PlanFrontMatter>): boolean {
     } catch {
         return false;
     }
+}
+
+/** Compare actual branch names while preserving literal local branches such as origin/release. */
+export async function sameEpicTarget(cwd: string, childTarget: string, epicTarget: string): Promise<boolean> {
+    if (childTarget === epicTarget) return true;
+    if (!childTarget.trim() || !epicTarget.trim() || !(await isGitRepository(cwd))) return false;
+    const [childBranch, epicBranch] = await Promise.all([
+        resolveTargetBranchName(cwd, childTarget),
+        resolveTargetBranchName(cwd, epicTarget),
+    ]);
+    return childBranch === epicBranch;
 }
 
 /** Read the landing of a legacy Epic from saved metadata or locally available refs. */

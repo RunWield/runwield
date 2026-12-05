@@ -3,29 +3,21 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
 import {
     loadPlan,
-    loadPlanStrict,
-    PlanFileIssueError,
-    storedCheckoutPlanLocation,
     storedCheckoutPlanPath,
 } from "@runwield/plans/checkout-plan-read";
-import { listPlans } from "@runwield/plans/project-plan-catalog";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";
 import {
-    inspectWritableCheckoutPlan,
     saveRestoredPlan,
     saveRetainedCheckoutPlan,
     saveRetainedCheckoutBodyById,
-    planIssueMessage,
     prepareControllerMetadata,
     prepareStoredPlan,
     writePlanMarkdownWithRevision,
 } from "@runwield/plans/checkout-plan-writes";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import type { PlanResource } from "@runwield/plans/project-plan-catalog";
-import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
 import type { ChildPlanWriteOptions } from "@runwield/plans/authoring";
 import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import type { SavedChildFeaturePlan } from "@runwield/plans/operation-receipts";
 import { projectPlanDocuments } from "@runwield/plans/project-plan-documents";
 import { projectPlanFiles } from "@runwield/plans/project-plan-files";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
@@ -56,41 +48,22 @@ type OnboardExternalPlanResult = { resource: PlanResource; onboarded: boolean };
 
 export interface PlanWriteOptions extends ChildPlanWriteOptions {
     collaborationLockBypass?: symbol;
-    onChildPlanWritten?: (result: SavedChildFeaturePlan) => Promise<void> | void;
-}
-
-export interface ChildPlanWritePrecondition {
-    action: "created" | "updated";
-    expectedRevision?: string;
-    planId?: string;
-}
-
-interface ValidatedChildPlan {
-    name: string;
-    filePath: string;
-    child: ChildFeaturePlanDescriptor;
 }
 
 import {
     canonicalizeStoredPlanName,
     PLAN_FRONT_MATTER_KEY_ORDER,
-    resolvePlanExecutionPolicy,
     injectFrontMatter,
     parsePlanFrontMatter,
     planDocumentMarkdown,
     mergeFrontMatterText,
     hashPlanBody,
-    normalizeTicketReferences,
     PLANS_DIR_NAME,
     COLLABORATION_FRONT_MATTER_KEYS,
     normalizeCollaborationFrontMatter,
 } from "@runwield/plans/format";
 
-import {
-    normalizeNonNegativeInteger,
-    normalizeOptionalBoolean,
-    normalizeStringList,
-} from "@runwield/plans/store-format";
+import { slugifyPlanTitle } from "@runwield/plans/store-format";
 
 import { saveLocalPlan, saveLocalPulledPlan } from "@runwield/plans/project-plan-authoring";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -104,7 +77,7 @@ import {
     updatePackageWorkflowMetadata,
 } from "@runwield/plans/lifecycle-metadata";
 
-import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
+import { mkdir as fsMkdir, stat as fsStat } from "node:fs/promises";
 
 /**
  * @module plan-store
@@ -120,7 +93,6 @@ import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from "node:f
 import { join } from "node:path";
 
 import { packageDocumentText } from "@runwield/plans/file-snapshots";
-import { toolRegistry } from "@runwield/tools";
 
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
@@ -180,269 +152,6 @@ function pickKnownPlanFrontMatter(attrs: PlanFrontMatterInput): PlanFrontMatterI
 }
 
 // ─── Save / Load / List ──────────────────────────────────────────────
-
-/**
- * Convert a title into a filesystem-safe plan-name segment.
- * @param {string} title
- * @returns {string}
- */
-function slugifyPlanTitle(title: string): string {
-    return String(title || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-}
-
-/**
- * @param {unknown} child
- * @returns {ChildFeaturePlanDescriptor}
- */
-function validateChildFeaturePlanDescriptor(child: ChildFeaturePlanDescriptor): ChildFeaturePlanDescriptor {
-    if (!child || typeof child !== "object") {
-        throw new Error("Child plan descriptor must be an object");
-    }
-
-    const descriptor = child;
-    if (typeof descriptor.title !== "string") throw new Error("Child plan title must be a string");
-    if (typeof descriptor.summary !== "string") throw new Error("Child plan summary must be a string");
-    if (!Array.isArray(descriptor.affectedPaths)) throw new Error("Child plan affectedPaths must be an array");
-    if (!Array.isArray(descriptor.dependencies)) throw new Error("Child plan dependencies must be an array");
-    if (typeof descriptor.content !== "string") throw new Error("Child plan content must be a string");
-
-    const rawOrder = Object.hasOwn(descriptor, "order") ? descriptor.order : descriptor.sequence;
-    const order = normalizeNonNegativeInteger(rawOrder);
-    if (rawOrder !== undefined && order === undefined) {
-        throw new Error(`Child plan order must be a non-negative integer: ${rawOrder}`);
-    }
-    descriptor.order = order;
-    if (Object.hasOwn(descriptor, "tickets")) {
-        descriptor.tickets = normalizeTicketReferences(descriptor.tickets) || [];
-    }
-
-    return descriptor;
-}
-
-/**
- * Resolve child names before writes so materialization and finalization lock the same files.
- * Exact descriptive names take precedence; unique legacy numbered names keep their identity.
- *
- * @param {string} cwd
- * @param {string} epicPlanName
- * @param {ChildFeaturePlanDescriptor[]} children
- * @returns {Promise<string[]>}
- */
-export async function resolveChildPlanNames(
-    cwd: string,
-    epicPlanName: string,
-    children: ChildFeaturePlanDescriptor[],
-): Promise<string[]> {
-    const { name: parent, segments } = canonicalizeStoredPlanName(epicPlanName);
-    if (segments.length !== 1) {
-        throw new Error(`Parent Epic plan name must be a top-level plan: ${epicPlanName}`);
-    }
-    if (!Array.isArray(children)) throw new Error("Child plans must be an array");
-    const existing = await listPlans(cwd);
-    const names = new Set(existing.map((plan) => plan.name));
-    const seen = new Set<string>();
-    return children.map((rawChild) => {
-        const child = validateChildFeaturePlanDescriptor(rawChild);
-        const slug = slugifyPlanTitle(child.title);
-        if (!slug) throw new Error(`Child plan title must produce a valid plan name: ${child.title}`);
-        let name = `${parent}/${slug}`;
-        if (!names.has(name)) {
-            const matches = existing.filter((plan) => {
-                const parts = plan.name.split("/");
-                return parts.length === 2 && parts[0] === parent && parts[1].replace(/^\d{2,}-/, "") === slug;
-            });
-            if (matches.length > 1) throw new Error(`Ambiguous legacy child plan name: ${name}`);
-            if (matches.length === 1) name = matches[0].name;
-        }
-        if (seen.has(name)) throw new Error(`Duplicate child plan name: ${name}`);
-        seen.add(name);
-        return name;
-    });
-}
-
-/**
- * Save draft child FEATURE plans below `docs/plans/<epicPlanName>/`.
- *
- * This helper intentionally overwrites existing draft files at the derived
- * child path. Conflict detection/finalization belongs to the Slicer flow that
- * promotes the decomposition, not to draft materialization.
- *
- * @param {string} cwd - Project root.
- * @param {string} epicPlanName - Parent Epic plan name.
- * @param {ChildFeaturePlanDescriptor[]} children - Child FEATURE descriptors.
- * @param {PlanWriteOptions} [options]
- * @returns {Promise<SavedChildFeaturePlan[]>}
- */
-export async function saveChildFeaturePlans(
-    cwd: string,
-    epicPlanName: string,
-    children: ChildFeaturePlanDescriptor[],
-    options: PlanWriteOptions = {},
-): Promise<SavedChildFeaturePlan[]> {
-    if (!currentPackageProject()) {
-        const owner = await inspectLocalHomeStore(cwd);
-        if (owner.kind === "local" || owner.kind === "empty")
-            return await withLocalProjectAction(cwd, () => saveChildFeaturePlans(cwd, epicPlanName, children, options));
-    }
-    if (currentPackageProject()) {
-        const { authorPackageChildren } = await import("./plan-store/children.ts");
-        return await authorPackageChildren(cwd, epicPlanName, children, options);
-    }
-    await prepareWorktreeRegistry(cwd);
-    const { name: parentPlanName, segments: parentSegments } = canonicalizeStoredPlanName(epicPlanName);
-    if (parentSegments.length !== 1) {
-        throw new Error(`Parent Epic plan name must be a top-level plan: ${epicPlanName}`);
-    }
-    if (!Array.isArray(children)) throw new Error("Child plans must be an array");
-
-    /** @type {Array<{ child: ChildFeaturePlanDescriptor, name: string, filePath: string }>} */
-    const validatedChildren: ValidatedChildPlan[] = [];
-    const childNames = await resolveChildPlanNames(cwd, parentPlanName, children);
-
-    for (const [index, rawChild] of children.entries()) {
-        const child = validateChildFeaturePlanDescriptor(rawChild);
-        const childPlanName = childNames[index];
-        const { name, path: filePath, segments } = storedCheckoutPlanLocation(cwd, childPlanName);
-        if (segments.length !== 2 || segments[0] !== parentPlanName) {
-            throw new Error(`Invalid child plan name: ${childPlanName}`);
-        }
-        const policy = resolvePlanExecutionPolicy({
-            classification: "PLANNED_CHANGE",
-            executionAgent: child.executionAgent,
-            collaborationRecommendation: child.collaborationRecommendation,
-            frontend: child.frontend,
-        });
-        if (!policy.ok) throw new Error(`Invalid child plan execution policy for ${child.title}: ${policy.error}`);
-        validatedChildren.push({ child, name, filePath });
-    }
-
-    /** @type {Map<string, ChildPlanWritePrecondition>} */
-    const writePreconditions: Map<string, ChildPlanWritePrecondition> = new Map();
-    for (const { name, filePath } of validatedChildren) {
-        let action: ChildPlanWritePrecondition["action"] = "created";
-        /** @type {string | undefined} */
-        let childExpectedRevision = options.expectedRevisions?.[name] || options.expectedRevision;
-        const observed = await inspectWritableCheckoutPlan(filePath, options);
-        const existingChild = observed.kind === "loaded" ? await loadPlanStrict(cwd, name) : observed;
-        if (existingChild.kind === "loaded") {
-            assertSharedPlanWriteAllowed(existingChild.attrs, options);
-            if (existingChild.attrs.status !== "draft") {
-                throw new Error(`Cannot regenerate non-draft child plan: ${name}`);
-            }
-            action = "updated";
-            childExpectedRevision = childExpectedRevision || existingChild.revision;
-            if (childExpectedRevision !== existingChild.revision) {
-                throw new StalePlanWriteError(childExpectedRevision, existingChild.revision);
-            }
-        } else if (existingChild.kind === "malformed") {
-            throw existingChild.error;
-        } else if (existingChild.kind !== "not_found") {
-            throw new PlanFileIssueError(
-                filePath,
-                existingChild.kind,
-                planIssueMessage(existingChild) || `Plan is not writable: ${filePath}`,
-            );
-        }
-        writePreconditions.set(name, {
-            action,
-            expectedRevision: childExpectedRevision,
-            planId: existingChild.kind === "loaded" ? existingChild.attrs.planId : undefined,
-        });
-    }
-
-    /** @type {SavedChildFeaturePlan[]} */
-    const results: SavedChildFeaturePlan[] = [];
-
-    for (const { child, name, filePath } of validatedChildren) {
-        const precondition = writePreconditions.get(name) || { action: /** @type {const} */ "created" };
-        const action = precondition.action;
-        const childExpectedRevision = precondition.expectedRevision;
-
-        const dependencies = normalizeStringList(child.dependencies) || [];
-        const affectedPaths = normalizeStringList(child.affectedPaths) || [];
-        const metadata: SavedChildFeaturePlan["metadata"] = {
-            classification: "PLANNED_CHANGE",
-            status: /** @type {const} */ "draft",
-            parentPlan: parentPlanName,
-            order: child.order,
-            affectedPaths,
-        };
-        if (precondition.planId) metadata.planId = precondition.planId;
-        const workKind = toolRegistry.get("triage_report").normalizeWorkKind(child.workKind);
-        if (workKind) metadata.workKind = workKind;
-        const policyResult = resolvePlanExecutionPolicy({
-            classification: "PLANNED_CHANGE",
-            executionAgent: child.executionAgent,
-            collaborationRecommendation: child.collaborationRecommendation,
-            frontend: child.frontend,
-        });
-        if (!policyResult.ok) throw new Error(policyResult.error);
-        const devServerCommand =
-            typeof child.devServerCommand === "string"
-                ? child.devServerCommand
-                : child.devServerCommand === null
-                  ? null
-                  : undefined;
-        const devServerUrl =
-            typeof child.devServerUrl === "string"
-                ? child.devServerUrl
-                : child.devServerUrl === null
-                  ? null
-                  : undefined;
-        const devServerHmr = child.devServerHmr === null ? null : normalizeOptionalBoolean(child.devServerHmr);
-        const worktreeBaseBranch =
-            typeof child.targetBranch === "string"
-                ? child.targetBranch
-                : typeof child.worktreeBaseBranch === "string"
-                  ? child.worktreeBaseBranch
-                  : child.worktreeBaseBranch === null
-                    ? null
-                    : undefined;
-        metadata.executionAgent = policyResult.policy.executionAgent;
-        if (policyResult.policy.executionAgent === "frontend-engineer") {
-            metadata.collaborationRecommendation = policyResult.policy.collaborationRecommendation;
-        }
-        if (devServerCommand !== undefined) metadata.devServerCommand = devServerCommand;
-        if (devServerUrl !== undefined) metadata.devServerUrl = devServerUrl;
-        if (devServerHmr !== undefined) metadata.devServerHmr = devServerHmr;
-        if (worktreeBaseBranch) metadata.targetBranch = worktreeBaseBranch;
-        if (Object.hasOwn(child, "tickets")) {
-            metadata.tickets = normalizeTicketReferences(child.tickets);
-        } else if (action === "updated") {
-            try {
-                const existing = currentPackageProject()
-                    ? (await loadPlan(cwd, name))?.attrs
-                    : parsePlanFrontMatter(await fsReadFile(filePath, "utf8")).attrs;
-                const tickets = normalizeTicketReferences(existing?.tickets);
-                if (tickets) metadata.tickets = tickets;
-            } catch {
-                // Best-effort preservation; savePlan will surface unreadable-file errors.
-            }
-        }
-        const { path, planId } = await saveRetainedCheckoutPlan(
-            cwd,
-            name,
-            child.content,
-            {
-                ...metadata,
-                summary: child.summary,
-                dependencies,
-                origin: "internal",
-            },
-            { ...options, expectedRevision: childExpectedRevision },
-        );
-        if (planId) metadata.planId = planId;
-        const result = { name, path, title: child.title, action, dependencies, metadata };
-        results.push(result);
-        await options.onChildPlanWritten?.(result);
-    }
-
-    return results;
-}
 
 /**
  * Save a plan to the plans directory with front matter.

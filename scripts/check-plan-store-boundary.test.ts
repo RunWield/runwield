@@ -361,7 +361,7 @@ test("checkout execution binding recovery has one Plans entry point", async () =
     deepEqual(Object.keys(execution.checkoutExecutionBindings), ["restoreNonGit", "reconcileWorktree"]);
 });
 
-test("the application facade keeps child receipts private and exposes the child authoring result type", () => {
+test("the application facade keeps child receipts and authoring private", () => {
     const facade = "src/plan-store/index.ts";
     const driver = 'from "@runwield/plans/operation-receipts";';
     for (const statement of [
@@ -370,7 +370,7 @@ test("the application facade keeps child receipts private and exposes the child 
         "export type { SavedChildFeaturePlan }",
     ])
         equal(inspectPlanStoreImports(facade, `${statement} ${driver}`).length, 1, statement);
-    equal(inspectPlanStoreImports(facade, 'export type { SavedChildFeaturePlan } from "./children.ts";').length, 0);
+    equal(inspectPlanStoreImports(facade, 'export type { SavedChildFeaturePlan } from "./children.ts";').length, 1);
 });
 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
@@ -1083,6 +1083,12 @@ test("checkout planning exports only deliberate operations to hosts", () => {
     }
 });
 
+test("checkout planning can persist legacy routing through the private retained writer", () => {
+    const source = 'import { updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";';
+    equal(inspectPlanStoreImports("packages/plans/checkout-planning.ts", source).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/unrelated.ts", source).length, 1);
+});
+
 test("Workspace consumers import moved checkout document types from the Plans owner", () => {
     const consumer = "src/ui/workspace/islands/PlanBodyEditor.tsx";
     const oldEntry = "../../../plan-store/index.ts";
@@ -1212,6 +1218,7 @@ test("retained execution document evidence has one Plans entry point", async () 
     deepEqual(Object.keys(checkoutExecutionDocuments), [
         "inspect",
         "materialize",
+        "resolveIndependentBase",
         "prepare",
         "restore",
         "prepareSetupLifecycleEvidence",
@@ -1381,4 +1388,21 @@ test("checkout Plan review exposes decisions and approval checks through one Pla
         "readExecutionEvidence",
         "controllerEvidenceFor",
     ]);
+});
+
+test("Epic draft materialization and finalization use the Plans entry point", () => {
+    const file = "packages/session-runtime/slicer.ts";
+    const entry = "@runwield/plans/checkout-epic-decomposition";
+    equal(inspectPlanStoreImports(file, `import { checkoutEpicDecomposition } from "${entry}";`).length, 0);
+    for (const source of [
+        `export { checkoutEpicDecomposition } from "${entry}";`,
+        `import { authorPackageChildren } from "${entry}";`,
+        'import { checkoutEpicDecomposition } from "../plans/checkout-epic-decomposition.ts";',
+        'import { decompositionChildren } from "../plans/decomposition-children.ts";',
+        'import { saveChildFeaturePlans } from "../../src/plan-store/index.ts";',
+        'import { saveChildFeaturePlans } from "../../src/plan-store/children.ts";',
+        'import { runEpicDecompositionFinalizeTransition } from "@runwield/plans/checkout-transitions";',
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
 });

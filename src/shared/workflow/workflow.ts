@@ -10,14 +10,6 @@ import {
     executePreparedPlanSegmentHandoff as executePreparedPlanSegmentHandoffImpl,
 } from "./plan-executor.ts";
 
-// Slicer-facing helpers are re-exported from the workflow facade for callers that should not import submodules.
-export {
-    beginSlicerContextPhase,
-    createSlicerFinalizeTool,
-    materializeSlicerDraft,
-    openSlicerDecomposition,
-    runSlicerAgent,
-} from "./workflow-slicer.ts";
 export {
     readLatestPlanOutcome,
     readLatestReviewOutcome,

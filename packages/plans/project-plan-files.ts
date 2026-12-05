@@ -227,6 +227,7 @@ async function prepareWorkflowUpdate(
         "order",
         "frontend",
         "devServerHmr",
+        "inheritEpicTargetBranch",
         "tickets",
         "supersedes",
         "planDeviations",

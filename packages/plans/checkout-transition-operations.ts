@@ -1,6 +1,5 @@
 export {
     recordPlanHumanReview,
-    runEpicDecompositionFinalizeTransition,
     runExecutionPreparationTransition,
     runRecoveryTransition,
     writePlanDocumentAndController,

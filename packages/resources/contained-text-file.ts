@@ -244,6 +244,7 @@ interface CopyCleanupJournal {
     parent: string;
     original: string;
     settled: boolean;
+    preservedIdentity?: string;
 }
 export interface RetainedContainedCopy {
     path: string;
@@ -268,7 +269,8 @@ function copyJournal(location: string, path: string, digest: string): CopyCleanu
         !/^[a-f0-9-]{36}$/.test(entry.stageId) ||
         !entry.original ||
         !entry.parent ||
-        typeof entry.settled !== "boolean"
+        typeof entry.settled !== "boolean" ||
+        (entry.preservedIdentity !== undefined && typeof entry.preservedIdentity !== "string")
     )
         throw denied();
     return entry;
@@ -327,15 +329,22 @@ export async function moveContainedFile(fromRoot: string, source: string, toRoot
     }
 }
 
+interface RemoveContainedCopyOptions {
+    signal?: AbortSignal;
+    expectedIdentity?: string;
+    /** Optional copy cleanup may finish if the native move leaves the original in place. */
+    leaveUndetachedCopy?: boolean;
+}
+
 /** Keep the validated parent open so removal never resolves its ancestors again. */
 export async function removeContainedCopy(
     root: string,
     path: string,
     digest: string,
     journalPath: string,
-    signal?: AbortSignal,
-    expectedIdentity?: string,
+    options: RemoveContainedCopyOptions = {},
 ): Promise<RetainedContainedCopy | undefined> {
+    const { signal, expectedIdentity, leaveUndetachedCopy } = options;
     signal?.throwIfAborted();
     if (!isPathInside(path, root) || path.includes("\0") || !/^[a-f0-9]{64}$/.test(digest)) throw denied();
     if (platform === "win32") {
@@ -412,15 +421,15 @@ export async function removeContainedCopy(
         };
 
         if (journal.settled) {
-            const saved = inspectCopy(staged, stagePath, journal.original);
+            const saved = inspectCopy(staged, stagePath, journal.preservedIdentity ?? journal.original);
             return saved && retainedCopy(saved.identity);
         }
         if (!lstatSync(stagePath, { throwIfNoEntry: false }) && inspectCopy(name, path, journal.original)?.unchanged) {
-            if (
-                descriptorPath(parent.fd) !== dirname(path) ||
-                rename(parent.fd, name, parent.fd, staged, exclusive) !== 0
-            ) {
-                // The copy is still in place. Only a detached file needs recovery.
+            if (descriptorPath(parent.fd) !== dirname(path)) throw denied();
+            if (rename(parent.fd, name, parent.fd, staged, exclusive) !== 0) {
+                if (inspectCopy(name, path, journal.original)?.unchanged && !leaveUndetachedCopy)
+                    throw new Error("Could not detach the checked copy.");
+                // No copy was detached. The original remains with its owner.
                 writeJsonAtomically(journalPath, { ...journal, settled: true });
                 return;
             }
@@ -429,8 +438,8 @@ export async function removeContainedCopy(
 
         let preserved: RetainedContainedCopy | undefined;
         if (descriptorPath(parent.fd) !== dirname(path)) throw denied();
-        const detached = inspectCopy(staged, stagePath, journal.original);
-        if (detached?.unchanged) {
+        const detached = inspectCopy(staged, stagePath);
+        if (detached?.identity === journal.original && detached.unchanged) {
             // POSIX lets an existing writer keep using its descriptor after this check and unlink.
             if (api.unlinkat(parent.fd, staged, 0) !== 0) throw denied();
         } else if (detached && rename(parent.fd, staged, parent.fd, name, exclusive) !== 0) {
@@ -439,7 +448,7 @@ export async function removeContainedCopy(
             preserved = retainedCopy(detached.identity);
         }
         fsyncSync(parent.fd);
-        writeJsonAtomically(journalPath, { ...journal, settled: true });
+        writeJsonAtomically(journalPath, { ...journal, settled: true, preservedIdentity: preserved?.identity });
         return preserved;
     } finally {
         await parent.close();
