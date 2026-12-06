@@ -8,6 +8,7 @@ import {
 } from "@runwield/projects";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { deepEqual, equal, notEqual, ok, match } from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile, readdir, lstat, realpath } from "node:fs/promises";
@@ -137,6 +138,61 @@ test("linked worktrees and subdirectories share Project and repository IDs with 
         await assertStoredBinding(f.home, first, [f.root, linked], [first, second]);
     } finally {
         await rm(linked, { recursive: true, force: true });
+        await f.close();
+    }
+});
+
+test("inspecting a Project tolerates a sibling worktree retiring after its ID file was found", async () => {
+    const f = await environment();
+    const linked = join(f.home, "retiring");
+    try {
+        const primary = admitted(await projects.checkout.admit(f.root, { context: f.context }));
+        await git(f.root, ["worktree", "add", "-b", "retiring", linked]);
+        admitted(await projects.checkout.admit(linked, { context: f.context }));
+        const admin = await realpath(await git(linked, ["rev-parse", "--absolute-git-dir"]));
+        const marker = join(admin, "runwield-checkout-id");
+        const markerBytes = await readFile(marker);
+        await writeFile(marker, "malformed checkout ID\n");
+        const malformed = projects.checkout.inspect(f.root, { context: f.context });
+        ok(malformed.kind === "invalid", JSON.stringify(malformed));
+        match(malformed.message, /Invalid checkout ID/);
+        await writeFile(marker, markerBytes);
+
+        const input = {
+            entry: new URL("./index.ts", import.meta.url).href,
+            root: f.root,
+            linked,
+            marker,
+            context: f.context,
+            primary,
+        };
+        // The child installs the filesystem interceptor before evaluating Project identity.
+        execFileSync(process.execPath, [
+            "--eval",
+            `
+import { execFileSync } from "node:child_process";
+import { deepEqual, equal, ok } from "node:assert/strict";
+const fs = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const { entry, root, linked, marker, context, primary } = ${JSON.stringify(input)};
+const readFileSync = fs.readFileSync;
+let retired = false;
+fs.readFileSync = (path, ...args) => {
+    if (path === marker) {
+        execFileSync("git", ["-C", root, "worktree", "remove", linked]);
+        retired = true;
+    }
+    return readFileSync(path, ...args);
+};
+syncBuiltinESMExports();
+const { projects } = await import(entry);
+const result = projects.checkout.inspect(root, { context });
+ok(retired, "Git must retire the sibling between finding and opening its ID file: " + JSON.stringify(result));
+equal(result.kind, "existing", result.message);
+deepEqual(result.identity, primary);
+`,
+        ]);
+    } finally {
         await f.close();
     }
 });
