@@ -275,6 +275,8 @@ export interface GoldenSeedActiveWorktreeAction {
     planName?: string;
     registryStatus?: NonNullable<PlanFrontMatter["worktreeStatus"]>;
     rememberedValidationPhase?: ValidationPhaseName;
+    /** The remembered checkpoint waits for a CI repair whose process ended. */
+    interruptedCiRepair?: boolean;
     status?: PlanStatus;
 }
 
@@ -2855,7 +2857,15 @@ async function runComposedTuiScenarioInScope(
                                       generation: `golden-${planName}-remembered-phase`,
                                       expectedStatus: rememberedStatus,
                                       nextPhase: rememberedValidationPhase,
-                                      state: "paused",
+                                      ...(typed.interruptedCiRepair
+                                          ? {
+                                                state: "awaiting_repair",
+                                                repairKind: "ci",
+                                                repairGeneration: `golden-${planName}-lost-ci-repair`,
+                                                ownerPid: 1,
+                                                ownerHostname: "golden-lost-host",
+                                            }
+                                          : { state: "paused" }),
                                       updatedAt: new Date().toISOString(),
                                   },
                               }
