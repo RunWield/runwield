@@ -36,7 +36,7 @@ test("cold Attached MCP lists tools and serves instructions without loading nati
 import { plugin } from "bun";
 import { appendFileSync, readFileSync } from "node:fs";
 plugin({ name: "guard-cold-attached-imports", setup(build) {
-    build.onLoad({ filter: /\/src\/attached\/mcp\.ts$/ }, ({ path }) => {
+    build.onLoad({ filter: /\/apps\/cli\/cmd\/attached\/mcp\.ts$/ }, ({ path }) => {
         appendFileSync(${JSON.stringify(loads)}, "mcp\n");
         return { contents: readFileSync(path, "utf8"), loader: "ts" };
     });
