@@ -2,7 +2,7 @@ import { versions } from "node:process";
 import { isStandaloneExecutable } from "../../shared/runtime-identity.ts";
 import { Worker } from "node:worker_threads";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
-import { encodeCreatedImage } from "../../shared/image-generation.ts";
+import { encodeCreatedImage } from "@runwield/session-runtime/host/native-images";
 
 interface ResizeWorkerResponse {
     error?: string;
@@ -22,7 +22,9 @@ async function checkBunWorker(bytes: Uint8Array): Promise<void> {
             worker.postMessage({ inputBytes: bytes, mimeType: "image/png", options: { maxWidth: 2, maxHeight: 2 } });
         });
         if (
-            response.error || response.result?.width !== 2 || response.result.height !== 1 ||
+            response.error ||
+            response.result?.width !== 2 ||
+            response.result.height !== 1 ||
             !response.result.wasResized
         ) {
             throw new Error(`Packaged Bun image worker failed: ${response.error || "invalid resize response"}`);
@@ -41,8 +43,12 @@ export async function checkPackagedImageResize(): Promise<void> {
     if (versions.bun && isStandaloneExecutable()) await checkBunWorker(bytes);
     const result = await resizeImage(bytes, "image/png", { maxWidth: 2, maxHeight: 2 });
     if (
-        !result?.wasResized || result.originalWidth !== 4 || result.originalHeight !== 2 ||
-        result.width !== 2 || result.height !== 1 || !result.data
+        !result?.wasResized ||
+        result.originalWidth !== 4 ||
+        result.originalHeight !== 2 ||
+        result.width !== 2 ||
+        result.height !== 1 ||
+        !result.data
     ) {
         throw new Error("Packaged image resize did not resize the fixture from 4x2 to 2x1.");
     }

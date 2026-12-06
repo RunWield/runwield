@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { createSetSessionNameTool } from "../set-session-name.ts";
+import { createSetSessionNameTool } from "@runwield/session-runtime/host/native-tools/set-session-name";
 
 interface CapturedRuntimeEvent {
     type?: string;

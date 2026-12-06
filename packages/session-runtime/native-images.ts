@@ -7,7 +7,7 @@ import {
     rm as fsRm,
     stat as fsStat,
 } from "node:fs/promises";
-import { loadPhoton } from "./photon-loader.ts";
+import { loadPhoton } from "./native-images/photon-loader.ts";
 import { Buffer } from "node:buffer";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { getImageDimensions } from "@earendil-works/pi-tui";
@@ -17,12 +17,12 @@ import { codingAgent, type GeneratedImage } from "@runwield/pi-ai/coding-agent";
 import type { TurnImage } from "@runwield/pi-ai/turn";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/models";
-import { resolveImageGenerationSettings } from "./image-generation-settings.ts";
+import { resolveImageGenerationSettings } from "./native-images/settings.ts";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
-import { generateCodexImage } from "./image-generation/codex.ts";
-import { generateOpenCodeImage } from "./image-generation/opencode.ts";
-import { remotePersonalResourcesActive } from "./remote/personal-resources.ts";
+import { generateCodexImage } from "./native-images/codex.ts";
+import { generateOpenCodeImage } from "./native-images/opencode.ts";
+import { remotePersonalResourcesActive } from "@runwield/resources/personal";
 
 interface CreateImageRequest {
     cwd: string;

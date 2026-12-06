@@ -34,7 +34,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { switchActiveAgent } from "../session/agent-switching.ts";
-import { runRootTurn } from "../session/session.ts";
+import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 import {
     emitHostedSessionRuntimeEvent,

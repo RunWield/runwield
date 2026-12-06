@@ -5,9 +5,9 @@ import { readFile as fsReadFile, realpath as fsRealpath, rm as fsRm, stat as fsS
 import { Buffer } from "node:buffer";
 import { isAbsolute, join, relative } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { getHomeDir } from "../../constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { spawnForegroundProcess } from "@runwield/resources/process";
-import type { ImageGenerationSettings } from "../image-generation-settings.ts";
+import type { ImageGenerationSettings } from "./settings.ts";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import { resolveCodexExecutable } from "./codex-executable.ts";
 

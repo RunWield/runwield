@@ -1,6 +1,6 @@
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { HostedSession } from "../hosted-session.ts";
 import { checkBashCommand, describeBashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 

@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory 
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession, runRootTurn } from "./session.ts";
+import { ensureRootAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";
 
 function makeWarmingEligible(session: AgentSession) {
     const model = session.model;

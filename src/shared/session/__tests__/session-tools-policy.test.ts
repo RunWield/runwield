@@ -1,7 +1,7 @@
 import type { WorkRecordAccessMode } from "@runwield/plans/work-records";
 import type { TextContent } from "@earendil-works/pi-ai/compat";
-import type { createSetSessionNameTool } from "../../../tools/set-session-name.ts";
-import type { createBackgroundTaskTool } from "../../../tools/background-task.ts";
+import type { createSetSessionNameTool } from "@runwield/session-runtime/host/native-tools/set-session-name";
+import type { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import { AgentSession, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type DelegatedSubAgentDefinitionId } from "@runwield/agents";
@@ -35,7 +35,11 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withProcessGlobalTestLock } from "../../../testing/process-global-lock.ts";
 import { __resetSettingsForTests, getSettingsManager } from "@runwield/pi-ai/settings";
 import { HostedSession, type HostedRuntimeEventObservation } from "@runwield/session-runtime/host";
-import { buildAgentSession, buildExecutionSession, composeClaudeCliBridgedTools } from "../session.ts";
+import {
+    buildAgentSession,
+    buildExecutionSession,
+    composeClaudeCliBridgedTools,
+} from "@runwield/session-runtime/host/native-session";
 import { resolveEffectiveSessionToolNames } from "@runwield/session-runtime/host/native-system-prompt";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
@@ -1048,7 +1052,7 @@ test("Guide bash policy reaches Pi and background tools and refreshes after root
     await withProcessGlobalTestLock(async () => {
         const originalHome = process.env["HOME"];
         const cwd = await fsMkdtemp(join(tmpdir(), "runwield-guide-bash-policy-"));
-        const { ensureRootAgentSession } = await import("../session.ts");
+        const { ensureRootAgentSession } = await import("@runwield/session-runtime/host/native-session");
         const overrideDir = join(cwd, ".wld", "agents");
         const overridePath = join(overrideDir, "guide.md");
         const hostedSession = new HostedSession({ id: "guide-bash-policy", cwd });

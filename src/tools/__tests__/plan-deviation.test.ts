@@ -12,7 +12,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 
-import { createPlanDeviationTool } from "../plan-deviation.ts";
+import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 
 type PlanDeviationTool = ReturnType<typeof createPlanDeviationTool>;
 type PlanDeviationToolContext = Parameters<PlanDeviationTool["execute"]>[4];

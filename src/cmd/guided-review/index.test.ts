@@ -215,8 +215,8 @@ test("in-memory Guided Review resolves the native Guide and reports usage withou
     });
 });
 
-test("the public native Agent turn entry leaves application Session builders unloaded", async () => {
-    const builderUrl = new URL("../../shared/session/session.ts", import.meta.url);
+test("importing the public native Agent turn entry leaves Session composition unloaded", async () => {
+    const builderUrl = new URL("../../../packages/session-runtime/native-session.ts", import.meta.url);
     const builderPath = await realpath(builderUrl);
     const cwd = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -232,9 +232,9 @@ import { readFileSync, realpathSync, writeSync } from "node:fs";
 import process from "node:process";
 let loads = 0;
 plugin({
-    name: "count-application-session-loads",
+    name: "count-native-session-loads",
     setup(build) {
-        build.onLoad({ filter: /session[.]ts$/ }, ({ path }) => {
+        build.onLoad({ filter: /native-session[.]ts$/ }, ({ path }) => {
             if (realpathSync(path) === ${JSON.stringify(builderPath)}) loads++;
             return { contents: readFileSync(path, "utf8"), loader: "ts" };
         });
@@ -244,8 +244,8 @@ process.on("exit", () => writeSync(1, String(loads)));
 const turns = await import("@runwield/session-runtime/host/native-agent-turns");
 if (typeof turns.runIsolatedAgentSession !== "function") throw new Error("Native turn host entry failed to load");
 if (${loadBuilder}) {
-    const builder = await import(${JSON.stringify(builderUrl.href)});
-    if (typeof builder.buildAgentSession !== "function") throw new Error("Application Session builder failed to load");
+    const builder = await import("@runwield/session-runtime/host/native-session");
+    if (typeof builder.buildAgentSession !== "function") throw new Error("Native Session composition failed to load");
 }`,
             ],
         });

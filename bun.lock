@@ -242,6 +242,7 @@
         "@runwield/session-files": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "@silvia-odwyer/photon-node": "0.3.4",
         "typebox": "1.4.7",
       },
     },

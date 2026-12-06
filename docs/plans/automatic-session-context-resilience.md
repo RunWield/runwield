@@ -8,7 +8,7 @@ affectedPaths:
     - "deno.lock"
     - "src/shared/session/session-context-resilience.ts"
     - "src/shared/session/session-context-resilience.test.js"
-    - "src/shared/session/session.ts"
+    - "packages/session-runtime/native-session.ts"
     - "src/shared/session/session-prompt.test.ts"
     - "packages/session-runtime/native-session-events.test.ts"
     - "packages/session-runtime/hosted-session.ts"
@@ -25,7 +25,7 @@ affectedPaths:
     - "src/shared/session/root-workflow-turn.ts"
     - "packages/session-runtime/request-attempts.ts"
     - "src/shared/session/background-tasks.ts"
-    - "src/tools/delegate-agent.ts"
+    - "packages/session-runtime/native-tools/delegate-agent.ts"
     - "src/tools/__tests__/delegate-agent.test.ts"
     - "src/cmd/compact/index.ts"
     - "src/cmd/compact/index.test.ts"
@@ -299,7 +299,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   shared arbiter, useful recovery, early disarm, failure pause, and public Pi continuation.
 - `src/shared/session/session-context-resilience.test.js` — characterize the released public Pi contract and cover the
   policy, state machine, long autonomous run, compaction serialization, queue ordering, continuation, pause, and re-arm.
-- `src/shared/session/session.ts` — replace private compaction calls and Engineer wrappers with one public-policy path
+- `packages/session-runtime/native-session.ts` — replace private compaction calls and Engineer wrappers with one public-policy path
   for root, foreground isolated, and background Pi turns. Preserve checkpoint/request snapshots and prepared prompt
   estimation. Classify pause before backend-failure recording; leave non-Pi backend dispatch unchanged.
 - `src/shared/session/session-prompt.test.ts` — verify pre-request estimation, fail-before-provider behavior, internal
@@ -329,7 +329,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   generating a second request. Preserve legacy attempt records and genuine backend-failure continuation.
 - `src/shared/session/segment-rollover.test.ts` and execution/repair handoff tests — verify predecessor suppression and
   clean successor health through real workflow boundaries.
-- `src/tools/delegate-agent.ts`, `src/shared/session/background-tasks.ts`, and background task tests — map foreground
+- `packages/session-runtime/native-tools/delegate-agent.ts`, `src/shared/session/background-tasks.ts`, and background task tests — map foreground
   and background pause outcomes through their different existing settlement paths. Do not present partial output as
   successful work.
 - `src/tools/__tests__/delegate-agent.test.ts` — verify delegated Agent cancellation and context pause preserve tool
@@ -365,7 +365,7 @@ Existing functions, modules, or patterns to reuse:
 - `@earendil-works/pi-coding-agent` and `pi-agent-core` — characterize current public `finishTurn`, recovery events,
   model-effective settings, `shouldCompact()`, projected context, and compaction/continuation operations. Reuse Pi's
   summaries and transcript format; do not infer missing behavior from hook names.
-- `src/shared/session/session.ts` — reuse prepared User Request token estimation, Agent Session metadata, and
+- `packages/session-runtime/native-session.ts` — reuse prepared User Request token estimation, Agent Session metadata, and
   subscription lifecycle while moving compaction policy out of this broad module.
 - `packages/session-runtime/events.ts` — reuse fail-fast canonical event creation so TUI and ACP remain
   sibling consumers of one semantic contract.

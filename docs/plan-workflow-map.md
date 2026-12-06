@@ -231,8 +231,8 @@ Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
 [execution start](../packages/workflow/execution-start.ts),
 [execution runner](../src/shared/workflow/engineer-runner.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
-[task_completed](../src/tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
-[Plan Deviation tool](../src/tools/plan-deviation.ts),
+[task_completed](../packages/session-runtime/native-tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
+[Plan Deviation tool](../packages/session-runtime/native-tools/plan-deviation.ts),
 [execution ownership and collaboration](../packages/workflow/execution-roles.ts).
 
 ## V0 — Validation owner and resume dispatch
@@ -688,7 +688,7 @@ Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts
 Sources: [tool events](../packages/workflow/events.ts),
 [Claude MCP bridge](plans/runwield-package-architecture/session-mcp-turn.md),
 [Claude execution](plans/runwield-package-architecture/session-claude-cli-execution.md),
-[delegation](../src/tools/delegate-agent.ts), [interview](../packages/session-runtime/user-interview-tool.ts),
+[delegation](../packages/session-runtime/native-tools/delegate-agent.ts), [interview](../packages/session-runtime/user-interview-tool.ts),
 [Init command](../src/tools/init-verification-command.ts).
 
 ## Maintaining this map

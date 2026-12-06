@@ -65,7 +65,6 @@ interface ModuleDependency {
     line: number;
     typeOnly?: boolean;
     browser?: boolean;
-    deferredNativeAgentBuilder?: boolean;
 }
 
 // Add each package here once its code and tests can run without importing root src/.
@@ -626,11 +625,61 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
     const nativeAgentTurnsEntry = "@runwield/session-runtime/host/native-agent-turns";
-    const nativeAgentBuilderSpecifier = "../../src/shared/session/session.ts";
-    const nativeAgentBuilderFile = join(rootSource, "shared", "session", "session.ts");
+    const nativeSessionEntry = "@runwield/session-runtime/host/native-session";
     const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
     const nativePlanSubmissionEntry = "@runwield/session-runtime/host/plan-submission";
+    const nativeToolNames = [
+        "artifact-written",
+        "background-task",
+        "create-image",
+        "delegate-agent",
+        "multi-file-edit",
+        "plan-deviation",
+        "see-image",
+        "set-session-name",
+        "task-completed",
+        "triage-report",
+        "work-record-read",
+        "work-record-search",
+    ];
     const relocatedHostFiles = [
+        {
+            paths: ["shared/session/session"],
+            entry: nativeSessionEntry,
+            ownerPath: "packages/session-runtime/native-session.ts",
+        },
+        ...nativeToolNames.map((tool) => ({
+            paths: [`tools/${tool === "multi-file-edit" ? "multi_file_edit" : tool}`],
+            entry: ["artifact-written", "create-image"].includes(tool)
+                ? nativeSessionEntry
+                : `@runwield/session-runtime/host/native-tools/${tool}`,
+            ownerPath: `packages/session-runtime/native-tools/${tool}.ts`,
+        })),
+        {
+            paths: ["shared/image-generation"],
+            entry: "@runwield/session-runtime/host/native-images",
+            ownerPath: "packages/session-runtime/native-images.ts",
+        },
+        {
+            paths: ["shared/image-generation-settings"],
+            entry: "@runwield/session-runtime/host/native-images/settings",
+            ownerPath: "packages/session-runtime/native-images/settings.ts",
+        },
+        {
+            paths: ["shared/image-generation/codex-executable"],
+            entry: "@runwield/session-runtime/host/native-images/codex-executable",
+            ownerPath: "packages/session-runtime/native-images/codex-executable.ts",
+        },
+        {
+            paths: ["plan-store/agent-files"],
+            entry: "@runwield/plans/agent-files",
+            ownerPath: "packages/plans/agent-files.ts",
+        },
+        {
+            paths: ["shared/work-records/result-format"],
+            entry: "@runwield/plans/work-record-result-format",
+            ownerPath: "packages/plans/work-record-result-format.ts",
+        },
         {
             paths: [
                 "tools/plan-written",
@@ -761,6 +810,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         Boolean(nativePlanSubmissionDirectory && contains(nativePlanSubmissionDirectory, file));
     const userInterviewEntry = session && join(session.directory, "user-interview-tool.ts");
     const nativeAgentTurnsFile = session && join(session.directory, "native-agent-turns.ts");
+    const nativeSessionFile = session && join(session.directory, "native-session.ts");
+    const nativeCompositionPaths = session
+        ? ["native-session.ts", "native-tools", "native-images.ts", "native-images"].map((file) =>
+              join(session.directory, file),
+          )
+        : [];
+    const isNativeCompositionFile = (file: string) =>
+        nativeCompositionPaths.some((path) => path === file || contains(path, file));
     const nativeAgentTurnSupportFiles = new Set(
         session && ["native-pi-prompt.ts", "execution-backend.ts"].map((file) => join(session.directory, file)),
     );
@@ -961,7 +1018,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         }
         const nativeImports: PackageDiagnostic[] = [];
         const edges = new Map<string, ModuleDependency>();
-        let sawNativeAgentBuilder = false;
         for (const reference of references.sort((left, right) => left.offset - right.offset)) {
             const { specifier, reexport, offset, typeOnly } = reference;
             const browser = !astro || reference.browser === true;
@@ -1171,24 +1227,25 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ) {
                 diagnostics.push({ file, line, message: `Import from ${nativeAgentTurnsEntry}.` });
             }
-            let deferredNativeAgentBuilder = false;
+            if (
+                nativeSessionFile &&
+                nativeEpicGateFiles.has(importer) &&
+                destinations.includes(nativeSessionFile) &&
+                specifier !== nativeSessionEntry
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${nativeSessionEntry}.` });
+            }
             if (
                 importer === nativeAgentTurnsFile &&
-                destinations.some((destination) => contains(rootSource, destination))
+                destinations.some(isNativeCompositionFile) &&
+                !typeOnly &&
+                (!reference.deferredImport || specifier !== nativeSessionEntry)
             ) {
-                deferredNativeAgentBuilder =
-                    !sawNativeAgentBuilder &&
-                    specifier === nativeAgentBuilderSpecifier &&
-                    reference.deferredImport === true &&
-                    !reexport &&
-                    actual === nativeAgentBuilderFile;
-                if (deferredNativeAgentBuilder) sawNativeAgentBuilder = true;
-                else
-                    diagnostics.push({
-                        file,
-                        line,
-                        message: "Native Agent turns may use one dynamic import of the application Session builders.",
-                    });
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Native Agent turns load Session composition on invocation.",
+                });
             }
             if (browser && !typeOnly) {
                 const path = specifier.split(/[?#]/)[0];
@@ -1298,6 +1355,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         file,
                         line,
                         message: "Native Agent turns are available only to native Session hosts.",
+                    });
+                }
+                if (destinations.some(isNativeCompositionFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Native Session composition is available only to native Session hosts.",
                     });
                 }
                 if (destinations.some(isNativePlanSubmissionFile)) {
@@ -1442,20 +1506,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             }
             for (const destination of destinations) {
                 const existing = edges.get(destination);
-                const builderBridge = deferredNativeAgentBuilder && destination === nativeAgentBuilderFile;
-                if (
-                    !existing ||
-                    (existing.typeOnly && !typeOnly) ||
-                    (!existing.browser && browser && !typeOnly) ||
-                    (existing.deferredNativeAgentBuilder && !builderBridge && !typeOnly)
-                ) {
+                if (!existing || (existing.typeOnly && !typeOnly) || (!existing.browser && browser && !typeOnly)) {
                     edges.set(destination, {
                         importer,
                         target: destination,
                         line,
                         typeOnly,
                         browser,
-                        deferredNativeAgentBuilder: builderBridge,
                     });
                 }
             }
@@ -1489,6 +1546,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !isNativePiHookFile(target) &&
                     !isNativeFileShellFile(target) &&
                     target !== nativeAgentTurnsFile &&
+                    !isNativeCompositionFile(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1566,15 +1624,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         ? [join(workflow.directory, "checkout.ts"), join(workflow.directory, "publication-runtime.ts")]
                         : []),
                 ]);
-                const nativeTurnDependencies = new Map(fileDependencies);
-                if (nativeAgentTurnsFile) {
-                    nativeTurnDependencies.set(
-                        nativeAgentTurnsFile,
-                        (fileDependencies.get(nativeAgentTurnsFile) ?? []).filter(
-                            (edge) => !edge.deferredNativeAgentBuilder,
-                        ),
-                    );
-                }
                 const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));
                 for (const file of productionFiles) {
                     for (const { target } of fileDependencies.get(file) ?? []) {
@@ -1586,14 +1635,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 const runtimeDependencies = new Map(
                     [...fileDependencies].map(([file, edges]) => [file, edges.filter((edge) => !edge.typeOnly)]),
                 );
-                const nativeEpicGateDependencies = new Map(runtimeDependencies);
-                if (nativeAgentTurnsFile) {
-                    // The native builder extraction will remove this one deferred application edge.
-                    nativeEpicGateDependencies.set(
-                        nativeAgentTurnsFile,
-                        (nativeTurnDependencies.get(nativeAgentTurnsFile) ?? []).filter((edge) => !edge.typeOnly),
-                    );
-                }
+                // A type reference to an existing host contract does not load its managed implementation.
+                const nativeBuilderDependencies = new Map(
+                    [...fileDependencies].map(([file, edges]) => [
+                        file,
+                        edges.filter(({ target, typeOnly }) => !typeOnly || !nativeHostDependencies.has(target)),
+                    ]),
+                );
                 const sshDirectory = join(boundary.directory, "remote");
                 const sshEntries = files.filter(
                     (file) => file === join(boundary.directory, "remote.ts") || contains(sshDirectory, file),
@@ -1713,17 +1761,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         root,
                         rootSource,
                         boundary,
-                        files.filter((file) => file === nativeAgentTurnsFile),
-                        nativeTurnDependencies,
-                        (target) => !nativeHostDependencies.has(target) && !nativeAgentTurnSupportFiles.has(target),
+                        files.filter((file) => file === nativeAgentTurnsFile || isNativeCompositionFile(file)),
+                        nativeBuilderDependencies,
+                        (target) => !nativeAgentTurnSupportFiles.has(target),
                     ),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
                         boundary,
                         files.filter((file) => nativeAgentTurnSupportFiles.has(file)),
-                        fileDependencies,
-                        (target) => !nativeHostDependencies.has(target),
+                        nativeBuilderDependencies,
                     ),
                     ...(nativeAgentTurnsFile
                         ? checkRootSourceDependencies(
@@ -1736,6 +1783,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               "native Agent turns",
                           )
                         : []),
+                    ...nativeCompositionPaths.flatMap((target) =>
+                        checkRootSourceDependencies(
+                            root,
+                            target,
+                            boundary,
+                            leanSessionEntries,
+                            runtimeDependencies,
+                            () => true,
+                            "native Session composition",
+                        ),
+                    ),
                     ...(userInterviewEntry
                         ? checkRootSourceDependencies(
                               root,
@@ -1819,7 +1877,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         rootSource,
                         boundary,
                         files.filter((file) => nativeEpicGateFiles.has(file)),
-                        nativeEpicGateDependencies,
+                        runtimeDependencies,
                     ),
                     ...checkRootSourceDependencies(
                         root,

@@ -14,7 +14,7 @@ import { parseProviderModel } from "@runwield/pi-ai";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { createSeeImageTool } from "../../tools/see-image.ts";
+import { createSeeImageTool } from "@runwield/session-runtime/host/native-tools/see-image";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import {
     getPackagePromptTemplatePaths,

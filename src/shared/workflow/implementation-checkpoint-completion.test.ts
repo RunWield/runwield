@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { type ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 
-import { createTaskCompletedTool } from "../../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SavedExecutionOriginError } from "@runwield/workflow";
 import { claimPendingTaskCompletion, listPendingTaskCompletions } from "@runwield/workflow/completion-outbox";

@@ -34,12 +34,15 @@ import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { createImage } from "../shared/image-generation.ts";
+import { createImage } from "@runwield/session-runtime/host/native-images";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
-import { buildAgentSession, composeClaudeCliBridgedTools } from "../shared/session/session.ts";
+import { buildAgentSession, composeClaudeCliBridgedTools } from "@runwield/session-runtime/host/native-session";
 import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
-import { resolveImageGenerationSettings, type ImageGenerationSettings } from "../shared/image-generation-settings.ts";
-import { resolveDelegatedToolNames } from "./delegate-agent.ts";
+import {
+    resolveImageGenerationSettings,
+    type ImageGenerationSettings,
+} from "@runwield/session-runtime/host/native-images/settings";
+import { resolveDelegatedToolNames } from "@runwield/session-runtime/host/native-tools/delegate-agent";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==";
 const MODEL = "openrouter/google/gemini-3.1-flash-image";

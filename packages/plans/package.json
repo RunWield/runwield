@@ -99,6 +99,8 @@
         "./catalog-lifecycle": "./catalog-lifecycle.ts",
         "./controller-state": "./controller-state.ts",
         "./work-records": "./work-records.ts",
+        "./agent-files": "./agent-files.ts",
+        "./work-record-result-format": "./work-record-result-format.ts",
         "./work-record-index": "./work-record-index.ts",
         "./work-record-mnemoteca": "./work-record-mnemoteca.ts",
         "./work-record-files": "./work-record-files.ts",

@@ -1,3 +1,4 @@
+import { operatePlanFile } from "@runwield/plans/agent-files";
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
@@ -51,7 +52,6 @@ import {
     clearPlanCollaborationMetadata,
     createPulledCollaborationPlan,
     onboardExternalPlan,
-    operatePlanFile,
     savePlanBodyById,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";

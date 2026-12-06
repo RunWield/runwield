@@ -8,9 +8,9 @@
  * Nothing here is saved in a workflow record.
  */
 
-import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
+import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands/skills";
 import { agentRegistry } from "@runwield/agents";
-import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
+import { buildPromptAppendix } from "@runwield/session-runtime/mcp/turn/prompt";
 import type { AttachedHostRole } from "./operations.ts";
 import { ATTACHED_HOSTS, type AttachedHostId } from "./hosts.ts";
 
@@ -151,9 +151,7 @@ export async function resolveAttachedRoleInstructions(
     return adaptHostText(
         [
             agent.rolePrompt.replaceAll("{{BUNDLED_AGENT_DEFS_DIR}}", bundledAgentDefsPath),
-            sessionMcpTurn
-                .promptAppendix({ host: ATTACHED_HOSTS[hostId].displayName, declaredTools: agent.tools })
-                .trim(),
+            buildPromptAppendix({ host: ATTACHED_HOSTS[hostId].displayName, declaredTools: agent.tools }).trim(),
             ...(skillsSection ? [skillsSection] : []),
             ...(role === "ideator" ||
             role === "guide" ||

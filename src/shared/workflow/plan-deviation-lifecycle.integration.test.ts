@@ -19,7 +19,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
+import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";

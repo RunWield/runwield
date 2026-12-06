@@ -131,7 +131,7 @@ Session Runtime presents optional command confirmation and status and registers 
 | Session application runtime | Create/load/close sessions, serialize turns, switch agents, cancel work, emit semantic events, broker interactions   | `packages/session-runtime/index.ts`                                                                                                                  |
 | Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, active workflow reference, interactions    | `packages/session-runtime/hosted-session.ts`                                                                                                                   |
 | Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                       | `packages/session-runtime/host.ts`                                                                                                                     |
-| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots | `src/shared/session/session.ts`                                                                                                                          |
+| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots | `packages/session-runtime/native-session.ts`                                                                                                                          |
 | Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                             | `packages/workflow/`, `src/shared/session/agent-handler.ts`, `src/shared/workflow/orchestrator.ts`                                         |
 | Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `src/plan-store.ts`, `packages/plans/lifecycle.ts`, `@runwield/plans/plan-server`                                                             |
 | Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
@@ -374,7 +374,7 @@ flowchart LR
     Adapter --> Second["TUI render #2"]
 ```
 
-The former `attachUiSubscribers()` implementation in `src/shared/session/session.ts` subscribed directly to Pi and
+The former `attachUiSubscribers()` implementation subscribed directly to Pi and
 called presentation methods such as `appendThinkingStart()`, `appendAgentMessageStart()`, and `startToolExecution()`. At
 the same time it emitted semantic Runtime events. The TUI had also attached `runtime-adapter.ts`, so that adapter
 rendered the same semantic update again.
@@ -1161,7 +1161,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Session registry                          | `packages/session-runtime/host.ts`                                          |
 | Runtime event contract                    | `packages/session-runtime/events.ts`                                |
 | Interaction contract                      | `packages/session-runtime/interactions.ts`                          |
-| Pi session construction and prompt bridge | `src/shared/session/session.ts`                                               |
+| Pi session construction and prompt bridge | `packages/session-runtime/native-session.ts`                                               |
 | Agent definition layering                 | `packages/agents/registry.ts`                                                |
 | Agent switching                           | `src/shared/session/agent-switching.ts`                                       |
 | Workflow-aware turn handling              | `src/shared/session/agent-handler.ts`                                         |

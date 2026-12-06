@@ -11,7 +11,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { formatProviderModelReference } from "@runwield/pi-ai";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { HostedSession } from "../hosted-session.ts";
 import {
     agentRegistry,
     type DelegatedAuthority,
@@ -36,13 +36,13 @@ interface DelegateAgentToolOptions {
     thinkingLevelOverride?: ThinkingLevel;
 }
 
-export interface DelegatedChangeEntry {
+interface DelegatedChangeEntry {
     path: string;
     status: string;
     contentHash: string | null;
 }
 
-export interface DelegatedChangeSnapshot {
+interface DelegatedChangeSnapshot {
     head: string | null;
     entries: DelegatedChangeEntry[];
 }
@@ -127,7 +127,7 @@ function parsePorcelainLine(line: string): PorcelainStatusEntry | null {
  * @param {string} cwd
  * @returns {Promise<DelegatedChangeSnapshot | null>}
  */
-export async function captureDelegatedChangeSnapshot(cwd: string): Promise<DelegatedChangeSnapshot | null> {
+async function captureDelegatedChangeSnapshot(cwd: string): Promise<DelegatedChangeSnapshot | null> {
     try {
         const [head, output] = await Promise.all([
             runGit(cwd, ["rev-parse", "HEAD"])
@@ -151,64 +151,25 @@ export async function captureDelegatedChangeSnapshot(cwd: string): Promise<Deleg
     }
 }
 
-/**
- * @param {string} cwd
- * @returns {Promise<string[] | null>}
- */
-export async function captureDelegatedChangedPaths(cwd: string): Promise<string[] | null> {
-    const snapshot = await captureDelegatedChangeSnapshot(cwd);
-    return snapshot ? snapshot.entries.map((entry) => entry.path) : null;
-}
-
-/**
- * @param {DelegatedChangeSnapshot | DelegatedChangeEntry[] | null} snapshot
- * @returns {DelegatedChangeSnapshot | null}
- */
-function normalizeDelegatedChangeSnapshot(
-    snapshot: DelegatedChangeSnapshot | DelegatedChangeEntry[] | null,
-): DelegatedChangeSnapshot | null {
-    if (!snapshot) return null;
-    if (Array.isArray(snapshot)) return { head: null, entries: snapshot };
-    return snapshot;
-}
-
-/**
- * @param {DelegatedChangeSnapshot | DelegatedChangeEntry[] | null} before
- * @param {DelegatedChangeSnapshot | DelegatedChangeEntry[] | null} after
- * @returns {string[] | null}
- */
-export function diffDelegatedChangeSnapshot(
-    before: DelegatedChangeSnapshot | DelegatedChangeEntry[] | null,
-    after: DelegatedChangeSnapshot | DelegatedChangeEntry[] | null,
+function diffDelegatedChangeSnapshot(
+    before: DelegatedChangeSnapshot | null,
+    after: DelegatedChangeSnapshot | null,
 ): string[] | null {
-    const normalizedBefore = normalizeDelegatedChangeSnapshot(before);
-    const normalizedAfter = normalizeDelegatedChangeSnapshot(after);
-    if (!normalizedAfter) return null;
-    if (normalizedBefore?.head && normalizedAfter.head && normalizedBefore.head !== normalizedAfter.head) return null;
-    if (!normalizedBefore) return normalizedAfter.entries.map((entry) => entry.path);
+    if (!after || delegatedHeadChanged(before, after)) return null;
+    if (!before) return after.entries.map((entry) => entry.path);
     const beforeSignatures = new Map(
-        normalizedBefore.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
+        before.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
     );
     const afterSignatures = new Map(
-        normalizedAfter.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
+        after.entries.map((entry) => [entry.path, `${entry.status}\0${entry.contentHash || ""}`]),
     );
     return [...new Set([...beforeSignatures.keys(), ...afterSignatures.keys()])]
         .filter((path) => beforeSignatures.get(path) !== afterSignatures.get(path))
         .sort();
 }
 
-/**
- * @param {DelegatedChangeSnapshot | DelegatedChangeEntry[] | null} before
- * @param {DelegatedChangeSnapshot | DelegatedChangeEntry[] | null} after
- * @returns {boolean}
- */
-function delegatedHeadChanged(
-    before: DelegatedChangeSnapshot | DelegatedChangeEntry[] | null,
-    after: DelegatedChangeSnapshot | DelegatedChangeEntry[] | null,
-): boolean {
-    const normalizedBefore = normalizeDelegatedChangeSnapshot(before);
-    const normalizedAfter = normalizeDelegatedChangeSnapshot(after);
-    return Boolean(normalizedBefore?.head && normalizedAfter?.head && normalizedBefore.head !== normalizedAfter.head);
+function delegatedHeadChanged(before: DelegatedChangeSnapshot | null, after: DelegatedChangeSnapshot | null): boolean {
+    return Boolean(before?.head && after?.head && before.head !== after.head);
 }
 
 /**
@@ -220,11 +181,6 @@ function truncateToolText(text: string): string {
     return trimmed.length > 20000 ? `${trimmed.slice(0, 19950)}\n\n[Delegated output truncated]` : trimmed;
 }
 
-/**
- * @param {import('@runwield/session-runtime/host').HostedSession} hostedSession
- * @param {string | undefined} explicitOverride
- * @returns {string | undefined}
- */
 function resolveDelegatedModelOverride(
     hostedSession: HostedSession,
     explicitOverride: string | undefined,

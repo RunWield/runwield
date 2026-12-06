@@ -10,7 +10,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { createNamedInvocationPayload } from "@runwield/session-runtime/host";
 import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession, runRootTurn } from "./session.ts";
+import { ensureRootAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";
 
 async function writePrompt(projectRoot: string, name: string, frontMatter: string[], body: string): Promise<void> {
     const promptDir = join(projectRoot, ".wld", "prompts");

@@ -23,7 +23,7 @@ import type { SemanticReviewPort } from "@runwield/session-runtime/validation-re
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
+import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 import { addEntry, checkpointExecutionWorktree, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { projects } from "@runwield/projects";
 import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";

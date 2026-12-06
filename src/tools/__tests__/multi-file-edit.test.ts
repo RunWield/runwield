@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { match as assertMatch, throws as assertThrows } from "node:assert/strict";
 import { join, dirname } from "node:path";
-import { createMultiFileEditTool } from "../multi_file_edit.ts";
+import { createMultiFileEditTool } from "@runwield/session-runtime/host/native-tools/multi-file-edit";
 
 type MultiFileEditTool = ReturnType<typeof createMultiFileEditTool>;
 

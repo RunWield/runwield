@@ -15,7 +15,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname, join } from "node:path";
 import { getCwd, getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { resolveCodexExecutable } from "./codex-executable.ts";
+import { resolveCodexExecutable } from "@runwield/session-runtime/host/native-images/codex-executable";
 
 interface ExecutableFixture {
     root: string;
@@ -95,7 +95,7 @@ test("Codex discovery fails without launching anything when no candidate is acce
             probe,
             `
             import { resolveCodexExecutable } from ${JSON.stringify(
-                new URL("./codex-executable.ts", import.meta.url).href,
+                new URL("../../../packages/session-runtime/native-images/codex-executable.ts", import.meta.url).href,
             )};
             try { console.log(await resolveCodexExecutable()); }
             catch (error) { console.error(error.message); (await import("node:process")).exit(1); }

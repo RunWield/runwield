@@ -23,6 +23,6 @@ owns the consent behavior. The [metrics exporter contract](langfuse-exporter.md)
 its existing native code restrictions. The Workspace browser uses native host operations for resource settings.
 
 [Package resources](../../../packages/pi-ai/package-resources.ts) ·
-[Native Session](../../../src/shared/session/session.ts) ·
+[Native Session](../../../packages/session-runtime/native-session.ts) ·
 [Install command](../../../src/cmd/install/index.ts) ·
 [Package boundary check](../../../scripts/check-package-boundaries.ts)

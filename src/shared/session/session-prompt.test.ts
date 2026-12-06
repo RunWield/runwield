@@ -25,7 +25,12 @@ import {
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { buildAgentSession, ensureRootAgentSession, runNonInteractiveAgentPrompt, runRootTurn } from "./session.ts";
+import {
+    buildAgentSession,
+    ensureRootAgentSession,
+    runNonInteractiveAgentPrompt,
+    runRootTurn,
+} from "@runwield/session-runtime/host/native-session";
 import { runIsolatedAgentSession, runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
 import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { readGlobalAgentMd } from "@runwield/session-runtime/native-commands";

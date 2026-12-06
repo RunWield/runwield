@@ -10,7 +10,7 @@ import {
     type RemoteSessionSaveBridge,
 } from "@runwield/session-runtime/remote/save";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
-import { createSeeImageTool } from "../../tools/see-image.ts";
+import { createSeeImageTool } from "@runwield/session-runtime/host/native-tools/see-image";
 
 interface Input {
     connection: RemoteSessionConnection;

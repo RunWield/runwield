@@ -18,7 +18,7 @@ export function createImageTool(options: CreateImageToolOptions) {
         async execute(_callId, params, signal) {
             try {
                 // Keep image codec/WASM initialization off normal Session startup.
-                const { createImage } = await import("../shared/image-generation.ts");
+                const { createImage } = await import("../native-images.ts");
                 const result = await createImage({ ...options, ...params, signal });
                 const { preview, ...details } = result;
                 const content: (TextContent | ImageContent)[] = [

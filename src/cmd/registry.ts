@@ -7,24 +7,10 @@ import { CLI_BIN, DEV_CLI_RUN } from "../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { EditorAPI, SelectOption, TuiAPI, UiAPI } from "../ui/tui/api.ts";
 import type { NotificationResult, RunWieldEventNotifier } from "../ui/tui/system-notifications.ts";
-import { runLoginCommand, runLogoutCommand, runStatusCommand } from "./auth/index.ts";
 import { runQuitCommand } from "./quit/index.ts";
 import { runExportCommand } from "./export/index.ts";
 import { runNewCommand } from "./new/index.ts";
-import { runNameCommand } from "./name/index.ts";
-import { runSessionCommand } from "./session/index.ts";
-import { runContextCommand } from "./context/index.ts";
-import { runShareCommand, SYSTEM_GITHUB_CLI_PORT } from "./share/index.ts";
-import { runResumeCommand } from "./resume/index.ts";
-import { runInstallCommand } from "./install/index.ts";
-import { runRemoveCommand } from "./remove/index.ts";
-import { runCompactCommand } from "./compact/index.ts";
-import { runCopyCommand } from "./copy/index.ts";
-import { runReloadCommand } from "./reload/index.ts";
 import { runVersionCommand } from "./version/index.ts";
-import { runReviewCommand } from "./review/index.ts";
-import { runPlanReviewCommand } from "./plan-review/index.ts";
-import { runTerminalAuthSetup } from "../ui/tui/terminal-auth-setup.ts";
 import {
     runUpdateCommand,
     SYSTEM_INSTALLER_PROCESS_PORT,
@@ -33,7 +19,6 @@ import {
 } from "./update/index.ts";
 import { runSnipFiltersCommand } from "./snip-filters/index.ts";
 import { runMcpCommand } from "./mcp/index.ts";
-import { runWorkspaceCommand } from "./workspace/index.ts";
 import { agentRegistry } from "@runwield/agents";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
@@ -319,9 +304,11 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         slashSurfaces: ["tui"],
         execute: async (argv, options) => {
             if (options?.uiAPI) {
+                const { runLoginCommand } = await import("./auth/index.ts");
                 await runLoginCommand(argv, requireInteractiveCommandContext(options));
                 return;
             }
+            const { runTerminalAuthSetup } = await import("../ui/tui/terminal-auth-setup.ts");
             const result = await runTerminalAuthSetup(argv);
             if (result.status === "ready") return;
             console.error(result.message);
@@ -336,7 +323,10 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Remove credentials stored by /login.",
         usage: ["/logout", "/logout openai-codex"],
         notes: ["Environment variables and models.json provider config are not changed."],
-        execute: (argv, options) => runLogoutCommand(argv, requireInteractiveCommandContext(options)),
+        execute: async (argv, options) => {
+            const { runLogoutCommand } = await import("./auth/index.ts");
+            await runLogoutCommand(argv, requireInteractiveCommandContext(options));
+        },
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -347,7 +337,10 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Show configured providers and available model count.",
         usage: ["/status"],
         notes: ["This reports model/auth status for the current RunWield configuration."],
-        execute: (argv, options) => runStatusCommand(argv, requireInteractiveCommandContext(options)),
+        execute: async (argv, options) => {
+            const { runStatusCommand } = await import("./auth/index.ts");
+            await runStatusCommand(argv, requireInteractiveCommandContext(options));
+        },
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -383,7 +376,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "With no target, review staged, unstaged, and untracked changes.",
             "Engineer chat creates a review worktree only when needed.",
         ],
-        execute: runReviewCommand,
+        execute: async (argv) => (await import("./review/index.ts")).runReviewCommand(argv),
     },
     [COMMAND_NAMES.PLAN_REVIEW]: {
         name: COMMAND_NAMES.PLAN_REVIEW,
@@ -395,7 +388,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Only the most recent review in the current Session can be reopened, even after a Session restart.",
             "Reopening shows the current saved Plan, not the lost review page.",
         ],
-        execute: runPlanReviewCommand,
+        execute: async (argv, options) => (await import("./plan-review/index.ts")).runPlanReviewCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp", "workspace"],
     },
@@ -406,7 +399,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Browse and resume a recent session.",
         usage: ["/resume", `${bin("resume <session-id>")}`],
         notes: ["Use /resume to browse saved Sessions, or pass an exact Session ID on the command line."],
-        execute: runResumeCommand,
+        execute: async (argv, options) => (await import("./resume/index.ts")).runResumeCommand(argv, options),
         surfaces: ["cli", "slash"],
         slashSurfaces: ["tui", "workspace"],
     },
@@ -428,7 +421,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Set or show the current session name.",
         usage: ["/name", "/name <name>"],
         notes: ["Slash command only (interactive session)."],
-        execute: runNameCommand,
+        execute: async (argv, options) => (await import("./name/index.ts")).runNameCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -439,7 +432,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Show information about the current session.",
         usage: ["/session"],
         notes: ["Slash command only (interactive session)."],
-        execute: runSessionCommand,
+        execute: async (argv, options) => (await import("./session/index.ts")).runSessionCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp", "workspace"],
     },
@@ -453,7 +446,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Slash command only (interactive session).",
             "Reports current resident context, unlike /session's cumulative session statistics.",
         ],
-        execute: runContextCommand,
+        execute: async (argv, options) => (await import("./context/index.ts")).runContextCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp", "workspace"],
     },
@@ -468,7 +461,10 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Uploads runwield-session.html and runwield-session.json, including thinking and tool output.",
             "Shows the Gist URL and an HTML preview link. Anyone with the secret Gist link can read it.",
         ],
-        execute: (argv, options) => runShareCommand(argv, { ...options, githubCli: SYSTEM_GITHUB_CLI_PORT }),
+        execute: async (argv, options) => {
+            const { runShareCommand, SYSTEM_GITHUB_CLI_PORT } = await import("./share/index.ts");
+            return runShareCommand(argv, { ...options, githubCli: SYSTEM_GITHUB_CLI_PORT });
+        },
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -551,7 +547,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Owner Workspace uses the owner coordination database and paired-device authorization.",
             "Use plans ui for the temporary current-checkout compatibility Plan Board.",
         ],
-        execute: runWorkspaceCommand,
+        execute: async (argv) => (await import("./workspace/index.ts")).runWorkspaceCommand(argv),
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.WR]: {
@@ -757,7 +753,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Pi package skills are ignored; install them separately with `npx skills add <source>`.",
             "Code extensions are loaded only when marked WLD-compatible and approved during install.",
         ],
-        execute: runInstallCommand,
+        execute: async (argv) => (await import("./install/index.ts")).runInstallCommand(argv),
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.REMOVE]: {
@@ -767,7 +763,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Uninstall a package source and unregister its resources.",
         usage: [`${bin("remove <source>")}`],
         notes: [],
-        execute: runRemoveCommand,
+        execute: async (argv) => (await import("./remove/index.ts")).runRemoveCommand(argv),
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.SNIP_FILTERS]: {
@@ -802,7 +798,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Slash command only (interactive session).",
             "Optionally pass custom instructions to guide the summarization.",
         ],
-        execute: runCompactCommand,
+        execute: async (argv, options) => (await import("./compact/index.ts")).runCompactCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -830,7 +826,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Slash command only (interactive session).",
             "Uses pbcopy (macOS), xclip/xsel (Linux), or clip (Windows).",
         ],
-        execute: runCopyCommand,
+        execute: async (argv, options) => (await import("./copy/index.ts")).runCopyCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui"],
     },
@@ -844,7 +840,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Slash command only (interactive session).",
             "Refreshes memories, RUNWIELD.md, prompt templates, skills, model settings, and themes.",
         ],
-        execute: runReloadCommand,
+        execute: async (argv, options) => (await import("./reload/index.ts")).runReloadCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },

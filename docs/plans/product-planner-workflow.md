@@ -9,7 +9,7 @@ affectedPaths:
     - "src/plan-store/"
     - "src/tools/registry.ts"
     - "src/tools/plan-written.ts"
-    - "src/tools/delegate-agent.ts"
+    - "packages/session-runtime/native-tools/delegate-agent.ts"
     - "packages/workflow/execution-start.ts"
     - "src/cmd/load-plan/"
     - "src/ui/workspace/react/PlanReviewSurface.tsx"
@@ -211,7 +211,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `packages/agents/role-ids.ts`, `registry.ts`, `definitions/product-planner.md` — canonical selectable Agent.
 - `packages/agents/isolated.ts` (`DelegatedRoleId`, role table), `definitions/subagent-definitions/roles/`,
-  `src/tools/delegate-agent.ts` — bounded feasibility review with an enforced read-only authority ceiling.
+  `packages/session-runtime/native-tools/delegate-agent.ts` — bounded feasibility review with an enforced read-only authority ceiling.
 - `packages/plans/` (record types, package format with the `product` key, `lifecycle.ts` eligibility policy, `store.ts`)
   and `src/plan-store/` (`packages.ts` metadata and the `product_accepted` milestone, `index.ts` exports, `review.ts`, `sequence-review.ts`, `events.ts`, `workflows.ts`) — the product record, four
   named commands, and one enforced rule.

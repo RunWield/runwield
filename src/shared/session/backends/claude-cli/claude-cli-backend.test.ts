@@ -22,7 +22,7 @@ import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { withProcessGlobalTestLock } from "../../../../testing/process-global-lock.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "@runwield/pi-ai/settings";

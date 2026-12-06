@@ -4,8 +4,8 @@ import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
-import { createDelegateAgentTool } from "./delegate-agent.ts";
-import { createTaskCompletedTool } from "./task-completed.ts";
+import { createDelegateAgentTool } from "@runwield/session-runtime/host/native-tools/delegate-agent";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 
 test("completion settles a read-only delegate and releases its reader capacity", async () => {
     await withRuntimeCommandFixture("delegate-completion-", async ({ projectRoot, setModelResponse }) => {

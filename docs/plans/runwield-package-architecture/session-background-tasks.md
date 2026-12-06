@@ -37,7 +37,7 @@ legacy assistant and tool-result records. It reads the last usable assistant tex
 `task_completed` message when the transcript has no usable assistant text.
 [Typed delegation](../../../packages/session-runtime/delegated-agent.ts) ·
 [Task registry](../../../packages/session-runtime/background-tasks.ts) ·
-[Tool bindings](../../../src/tools/background-task.ts) · [Delegation binding](../../../src/tools/delegate-agent.ts)
+[Tool bindings](../../../packages/session-runtime/native-tools/background-task.ts) · [Delegation binding](../../../packages/session-runtime/native-tools/delegate-agent.ts)
 
 ## Execution, logs, and result delivery
 

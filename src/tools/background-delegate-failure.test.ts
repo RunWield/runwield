@@ -4,7 +4,7 @@ import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
-import { createDelegateAgentTool } from "./delegate-agent.ts";
+import { createDelegateAgentTool } from "@runwield/session-runtime/host/native-tools/delegate-agent";
 
 test("a failed background model turn reports failure and releases its reader lease", async () => {
     await withRuntimeCommandFixture(

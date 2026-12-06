@@ -10,6 +10,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.sys.readFile);
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
+const agentFiles = "packages/plans/agent-files.ts";
 const checkoutPlanStore = "packages/plans/checkout-plan-store.ts";
 const projectPlanLifecycle = "packages/plans/project-lifecycle.ts";
 const checkoutLifecycleEvents = "packages/plans/checkout-lifecycle-events.ts";
@@ -438,7 +439,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
         "src/shared/workflow/state-transition.test.ts": ["saveRestoredPlan"],
         "src/shared/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
-        "src/plan-store/agent-files.ts": [
+        "packages/plans/agent-files.ts": [
             "createRetainedAgentPlanFile",
             "inspectWritableCheckoutPlan",
             "writePlanMarkdownWithRevisionLocked",
@@ -859,7 +860,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanLocations]: ["inspectLocalHomeStore"],
     [planningSiblingScopes]: ["inspectLocalHomeStore"],
     "src/plan-store/access.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
+    "packages/plans/agent-files.ts": ["inspectLocalHomeStore"],
     [checkoutArchiveOperations]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     [workflowEpicArtifacts]: ["inspectLocalHomeStore"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
@@ -895,7 +896,7 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
     "packages/plans/sequence-review.ts": ["projectPlanDocuments"],
     "src/plan-store.ts": ["projectPlanDocuments"],
-    "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
+    "packages/plans/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     [checkoutDocumentCatalog]: ["projectPlanDocuments", "PlanDocumentView", "PlanEditorDocument"],
     [checkoutPlanUpdates]: ["projectPlanDocuments", "PlanDocumentView"],
     [projectPlanAuthoring]: ["projectPlanDocuments"],
@@ -1012,6 +1013,7 @@ export interface PlanStoreBoundaryViolation {
 }
 function ownerMember(path: string): boolean {
     return (
+        path === agentFiles ||
         path === checkoutDocumentCatalog ||
         path === checkoutDocumentFiles ||
         path === planMaintenance ||
@@ -1334,6 +1336,27 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        if (target === agentFiles) {
+            if (
+                specifier !== "@runwield/plans/agent-files" ||
+                (!isAllowedNamedImport(node, [
+                    "operatePlanFile",
+                    "savePlanFileBatch",
+                    "resolvePlanFileTarget",
+                    "isCanonicalPlanMarkdownPath",
+                    "PlanFileCommand",
+                    "PlanFileResult",
+                ]) &&
+                    !(isTestCaller(file) && ts.isCallExpression(node.parent)))
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Use the named Plan file operations from @runwield/plans/agent-files.",
+                });
+            }
+            return;
+        }
         if (
             target === checkoutArchive ||
             target === checkoutArchiveOperations ||

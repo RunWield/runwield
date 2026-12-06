@@ -5,7 +5,7 @@ import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
-import { createDelegateAgentTool } from "./delegate-agent.ts";
+import { createDelegateAgentTool } from "@runwield/session-runtime/host/native-tools/delegate-agent";
 
 test("background read delegation returns before an isolated child model turn settles", async () => {
     await withRuntimeCommandFixture("background-delegate-", async ({ projectRoot, setModelResponse }) => {

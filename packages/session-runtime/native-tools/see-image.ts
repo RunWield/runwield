@@ -9,7 +9,7 @@ import type { AgentToolResult, SessionManager } from "@earendil-works/pi-coding-
 import type { CodingAgent } from "@runwield/pi-ai/coding-agent";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
-import { remotePersonalResourcesActive } from "../shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "@runwield/resources/personal";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 import { RuntimeUsageTotals } from "@runwield/session-runtime/events";
 import type { ExecutionOutcome, ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
@@ -17,7 +17,7 @@ import type { ExecutionOutcome, ModelUsageObservation } from "@runwield/session-
 const seeImage = toolRegistry.get("see_image");
 const { definition } = seeImage;
 
-export interface VisionMeasurementHandle {
+interface VisionMeasurementHandle {
     /** Called once after the request, including failed responses and thrown errors. */
     finish(observation: ModelUsageObservation, outcome: ExecutionOutcome): void | Promise<void>;
 }

@@ -8,7 +8,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { HostedSession } from "../hosted-session.ts";
 import { agentRegistry } from "@runwield/agents";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";

@@ -803,7 +803,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
         await assert.rejects(() => otherDocuments.document("plan-one", "context.md"), /inactive/i);
         await assert.rejects(() => otherCatalog.read("plan-one"), /inactive/i);
         store.projects.setStatus(empty.projectId, "active");
-        const { operatePlanFile } = await import("../../plan-store/index.ts");
+        const { operatePlanFile } = await import("@runwield/plans/agent-files");
         const { recordPlanEvent } = await import("../../shared/testing/plan-state-fixture.ts");
         await checkoutPlanAccess.withWorkflow(f.root, "one", async () => {
             await recordPlanEvent({ cwd: f.root, planName: "one", event: "review_approved", currentStatus: "draft" });
@@ -915,7 +915,7 @@ test("document and review reads keep the revision paired with the displayed byte
 test("review companions match the displayed generation during atomic package edits", async () => {
     const { packageFixture, create } = await import("../../shared/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { savePlanFileBatch } = await import("../../plan-store/index.ts");
+    const { savePlanFileBatch } = await import("@runwield/plans/agent-files");
     const f = await packageFixture();
     const planId = "plan-one";
     const versions = [

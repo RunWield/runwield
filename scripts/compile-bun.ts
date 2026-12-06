@@ -156,11 +156,14 @@ export async function compileBun(
             {
                 name: "runwield-bun-runtime-assets",
                 setup(api) {
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]photon-loader\.ts$/ }, () => ({
-                        contents:
-                            'import photon from "@silvia-odwyer/photon-node"; export function loadPhoton() { return photon; }',
-                        loader: "js",
-                    }));
+                    api.onLoad(
+                        { filter: /[\\/]packages[\\/]session-runtime[\\/]native-images[\\/]photon-loader\.ts$/ },
+                        () => ({
+                            contents:
+                                'import photon from "@silvia-odwyer/photon-node"; export function loadPhoton() { return photon; }',
+                            loader: "js",
+                        }),
+                    );
                     api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]version\.js$/ }, () => ({
                         contents: `export const VERSION = ${JSON.stringify(version)};`,
                         loader: "js",

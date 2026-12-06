@@ -8,7 +8,7 @@ import { plans } from "@runwield/plans";
 import { assertPlanFixtureInput, capturePlanFixtureInput } from "../shared/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
-import { operatePlanFile } from "./index.ts";
+import { operatePlanFile } from "@runwield/plans/agent-files";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {

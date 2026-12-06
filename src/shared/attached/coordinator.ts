@@ -34,7 +34,7 @@ import {
 
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
-import { formatWorkRecordReadResult } from "../work-records/result-format.ts";
+import { formatWorkRecordReadResult } from "@runwield/plans/work-record-result-format";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 /**

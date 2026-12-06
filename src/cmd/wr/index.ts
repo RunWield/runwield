@@ -20,7 +20,8 @@ import {
     listWorkRecordSupersessionProposals,
     rejectWorkRecordSupersessionProposal,
 } from "@runwield/plans/work-record-supersession";
-import { formatWorkRecordList, formatWorkRecordSearchResults } from "../../shared/work-records/index.ts";
+import { formatWorkRecordList } from "../../shared/work-records/index.ts";
+import { formatWorkRecordSearchResults } from "@runwield/plans/work-record-result-format";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { startArtifactReadSurface } from "../../ui/review/review-launcher.ts";

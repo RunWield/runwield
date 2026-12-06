@@ -4,19 +4,12 @@
  */
 
 import { workRecords } from "@runwield/plans/work-records";
-import { formatPlannedWorkLabel } from "../../constants.ts";
+import { formatWorkRecordScopeLabel } from "@runwield/plans/work-record-result-format";
 import type { ProjectWorkRecord } from "@runwield/plans/store";
 
 interface WorkRecordListOptions {
     includeAll?: boolean;
     displayPath?: (record: ProjectWorkRecord) => string;
-}
-
-export function formatWorkRecordScopeLabel(scope: string, workKind?: string): string {
-    if (scope === "planned_change" || scope === "feature") return formatPlannedWorkLabel(workKind);
-    if (scope === "quick_fix") return "Quick fix";
-    if (scope === "epic") return "Epic";
-    return String(scope || "unknown");
 }
 
 export function filterWorkRecordsForList(

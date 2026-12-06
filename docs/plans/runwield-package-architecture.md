@@ -90,11 +90,11 @@ and wires local search. [Boundary check](../../scripts/check-package-boundaries.
 Resources owns the [native HTTP listener](runwield-package-architecture/native-http-server.md). Workspace, remote
 commands, the native Agent MCP bridge, and package smoke checks import its public entry point.
 
-Pi-AI owns model selection for an invocation. Session Runtime owns native Session persistence and live transport.
-Its native hosts still import root code for Pi Session construction and agent switching. Workflow's validation,
-execution start, and publication entry points run from packages. ACP imports Session Runtime, whose native hosts
-still reach root code. Moving the remaining native host implementations to their owners makes full independence
-checks possible for Session Runtime and ACP. [Invocation model selection](#invocation-model-selection) ·
+Pi-AI owns model selection for an invocation. Session Runtime owns native Session composition, persistence, and
+live transport. Workflow's validation, execution start, and publication entry points run from packages.
+Application entry points coordinate native hosts and Plan lifecycle operations. The native Session builders and
+their dependencies run from packages, including when the native Epic gate invokes a Reviewer.
+[Invocation model selection](#invocation-model-selection) ·
 [Live Session transport](runwield-package-architecture/session-live-transport.md) ·
 [Workflow host binding](../../packages/workflow/project-host.ts) · [ACP connections](#acp-connections)
 
@@ -1090,6 +1090,10 @@ Native callers choose when to expose or check helpers.
 The interactive Session Runtime owns the live session, its writer, queued messages, subscriptions, and pending interactions. TUI, ACP, and Workspace use the same implementation. Clients call `createSession` to open a new Session, optionally selecting its initial agent. For a local project, `resumeSession` accepts either the stable RunWield Session ID or the Pi transcript ID and returns the reopened Session with its replay events. Omitting the ID selects the most recent unarchived Session. If none is available, the call returns `null`, so the TUI can start a new Session. [Session contract](../../packages/session-runtime/contract.ts)
 
 The root factory opens the personal session store by default. Interactive hosts use the services entry when they need to compose storage or run host-specific operations. Browser clients can load the event and interaction contracts independently. The transcript entry exposes the existing history readers. Session Runtime owns the [local file store and persistence contracts](runwield-package-architecture/session-persistence.md), including native writer lifetime, root Session locators, lineage recovery, and the file evidence read by the SSH laptop. The Runtime also owns [background tasks, result delivery, and logs](runwield-package-architecture/session-background-tasks.md). Session Runtime also owns the [managed SSH save bridge and worker](runwield-package-architecture/session-persistence.md#native-save-entry). SSH admission and some Workflow orchestration still live in `src/`. [Interactive services](../../packages/session-runtime/services.ts) · [Events](../../packages/session-runtime/events.ts) · [Interactions](../../packages/session-runtime/interactions.ts) · [Transcripts](../../packages/session-runtime/transcript.ts)
+
+Session Runtime owns [native Session composition](runwield-package-architecture/session-native-composition.md).
+Its native host entries build the selected backend, bind tools and run installed root and disposable turns. Plans
+supplies the guarded Plan file operations and Work Record storage contracts.
 
 Session Runtime owns [installed root Agent state](runwield-package-architecture/session-turn-control.md#installed-root-agent-state), including the rebuild configuration and context reads used by Session snapshots and reports.
 

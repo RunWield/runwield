@@ -6,7 +6,7 @@ import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
@@ -25,6 +25,7 @@ interface SlashFixture {
 }
 
 interface SlashFixtureOptions {
+    githubUnavailable?: boolean;
     promptTemplate?: boolean;
     initPromptTemplate?: boolean;
     skill?: boolean;
@@ -69,7 +70,7 @@ async function withSlashFixture(
     options: SlashFixtureOptions,
     run: (fixture: SlashFixture, projectRoot: string) => Promise<void>,
 ): Promise<void> {
-    await withRuntimeCommandFixture("runwield-slash-dispatch-", async ({ projectRoot, setModelResponse }) => {
+    async function runInFixture({ projectRoot, setModelResponse }: RuntimeCommandFixture) {
         await writeCatalogFixtures(projectRoot, options);
         setModelResponse("Fixture turn complete.");
         const runtime = createSessionRuntime();
@@ -125,6 +126,9 @@ async function withSlashFixture(
             view.close();
             await runtime.closeAllSessionsWhenIdle();
         }
+    }
+    await withRuntimeCommandFixture("runwield-slash-dispatch-", runInFixture, {
+        githubUnavailable: options.githubUnavailable,
     });
 }
 
@@ -166,6 +170,23 @@ test("TUI caught export write error settles the built-in as failed", async () =>
             .split("\n")
             .map((line) => JSON.parse(line));
         assertEquals(rows.find((row) => row.event === "command_finished")?.outcome, "failed");
+    });
+});
+
+test("TUI /share records failed when the GitHub CLI is unavailable", async () => {
+    await withSlashFixture({ githubUnavailable: true }, async ({ context, messages }, projectRoot) => {
+        await setCustomSetting("workflowMetrics", true, "project", projectRoot);
+        assertEquals(await handleSlashCommand(context("/share")), true);
+        assertEquals(messages, ["Error: GitHub CLI ('gh') is not installed. Please install it first."]);
+        await workflowMetrics.recording.drain();
+        const rows = (await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+        assertEquals(
+            rows.find((row) => row.command === "share" && row.event === "command_finished")?.outcome,
+            "failed",
+        );
     });
 });
 

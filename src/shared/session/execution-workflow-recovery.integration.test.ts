@@ -31,7 +31,7 @@ import {
     resolvePersistedExecutionRootConfiguration,
     restoreExecutionWorkflow,
 } from "@runwield/session-runtime/workflow-recovery";
-import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
+import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 
 const repository = defineGitFixture(async (root) => {
     await fsWriteFile(`${root}/README.md`, "fixture\n");

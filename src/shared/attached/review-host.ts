@@ -1,10 +1,9 @@
 import { planReviewDocumentRevision } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../browser-port.ts";
-import { type ReviewSurface, startCodeReviewSurface, startPlanReviewSurface } from "../../ui/review/review-launcher.ts";
+import type { ReviewSurface } from "../../ui/review/review-launcher.ts";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";
 import { readStatus, applyAttachedReviewDecision, openAttachedReviewRound } from "./coordinator.ts";
@@ -224,6 +223,7 @@ async function ensureReviewHostedInScope(
                 throw error;
             }
         };
+        const { startPlanReviewSurface } = await import("../../ui/review/review-launcher.ts");
         const surface = await startPlanReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             cwd: basis.documentRoot,
@@ -309,6 +309,7 @@ async function ensureCodeReviewHosted(
     const task = (async () => {
         const meta = action.request.interaction._meta;
         const conversation = await conversationFor(projectRoot, workflow, "code", browser, hostId);
+        const { startCodeReviewSurface } = await import("../../ui/review/review-launcher.ts");
         const surface = await startCodeReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             rawPatch: String(meta?.diffText || ""),
@@ -324,6 +325,7 @@ async function ensureCodeReviewHosted(
             surfaceId: `attached-code:${workflow.workflowId}`,
             onDecision: async (decision) => {
                 try {
+                    const { applyAttachedCodeReviewDecision } = await import("./code-review-decision.ts");
                     return await applyAttachedCodeReviewDecision(
                         projectRoot,
                         workflow.workflowId,

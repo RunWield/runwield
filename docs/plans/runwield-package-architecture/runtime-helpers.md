@@ -41,5 +41,5 @@ resources are active. The sleep command uses the same Mnemoteca check for local 
 [Installation entry](../../../packages/resources/runtime-install.ts) ·
 [Availability entry](../../../packages/resources/runtime-binaries.ts) ·
 [CLI startup](../../../src/cli.ts) ·
-[Native Session startup](../../../src/shared/session/session.ts) ·
+[Native Session startup](../../../packages/session-runtime/native-session.ts) ·
 [Package boundary check](../../../scripts/check-package-boundaries.ts)
