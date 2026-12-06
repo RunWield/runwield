@@ -1,9 +1,9 @@
 ---
 import process from "node:process";
-import LoadingSurface from "../../components/LoadingSurface.astro";
-import ReviewLayout from "../../layouts/ReviewLayout.astro";
-import { RemotePlanReview } from "../../react/RemotePlanReview.tsx";
-import { isRemoteDevelopmentModeEnabled } from "../../server/remote-mode.ts";
+import LoadingSurface from "../../../src/ui/workspace/components/LoadingSurface.astro";
+import ReviewLayout from "../../../src/ui/workspace/layouts/ReviewLayout.astro";
+import { RemotePlanReview } from "../react/RemotePlanReview.tsx";
+import { isRemoteDevelopmentModeEnabled } from "../server/remote-mode.ts";
 
 if (
     import.meta.env.DEV &&

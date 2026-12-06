@@ -1,4 +1,4 @@
-/** @module ui/workspace/server/remote-adapter */
+/** @module apps/plan-server/server/remote-adapter */
 
 import {
     hashCapability,
@@ -10,7 +10,7 @@ import {
 import { openRemoteDatabase } from "./remote-db.ts";
 
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
-import type { DatabaseSync } from "../../../shared/sqlite.ts";
+import type { DatabaseSync } from "@runwield/resources/sqlite";
 import type {
     CapabilityScope,
     CapabilityRecord,

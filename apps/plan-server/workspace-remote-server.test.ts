@@ -1,13 +1,11 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../constants.ts";
+import { getCwd } from "../../src/constants.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { test } from "node:test";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
-
-import "./server/plan-adapter.ts";
 
 import {
     parseMaxRequestBytes,
@@ -19,10 +17,17 @@ import {
 } from "./remote-server.ts";
 import { handleRemoteSpaceApi } from "./server/remote-dev-api.ts";
 
-import { createWorkspaceApp } from "./server.ts";
+import { createRemoteWorkspaceApp } from "./server.ts";
+import {
+    createRemoteWorkspaceApp as legacyCreateRemoteWorkspaceApp,
+    createWorkspaceApp,
+    startWorkspaceServer,
+    type RemoteWorkspaceApp,
+} from "../../src/ui/workspace/server.ts";
+import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
-import { createTestApiContext, createTestEnv } from "./workspace-test-helpers.ts";
-import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
+import { createTestApiContext, createTestEnv } from "../../src/ui/workspace/workspace-test-helpers.ts";
+import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
 
 interface RemoteStatusResponse {
     ok: boolean;
@@ -60,21 +65,29 @@ test("remote development API rejects non-development and non-remote requests", a
 });
 
 test("remote Shared Space review route is isolated to remote mode", async () => {
-    const localApp = createWorkspaceApp({ cwd: getCwd(), token: "secret" }).handler();
+    const localApp = createWorkspaceApp({
+        cwd: getCwd(),
+        token: "secret",
+        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    }).handler();
     const localResponse = await localApp(new Request("http://localhost/p/space-1?token=secret"));
     assertEquals(localResponse.status, 404);
 
-    const remoteApp = createWorkspaceApp({ mode: "remote" }).handler();
+    const remoteApp = createRemoteWorkspaceApp({ mode: "remote" }).handler();
     const remoteResponse = await remoteApp(new Request("http://localhost/p/space-1"));
     assertEquals(remoteResponse.status === 200 || remoteResponse.status === 503, true);
 });
 
 test("remote Workspace health and readiness endpoints are remote-only and non-secret", async () => {
-    const localApp = createWorkspaceApp({ cwd: getCwd(), token: "secret" }).handler();
+    const localApp = createWorkspaceApp({
+        cwd: getCwd(),
+        token: "secret",
+        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+    }).handler();
     assertEquals((await localApp(new Request("http://localhost/healthz?token=secret"))).status, 404);
     assertEquals((await localApp(new Request("http://localhost/readyz?token=secret"))).status, 404);
 
-    const remoteApp = createWorkspaceApp({ mode: "remote" }).handler();
+    const remoteApp = createRemoteWorkspaceApp({ mode: "remote" }).handler();
     const remoteResponse = await remoteApp(new Request("http://localhost/healthz"));
     assertEquals(remoteResponse.status, 200);
     assertEquals(remoteResponse.headers.get("cache-control"), "no-store");
@@ -83,6 +96,36 @@ test("remote Workspace health and readiness endpoints are remote-only and non-se
     const readyResponse = await remoteApp(new Request("http://localhost/readyz"));
     assertEquals(readyResponse.status, 200);
     assertEquals<RemoteStatusResponse, RemoteStatusResponse>(await readyResponse.json(), { ok: true, mode: "remote" });
+});
+
+test("Workspace remote-mode factory and launcher keep Plan Server route admission", async () => {
+    assertEquals(legacyCreateRemoteWorkspaceApp, createRemoteWorkspaceApp);
+    async function assertRemoteRoutes(request: (path: string) => Promise<Response>) {
+        const health = await request("/healthz");
+        assertEquals(health.status, 200);
+        assertEquals<RemoteStatusResponse, RemoteStatusResponse>(await health.json(), { ok: true, mode: "remote" });
+        for (const path of ["/", "/api/plans", "/api/owner/projects"]) {
+            const response = await request(path);
+            assertEquals(response.status, 404, path);
+            await response.text();
+        }
+    }
+
+    const app = createWorkspaceApp({ mode: "remote" }) as RemoteWorkspaceApp;
+    if (!app.adapter) throw new Error("Expected the Plan Server adapter.");
+    try {
+        const handler = app.handler();
+        await assertRemoteRoutes((path) => handler(new Request(new URL(path, "http://localhost"))));
+    } finally {
+        app.adapter.close();
+    }
+
+    const server = startWorkspaceServer({ mode: "remote", host: "127.0.0.1", port: 0 });
+    try {
+        await assertRemoteRoutes((path) => fetch(new URL(path, `http://127.0.0.1:${server.addr.port}`)));
+    } finally {
+        await server.shutdown();
+    }
 });
 
 test("remote server entry reads env defaults and validates ports", () => {
@@ -167,7 +210,7 @@ test("remote server entry runs the real adapter, HTTP server, and cleanup lifecy
 });
 
 test("remote Shared Space review route SSR smoke keeps fragments out of rendered shell", async () => {
-    const remoteApp = createWorkspaceApp({ mode: "remote" }).handler();
+    const remoteApp = createRemoteWorkspaceApp({ mode: "remote" }).handler();
     const response = await remoteApp(new Request("http://localhost/p/smoke-space#key=secret-key&cap=secret-cap"));
     assertEquals(response.status === 200 || response.status === 503, true);
     if (response.status === 200) {

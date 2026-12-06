@@ -1,4 +1,4 @@
-/** @module ui/workspace/routes/remote-api */
+/** @module apps/plan-server/routes/remote-api */
 
 import {
     MAINTAINER_SCOPE,

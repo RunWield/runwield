@@ -1,13 +1,11 @@
-import { assertEquals, assertThrows } from "../../testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
 import { mkdtempSync as fsMkdtempSync, rmSync as fsRmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { DatabaseSync } from "../../shared/sqlite.ts";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 
-import "./server/plan-adapter.ts";
-
-import { type RemoteWorkspaceApp, createWorkspaceApp } from "./server.ts";
+import { createRemoteWorkspaceApp } from "./server.ts";
 
 import { hashCapability, SHARED_SPACE_IDEMPOTENCY_HEADER } from "@runwield/plans/plan-server";
 import { openRemoteDatabase } from "./server/remote-db.ts";
@@ -19,7 +17,7 @@ import {
 } from "./server/remote-adapter.ts";
 import { REMOTE_SCHEMA_V1_SQL, REMOTE_SCHEMA_V2_SQL, REMOTE_SCHEMA_VERSION } from "./server/remote-schema.ts";
 
-import { jsonRequest, readJsonResponse } from "./workspace-test-helpers.ts";
+import { jsonRequest, readJsonResponse } from "../../src/ui/workspace/workspace-test-helpers.ts";
 
 function createSpaceRequest<Body>(body: Body, requestId: string = crypto.randomUUID()) {
     return new Request("http://localhost/api/spaces/replay", {
@@ -30,7 +28,7 @@ function createSpaceRequest<Body>(body: Body, requestId: string = crypto.randomU
 }
 
 test("remote Workspace mode isolates local Plan Board and local APIs", async () => {
-    const app = createWorkspaceApp({ mode: "remote" }).handler();
+    const app = createRemoteWorkspaceApp({ mode: "remote" }).handler();
     for (const path of [
         "/",
         "/api/plans",
@@ -47,7 +45,7 @@ test("remote Workspace mode isolates local Plan Board and local APIs", async () 
 test("remote Shared Space API enforces capabilities, ciphertext storage, lifecycle, and delete", async () => {
     const reviewerCapability = "reviewer-secret-capability";
     const maintainerCapability = "maintainer-secret-capability";
-    const workspaceApp = createWorkspaceApp({ mode: "remote" }) as RemoteWorkspaceApp;
+    const workspaceApp = createRemoteWorkspaceApp({ mode: "remote" });
     const adapter = workspaceApp.adapter;
     const database = adapter.database;
     const app = workspaceApp.handler();
@@ -246,7 +244,7 @@ test("remote Shared Space API enforces capabilities, ciphertext storage, lifecyc
 });
 
 test("only the current Shared Space creation protocol can create a space", async () => {
-    const workspaceApp = createWorkspaceApp({ mode: "remote" }) as RemoteWorkspaceApp;
+    const workspaceApp = createRemoteWorkspaceApp({ mode: "remote" });
     const adapter = workspaceApp.adapter;
     const app = workspaceApp.handler();
     const payload = {
@@ -278,7 +276,7 @@ test("only the current Shared Space creation protocol can create a space", async
 });
 
 test("remote requests over configured JSON body limit are rejected before writes", async () => {
-    const workspaceApp = createWorkspaceApp({ mode: "remote", maxRequestBytes: 64 }) as RemoteWorkspaceApp;
+    const workspaceApp = createRemoteWorkspaceApp({ mode: "remote", maxRequestBytes: 64 });
     const adapter = workspaceApp.adapter;
     const database = adapter.database;
     const app = workspaceApp.handler();
@@ -589,7 +587,7 @@ test("remote schema migration preserves shipped v2 spaces and their existing API
             .run("space-v2", "maintainer", maintainerHash, createdAt);
         fixture.close();
 
-        const workspaceApp = createWorkspaceApp({ mode: "remote", dbPath }) as RemoteWorkspaceApp;
+        const workspaceApp = createRemoteWorkspaceApp({ mode: "remote", dbPath });
         const app = workspaceApp.handler();
         const database = workspaceApp.adapter.database.handle;
         const base = "http://localhost/api/spaces/space-v2";

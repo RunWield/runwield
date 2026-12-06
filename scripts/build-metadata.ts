@@ -15,6 +15,7 @@ export const BUILD_METADATA_SCHEMA = 1;
 const INPUTS = [
     "src",
     "apps/cli",
+    "apps/plan-server",
     "apps/tui",
     "scripts",
     "packages/acp",

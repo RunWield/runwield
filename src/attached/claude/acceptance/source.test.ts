@@ -7,6 +7,7 @@ import { captureCoreSource } from "./source.ts";
 
 const fixture = defineCommittedGitFixture({
     "src/runtime.ts": "export const runtime = 1;\n",
+    "apps/plan-server/server.ts": "// Plan Server entrypoint\n",
     "apps/cli/cli.ts": "// CLI entrypoint\n",
     "scripts/acceptance.ts": "// driver\n",
     ".claude-plugin/marketplace.json": "{}\n",
@@ -42,6 +43,7 @@ test("unchanged source has a deterministic fingerprint and a clean revision", as
 for (const path of [
     "src/runtime.ts",
     "apps/cli/cli.ts",
+    "apps/plan-server/server.ts",
     "scripts/acceptance.ts",
     ".claude-plugin/marketplace.json",
     "runtime-root.ts",

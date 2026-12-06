@@ -15,12 +15,11 @@ const SOURCE_ROOTS = ["src", "apps", "scripts", "packages"];
 /**
  * Directories that are not ours to check: vendored code, build output, and caches.
  *
- * `src/ui/workspace` is excluded because it is an Astro project with its own
- * `bun run workspace:check`, which understands `.astro` files and its own tsconfig.
+ * Workspace and the Plan Server browser UI use Astro's type checker and tsconfig.
  */
 const SKIP_DIRS = new Set([".astro", ".vite", "_fresh", "coverage", "dist", "node_modules"]);
 
-const SKIP_PATHS = new Set(["src/ui/workspace"]);
+const SKIP_PATHS = new Set(["src/ui/workspace", "apps/plan-server/react"]);
 
 const SOURCE_FILE_PATTERN = /\.(?:jsx?|tsx?|mjs|mts)$/;
 

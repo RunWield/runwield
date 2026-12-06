@@ -4,14 +4,12 @@ import { workRecords } from "@runwield/plans/work-records";
 import { parseProjectId } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { OwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import type { RemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
 import type {
     ReviewConversation,
     ReviewServerOutput,
     RuntimeInteractionRequest,
 } from "@runwield/session-runtime/interactions";
 import type { WorkspaceApiState, WorkspaceLifecycleApiState } from "./routes/api/handlers.ts";
-import type { RemoteApiState } from "./routes/remote-api.ts";
 import type { ReviewPayload, ReviewRequestState } from "./routes/api/review-handlers.ts";
 import type { ReviewAgentPayload } from "./routes/api/review-agent-handlers.ts";
 import type { CodeReviewStatus } from "../review/review-launcher.ts";
@@ -21,15 +19,14 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "@runwield/resources/http-server";
-import { env, versions } from "node:process";
-import { readFile, realpath } from "node:fs/promises";
+import { env } from "node:process";
+import { realpath } from "node:fs/promises";
 import { readContainedTextFile } from "@runwield/resources/fs";
-import { readWorkspaceStyles } from "./workspace-styles.ts";
 import { sessionArtifactKindLabel } from "../../shared/session/session-sidebar.ts";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
 import { isEpicArtifactPlanName } from "@runwield/plans/format";
-import { RUNWIELD_ROOT, RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
 import { getCwd, PLAN_UI_TOKEN_HEADER, PLAN_UI_TOKEN_QUERY } from "../../constants.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
@@ -40,7 +37,6 @@ import {
     plansApi,
     workspaceApi,
 } from "./routes/api/handlers.ts";
-import { registerRemoteApiRoutes } from "./routes/remote-api.ts";
 import {
     registerReviewDecisionPromise,
     resolveReviewDecision,
@@ -49,11 +45,9 @@ import {
     reviewExitApi,
     reviewFeedbackApi,
 } from "./routes/api/review-handlers.ts";
-import { openRemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
 import { escapeReviewPayloadJson } from "./server/review-payload-json.ts";
 import { withAccessLogger } from "./server-access-logger.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { renderRunWieldThemeCss } from "../design-system/theme-bridge.ts";
 import { reviewImageApi, reviewImageUploadApi } from "./routes/api/review-image-handlers.ts";
 import {
     cleanupReviewAgentState,
@@ -132,17 +126,16 @@ import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./server/
 import { ownerProjectPlanSessionsApi } from "./server/owner-plan-sessions.ts";
 import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
 import { setAstroOwnerWorkspaceSessionContinuation, setAstroOwnerWorkspaceStore } from "./server/astro-owner-data.ts";
-import { workspacePwaResponse } from "./server/workspace-pwa.ts";
-import {
-    isPublicWorkspaceAsset,
-    SIDEBAR_MOTION_JS_URL,
-    SIDEBAR_MOTION_SOURCE,
-    SIDEBAR_MOTION_URL,
-    transpileSidebarMotionScript,
-    WORKSPACE_PWA_PATHS,
-} from "./server/public-workspace-assets.ts";
+import { isPublicWorkspaceAsset } from "./server/public-workspace-assets.ts";
+import { createWorkspaceRouter, decodeRouteSegment, jsonNotFound } from "./server/router.ts";
+import { handleStaticRoute, registerStaticRoutes } from "./server/static-assets.ts";
+import { loadAstroHandle, workspaceBuildUnavailable } from "./server/astro-renderer.ts";
 import { reviewHost } from "./server/review-host.ts";
 import { createWorkspaceSearchService } from "./server/workspace-search.ts";
+import { createRemoteWorkspaceApp, type RemoteWorkspaceAppOptions } from "../../../apps/plan-server/server.ts";
+
+export { createRemoteWorkspaceApp };
+export type { RemoteWorkspaceApp, RemoteWorkspaceAppOptions } from "../../../apps/plan-server/server.ts";
 
 /**
  * Programmatic Workspace server composition.
@@ -152,27 +145,11 @@ import { createWorkspaceSearchService } from "./server/workspace-search.ts";
  * delegate to the Astro Deno adapter output when it is available.
  */
 
-const WORKSPACE_DIR = join(RUNWIELD_SOURCE_ROOT, "ui", "workspace");
-const ROOT_DIR = RUNWIELD_ROOT;
-const DESIGN_SYSTEM_DIR = join(WORKSPACE_DIR, "..", "design-system");
-const STYLES_PATH = join(WORKSPACE_DIR, "static", "styles.css");
-const TOKENS_CSS_PATH = join(DESIGN_SYSTEM_DIR, "tokens.css");
-const COMPONENTS_CSS_PATH = join(DESIGN_SYSTEM_DIR, "components.css");
-const WORKSPACE_CSS_PATH = join(WORKSPACE_DIR, "static", "workspace.css");
-const SIDEBAR_MOTION_PATH = join(ROOT_DIR, SIDEBAR_MOTION_SOURCE);
-const WORKSPACE_SHELL_JS_PATH = join(WORKSPACE_DIR, "static", "workspace-shell.ts");
-const LOGO_PATH = join(ROOT_DIR, "brand", "logo.svg");
-const ASTRO_SOURCE_DIST_DIR = join(ROOT_DIR, "dist", versions.bun ? "workspace-bun" : "workspace");
-const ASTRO_RUNTIME_DIR = join(ROOT_DIR, "dist", "workspace-runtime");
-const ASTRO_SOURCE_ENTRY_PATH = join(ASTRO_SOURCE_DIST_DIR, "server", "entry.mjs");
-const ASTRO_RUNTIME_ENTRY_PATH = join(ASTRO_RUNTIME_DIR, "server.mjs");
-const ASTRO_SOURCE_CLIENT_ASSET_DIR = join(ASTRO_SOURCE_DIST_DIR, "client", "_astro");
-const ASTRO_RUNTIME_CLIENT_ASSET_DIR = join(ASTRO_RUNTIME_DIR, "client", "_astro");
 const WORKSPACE_CWD_HEADER = "x-runwield-workspace-cwd";
 const WORKSPACE_PLAN_ADAPTER_URL_KEY = Symbol.for("runwield.workspace.plan-adapter-url");
 
 (globalThis as typeof globalThis & WorkspacePlanAdapterRuntime)[WORKSPACE_PLAN_ADAPTER_URL_KEY] = toFileUrl(
-    join(WORKSPACE_DIR, "server", "plan-adapter.ts"),
+    join(RUNWIELD_SOURCE_ROOT, "ui", "workspace", "server", "plan-adapter.ts"),
 ).href;
 
 interface WorkspacePlanAdapterRuntime {
@@ -229,8 +206,8 @@ interface StartWorkspaceServerOptions {
     host: string;
     port: number;
     token?: string;
-    dbPath?: string;
     signal?: AbortSignal;
+    dbPath?: string;
     maxRequestBytes?: number;
     retentionDays?: number;
     publicOrigin?: string;
@@ -249,9 +226,6 @@ interface StartSessionQuestionWorkspaceServerOptions {
 }
 
 export type WorkspaceApp = { handler: () => (request: Request) => Promise<Response> };
-export type RemoteWorkspaceApp = WorkspaceApp & {
-    adapter: RemoteWorkspaceAdapter;
-};
 const REVIEW_PAYLOAD_HEADER = "x-runwield-review-payload";
 const QUESTION_PAYLOAD_HEADER = "x-runwield-question-payload";
 
@@ -279,49 +253,12 @@ export interface LocalWorkspaceAppOptions {
     mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
-export interface RemoteWorkspaceAppOptions {
-    mode: "remote";
-    dbPath?: string;
-    maxRequestBytes?: number;
-    retentionDays?: number;
-}
-
 export function createWorkspaceApp(
-    options: LocalWorkspaceAppOptions | RemoteWorkspaceAppOptions | OwnerWorkspaceAppOptions,
+    options: LocalWorkspaceAppOptions | OwnerWorkspaceAppOptions | RemoteWorkspaceAppOptions,
 ) {
     if (options.mode === "remote") return createRemoteWorkspaceApp(options);
     if (options.mode === "owner") return createOwnerWorkspaceApp(options);
     return createLocalWorkspaceApp(options);
-}
-
-export function createRemoteWorkspaceApp(options: RemoteWorkspaceAppOptions = { mode: "remote" }): RemoteWorkspaceApp {
-    const app = createWorkspaceRouter<RemoteApiState>();
-    const adapter = openRemoteWorkspaceAdapter({
-        dbPath: options.dbPath,
-        retention: { days: options.retentionDays },
-    });
-    registerStaticRoutes(app);
-    app.use(async (ctx) => {
-        ctx.state.collaboration = adapter;
-        ctx.state.maxRequestBytes = options.maxRequestBytes;
-        return await ctx.next();
-    });
-    registerRemoteApiRoutes(app);
-    app.get("/healthz", () => remoteJson({ ok: true, mode: "remote" }));
-    app.get("/readyz", () => {
-        try {
-            return remoteJson(adapter.ready());
-        } catch {
-            return remoteJson({ ok: false, mode: "remote" }, 503);
-        }
-    });
-    app.get("/p/:spaceId", async (ctx) => {
-        const astroResponse = await renderAstroPage(ctx.req, getCwd());
-        if (astroResponse) return astroResponse;
-        return workspaceBuildUnavailable();
-    });
-    app.notFound(() => jsonNotFound());
-    return Object.assign(app, { adapter });
 }
 
 export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
@@ -1070,80 +1007,36 @@ function ctx<State extends WorkspaceApiState>(req: Request, state: State, params
     return { req, request: req, url: new URL(req.url), state, params };
 }
 
-type AstroHandle = (request: Request) => Response | Promise<Response>;
+let astroAdapterModulesBound = false;
 
-interface AstroRendererModule {
-    handle?: AstroHandle;
-}
-
-let astroHandlePromise: Promise<AstroHandle | null> | null | undefined;
-let astroImportFailure = false;
-
-function loadAstroHandle() {
-    if (env.WLD_WORKSPACE_DISABLE_BUILT_SERVER === "1") return null;
-    if (!astroHandlePromise) {
-        astroHandlePromise = (async () => {
-            const entryPaths = [ASTRO_SOURCE_ENTRY_PATH, ASTRO_RUNTIME_ENTRY_PATH];
-            for (const entryPath of entryPaths) {
-                try {
-                    if (!(await isAstroEntryImportable(entryPath))) continue;
-                    const entry: AstroRendererModule = await import(/* @vite-ignore */ toFileUrl(entryPath).href);
-                    if (typeof entry.handle === "function") {
-                        // The renderer consumes the running Core's adapter, including request-local authority.
-                        Reflect.set(
-                            globalThis,
-                            Symbol.for("runwield.workspace.plan-adapter-module"),
-                            import("./server/plan-adapter.ts"),
-                        );
-                        Reflect.set(
-                            globalThis,
-                            Symbol.for("runwield.workspace.project-artifacts-module"),
-                            import("./server/project-artifacts.ts"),
-                        );
-                        return entry.handle;
-                    }
-                } catch (error) {
-                    astroImportFailure = true;
-                    console.error(
-                        `Workspace renderer module evaluation failed at ${entryPath}. Repair the build and restart the Workspace server; JavaScript may cache this failure.`,
-                        error,
-                    );
-                    // Try the source build after the opaque runtime build, or vice versa.
-                }
-            }
-            return null;
-        })().then(
-            (handle) => {
-                if (!handle) astroHandlePromise = null;
-                return handle;
-            },
-            (error) => {
-                astroHandlePromise = null;
-                throw error;
-            },
+async function loadLocalAstroHandle() {
+    const handle = await loadAstroHandle();
+    if (handle && !astroAdapterModulesBound) {
+        // The renderer consumes the running Core's adapter and its request-local authority.
+        Reflect.set(
+            globalThis,
+            Symbol.for("runwield.workspace.plan-adapter-module"),
+            import("./server/plan-adapter.ts"),
         );
+        Reflect.set(
+            globalThis,
+            Symbol.for("runwield.workspace.project-artifacts-module"),
+            import("./server/project-artifacts.ts"),
+        );
+        astroAdapterModulesBound = true;
     }
-    return astroHandlePromise;
-}
-
-async function isAstroEntryImportable(entryPath: string) {
-    try {
-        const source = await readFile(entryPath, "utf8");
-        return source.includes('"key":');
-    } catch {
-        return false;
-    }
+    return handle;
 }
 
 async function renderAstroPage(request: Request, cwd: string) {
-    const handle = await loadAstroHandle();
+    const handle = await loadLocalAstroHandle();
     if (!handle) return null;
     const response = await handle(withWorkspaceCwdHeader(request, cwd));
     return response.status === 404 ? null : response;
 }
 
 async function renderAstroReviewPage(request: Request, cwd: string, payload: WorkspaceReviewPayload) {
-    const handle = await loadAstroHandle();
+    const handle = await loadLocalAstroHandle();
     if (!handle) return null;
     const headers = new Headers(request.headers);
     headers.set(WORKSPACE_CWD_HEADER, cwd);
@@ -1157,7 +1050,7 @@ async function renderAstroReviewPage(request: Request, cwd: string, payload: Wor
 }
 
 async function renderAstroQuestionPage(request: Request, cwd: string, payload: WorkspaceQuestionPayload) {
-    const handle = await loadAstroHandle();
+    const handle = await loadLocalAstroHandle();
     if (!handle) return null;
     const headers = new Headers(request.headers);
     headers.set(WORKSPACE_CWD_HEADER, cwd);
@@ -1214,18 +1107,6 @@ function renderStaticReviewFallback(reviewType: "plan" | "code", payload: Worksp
         {
             status: 200,
             headers: { "content-type": "text/html; charset=utf-8" },
-        },
-    );
-}
-
-function workspaceBuildUnavailable() {
-    return new Response(
-        astroImportFailure
-            ? "Workspace renderer module evaluation failed. Repair the build and restart the Workspace server; JavaScript may cache the failure."
-            : "Workspace Astro build unavailable. Run `bun run workspace:build` before serving page routes.",
-        {
-            status: 503,
-            headers: { "content-type": "text/plain; charset=utf-8" },
         },
     );
 }
@@ -1345,7 +1226,7 @@ async function ownerInSituReviewFileContent(ctx: Pick<OwnerRouteContext<OwnerSes
  * missing build.
  */
 async function renderRequiredOwnerAstroPage(ctx: Pick<OwnerProjectPageContext, "req">, cwd: string = getCwd()) {
-    const handle = await loadAstroHandle();
+    const handle = await loadLocalAstroHandle();
     if (!handle) return workspaceBuildUnavailable();
     return await handle(withWorkspaceCwdHeader(ctx.req, cwd));
 }
@@ -1433,234 +1314,6 @@ interface OwnerWorkspaceRouterState extends OwnerSessionState {
     ownerDevice: NonNullable<ReturnType<typeof authenticateOwnerRequest>>;
 }
 
-type PathParameter<Path extends string> = Path extends `${string}:${infer Name}/${infer Rest}`
-    ? Name | PathParameter<Rest>
-    : Path extends `${string}:${infer Name}`
-      ? Name
-      : never;
-
-type RouteParams = Record<string, string>;
-
-interface WorkspaceRouteContext<State, Params = RouteParams> {
-    req: Request;
-    request: Request;
-    url: URL;
-    state: State;
-    params: Params;
-    next(): Promise<Response>;
-}
-
-type WorkspaceRouteHandler<State, Params = RouteParams> = (
-    context: WorkspaceRouteContext<State, Params>,
-) => Response | Promise<Response>;
-
-interface WorkspaceRoute<State> {
-    method: string;
-    pattern: string;
-    handler: WorkspaceRouteHandler<State>;
-}
-
-function createWorkspaceRouter<State>() {
-    const routes: WorkspaceRoute<State>[] = [];
-    const middleware: WorkspaceRouteHandler<State>[] = [];
-    let notFoundHandler: WorkspaceRouteHandler<State> = () => jsonNotFound();
-    const add = <Path extends string>(
-        method: string,
-        pattern: Path,
-        handler: WorkspaceRouteHandler<State, Record<PathParameter<Path>, string>>,
-    ) => routes.push({ method, pattern, handler: handler as WorkspaceRouteHandler<State> });
-    return {
-        get: <Path extends string>(
-            pattern: Path,
-            handler: WorkspaceRouteHandler<State, Record<PathParameter<Path>, string>>,
-        ) => add("GET", pattern, handler),
-        post: <Path extends string>(
-            pattern: Path,
-            handler: WorkspaceRouteHandler<State, Record<PathParameter<Path>, string>>,
-        ) => add("POST", pattern, handler),
-        use: (handler: WorkspaceRouteHandler<State>) => middleware.push(handler),
-        notFound: (handler: WorkspaceRouteHandler<State>) => {
-            notFoundHandler = handler;
-        },
-        handler:
-            () =>
-            async (request: Request): Promise<Response> => {
-                const url = new URL(request.url);
-                const route = routes.find(
-                    (candidate) => candidate.method === request.method && matchRoute(candidate.pattern, url.pathname),
-                );
-                const params = route ? matchRoute(route.pattern, url.pathname) : {};
-                // The mode-specific middleware initializes state before the matched handler runs.
-                const state = {} as State;
-                const context = {
-                    req: request,
-                    request,
-                    url,
-                    params: params!,
-                    state,
-                    next: async () => await runMiddleware(0),
-                };
-                const runMiddleware = async (index: number): Promise<Response> => {
-                    const item = middleware[index];
-                    if (!item) return route ? await route.handler(context) : await notFoundHandler(context);
-                    context.next = async () => await runMiddleware(index + 1);
-                    return await item(context);
-                };
-                return await runMiddleware(0);
-            },
-    };
-}
-
-function decodeRouteSegment(segment: string): string | undefined {
-    try {
-        return decodeURIComponent(segment);
-    } catch {
-        return undefined;
-    }
-}
-
-function matchRoute(pattern: string, pathname: string) {
-    const patternParts = pattern.split("/").filter(Boolean);
-    const pathParts = pathname.split("/").filter(Boolean);
-    if (patternParts.length !== pathParts.length) return null;
-    const params: RouteParams = {};
-    for (let index = 0; index < patternParts.length; index += 1) {
-        const patternPart = patternParts[index];
-        const pathPart = pathParts[index];
-        if (patternPart.startsWith(":")) {
-            const value = decodeRouteSegment(pathPart);
-            if (value === undefined) return null;
-            params[patternPart.slice(1)] = value;
-        } else if (patternPart !== pathPart) return null;
-    }
-    return params;
-}
-
-function registerStaticRoutes<State>(app: ReturnType<typeof createWorkspaceRouter<State>>) {
-    for (const path of WORKSPACE_PWA_PATHS) app.get(path, () => workspacePwaResponse(path));
-    app.get("/styles.css", async () => await handleStaticRoute("/styles.css"));
-    app.get("/tokens.css", async () => await handleStaticRoute("/tokens.css"));
-    app.get("/components.css", async () => await handleStaticRoute("/components.css"));
-    app.get("/workspace.css", async () => await handleStaticRoute("/workspace.css"));
-    app.get("/workspace-shell.js", async () => await handleStaticRoute("/workspace-shell.js"));
-    app.get("/design-system/panel-icon.ts", async () => await handleStaticRoute("/design-system/panel-icon.ts"));
-    app.get(SIDEBAR_MOTION_JS_URL, async () => await handleStaticRoute(SIDEBAR_MOTION_URL));
-    app.get(SIDEBAR_MOTION_URL, async () => await handleStaticRoute(SIDEBAR_MOTION_URL));
-    app.get("/theme.css", async () => await handleStaticRoute("/theme.css"));
-    app.get("/brand/logo.svg", async () => await handleStaticRoute("/brand/logo.svg"));
-    app.get("/_astro/:asset", async (ctx) => await handleStaticRoute(ctx.url.pathname));
-}
-
-async function handleStaticRoute(pathname: string) {
-    if (pathname === "/design-system/panel-icon.ts") {
-        return await textFileResponse(join(DESIGN_SYSTEM_DIR, "panel-icon.ts"), "text/javascript; charset=utf-8");
-    }
-    if (pathname === SIDEBAR_MOTION_URL || pathname === SIDEBAR_MOTION_JS_URL) {
-        return await textFileResponse(SIDEBAR_MOTION_PATH, "text/javascript; charset=utf-8");
-    }
-    if (pathname === "/styles.css") return await textFileResponse(STYLES_PATH, "text/css; charset=utf-8");
-    if (pathname === "/tokens.css") return await textFileResponse(TOKENS_CSS_PATH, "text/css; charset=utf-8");
-    if (pathname === "/components.css") return await textFileResponse(COMPONENTS_CSS_PATH, "text/css; charset=utf-8");
-    if (pathname === "/workspace.css") return await textFileResponse(WORKSPACE_CSS_PATH, "text/css; charset=utf-8");
-    if (pathname === "/workspace-shell.js") {
-        return await textFileResponse(WORKSPACE_SHELL_JS_PATH, "text/javascript; charset=utf-8");
-    }
-    if (pathname === "/theme.css") {
-        const css = renderRunWieldThemeCss();
-        return new Response(css, {
-            headers: {
-                "content-type": "text/css; charset=utf-8",
-                "cache-control": "no-store",
-            },
-        });
-    }
-    if (pathname === "/brand/logo.svg") return await textFileResponse(LOGO_PATH, "image/svg+xml; charset=utf-8");
-    if (pathname.startsWith("/_astro/")) return await handleAstroAsset(pathname);
-    return new Response("Not found", { status: 404 });
-}
-
-async function handleAstroAsset(pathname: string) {
-    const encodedName = pathname.slice("/_astro/".length);
-    let assetName = "";
-    try {
-        assetName = decodeURIComponent(encodedName);
-    } catch {
-        return new Response("Not found", { status: 404 });
-    }
-    if (!assetName || assetName.includes("..") || assetName.includes("/")) {
-        return new Response("Not found", { status: 404 });
-    }
-
-    const runtimeAssetName = getOpaqueWorkspaceAssetName(assetName);
-    const assetPaths = [
-        join(ASTRO_SOURCE_CLIENT_ASSET_DIR, assetName),
-        join(ASTRO_RUNTIME_CLIENT_ASSET_DIR, runtimeAssetName),
-    ];
-    for (const assetPath of assetPaths) {
-        try {
-            const body = await readFile(assetPath);
-            return new Response(body, {
-                headers: {
-                    "content-type": contentTypeForAsset(assetName),
-                    "cache-control": "public, max-age=31536000, immutable",
-                },
-            });
-        } catch {
-            // Try the source build after the opaque runtime build, or vice versa.
-        }
-    }
-    return new Response("Not found", { status: 404 });
-}
-
-function getOpaqueWorkspaceAssetName(name: string) {
-    return [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"].includes(extname(name).toLowerCase())
-        ? `${name}.asset`
-        : name;
-}
-
-function contentTypeForAsset(path: string) {
-    const extension = extname(path);
-    if (extension === ".css") return "text/css; charset=utf-8";
-    if (extension === ".js" || extension === ".mjs") return "text/javascript; charset=utf-8";
-    if (extension === ".svg") return "image/svg+xml; charset=utf-8";
-    if (extension === ".png") return "image/png";
-    if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
-    if (extension === ".webp") return "image/webp";
-    if (extension === ".woff2") return "font/woff2";
-    return "application/octet-stream";
-}
-
-async function textFileResponse(path: string, contentType: string) {
-    try {
-        const body =
-            path === SIDEBAR_MOTION_PATH
-                ? transpileSidebarMotionScript(await readFile(path, "utf8"))
-                : path === WORKSPACE_CSS_PATH
-                  ? await readWorkspaceStyles(path)
-                  : await readFile(path, "utf8");
-        return new Response(body, { headers: { "content-type": contentType } });
-    } catch {
-        return new Response("Not found", { status: 404 });
-    }
-}
-
-function jsonNotFound() {
-    return Response.json(
-        { error: "not_found", message: "Not found.", status: 404 },
-        {
-            status: 404,
-            headers: { "cache-control": "no-store" },
-        },
-    );
-}
-
-function remoteJson<Body>(data: Body, status: number = 200) {
-    return Response.json(data, {
-        status,
-        headers: { "cache-control": "no-store" },
-    });
-}
-
 function isLoopbackWorkspaceHost(host: string) {
     const value = String(host || "").toLowerCase();
     return value === "localhost" || value === "127.0.0.1" || value === "::1" || value === "[::1]";
@@ -1698,19 +1351,19 @@ export function startWorkspaceServer(options: StartWorkspaceServerOptions) {
             : "";
     const app =
         options.mode === "remote"
-            ? createWorkspaceApp({
+            ? createRemoteWorkspaceApp({
                   mode: "remote",
                   dbPath: options.dbPath,
                   maxRequestBytes: options.maxRequestBytes,
                   retentionDays: options.retentionDays,
               })
             : options.mode === "owner"
-              ? createWorkspaceApp({
+              ? createOwnerWorkspaceApp({
                     mode: "owner",
                     store: options.store!,
                     publicOrigin: ownerPublicOrigin,
                 })
-              : createWorkspaceApp({
+              : createLocalWorkspaceApp({
                     cwd: options.cwd ?? getCwd(),
                     token: options.token ?? "",
                     mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,

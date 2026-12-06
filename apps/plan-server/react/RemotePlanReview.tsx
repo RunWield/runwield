@@ -1,5 +1,5 @@
 // @ts-nocheck: Workspace React UI is the scoped TypeScript/TSX exception zone.
-import { RunWieldThinkingDots } from "../../design-system/components/react/RunWieldPrimitives.tsx";
+import { RunWieldThinkingDots } from "../../../src/ui/design-system/components/react/RunWieldPrimitives.tsx";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,7 +13,7 @@ import {
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";
-import { RunWieldAnnotationToolstrip } from "./RunWieldAnnotationToolstrip.tsx";
+import { RunWieldAnnotationToolstrip } from "../../../src/ui/workspace/react/RunWieldAnnotationToolstrip.tsx";
 import { extractFrontmatter, parseMarkdownToBlocks } from "@plannotator/ui/utils/parser.ts";
 import { AnnotationType } from "@plannotator/ui/types.ts";
 import { RemoteCommentPanel } from "./RemoteCommentPanel.tsx";
@@ -22,7 +22,7 @@ import {
     normalizeRemoteCommentPayload,
     remoteCommentToPlannotatorAnnotation,
 } from "./remote-review-payload.ts";
-import "./plannotator.css";
+import "../../../src/ui/workspace/react/plannotator.css";
 
 const DISPLAY_NAME_KEY = "runwield.remoteReview.displayName";
 

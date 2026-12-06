@@ -19,7 +19,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { readWorkspaceStyles } from "../src/ui/workspace/workspace-styles.ts";
 
-const DEFAULT_REMOTE_ENTRY = "src/ui/workspace/remote-server.ts";
+const DEFAULT_REMOTE_ENTRY = "apps/plan-server/remote-server.ts";
 const DEFAULT_WORKSPACE_RUNTIME_DIR = "dist/workspace-runtime";
 const DEFAULT_PLAN_SERVER_RUNTIME_DIR = "dist/plan-server";
 const DEFAULT_BUNDLE_PATH = "remote-server.js";
@@ -145,6 +145,7 @@ export function findProhibitedRuntimeFiles(files: string[]): string[] {
             file.endsWith(".jsx") ||
             file.endsWith(".ts") ||
             file.endsWith(".tsx") ||
+            file.startsWith("apps/") ||
             file.startsWith("docs/plans/") ||
             file.startsWith(".wld/") ||
             file.startsWith(".git/") ||

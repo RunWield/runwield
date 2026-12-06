@@ -13,8 +13,9 @@ export interface RemoteDevelopmentModeOptions {
     workspaceMode: string | undefined;
 }
 
-export function isRemoteDevelopmentModeEnabled(
-    { isDevelopment, workspaceMode }: RemoteDevelopmentModeOptions,
-): boolean {
+export function isRemoteDevelopmentModeEnabled({
+    isDevelopment,
+    workspaceMode,
+}: RemoteDevelopmentModeOptions): boolean {
     return isDevelopment && workspaceMode === REMOTE_WORKSPACE_MODE;
 }
