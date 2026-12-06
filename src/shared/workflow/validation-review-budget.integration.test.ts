@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { assertEquals } from "../../testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { type TriageMeta, createLedger } from "@runwield/workflow/state";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createGitPort } from "@runwield/project-runtime/git-port";

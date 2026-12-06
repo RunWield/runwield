@@ -1095,7 +1095,7 @@ The current layout is:
 | `apps/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
 | `packages/acp/`                      | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
 | `src/ui/review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
-| `src/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
+| `apps/cli/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
 
 `src/shared/session/architecture-boundary.test.ts` makes these rules executable in CI. It scans production files and
 fails on consumer vocabulary/imports in Core, internal session imports in consumers, host/object escape hatches,
@@ -1176,7 +1176,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Settings and models                       | `src/shared/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions       |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                 |
-| ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `src/cmd/acp/`   |
+| ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`   |
 | Workspace Plan adapter                    | `src/ui/workspace/server/plan-adapter.ts`                                     |
 | Review consumer surface                   | `src/ui/review/review-launcher.ts`, `src/review-workspace-server.ts`          |
 

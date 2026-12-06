@@ -76,7 +76,7 @@ Official provider documentation confirms that remote browser login is not the sa
   same-name folders can select the same collection. Core Memory injection and `/sleep` use additional selection paths.
   Remote support must not infer shared project knowledge from a folder name alone. Sources:
   [`resolveProjectCollectionName`](https://github.com/RunWield/runwield/blob/77ec91f369d31a7b4849d9ce4ea9a3dae61bfacc/src/extensions/mnemoteca/tools.ts#L88),
-  [`native-session.ts`](../../packages/session-runtime/native-session.ts), [`sleep`](../../src/cmd/sleep/index.ts).
+  [`native-session.ts`](../../packages/session-runtime/native-session.ts), [`sleep`](../../apps/cli/cmd/sleep/index.ts).
 - MCP servers and helper binaries currently execute against one `cwd`. Some need local credentials; others need remote
   project files. An arbitrary personal integration cannot be assumed portable. Sources:
   [`MCP integration`](../../packages/pi-ai/mcp.ts),

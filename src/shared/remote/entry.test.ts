@@ -11,7 +11,7 @@ import process from "node:process";
 async function privateEntry(args: string[], input?: string, env?: Record<string, string>) {
     const child = spawnNativeProcess(process.execPath, {
         cwd: getCwd(),
-        args: ["run", "src/cli.ts", ...args],
+        args: ["run", "apps/cli/cli.ts", ...args],
         env,
         stdin: input === undefined ? "null" : "piped",
         stdout: "piped",

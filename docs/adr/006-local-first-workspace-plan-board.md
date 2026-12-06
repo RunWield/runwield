@@ -29,7 +29,7 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 `wld plans ui`.
 
 - Production UI code lives under `src/ui/workspace/`.
-- The CLI launch boundary is `src/cmd/plans/ui.ts`, invoked as a subcommand from
+- The CLI launch boundary is `apps/cli/cmd/plans/ui.ts`, invoked as a subcommand from
   the existing `wld plans` command.
 - The UI server is scoped to the current checkout and reads/writes only that
   checkout's canonical `docs/plans/` tree.

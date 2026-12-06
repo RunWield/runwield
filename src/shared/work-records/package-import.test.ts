@@ -13,7 +13,7 @@ import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
-import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
+import { runWorkRecordsCommand } from "../../../apps/cli/cmd/wr/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getCwd } from "../../constants.ts";
 

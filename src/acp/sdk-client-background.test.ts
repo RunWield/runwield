@@ -4,8 +4,8 @@ import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { connectAcpClient } from "@runwield/acp/client";
 import { PROTOCOL_VERSION } from "@runwield/acp/protocol";
-import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 test("ACP SDK client receives task output after its prompt ends", async () => {
     await withRuntimeCommandFixture("acp-sdk-background-", async ({ projectRoot, setModelResponseFactories }) => {

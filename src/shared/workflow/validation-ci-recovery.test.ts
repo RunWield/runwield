@@ -6,7 +6,7 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../testing/
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
 
 import { HostedSession } from "@runwield/session-runtime/host";

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createAssistantMessageEventStream, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
 

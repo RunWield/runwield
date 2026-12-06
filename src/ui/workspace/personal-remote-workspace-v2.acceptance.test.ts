@@ -32,7 +32,7 @@ import { WorkflowSidebar } from "./react/WorkflowSidebar.tsx";
 import { loadOwnerDashboard } from "./server/owner-dashboard.ts";
 import { createWorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 
 function cookiePair(credential: string, csrf = "csrf-secret"): string {

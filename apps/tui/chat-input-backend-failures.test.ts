@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import process from "node:process";
 import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { writeRuntimeExecutableFixture } from "../../src/testing/runtime-executable-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";

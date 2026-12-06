@@ -115,7 +115,7 @@ test("buildPlanServerRuntime removes stale output", async () => {
     const root = await makeTempRoot();
     try {
         await writeRuntimeInputs(root);
-        await writeFile(join(root, "dist/plan-server/src/cli.ts"), "stale");
+        await writeFile(join(root, "dist/plan-server/apps/cli/cli.ts"), "stale");
         await writeFile(
             join(root, "dist/plan-server/packages/agents/definitions/subagent-definitions/reviewer-prompt.md"),
             "stale",
@@ -134,7 +134,7 @@ test("buildPlanServerRuntime removes stale output", async () => {
         );
 
         const files = await listRuntimeFiles(join(root, "dist/plan-server"));
-        assertEquals(files.includes("src/cli.ts"), false);
+        assertEquals(files.includes("apps/cli/cli.ts"), false);
         assertEquals(files.includes("packages/agents/definitions/subagent-definitions/reviewer-prompt.md"), false);
     } finally {
         await fsRm(root, { recursive: true });

@@ -9,7 +9,7 @@ import { test } from "node:test";
  * The fixture isolates HOME and restores process-global state after each read.
  */
 
-import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { modelPreferences, type ModelPreset, type ModelPresetsMap } from "@runwield/pi-ai/model-presets";
 
 async function readConfiguredAgentModel(

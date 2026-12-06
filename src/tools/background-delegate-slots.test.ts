@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { createDelegateAgentTool } from "@runwield/session-runtime/host/native-tools/delegate-agent";

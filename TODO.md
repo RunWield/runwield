@@ -52,18 +52,18 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 3. [ ] **Needs Plan — Require consent before enabling package extensions.** Interrupted or failed theme-package
        installation must not leave executable extensions enabled without consent. Evidence:
-       [package installation](src/cmd/install/index.ts).
+       [package installation](apps/cli/cmd/install/index.ts).
 
 4. [ ] **Needs Plan — Keep unpublished workflows recoverable.** Automatically repair internal records and recover from
        unexpected Reviewer failures. User verification must preserve delivery continuation. Hold must remain available
        for unpublished validated work. End only after proven publication or deliberate abandonment; preserve unmerged
-       work. Evidence: [recovery actions](src/cmd/load-plan/plan-recovery-actions.ts),
+       work. Evidence: [recovery actions](apps/cli/cmd/load-plan/plan-recovery-actions.ts),
        [validation recovery](packages/workflow/validation-recovery.ts),
        [lifecycle](packages/plans/lifecycle.ts).
 
 5. [ ] **Needs Plan — Recover malformed Plan metadata without blocking other Plans.** Preserve the latest user body and
        existing decisions. One damaged Plan must not disable the entire listing or require users to edit internal
-       fields. Evidence: [Plan store](src/plan-store.ts), [Plan loading](src/cmd/load-plan/index.ts).
+       fields. Evidence: [Plan store](src/plan-store.ts), [Plan loading](apps/cli/cmd/load-plan/index.ts).
 
 6. [ ] **Quick win — Preserve annotation locations.** Matching free-text feedback must not remove an annotation's file
        and line reference. Keep this separate from the larger review work below. Evidence:
@@ -101,11 +101,11 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 13. [ ] **Quick win — Back up the correct memories during Sleep.** In a linked worktree, use the same project collection
         as normal memory operations. Coordinate with the Project separation work above if it changes first. Evidence:
-        [Sleep](src/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
+        [Sleep](apps/cli/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
 
 14. [ ] **Quick win — Restore the visible theme when preview is cancelled.** If the saved theme is missing, cancelling a
         preview must return to the previous usable theme, not leave the preview active. Keep the saved choice unchanged.
-        Evidence: [theme selection](src/cmd/theme/index.ts), [theme registry](src/ui/theme/theme-registry.ts).
+        Evidence: [theme selection](apps/cli/cmd/theme/index.ts), [theme registry](src/ui/theme/theme-registry.ts).
 
 Order favors restoring today's broken retrieval, honoring user control, and protecting workflow completion before
 context and polish. Quick wins can ship independently; the order is a priority recommendation, not a dependency chain.

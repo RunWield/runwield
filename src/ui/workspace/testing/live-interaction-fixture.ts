@@ -1,5 +1,8 @@
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
+import {
+    withRuntimeCommandFixture,
+    type RuntimeCommandFixture,
+} from "../../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { openOwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";

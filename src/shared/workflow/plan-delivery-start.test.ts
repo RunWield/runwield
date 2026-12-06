@@ -6,7 +6,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";

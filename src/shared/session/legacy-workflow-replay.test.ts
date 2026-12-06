@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
 import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";

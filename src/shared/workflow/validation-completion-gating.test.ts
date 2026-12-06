@@ -5,7 +5,7 @@ import { strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";

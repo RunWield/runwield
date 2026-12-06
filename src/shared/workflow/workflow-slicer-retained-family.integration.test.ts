@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { projects } from "@runwield/projects";
 import { addEntry, listEntries } from "@runwield/project-runtime/test-fixtures";

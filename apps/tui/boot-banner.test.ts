@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { Container, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
-import { getCwdInitState } from "../../src/cmd/init/init-state.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
+import { getCwdInitState } from "../cli/cmd/init/init-state.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,

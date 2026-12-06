@@ -5,7 +5,7 @@ import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert
 import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { join } from "node:path";
-import { type RuntimeCommandFixture, withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { type RuntimeCommandFixture, withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

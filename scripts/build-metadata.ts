@@ -14,6 +14,7 @@ export const BUILD_METADATA_SCHEMA = 1;
 // portable identity across npm installations/platforms.
 const INPUTS = [
     "src",
+    "apps/cli",
     "apps/tui",
     "scripts",
     "packages/acp",

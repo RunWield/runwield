@@ -580,7 +580,7 @@ child is delivered. An Epic with a branch stays reviewed after its integration g
 recorded final target; `epic_publication_confirmed` then records verified.
 
 Sources: [Slicer tool and runner](../packages/session-runtime/slicer.ts),
-[child selection](../src/cmd/load-plan/plan-epic-flow.ts),
+[child selection](../apps/cli/cmd/load-plan/plan-epic-flow.ts),
 [Workflow continuation resolver](../packages/workflow/epic-continuation.ts),
 [native continuation](../packages/session-runtime/interactive-epic-continuation.ts),
 [Session continuation](../packages/session-runtime/runtime/workflows.ts),
@@ -639,12 +639,12 @@ These are command/user paths. None needs to invent a missing agent completion fr
 | Archive/restore                                          | Explicit storage/history action with eligibility/recovery checks; no new validation or merge.                                                                              |
 | Cancellation / agent switch                              | Pause/release runtime ownership while retaining durable evidence; `/load-plan` reconstructs the next action.                                                               |
 
-Source: [load-plan dispatcher](../src/cmd/load-plan/index.ts),
+Source: [load-plan dispatcher](../apps/cli/cmd/load-plan/index.ts),
 [direct review](../packages/session-runtime/direct-plan-review.ts),
 [readiness/execution actions](../packages/session-runtime/plan-execution.ts),
-[recovery menu](../src/cmd/load-plan/plan-recovery-flow.ts),
-[recovery actions](../src/cmd/load-plan/plan-recovery-actions.ts), [reset](../src/cmd/load-plan/plan-recovery-reset.ts),
-[hold](../src/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
+[recovery menu](../apps/cli/cmd/load-plan/plan-recovery-flow.ts),
+[recovery actions](../apps/cli/cmd/load-plan/plan-recovery-actions.ts), [reset](../apps/cli/cmd/load-plan/plan-recovery-reset.ts),
+[hold](../apps/cli/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
 [canonical actions](../packages/workflow/plan-actions.ts).
 
 Direct review is available for draft, approved, and ready-for-work Plans with a valid execution policy,

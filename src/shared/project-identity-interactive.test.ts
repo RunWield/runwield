@@ -46,7 +46,7 @@ async function runInteractive(
             }
         },
     });
-    const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+    const cli = fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url));
     const command = [process.execPath, "--no-env-file", "--no-install", cli, "plans", "doctor"];
     const child = spawnPty(command, {
         cwd: root,

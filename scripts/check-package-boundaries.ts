@@ -816,7 +816,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ].map((file) => join(session.directory, file)),
     );
     const runtimeWorkflows = session && join(session.directory, "runtime", "workflows.ts");
-    const loadPlanCommand = join(rootSource, "cmd", "load-plan");
+    const loadPlanCommand = join(apps, "cli", "cmd", "load-plan");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
     );
@@ -1729,13 +1729,19 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         fileDependencies,
                     ),
                     ...checkRootSourceDependencies(root, rootSource, boundary, sshEntries, runtimeDependencies),
-                    ...checkRootSourceDependencies(
-                        root,
-                        rootSource,
-                        boundary,
-                        files.filter((file) => savedPlanReviewFiles.has(file)),
-                        fileDependencies,
-                        (target) => contains(boundary.directory, target) && !reviewHostContracts.has(target),
+                    ...[
+                        { directory: rootSource, label: "root src/" },
+                        { directory: apps, label: "apps/" },
+                    ].flatMap(({ directory, label }) =>
+                        checkRootSourceDependencies(
+                            root,
+                            directory,
+                            boundary,
+                            files.filter((file) => savedPlanReviewFiles.has(file)),
+                            fileDependencies,
+                            (target) => contains(boundary.directory, target) && !reviewHostContracts.has(target),
+                            label,
+                        ),
                     ),
                     ...checkRootSourceDependencies(
                         root,

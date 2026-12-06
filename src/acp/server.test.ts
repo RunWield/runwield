@@ -43,7 +43,7 @@ import {
 import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-ai/compat";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
@@ -51,7 +51,7 @@ import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/setti
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "../shared/version.js";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
-import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
+import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
 
 interface TestServerHandle {
     inputWriter: WritableStreamDefaultWriter<Uint8Array>;
@@ -608,7 +608,7 @@ test("ACP initialize answers with the version RunWield speaks, not the one reque
 test("ACP agentInfo reports the same build version as wld --version", async () => {
     const runCli = async (args: string[], stdin: string) => {
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "src/cli.ts", ...args]),
+            args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", ...args]),
             cwd: REPO_ROOT,
             stdin: "piped",
             stdout: "piped",
@@ -693,7 +693,7 @@ test("ACP server returns structured errors for unimplemented session methods", a
 
 test("CLI --mode acp routes to ACP stdio without stdout diagnostics", async () => {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs(["run", "-A", "src/cli.ts", "--mode", "acp"]),
+        args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", "--mode", "acp"]),
         cwd: REPO_ROOT,
         stdin: "piped",
         stdout: "piped",

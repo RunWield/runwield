@@ -46,6 +46,6 @@ answers from its owner routes. A stale tab must refresh before approving. Chat t
 cannot approve a Plan or trigger publication.
 
 Terminal and Workspace own review presentation, including opening and closing their review surfaces. The
-[local browser integration test](../../../src/cmd/load-plan/plan-review-conversation.integration.test.ts) covers
+[local browser integration test](../../../apps/cli/cmd/load-plan/plan-review-conversation.integration.test.ts) covers
 rearming, persisted revisions, stale approval, and refresh. The
 [launcher tests](../../../src/ui/review/review-launcher.test.ts) cover URL reuse and shutdown across Sessions.

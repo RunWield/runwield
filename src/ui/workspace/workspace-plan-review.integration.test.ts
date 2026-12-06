@@ -35,7 +35,7 @@ import { Window } from "happy-dom";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { seedPlan as savePlan, seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 import { packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 

@@ -18,7 +18,7 @@ import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/tes
 import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 

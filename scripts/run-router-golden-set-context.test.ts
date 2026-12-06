@@ -4,7 +4,7 @@ import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWrit
 import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
 import {
     main,

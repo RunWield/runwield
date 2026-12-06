@@ -17,7 +17,7 @@ import {
 
 import { agentRegistry } from "@runwield/agents";
 import { getCustomSetting, setCustomSetting } from "@runwield/pi-ai/settings";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { InitializeRequest, NewSessionRequest, PromptRequest } from "@agentclientprotocol/sdk/unstable";
 import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
-import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
 
 interface WireTextContent {
     text?: string;

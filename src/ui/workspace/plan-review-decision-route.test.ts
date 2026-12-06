@@ -9,7 +9,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 
 async function withOpenReview(run) {

@@ -31,7 +31,7 @@ import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
 import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { isMascotEnabled, setCustomSetting } from "@runwield/pi-ai/settings";
 import { lockPath, manifestPath } from "@runwield/session-files";
 import {

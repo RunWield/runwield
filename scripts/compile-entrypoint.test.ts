@@ -20,7 +20,11 @@ test("diagnostic entrypoints compile with the real embedded runtime payload", as
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNWIELD_ROOT } from "../../runtime-root.ts";
-console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8") }));
+console.log(JSON.stringify({
+    marker: "real-diagnostic-entry",
+    logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8"),
+    sleepPrompt: readFileSync(join(RUNWIELD_ROOT, "apps/cli/cmd/sleep/prompt.md"), "utf8"),
+}));
 `,
         );
         await compileBun(binary, undefined, undefined, undefined, entry);
@@ -41,6 +45,7 @@ console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync
         assertEquals(JSON.parse(new TextDecoder().decode(output.stdout)), {
             marker: "real-diagnostic-entry",
             logo: await readFile("brand/logo.svg", "utf8"),
+            sleepPrompt: await readFile("apps/cli/cmd/sleep/prompt.md", "utf8"),
         });
     } finally {
         await removeExecutableFixtureDirectory(root);

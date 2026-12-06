@@ -10,7 +10,7 @@ import { RUNWIELD_SOURCE_ROOT } from "../runtime-root.ts";
 export { describeUnsandboxedTestRun, getCwd, getHomeDir, isTestModulePath } from "@runwield/resources/home";
 
 /** Fallback source-run invocation used in contributor docs and local dev. */
-export const DEV_CLI_RUN = "bun src/cli.ts";
+export const DEV_CLI_RUN = "bun apps/cli/cli.ts";
 
 /**
  * Resolve a bundled passive resource for file APIs, not module imports.
@@ -26,9 +26,6 @@ export const PROMPT_TEMPLATES_DIR = resolveBundledResourcePath("prompt-templates
 
 /** Directory containing bundled default skill definitions. */
 export const SKILLS_DIR = resolveBundledResourcePath("skills");
-
-/** Path to the bundled sleep memory-maintenance prompt. */
-export const SLEEP_PROMPT_PATH = resolveBundledResourcePath("cmd", "sleep", "prompt.md");
 
 /** Directory containing bundled Snip filter definitions. */
 export const SNIP_FILTERS_DIR = resolveBundledResourcePath("snip-filters");

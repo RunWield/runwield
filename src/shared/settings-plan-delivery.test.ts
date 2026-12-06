@@ -2,7 +2,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { assertEquals } from "../testing/assertions.ts";
 import { test } from "node:test";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 test("Plan auto-merge defaults off and accepts only a literal true", async () => {
     await withRuntimeCommandFixture("plan-merge-setting-", async ({ projectRoot }) => {

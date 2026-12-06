@@ -148,7 +148,7 @@ export async function checkBunPackage(
             args: [
                 "--no-env-file",
                 "--no-install",
-                join(ROOT, "src/cli.ts"),
+                join(ROOT, "apps/cli/cli.ts"),
                 "--allow-system-directory",
                 "package-smoke",
                 "agents",

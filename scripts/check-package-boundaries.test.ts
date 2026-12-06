@@ -136,7 +136,7 @@ test("packages cannot import applications through paths or aliases", async (cont
         [1, 2, 3].map((line) => [line, "Packages cannot import apps/."]),
     );
     assert.deepEqual(lint('import "../../apps/tui/api.ts";', "packages/standalone/helper.ts").length, 1);
-    assert.deepEqual(lint('import "../apps/tui/api.ts";', "src/cli.ts"), []);
+    assert.deepEqual(lint('import "../tui/api.ts";', "apps/cli/cli.ts"), []);
 });
 
 test("requires the public HTTP server entry after the former source file is removed", async (context) => {
@@ -867,7 +867,7 @@ test("managed SSH save isolates the worker and exposes only the native host entr
     const browser = "src/ui/workspace/browser/session-commands.ts";
     const island = "src/ui/workspace/islands/SessionSurface.tsx";
     const react = "src/ui/workspace/react/Session.tsx";
-    const native = "src/cmd/package-smoke/remote-session-save.ts";
+    const native = "apps/cli/cmd/package-smoke/remote-session-save.ts";
     const save = 'import { RemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";';
     const { lint, lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
@@ -1426,7 +1426,7 @@ test("saved Plan review orchestration cannot depend on application code", async 
     const continuation = `${runtime}/runtime/saved-plan-review.ts`;
     const helper = `${runtime}/review-helper.ts`;
     const workflows = `${runtime}/runtime/workflows.ts`;
-    const command = "src/cmd/load-plan/reopen-plan-review.ts";
+    const command = "apps/cli/cmd/load-plan/reopen-plan-review.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1436,9 +1436,9 @@ test("saved Plan review orchestration cannot depend on application code", async 
         [direct]: 'export const review = true; import "./review-helper.ts";',
         [execution]: 'import type { ReviewApi } from "../../src/shared/review-api.ts";',
         [retry]: 'import "../../src/shared/review.ts";',
-        [continuation]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
+        [continuation]: 'import("../../../apps/cli/cmd/load-plan/reopen-plan-review.ts");',
         [helper]: 'import "../../src/shared/review-api.ts";',
-        [workflows]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
+        [workflows]: 'import("../../../apps/cli/cmd/load-plan/reopen-plan-review.ts");',
         [command]: "export {};",
         "src/shared/review-api.ts": "export type ReviewApi = string;",
         "src/shared/review.ts": "export {};",
@@ -2296,7 +2296,7 @@ test("runtime installation and binary checks use the Resources entries", async (
     const install = "@runwield/resources/runtime-install";
     const binaries = "@runwield/resources/runtime-binaries";
     const resources = "packages/resources";
-    const cli = "src/cli.ts";
+    const cli = "apps/cli/cli.ts";
     const script = "scripts/package.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${resources}/package.json`]: JSON.stringify({
@@ -2310,8 +2310,8 @@ test("runtime installation and binary checks use the Resources entries", async (
         [`${resources}/runtime-binaries.ts`]: 'import "./runtime-install.ts";',
         [cli]: [
             `import "${install}"; import "${binaries}";`,
-            'import "./shared/package-install.ts"; import "./shared/runtime-preflight.ts";',
-            `import "../${resources}/runtime-install.ts"; import "../${resources}/runtime-binaries.ts";`,
+            'import "../../src/shared/package-install.ts"; import "../../src/shared/runtime-preflight.ts";',
+            `import "../../${resources}/runtime-install.ts"; import "../../${resources}/runtime-binaries.ts";`,
         ].join("\n"),
         [script]: [
             `import type { RunWieldPackageInstall } from "${install}";`,

@@ -103,7 +103,7 @@ test("ordinary CLI presents unavailable clone choice as pending and saves no dec
         const two = join(home, "two");
         for (const root of [one, two]) await git(source, ["clone", source, root]);
         equal((await projects.checkout.admit(one, { context: localContext(home) })).kind, "existing");
-        const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+        const cli = fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url));
         const result = await captureForegroundProcess(process.execPath, {
             cwd: two,
             args: ["--no-env-file", "--no-install", cli, "Establish this Project"],

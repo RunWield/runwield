@@ -1,4 +1,4 @@
-import { type AuthCommandOutcome, runLoginCommand } from "../../src/cmd/auth/index.ts";
+import { type AuthCommandOutcome, runLoginCommand } from "../cli/cmd/auth/index.ts";
 import {
     getConfiguredModelAvailability,
     getConfiguredProviderAvailability,

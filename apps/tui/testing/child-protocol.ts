@@ -258,7 +258,7 @@ async function runChild(request: GoldenChildScenarioRequest) {
         process.chdir(env.projectRoot);
         process.env["WLD_GOLDEN_TUI_CHILD"] = "1";
         await fsWriteFile(join(timeoutArtifactDir, "startup-phase.txt"), "loading init state\n");
-        const { _setTestStatePath } = await import("../../../src/cmd/init/init-state.ts");
+        const { _setTestStatePath } = await import("../../cli/cmd/init/init-state.ts");
         _setTestStatePath(join(env.runwieldDir, "init-state.json"));
         await fsWriteFile(join(timeoutArtifactDir, "startup-phase.txt"), "loading scenario runner\n");
         const { runGoldenScenario } = await import("./scenario-runner.ts");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { assertEquals } from "../../testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 
 test("owner Session HTTP enforces Project scope, stages settings, answers Core and cancels live work", async () => {

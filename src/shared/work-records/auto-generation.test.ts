@@ -3,7 +3,7 @@ import { recorderSubmitting } from "./test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { createValidationProgress } from "@runwield/workflow/state";
-import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
+import { runWorkRecordsCommand } from "../../../apps/cli/cmd/wr/index.ts";
 import { runHostValidation } from "../workflow/testing/run-host-validation.ts";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createHash } from "node:crypto";
@@ -30,7 +30,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 
 import { git } from "../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
-import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import {
     deleteWorkRecord,

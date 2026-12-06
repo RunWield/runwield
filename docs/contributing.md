@@ -146,9 +146,9 @@ See the [Core PRD](prd/runwield-core-prd.md#remote-connection) and the [SSH rele
 
 Use this as an orientation map, not a directory inventory:
 
-- `src/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
-  registered from `src/cmd/`.
-- `src/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
+- `apps/cli/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
+  registered from `apps/cli/cmd/`.
+- `apps/cli/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
   and install/update helpers.
 - `src/shared/session/` is the live Session runtime center of gravity: hosted sessions, agent construction, transcript
   segments, adapter-neutral events, and continuation control.
@@ -251,7 +251,7 @@ code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session s
 - Export reusable types from the module that owns them and import them through its public surface. Avoid standalone
   shared-type modules.
 - Keep the CLI dispatcher thin. Put terminal presentation and interactive startup in `apps/tui/`, shared CLI commands
-  in `src/cmd/`, and domain behavior in its owning package.
+  in `apps/cli/cmd/`, and domain behavior in its owning package.
 - Resolve home and cwd through `getHomeDir()` and `getCwd()` from `src/constants.ts` in `src/`. Do not read
   `Deno.env.get("HOME")` or `Deno.cwd()` directly in source, and do not cache process-global state at module scope.
 - Wrap tests that mutate `HOME` or the working directory in `withProcessGlobalTestLock` from

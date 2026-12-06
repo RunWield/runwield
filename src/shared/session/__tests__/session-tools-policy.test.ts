@@ -6,7 +6,7 @@ import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import { AgentSession, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type DelegatedSubAgentDefinitionId } from "@runwield/agents";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
-import { withRuntimeCommandFixture } from "../../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
 import { delimiter } from "node:path";
 import {

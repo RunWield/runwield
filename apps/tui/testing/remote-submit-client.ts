@@ -6,7 +6,7 @@ import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { configureRemoteClipboardConnection } from "../clipboard.ts";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
-import { recordInitOffered } from "../../../src/cmd/init/init-state.ts";
+import { recordInitOffered } from "../../cli/cmd/init/init-state.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
 import { type InteractiveLifecycleHandle, startInteractiveSession } from "../chat-session.ts";
 import { initTUIWithPair, RunWieldTui, stopTUI } from "../tui.ts";

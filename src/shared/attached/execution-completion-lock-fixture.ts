@@ -26,6 +26,6 @@ mock.module("../native-file-lock.ts", () => ({
     },
 }));
 
-const { runAttachedCommand } = await import("../../cmd/attached/index.ts");
+const { runAttachedCommand } = await import("../../../apps/cli/cmd/attached/index.ts");
 console.log("Attached command loaded");
 await runAttachedCommand(["task_completed"]);

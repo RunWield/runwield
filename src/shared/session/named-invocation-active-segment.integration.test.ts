@@ -15,7 +15,7 @@ import {
     getCurrentTools,
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createSessionRuntime } from "@runwield/session-runtime";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";

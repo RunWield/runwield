@@ -24,7 +24,7 @@ import process from "node:process";
  */
 
 export const REPO_ROOT = fromFileUrl(new URL("../../../", import.meta.url));
-export const CLI_PATH = join(REPO_ROOT, "src", "cli.ts");
+export const CLI_PATH = join(REPO_ROOT, "apps", "cli", "cli.ts");
 export const DENO_CONFIG_PATH = join(REPO_ROOT, "deno.json");
 
 /** An uninitialized Project: one commit, no `.wld/`, no `.gitignore`. */

@@ -27,7 +27,7 @@ import { test } from "node:test";
 import { rmSync as fsRmSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import { assertEquals, assertRejects, assertStringIncludes, assertExists } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { readLatestPlanOutcome } from "@runwield/session-runtime/host/workflow-results";

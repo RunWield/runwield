@@ -16,7 +16,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname, join } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 
-const cli = fromFileUrl(new URL("../../cli.ts", import.meta.url));
+const cli = fromFileUrl(new URL("../../../apps/cli/cli.ts", import.meta.url));
 const projectRoot = dirname(dirname(dirname(cli)));
 const pty = String.raw`import fcntl, json, os, pty, select, subprocess, sys, termios, time, tty
 cli, cwd, home, runtime, runtime_args = sys.argv[1:]

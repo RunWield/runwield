@@ -10,10 +10,10 @@ import {
     SCRIPTED_OAUTH_MODEL,
     SCRIPTED_OAUTH_PROVIDER_ID,
     withRuntimeCommandFixture,
-} from "../../src/cmd/testing/runtime-command-fixture.ts";
+} from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { startRunWieldAcpServer } from "../../src/cmd/acp/server.ts";
+import { startRunWieldAcpServer } from "../cli/cmd/acp/server.ts";
 import { initTUIWithPair, stopTUI } from "./tui.ts";
 import { runTerminalAuthSetup } from "./terminal-auth-setup.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

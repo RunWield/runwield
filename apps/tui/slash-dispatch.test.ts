@@ -6,7 +6,7 @@ import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
-import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,

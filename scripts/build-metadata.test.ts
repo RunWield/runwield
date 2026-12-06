@@ -20,6 +20,7 @@ async function fixture() {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     for (const dir of [
         "src/shared",
+        "apps/cli/cmd/sleep",
         "apps/tui",
         "scripts",
         "packages/acp",
@@ -51,7 +52,7 @@ async function fixture() {
         "tsconfig.bun.json",
         "config.schema.json",
         "image-resize-worker.ts",
-        "src/cli.ts",
+        "apps/cli/cli.ts",
         "packaging/remote/tested-dependencies.json",
         "src/shared/version.js",
         "scripts/compile-bun.ts",
@@ -75,12 +76,13 @@ test("common identity changes for dirty included source and resources, not gener
         await writeBuildIdentityFile(join(root, "src/shared/build-identity.js"), first);
         await fsWriteFile(join(root, "src/shared/version.js"), "release");
         assertEquals(await identity(), first);
-        await fsWriteFile(join(root, "src/cli.ts"), "dirty, same commit");
+        await fsWriteFile(join(root, "apps/cli/cli.ts"), "dirty, same commit");
         assertNotEquals(await identity(), first);
         const changedSource = await identity();
         await fsWriteFile(join(root, "packages/tools/routing.ts"), "changed package source");
         assertNotEquals(await identity(), changedSource);
         for (const file of [
+            "apps/cli/cmd/sleep/prompt.md",
             "apps/tui/tui.ts",
             "packages/acp/index.ts",
             "packages/agents/definitions/router.md",

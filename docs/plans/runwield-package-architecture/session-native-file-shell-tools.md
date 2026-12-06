@@ -43,4 +43,4 @@ Bash smoke checks import the public Session Runtime binding.
 [Native Agent setup](../../../packages/session-runtime/native-session.ts) ·
 [Bash command policy](../../../packages/parsing/bash-command-policy.ts) ·
 [Git Bash discovery](../../../packages/resources/windows-bash.ts) ·
-[Packaged Bash smoke](../../../src/cmd/package-smoke/index.ts)
+[Packaged Bash smoke](../../../apps/cli/cmd/package-smoke/index.ts)

@@ -85,7 +85,7 @@ test(
         let output = "";
         const terminal = new Terminal({ data: (_terminal, bytes) => (output += Buffer.from(bytes).toString()) });
         const before = terminal.localFlags;
-        const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+        const cli = fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url));
         try {
             const child = spawnPty([process.execPath, cli, "plans", "import"], {
                 cwd: root,
@@ -110,7 +110,7 @@ test("source CLI preserves Bun runtime preloads in the working process", () => {
         [
             "--preload",
             fileURLToPath(new URL("./testing/runtime-supervisor-preload.ts", import.meta.url)),
-            fileURLToPath(new URL("../cli.ts", import.meta.url)),
+            fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url)),
             "--version",
         ],
         { encoding: "utf8", timeout: 15_000, env: runtimeEnvironment() },

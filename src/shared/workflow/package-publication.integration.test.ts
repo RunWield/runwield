@@ -1,7 +1,7 @@
 import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import process from "node:process";
-import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
+import { runWorkRecordsCommand } from "../../../apps/cli/cmd/wr/index.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getCwd } from "../../constants.ts";
 import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
