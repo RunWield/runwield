@@ -627,6 +627,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ownerPath: "packages/session-runtime/native-file-shell-tools.ts",
         },
         {
+            paths: ["tools/user-interview"],
+            entry: "@runwield/session-runtime/host/user-interview",
+            ownerPath: "packages/session-runtime/user-interview-tool.ts",
+        },
+        {
             paths: ["shared/bash-command-policy"],
             entry: "@runwield/parsing/bash-command-policy",
             ownerPath: "packages/parsing/bash-command-policy.ts",
@@ -718,6 +723,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const isNativeFileShellFile = (file: string) =>
         file === nativeFileShellEntryFile ||
         Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
+    const userInterviewEntry = session && join(session.directory, "user-interview-tool.ts");
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -1152,6 +1158,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "File and Bash tool bindings are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === userInterviewEntry)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "The interview tool binding is available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1458,6 +1471,24 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               )
                             : [],
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === userInterviewEntry),
+                        fileDependencies,
+                    ),
+                    ...(userInterviewEntry
+                        ? checkRootSourceDependencies(
+                              root,
+                              userInterviewEntry,
+                              boundary,
+                              leanSessionEntries,
+                              runtimeDependencies,
+                              () => true,
+                              "native Session interview execution",
+                          )
+                        : []),
                     ...[nativePiHookEntry, nativePiHookDirectory].flatMap((target) =>
                         target
                             ? checkRootSourceDependencies(

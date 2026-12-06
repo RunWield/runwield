@@ -1,9 +1,9 @@
 import type { InterviewParameters } from "@runwield/tools";
-import { assertEquals } from "../../testing/assertions.ts";
-import { getCwd } from "../../constants.ts";
 import { test } from "node:test";
+import { getCwd } from "@runwield/resources/home";
+import { strictEqual as assertEquals } from "node:assert/strict";
 import type { InterviewResultDetails } from "@runwield/tools";
-import { createUserInterviewTool } from "../../tools/user-interview.ts";
+import { createUserInterviewTool } from "@runwield/session-runtime/host/user-interview";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
