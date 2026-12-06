@@ -11,12 +11,9 @@ import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
 } from "../../../../src/shared/extensions/metrics-exporter.ts";
-import { grantMetricsExportDestination } from "../../../../src/shared/workflow/metrics-export-grants.ts";
+import { grantMetricsExportDestination } from "../../metrics-export/metrics-export-grants.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import {
-    readMetricsExportStatus,
-    runMetricsExportCycle,
-} from "../../../../src/shared/workflow/metrics-export-scheduler.ts";
+import { readMetricsExportStatus, runMetricsExportCycle } from "../../metrics-export/metrics-export-scheduler.ts";
 
 export async function checkPackagedMetricsExport(): Promise<void> {
     const root = await fsRealpath(await fsMkdtemp(join(tmpdir(), "wld-export-smoke-")));

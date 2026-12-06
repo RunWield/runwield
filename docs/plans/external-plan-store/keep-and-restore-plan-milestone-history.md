@@ -5,7 +5,7 @@ workKind: "FEATURE"
 complexity: "HIGH"
 affectedPaths:
     - "src/plan-store/"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/cmd/plans/"
     - "src/shared/remote/"
     - "src/shared/remote/project-store-protocol.ts"
@@ -58,7 +58,7 @@ only when discovery changes approved intent — the change reaches another subsy
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
 - `src/plan-store/index.ts` exposes named history queries and content restoration. The private package owner stages readable versions under the Project's `history/<plan-id>/` tree.
-- `src/plan-store/review.ts`, `sequence-review.ts`, `events.ts`, publication settlement and `archiving.ts` connect history to accepted decisions and confirmed effects. Preserve the event rules in `src/shared/workflow/plan-lifecycle.js`.
+- `src/plan-store/review.ts`, `sequence-review.ts`, `events.ts`, publication settlement and `archiving.ts` connect history to accepted decisions and confirmed effects. Preserve the event rules in `packages/plans/lifecycle.ts`.
 - `src/cmd/plans/` and CLI help expose `wld plans history <plan-name-or-id>`, `history show <plan-name-or-id> <version>` and `history restore <plan-name-or-id> <version>`. List the milestone, time and version identifier. Show the version's named Markdown documents.
 - `src/plan-store/managed.ts`, `project-service.ts` and `src/shared/remote/project-store-protocol.ts` carry bounded history reads and revision-checked restores to the initiating laptop owner.
 - `docs/domain-language.md` — Plan History definition and restoration relationships

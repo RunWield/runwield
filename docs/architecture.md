@@ -1091,7 +1091,8 @@ The current layout is:
 | Folder                               | Role                                                        | Allowed dependency direction                                  |
 | ------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------- |
 | `src/shared/session/`                | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
-| `src/shared/workflow/`, `src/tools/` | Consumer-neutral workflow and tool engine                   | May emit through internal session sink; never render          |
+| `packages/workflow/`, `packages/tools/` | Consumer-neutral workflow and tool engine              | Public package contracts only                                |
+| `packages/workflow-presentation/`   | Shared workflow summaries and labels for TUI and Workspace | Reads workflow facts and returns display data                |
 | `apps/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
 | `packages/acp/`                      | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
 | `src/ui/review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
@@ -1120,8 +1121,8 @@ dependency guard are what prevent this seam from silently returning.
 | Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.ts` |
 | Semantic interactions and cancellation                 | `src/shared/session/session-runtime.test.ts`, adapter interaction tests             |
 | Workflow tools emit messages/events without UI ports   | tool tests under `src/tools/__tests__/`                                             |
-| CI, system status, errors, reviews, repair, merge      | `src/shared/workflow/validation.test.js`                                            |
-| Routing, planning, slicing, execution                  | `src/shared/workflow/orchestrator.test.ts`, `src/shared/workflow/workflow.test.ts`  |
+| CI, system status, errors, reviews, repair, merge      | `test-support/integration/workflow/validation-loop-core.test.ts`                                            |
+| Routing, planning, slicing, execution                  | `test-support/integration/workflow/orchestrator.test.ts`, `test-support/integration/workflow/workflow.test.ts`  |
 
 ## Current automated-test map
 

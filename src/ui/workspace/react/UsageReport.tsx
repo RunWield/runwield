@@ -5,7 +5,7 @@ import { CLEAR_HISTORY_STATEMENT } from "./UsageSettings.tsx";
 import type { UsageSettingsResponse } from "../server/owner-usage-settings.ts";
 import { UsageTrend } from "../../design-system/components/react/UsageTrend.tsx";
 import type { OwnerUsageLink, OwnerUsageReport } from "../server/owner-usage.ts";
-import type { UsageMeasure, UsagePeriod, UsageTotals } from "../../../shared/workflow/usage-reporting.ts";
+import type { UsageMeasure, UsagePeriod, UsageTotals } from "@runwield/workflow/usage-reporting";
 import "../../design-system/usage.css";
 
 const number = new Intl.NumberFormat("en-US");

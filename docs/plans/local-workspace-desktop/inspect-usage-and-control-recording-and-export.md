@@ -7,7 +7,7 @@ affectedPaths:
     - "src/ui/workspace/server/owner-usage-settings.ts"
     - "src/ui/workspace/react/UsageReport.tsx"
     - "src/ui/workspace/react/UsageSettings.tsx"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/acp/"
     - "src/ui/desktop/"
     - "docs/prd/runwield-workspace-prd.md"
@@ -54,7 +54,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Reuse Opportunities
 
-- `loadOwnerUsageReport`, Core `src/shared/workflow/usage-reporting.ts`, and existing aggregation semantics.
+- `loadOwnerUsageReport`, Core `packages/workflow/usage-reporting.ts`, and existing aggregation semantics.
 - `loadUsageSettings`, `mutateUsageSettings`, layered settings, metrics grants, credentials, scheduler, and journal owners.
 - Existing export-journey, scale, and settings integration fixtures.
 

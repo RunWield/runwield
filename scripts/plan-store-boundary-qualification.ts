@@ -250,7 +250,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Explicitly select an existing legacy owner for retained-source qualification; public cutover is tested separately.",
         modules: ["packages/plans/retained-checkout.ts"],
     },
-    "src/shared/workflow/controller-registry.integration.test.ts": {
+    "test-support/integration/workflow/controller-registry.integration.test.ts": {
         reason: "Owner qualification for controller/registry authority, interrupted migration and execution document binding.",
         modules: [
             "packages/plans/checkout-plan-mutations.ts",
@@ -258,27 +258,27 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/testing/checkout-transitions.ts",
         ],
     },
-    "src/shared/workflow/epic-branch-planning.integration.test.ts": {
+    "test-support/integration/workflow/epic-branch-planning.integration.test.ts": {
         reason: "Arrange a shared child Plan to verify planning honors the owner's write lock.",
         modules: ["packages/plans/testing/checkout-plan-mutations.ts", "packages/plans/collaboration-lock.ts"],
     },
-    "src/shared/workflow/epic-review-context.test.ts": {
+    "test-support/integration/workflow/epic-review-context.test.ts": {
         reason: "Direct unit tests of private Integration Notes formatting; context reads and persistence use public operations.",
         modules: ["packages/plans/epic-review-context.ts"],
     },
-    "src/shared/workflow/package-authoring.integration.test.ts": {
+    "test-support/integration/workflow/package-authoring.integration.test.ts": {
         reason: "Interrupt owner authoring batches and inspect generation recovery and manifest completeness.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-execution.integration.test.ts": {
+    "test-support/integration/workflow/package-execution.integration.test.ts": {
         reason: "Owner execution qualification inspects frozen documents and arranges stale definitions for dispatch refusal.",
         modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-generated-artifact.test.ts": {
+    "test-support/integration/workflow/package-generated-artifact.test.ts": {
         reason: "Owner generated-artifact qualification inspects immutable input and generated QA recovery without source fallback.",
         modules: ["packages/plans/artifact-files.ts", "packages/plans/lifecycle-metadata.ts"],
     },
-    "src/shared/workflow/package-lifecycle-recovery.test.ts": {
+    "test-support/integration/workflow/package-lifecycle-recovery.test.ts": {
         reason: "Poison/recover lifecycle journals and qualify the private retained-source continuation boundary.",
         modules: [
             "packages/plans/operation-receipts.ts",
@@ -288,11 +288,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/project-workflow-scope.ts",
         ],
     },
-    "src/shared/workflow/package-lifecycle.integration.test.ts": {
+    "test-support/integration/workflow/package-lifecycle.integration.test.ts": {
         reason: "Owner lifecycle qualification for immutable review/readiness input, rename and execution artifact invariants.",
         modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-project.integration.test.ts": {
+    "test-support/integration/workflow/package-project.integration.test.ts": {
         reason: "Owner admission qualification for nested Project/Plan scopes and identity isolation.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
@@ -300,43 +300,43 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/project-workflow-scope.ts",
         ],
     },
-    "src/shared/workflow/package-publication-copies.test.ts": {
+    "test-support/integration/workflow/package-publication-copies.test.ts": {
         reason: "Owner copy qualification inspects retained manifests and deliberately changes copy ownership/bytes.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-publication-refusal.test.ts": {
+    "test-support/integration/workflow/package-publication-refusal.test.ts": {
         reason: "Arrange conflicting package ownership/candidate metadata and assert publication refusal without losing proof.",
         modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-publication-validation-recovery.test.ts": {
+    "test-support/integration/workflow/package-publication-validation-recovery.test.ts": {
         reason: "Inspect durable package publication proof across failed validation and recovery.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-publication.integration.test.ts": {
+    "test-support/integration/workflow/package-publication.integration.test.ts": {
         reason: "Owner publication qualification inspects exact package receipts through real Git effects and resume.",
         modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-session-validation.test.ts": {
+    "test-support/integration/workflow/package-session-validation.test.ts": {
         reason: "Owner/Session composition qualification carries a recorded immutable package input through validation.",
         modules: ["packages/plans/lifecycle-metadata.ts"],
     },
-    "src/shared/workflow/package-work-record-delivery.integration.test.ts": {
+    "test-support/integration/workflow/package-work-record-delivery.integration.test.ts": {
         reason: "Inspect sealed package evidence across real delivery and Recorder handoff.",
         modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/package-work-record-recovery.test.ts": {
+    "test-support/integration/workflow/package-work-record-recovery.test.ts": {
         reason: "Inspect durable publication manifests across interrupted Work Record copy/recording recovery.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/plan-document-authority.integration.test.ts": {
+    "test-support/integration/workflow/plan-document-authority.integration.test.ts": {
         reason: "Arrange a shared Plan and verify a pull updates only the matching document revision.",
         modules: ["packages/plans/testing/checkout-plan-mutations.ts", "packages/plans/collaboration-lock.ts"],
     },
-    "src/shared/workflow/plan-lifecycle.test.ts": {
+    "test-support/integration/workflow/plan-lifecycle.test.ts": {
         reason: "Arrange a retained collaboration lock and verify the public lifecycle reports the refusal.",
         modules: ["packages/plans/collaboration-lock.ts"],
     },
-    "src/shared/workflow/state-transition.test.ts": {
+    "test-support/integration/workflow/state-transition.test.ts": {
         reason: "Owner unit qualification for transition lock sets, revisions, compensation and interrupted effects.",
         modules: [
             "packages/plans/checkout-lock-access.ts",
@@ -344,11 +344,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/testing/checkout-transitions.ts",
         ],
     },
-    "src/shared/workflow/testing/package-publication-boundaries.ts": {
+    "test-support/integration/workflow/testing/package-publication-boundaries.ts": {
         reason: "Publication fault-process fixture reads exact immutable manifests at retained crash boundaries.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/testing/package-publication-fixture.ts": {
+    "test-support/integration/workflow/testing/package-publication-fixture.ts": {
         reason: "Real Git/package publication fixture creates approved attempts and captures process continuation state.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
@@ -356,23 +356,23 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/project-workflow-scope.ts",
         ],
     },
-    "src/shared/workflow/testing/package-recording-process.ts": {
+    "test-support/integration/workflow/testing/package-recording-process.ts": {
         reason: "Restart-process fixture resumes a recorded admission and observes real Recorder settlement.",
         modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
-    "src/shared/workflow/testing/package-recording-resume-scenario.ts": {
+    "test-support/integration/workflow/testing/package-recording-resume-scenario.ts": {
         reason: "Inspect durable publication manifests across interrupted Work Record recording and settlement recovery.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/shared/workflow/testing/package-source-process.ts": {
+    "test-support/integration/workflow/testing/package-source-process.ts": {
         reason: "Restart-process fixture reads sealed delivery sources and resumes failed Recorder work.",
         modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
-    "src/shared/workflow/testing/publication-process-driver.ts": {
+    "test-support/integration/workflow/testing/publication-process-driver.ts": {
         reason: "Cross-process publication crash driver binds real package admission and native Plan lock evidence.",
         modules: ["packages/plans/package-storage.ts", "packages/plans/project-workflow-scope.ts"],
     },
-    "src/shared/workflow/testing/validation-host-fixture.ts": {
+    "test-support/integration/workflow/testing/validation-host-fixture.ts": {
         reason: "Real validation fixture observes private controller/package evidence around external host turns.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
@@ -380,11 +380,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/project-workflow-scope.ts",
         ],
     },
-    "src/shared/workflow/validation-test-helpers.ts": {
+    "test-support/integration/workflow/validation-test-helpers.ts": {
         reason: "Arrange real executed Plans and historical checkpoints for validation qualification; no fake Plan store.",
         modules: ["packages/plans/checkout-plan-mutations.ts"],
     },
-    "src/shared/workflow/workflow-transition-attribution.test.ts": {
+    "test-support/integration/workflow/workflow-transition-attribution.test.ts": {
         reason: "Owner unit qualification proves each named semantic transition attributes journal writes to its operation.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
@@ -418,9 +418,9 @@ export const PLAN_TEST_SUPPORT = new Set([
     "src/shared/remote/composed-replay-process.ts",
     "src/shared/remote/composed-store-fixture.ts",
     "src/shared/remote/composed-store-process.ts",
-    "src/shared/workflow/testing/composed-runtime-process.ts",
-    "src/shared/workflow/testing/composed-session-process.ts",
-    "src/shared/workflow/testing/composed-validation-process.ts",
+    "test-support/integration/workflow/testing/composed-runtime-process.ts",
+    "test-support/integration/workflow/testing/composed-session-process.ts",
+    "test-support/integration/workflow/testing/composed-validation-process.ts",
     "src/shared/remote/managed-store-activation-fixture.ts",
     "src/shared/remote/managed-store-client.ts",
     "src/shared/remote/managed-store-non-git-client.ts",
@@ -449,22 +449,22 @@ export const PLAN_TEST_SUPPORT = new Set([
     "src/shared/testing/plan-state-fixture.ts",
     "src/shared/testing/ready-plan-fixture.ts",
     "src/shared/testing/retained-plan-fixture.ts",
-    "src/shared/workflow/epic-integration-test-fixture.ts",
-    "src/shared/workflow/workflow-slicer-test-fixture.ts",
-    "src/shared/workflow/testing/controller-process-reader.ts",
-    "src/shared/workflow/testing/package-publication-boundaries.ts",
-    "src/shared/workflow/testing/package-publication-fixture.ts",
-    "src/shared/workflow/testing/package-publication-process.ts",
-    "src/shared/workflow/testing/package-recording-fixture.ts",
-    "src/shared/workflow/testing/package-recording-process.ts",
-    "src/shared/workflow/testing/package-recording-resume-scenario.ts",
-    "src/shared/workflow/testing/package-source-process.ts",
-    "src/shared/workflow/testing/plan-document-writer.ts",
-    "src/shared/workflow/testing/publication-outcome-fixture.ts",
-    "src/shared/workflow/testing/publication-outcome-process-driver.ts",
-    "src/shared/workflow/testing/publication-process-driver.ts",
-    "src/shared/workflow/testing/validation-host-fixture.ts",
-    "src/shared/workflow/validation-test-helpers.ts",
+    "test-support/integration/workflow/epic-integration-test-fixture.ts",
+    "test-support/integration/workflow/workflow-slicer-test-fixture.ts",
+    "test-support/integration/workflow/testing/controller-process-reader.ts",
+    "test-support/integration/workflow/testing/package-publication-boundaries.ts",
+    "test-support/integration/workflow/testing/package-publication-fixture.ts",
+    "test-support/integration/workflow/testing/package-publication-process.ts",
+    "test-support/integration/workflow/testing/package-recording-fixture.ts",
+    "test-support/integration/workflow/testing/package-recording-process.ts",
+    "test-support/integration/workflow/testing/package-recording-resume-scenario.ts",
+    "test-support/integration/workflow/testing/package-source-process.ts",
+    "test-support/integration/workflow/testing/plan-document-writer.ts",
+    "test-support/integration/workflow/testing/publication-outcome-fixture.ts",
+    "test-support/integration/workflow/testing/publication-outcome-process-driver.ts",
+    "test-support/integration/workflow/testing/publication-process-driver.ts",
+    "test-support/integration/workflow/testing/validation-host-fixture.ts",
+    "test-support/integration/workflow/validation-test-helpers.ts",
     "src/testing/usage-export-journey-workflows.ts",
     "src/testing/validation-session-script.ts",
     "apps/tui/golden-scenarios/catalog.ts",

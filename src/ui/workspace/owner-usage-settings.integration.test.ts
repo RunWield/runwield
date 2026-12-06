@@ -15,12 +15,15 @@ import {
     removeMetricsExporterApprovals,
 } from "../../shared/extensions/metrics-exporter.ts";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
-import { readMetricsExportGrants } from "../../shared/workflow/metrics-export-grants.ts";
-import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
+import { readMetricsExportGrants } from "../../../apps/cli/metrics-export/metrics-export-grants.ts";
+import {
+    readMetricsExportStatus,
+    runMetricsExportCycle,
+} from "../../../apps/cli/metrics-export/metrics-export-scheduler.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openNativeFileLock } from "../../shared/native-file-lock.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
-import { queryUsageReport } from "../../shared/workflow/usage-reporting.ts";
+import { queryUsageReport } from "@runwield/workflow/usage-reporting";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import type { UsageSettingsRequest, UsageSettingsResponse, UsageSettingsView } from "./server/owner-usage-settings.ts";
 

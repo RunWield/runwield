@@ -28,7 +28,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
-import { git } from "../workflow/validation-test-helpers.ts";
+import { git } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 
 interface Input {
     connection: RemoteSessionControlConnection;

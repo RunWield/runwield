@@ -116,7 +116,7 @@ test("checkout transaction hosts only import their named effects and qualificati
     for (const [file, source] of [
         ["packages/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
         [
-            "src/shared/workflow/state-transition.test.ts",
+            "test-support/integration/workflow/state-transition.test.ts",
             `import { runPlanFrontMatterTransition } from "${qualification}";`,
         ],
     ]) {
@@ -819,7 +819,7 @@ test("only Plan owners and exact qualifications can select the retained checkout
     }
     for (const file of [
         "apps/cli/cmd/load-plan/plan-epic-flow.ts",
-        "src/shared/workflow/planning-worktree-inspection.test.ts",
+        "test-support/integration/workflow/planning-worktree-inspection.test.ts",
     ]) {
         equal(
             inspectPlanStoreImports(file, `import { TargetBranchSnapshotUnavailableError } from "${entry}";`).length,

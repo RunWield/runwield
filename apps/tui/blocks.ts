@@ -17,7 +17,7 @@ import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/
 import {
     validationProgressCheckSummary,
     validationProgressHeading,
-} from "../../src/shared/workflow/validation-progress-presentation.ts";
+} from "@runwield/workflow-presentation/validation-progress";
 import { MermaidMarkdown } from "./mermaid-markdown.ts";
 import stripAnsi from "strip-ansi";
 import type {

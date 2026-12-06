@@ -246,6 +246,46 @@ test("directs former orchestrator imports to their Session Runtime host entries"
     assert.match(diagnostics[2].message, /host\/validation for runMechanicalValidation/);
 });
 
+test("keeps Workflow source retired and resolves reporting and presentation through their owners", async (context) => {
+    const { lint } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./usage-reporting": "./usage-reporting.ts" },
+        }),
+        "packages/workflow/usage-reporting.ts": "export {};",
+        "packages/workflow-presentation/package.json": JSON.stringify({
+            name: "@runwield/workflow-presentation",
+            exports: {
+                ".": "./workflow-presentation.ts",
+                "./validation-progress": "./validation-progress-presentation.ts",
+            },
+        }),
+        "packages/workflow-presentation/workflow-presentation.ts": "export {};",
+        "packages/workflow-presentation/validation-progress-presentation.ts": "export {};",
+    });
+    const file = "apps/tui/progress.ts";
+    const source = [
+        'import "../../src/shared/workflow/usage-reporting.ts";',
+        'import type { WorkflowPresentation } from "../../src/shared/workflow/workflow-presentation";',
+        'void import("../../src/shared/workflow/validation-progress-presentation.ts");',
+        'void import("../../src/shared/workflow/removed-adapter.ts");',
+        'import "@runwield/workflow/usage-reporting";',
+        'import type { WorkflowPresentation } from "@runwield/workflow-presentation";',
+        'import "@runwield/workflow-presentation/validation-progress";',
+    ].join("\n");
+    assert.deepEqual(lint(source, file), [
+        { file, line: 1, message: "Import from @runwield/workflow/usage-reporting." },
+        { file, line: 2, message: "Import from @runwield/workflow-presentation." },
+        { file, line: 3, message: "Import from @runwield/workflow-presentation/validation-progress." },
+        {
+            file,
+            line: 4,
+            message: "Use the owning package or application outside the retired src/shared/workflow directory.",
+        },
+    ]);
+    assert.equal(lint("export {};", "src/shared/workflow/reintroduced.ts").length, 1);
+});
+
 test("keeps Session Runtime and Workflow independent from application imports", async (context) => {
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({

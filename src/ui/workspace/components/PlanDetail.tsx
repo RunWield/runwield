@@ -1,5 +1,5 @@
 import type { PlanDocumentView } from "@runwield/plans/checkout-plan-documents";
-import type { WorkflowPresentationInput } from "../../../shared/workflow/workflow-presentation.ts";
+import type { WorkflowPresentationInput } from "@runwield/workflow-presentation";
 import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import type { LifecycleActions, PlanLifecycleActionPlan } from "../islands/PlanLifecycleActions.tsx";
 import type { BoardCardData, BoardColumnData } from "./BoardColumn.tsx";
@@ -19,7 +19,7 @@ import { PlanLifecycleActions } from "../islands/PlanLifecycleActions.tsx";
 import { BoardColumn } from "./BoardColumn.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 import { ComplexityLabel, workspaceHref } from "./PlanCard.tsx";
-import { buildWorkflowPresentation } from "../../../shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { WorkflowSidebar } from "../react/WorkflowSidebar.tsx";
 
 type DependencyState = ReturnType<typeof resolveSiblingChildPlanDependencyStates>[number];

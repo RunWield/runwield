@@ -4,7 +4,7 @@ import { openWorkRecordRecording } from "@runwield/workflow/work-record-recordin
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { runWorkRecordsCommand } from "../../../apps/cli/cmd/wr/index.ts";
-import { runHostValidation } from "../workflow/testing/run-host-validation.ts";
+import { runHostValidation } from "../../../test-support/integration/workflow/testing/run-host-validation.ts";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { createHash } from "node:crypto";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
@@ -14,8 +14,11 @@ import { createEngineValidationArgs } from "@runwield/session-runtime/host/valid
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { buildVerifiedResult, runPublicationPhase } from "@runwield/workflow/validation-publication";
-import { attachRecorder, makeUi } from "../workflow/validation-test-helpers.ts";
-import { hostFixture, hostRequest } from "../workflow/testing/validation-host-fixture.ts";
+import { attachRecorder, makeUi } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
+import {
+    hostFixture,
+    hostRequest,
+} from "../../../test-support/integration/workflow/testing/validation-host-fixture.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";

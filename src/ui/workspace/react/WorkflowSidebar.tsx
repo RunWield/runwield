@@ -1,9 +1,6 @@
 import { Fragment, useRef, useState } from "react";
 
-import type {
-    WorkflowPresentation,
-    WorkflowPresentationAction,
-} from "../../../shared/workflow/workflow-presentation.ts";
+import type { WorkflowPresentation, WorkflowPresentationAction } from "@runwield/workflow-presentation";
 
 interface WorkflowSidebarLinks {
     sessionHref?: string;

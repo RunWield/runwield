@@ -28,7 +28,7 @@ import type { EditorAPI, UiAPI } from "../../../tui/api.ts";
 
 const seed = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "README.md": "Project\n" });
 const driver = fromFileUrl(
-    new URL("../../../../src/shared/workflow/testing/publication-process-driver.ts", import.meta.url),
+    new URL("../../../../test-support/integration/workflow/testing/publication-process-driver.ts", import.meta.url),
 );
 type CrashBoundary = "verification_receipt" | "cleanup_effect" | "cleanup_receipt";
 type Invocation = "named" | "picker";

@@ -10,7 +10,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../testing
 import { runtimeSourceArgs } from "../../testing/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { git } from "../workflow/validation-test-helpers.ts";
+import { git } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import { type BackgroundTaskStatus } from "@runwield/session-runtime/background-tasks";
 import { scriptReviewAndRecord } from "./remote-runtime-workflows-fixture.ts";

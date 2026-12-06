@@ -48,7 +48,6 @@ import process from "node:process";
 
 const { isolated: isolatedAgentIds } = agentRegistry.ids;
 /**
- * @module shared/workflow/validation-session-adapter
  * The only session/Pi-coupled module in the session-independent validation engine.
  *
  * Implements {@link ValidationSessionPort} over the real HostedSession machinery:

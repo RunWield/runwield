@@ -21,11 +21,8 @@ import {
     getSettingsDir,
     getSettingsManager,
 } from "@runwield/pi-ai/settings";
-import { grantMetricsExportDestination } from "../../../../src/shared/workflow/metrics-export-grants.ts";
-import {
-    readMetricsExportStatus,
-    runMetricsExportCycle,
-} from "../../../../src/shared/workflow/metrics-export-scheduler.ts";
+import { grantMetricsExportDestination } from "../../metrics-export/metrics-export-grants.ts";
+import { readMetricsExportStatus, runMetricsExportCycle } from "../../metrics-export/metrics-export-scheduler.ts";
 import {
     type LangfuseReadback,
     attributes,

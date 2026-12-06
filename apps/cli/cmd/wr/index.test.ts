@@ -6,7 +6,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { runHostValidation } from "../../../../src/shared/workflow/testing/run-host-validation.ts";
+import { runHostValidation } from "../../../../test-support/integration/workflow/testing/run-host-validation.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";

@@ -130,7 +130,7 @@ Historical documents and private execution inputs have separate lifetimes. Autom
 The Plan store is a deep module with a public command/query interface at `@runwield/plans/store`. Its private
 implementation owns source selection, identity checks, lock ordering, revision checks, durable package and retained-copy
 writes, import continuation, and immutable input capture. Lifecycle policy remains in
-`src/shared/workflow/plan-lifecycle.ts`; the owner applies those rules to locked authoritative data and persists the result.
+`packages/plans/lifecycle.ts`; the owner applies those rules to locked authoritative data and persists the result.
 This separates policy from storage without creating two writers.
 
 Named operations express authoring, review decisions, lifecycle events, imports, resource authorization, and execution

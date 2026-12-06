@@ -10,7 +10,7 @@ affectedPaths:
     - "src/shared/session/"
     - "src/extensions/"
     - "src/shared/mcp/"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "packages/resources/foreground-process.ts"
     - "src/ui/review/"
     - "src/ui/workspace/server.ts"
@@ -450,7 +450,7 @@ platform scope, trust, persistence ownership, or dependency strategy returns for
   remote canonical records. Other extensions retain the correct execution location.
 - `src/shared/mcp/`, `packages/resources/foreground-process.ts`, and runtime child-process creation — origin-aware custom
   integrations, connection-owned processes, cancellation outside blocked Agent execution.
-- `src/shared/workflow/` — preserve project-owned workflow truth, remote validation/publication, and evidence-based
+- `packages/workflow/` — preserve project-owned workflow truth, remote validation/publication, and evidence-based
   recovery while Session history is local.
 - `src/shared/browser-port.ts`, `src/ui/review/`, TUI review integration, and `src/ui/workspace/server.ts` — automatic
   local forwarding, local reopen URLs, remote review content and Guided Review. No visual redesign.

@@ -15,7 +15,7 @@ import { getRemoteSessionOwner } from "../session/file-session-store.ts";
 import { recordPlanEvent, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { git } from "../workflow/validation-test-helpers.ts";
+import { git } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import {
     assertRemoteStorageAbsent,
     within,

@@ -297,8 +297,8 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
   and verify A remains approved. Change only the prototype reference or Product Agreement and verify execution is blocked
   while A's original text/references remain inspectable. Include `revise`/`editBody` attempts to drop the record, code-fence headings,
   stale tabs, and restart. A boolean or a whole-Plan hash cannot pass these tests.
-- Add a parameterized integration suite `src/shared/workflow/product-execution-guards.integration.test.ts`; run
-  `bun scripts/run-tests.ts src/shared/workflow/product-execution-guards.integration.test.ts src/cmd/load-plan/index.integration.test.ts`.
+- Add a parameterized integration suite `test-support/integration/workflow/product-execution-guards.integration.test.ts`; run
+  `bun scripts/run-tests.ts test-support/integration/workflow/product-execution-guards.integration.test.ts apps/cli/cmd/load-plan/index.integration.test.ts`.
   Exercise real boundaries: `applySharedPlanReviewDecision`, manual Plan actions and `recordPlanEvent`,
   `prepareApprovedPlanForWork`, `plan-executor`, `startActiveExecutionWorkflow`, resume, Sequence review, and attached
   coordinator execution requests. Test product phase, accepted technical phase, missing/malformed evidence, mismatched

@@ -14,7 +14,7 @@ import { openWorkRecordRecording } from "@runwield/workflow/work-record-recordin
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { create, packageFixture, read } from "../testing/plan-package-fixture.ts";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { recordingFixture } from "../workflow/testing/package-recording-fixture.ts";
+import { recordingFixture } from "../../../test-support/integration/workflow/testing/package-recording-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { captureScriptProcess } from "../../../scripts/script-process.ts";

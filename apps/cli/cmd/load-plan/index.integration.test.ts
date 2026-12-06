@@ -20,7 +20,7 @@ import {
     scriptedChecks,
     scriptedReviewer,
     type ReviewerCall,
-} from "../../../../src/shared/workflow/epic-integration-test-fixture.ts";
+} from "../../../../test-support/integration/workflow/epic-integration-test-fixture.ts";
 import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";

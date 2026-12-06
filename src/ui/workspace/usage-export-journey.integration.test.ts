@@ -13,8 +13,11 @@ import { runInstallCommand } from "../../../apps/cli/cmd/install/index.ts";
 import { resolveApprovedMetricsExporters } from "../../shared/extensions/metrics-exporter.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { grantMetricsExportDestination } from "../../shared/workflow/metrics-export-grants.ts";
-import { readMetricsExportStatus, runMetricsExportCycle } from "../../shared/workflow/metrics-export-scheduler.ts";
+import { grantMetricsExportDestination } from "../../../apps/cli/metrics-export/metrics-export-grants.ts";
+import {
+    readMetricsExportStatus,
+    runMetricsExportCycle,
+} from "../../../apps/cli/metrics-export/metrics-export-scheduler.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import {
     attributes,
@@ -35,7 +38,7 @@ import {
     recordJourneyHistoricalAgyUsage,
     runJourneyGuide,
 } from "../../testing/usage-export-journey-fixture.ts";
-import { makePublicationOutcomeFixture } from "../../shared/workflow/testing/publication-outcome-fixture.ts";
+import { makePublicationOutcomeFixture } from "../../../test-support/integration/workflow/testing/publication-outcome-fixture.ts";
 import { runJourneyPublication, runJourneyRecovery } from "../../testing/usage-export-journey-workflows.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
 
@@ -149,7 +152,7 @@ test("collected producer evidence agrees with the owner report and Langfuse acro
                         await writeFile(
                             driver,
                             `import {readJourneyReport} from ${JSON.stringify(new URL("../../testing/usage-export-journey-fixture.ts", import.meta.url).href)};
-import {runMetricsExportCycle} from ${JSON.stringify(new URL("../../shared/workflow/metrics-export-scheduler.ts", import.meta.url).href)};
+import {runMetricsExportCycle} from ${JSON.stringify(new URL("../../../apps/cli/metrics-export/metrics-export-scheduler.ts", import.meta.url).href)};
 await runMetricsExportCycle({deadlineMs:5000});
 console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stringify(home)},${JSON.stringify(root)})));`,
                         );

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { publicationFixture } from "../workflow/testing/package-publication-fixture.ts";
+import { publicationFixture } from "../../../test-support/integration/workflow/testing/package-publication-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { git } from "../git-test-fixture.ts";
 import { read } from "../testing/plan-package-fixture.ts";
@@ -74,7 +74,10 @@ for (const family of [undefined, "child", "epic"] as const) {
                 const result = await captureForegroundProcess(process.execPath, {
                     cwd: f.root,
                     args: [
-                        new URL("../workflow/testing/package-source-process.ts", import.meta.url).pathname,
+                        new URL(
+                            "../../../test-support/integration/workflow/testing/package-source-process.ts",
+                            import.meta.url,
+                        ).pathname,
                         JSON.stringify({ ...f.config.packageSelection, planId }),
                     ],
                 });
@@ -100,7 +103,10 @@ for (const family of [undefined, "child", "epic"] as const) {
                 const result = await captureForegroundProcess(process.execPath, {
                     cwd: f.root,
                     args: [
-                        new URL("../workflow/testing/package-source-process.ts", import.meta.url).pathname,
+                        new URL(
+                            "../../../test-support/integration/workflow/testing/package-source-process.ts",
+                            import.meta.url,
+                        ).pathname,
                         JSON.stringify({ ...f.config.packageSelection, planId }),
                         operation,
                     ],
@@ -170,7 +176,10 @@ test("delivered sources remain readable through another execution and publicatio
             const result = await captureForegroundProcess(process.execPath, {
                 cwd: f.root,
                 args: [
-                    new URL("../workflow/testing/package-source-process.ts", import.meta.url).pathname,
+                    new URL(
+                        "../../../test-support/integration/workflow/testing/package-source-process.ts",
+                        import.meta.url,
+                    ).pathname,
                     JSON.stringify(f.config.packageSelection),
                     ...(historical ? ["historical", JSON.stringify({ ...attempt, phase: "cleanup_complete" })] : []),
                 ],
@@ -185,7 +194,10 @@ test("delivered sources remain readable through another execution and publicatio
             const result = await captureForegroundProcess(process.execPath, {
                 cwd: f.root,
                 args: [
-                    new URL("../workflow/testing/package-source-process.ts", import.meta.url).pathname,
+                    new URL(
+                        "../../../test-support/integration/workflow/testing/package-source-process.ts",
+                        import.meta.url,
+                    ).pathname,
                     JSON.stringify(f.config.packageSelection),
                     operation,
                 ],
@@ -252,7 +264,10 @@ test("recording owner can reuse the delivered child's sealed name without receiv
             const result = await captureForegroundProcess(process.execPath, {
                 cwd: f.root,
                 args: [
-                    new URL("../workflow/testing/package-source-process.ts", import.meta.url).pathname,
+                    new URL(
+                        "../../../test-support/integration/workflow/testing/package-source-process.ts",
+                        import.meta.url,
+                    ).pathname,
                     JSON.stringify({ ...f.config.packageSelection, planId }),
                     ...(operation ? [operation] : []),
                 ],

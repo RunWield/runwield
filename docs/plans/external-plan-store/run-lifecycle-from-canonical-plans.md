@@ -5,16 +5,16 @@ workKind: "REFACTOR"
 complexity: "HIGH"
 affectedPaths:
     - "src/shared/plan-package-store.ts"
-    - "src/shared/workflow/plan-location.ts"
-    - "src/shared/workflow/planning-worktree.ts"
-    - "src/shared/workflow/controller-registry.ts"
-    - "src/shared/workflow/state-transition.ts"
-    - "src/shared/workflow/plan-review-actions.ts"
+    - "packages/plans/checkout-plan-locations.ts"
+    - "packages/plans/checkout-planning.ts"
+    - "packages/plans/workflow-controller.ts"
+    - "packages/plans/checkout-transitions.ts"
+    - "packages/plans/checkout-plan-review.ts"
     - "packages/workflow/execution-start.ts"
     - "src/shared/worktree-registry.js"
     - "src/cmd/load-plan/"
     - "src/shared/epic-artifacts.ts"
-    - "src/shared/workflow/plan-family.ts"
+    - "packages/plans/checkout-completion-family.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/adr/003-plan-lifecycle-event-module.md"
     - "docs/adr/016-project-runtime-state-under-wld-internal.md"
@@ -164,18 +164,18 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `src/shared/plan-package-store.ts` and `src/plan-store.js` — strict metadata/reference validation and package mutation
   ownership; preserve explicit import and ordinary legacy APIs.
-- `src/shared/workflow/plan-location.ts`, `plan-preparation.ts`, `plan-actions.ts` and `plan-lifecycle.js` — carry explicit
+- `packages/plans/checkout-plan-locations.ts`, `plan-preparation.ts`, `plan-actions.ts` and `plan-lifecycle.js` — carry explicit
   document authority through existing action evidence and event rules.
-- `src/shared/workflow/controller-registry.ts`, `controller-state.ts`, `validation-checkpoint.ts` and
+- `packages/plans/workflow-controller.ts`, `controller-state.ts`, `validation-checkpoint.ts` and
   `state-transition.ts` / `transition-recovery.ts` — metadata/controller routing, typed checkpoint references,
   revision guards, shared locks and restart reconciliation.
-- `src/shared/workflow/plan-review-actions.ts`, `plan-executor.ts` and `sequence-review.ts` — coherent review/readiness
+- `packages/plans/checkout-plan-review.ts`, `plan-executor.ts` and `sequence-review.ts` — coherent review/readiness
   inputs and existing approval policy, including group review when a Sequence is explicitly selected.
 - `packages/workflow/execution-start.ts`, `execution-setup.ts`, `execution-plan-file.js`, `session-planning-worktree.ts`
   and `planning-worktree.ts` — keep code preparation while bypassing package document worktrees and Plan seeding.
 - `src/shared/worktree-registry.js`, `src/shared/worktree.js` and `src/shared/project-runtime-home.ts` — bind physical
   attempts to the owner-wide package guard, with journals/locks resolved through the shared layout owner.
-- `src/shared/workflow/plan-family.ts`, `epic-continuation.ts`, `epic-sibling-drafts.ts` and `src/shared/epic-artifacts.ts`
+- `packages/plans/checkout-completion-family.ts`, `epic-continuation.ts`, `epic-sibling-drafts.ts` and `src/shared/epic-artifacts.ts`
   — live ID-based family/context reads; no branch merging of package documents.
 - `src/cmd/load-plan/` — reuse package-capable loading/recovery once an internal selection is supplied; no default
   public package discovery or new command.
@@ -256,7 +256,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 inventory when required by the repository. Proposed focused behavioral suites:
 
 ```sh
-bun scripts/run-tests.js src/shared/workflow/package-lifecycle.integration.test.ts src/shared/workflow/package-execution.integration.test.ts src/shared/workflow/package-lifecycle-recovery.test.ts
+bun scripts/run-tests.js test-support/integration/workflow/package-lifecycle.integration.test.ts test-support/integration/workflow/package-execution.integration.test.ts test-support/integration/workflow/package-lifecycle-recovery.test.ts
 ```
 
 These three files are new implementation deliverables, not tests claimed to exist or pass now:
@@ -290,7 +290,7 @@ These three files are new implementation deliverables, not tests claimed to exis
 Focused preservation suites:
 
 ```sh
-bun scripts/run-tests.js src/plan-package-store.test.ts src/plan-package-concurrency.test.ts src/plan-package-snapshots.test.ts src/plan-package-import-evidence.test.ts src/plan-package-import-recovery.test.ts src/shared/workflow/state-transition.test.js src/shared/workflow/controller-registry.integration.test.ts src/shared/workflow/plan-review-actions.test.ts src/shared/workflow/plan-action-evidence.test.ts src/shared/workflow/plan-location.integration.test.ts src/shared/workflow/execution-start-linked-checkout.test.ts src/shared/workflow/execution-setup.test.ts src/shared/workflow/epic-continuation.test.ts src/shared/workflow/sequence-review.test.ts src/cmd/load-plan/plan-authority.integration.test.ts
+bun scripts/run-tests.js src/plan-package-store.test.ts src/plan-package-concurrency.test.ts src/plan-package-snapshots.test.ts src/plan-package-import-evidence.test.ts src/plan-package-import-recovery.test.ts test-support/integration/workflow/state-transition.test.ts test-support/integration/workflow/controller-registry.integration.test.ts src/plan-store/plan-review-actions.test.ts test-support/integration/workflow/plan-action-evidence.test.ts test-support/integration/workflow/plan-location.integration.test.ts test-support/integration/workflow/execution-start-linked-checkout.test.ts test-support/integration/workflow/execution-setup.test.ts test-support/integration/workflow/epic-continuation.test.ts src/plan-store/sequence-review.test.ts src/cmd/load-plan/plan-authority.integration.test.ts
 bun run seams:check
 ```
 

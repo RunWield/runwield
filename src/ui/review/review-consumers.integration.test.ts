@@ -21,7 +21,12 @@ import {
     type ReviewDiffTexts,
 } from "@runwield/workflow/review";
 import type { ReviewDiffTool } from "@runwield/session-runtime/validation-feedback";
-import { git, makeRecordedSession, makeUi, runValidationPhase } from "../../shared/workflow/validation-test-helpers.ts";
+import {
+    git,
+    makeRecordedSession,
+    makeUi,
+    runValidationPhase,
+} from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "../workspace/server/session-continuation.ts";
 import { startCodeReviewSurface } from "./review-launcher.ts";
 import { reviewFileContentApi } from "../workspace/routes/api/review-file-handlers.ts";

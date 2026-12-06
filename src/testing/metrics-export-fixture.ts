@@ -13,7 +13,7 @@ import { approveMetricsExporter, listInstalledMetricsExporters } from "../shared
 import {
     grantMetricsExportDestination,
     type MetricsExportDestinationGrant,
-} from "../shared/workflow/metrics-export-grants.ts";
+} from "../../apps/cli/metrics-export/metrics-export-grants.ts";
 
 export const FIXTURE_EXPORTER = `
 export async function deliver(o, c) {

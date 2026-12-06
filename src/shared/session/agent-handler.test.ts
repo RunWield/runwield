@@ -26,12 +26,12 @@ import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwi
 
 import { dispatchPostTriage } from "@runwield/session-runtime/host/interactive-workflow";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
+import { makeValidationProjectRoot } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { hostFixture } from "../workflow/testing/validation-host-fixture.ts";
+import { hostFixture } from "../../../test-support/integration/workflow/testing/validation-host-fixture.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;

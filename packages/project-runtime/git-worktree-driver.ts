@@ -854,15 +854,8 @@ export async function checkpointExecutionPreparation({
 /**
  * Pre-merge proof: nothing but Plan metadata changed since the candidate was sealed.
  *
- * The paired postcondition is `verifyPostMergeCandidatePublished` in validation. This
- * one runs *before* the target ref moves and answers "is the thing we validated still
- * the thing we are about to publish?"; that one runs after and answers "did it land?".
- *
- * Single implementation on purpose. This check previously existed twice with different
- * rules — once here inside the merge, keyed on the staged Plan paths, and once in
- * validation, keyed on `docs/plans/<planName>.md` alone. The narrower rule was wrong for
- * Epic publication, where the parent Epic and siblings are staged too, so the staged
- * path set is the correct authority and prefix matching is kept.
+ * Workflow reconciles delivery separately by proving that the target contains
+ * the integrated commit and its publication artifacts.
  */
 export async function assertPreMergeCandidateUnchanged({
     worktreePath,

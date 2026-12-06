@@ -57,6 +57,7 @@
         "@runwield/session-runtime": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "@runwield/workflow-presentation": "workspace:*",
         "@silvia-odwyer/photon-node": "0.3.4",
         "@streamparser/json": "0.0.26",
         "@tailwindcss/vite": "4.3.3",
@@ -267,6 +268,12 @@
         "@runwield/workflow-metrics-journal": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
         "proper-lockfile": "4.1.2",
+      },
+    },
+    "packages/workflow-presentation": {
+      "name": "@runwield/workflow-presentation",
+      "dependencies": {
+        "@runwield/workflow": "workspace:*",
       },
     },
     "packages/workflow/metrics-journal": {
@@ -904,6 +911,8 @@
     "@runwield/workflow": ["@runwield/workflow@workspace:packages/workflow"],
 
     "@runwield/workflow-metrics-journal": ["@runwield/workflow-metrics-journal@workspace:packages/workflow/metrics-journal"],
+
+    "@runwield/workflow-presentation": ["@runwield/workflow-presentation@workspace:packages/workflow-presentation"],
 
     "@runwield/workflow-publication-format": ["@runwield/workflow-publication-format@workspace:packages/workflow/publication-format"],
 

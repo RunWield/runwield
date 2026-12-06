@@ -7,7 +7,7 @@ affectedPaths:
     - "packages/agents/"
     - "packages/tools/definitions/"
     - "src/plan-store/"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/shared/session/"
     - "src/tools/plan-written.ts"
     - "src/cmd/load-plan/"

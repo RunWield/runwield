@@ -15,10 +15,10 @@ import {
     readMetricsExportGrants,
     revokeMetricsExportDestination,
     updateMetricsExportProjects,
-} from "../../../shared/workflow/metrics-export-grants.ts";
-import type { MetricsExportDestinationGrant } from "../../../shared/workflow/metrics-export-grants.ts";
-import { readMetricsExportStatus } from "../../../shared/workflow/metrics-export-scheduler.ts";
-import { clearUsageHistory, usageProjectIdentityForRoot } from "../../../shared/workflow/usage-reporting.ts";
+} from "../../../../apps/cli/metrics-export/metrics-export-grants.ts";
+import type { MetricsExportDestinationGrant } from "../../../../apps/cli/metrics-export/metrics-export-grants.ts";
+import { readMetricsExportStatus } from "../../../../apps/cli/metrics-export/metrics-export-scheduler.ts";
+import { clearUsageHistory, usageProjectIdentityForRoot } from "@runwield/workflow/usage-reporting";
 import { listOwnerProjects, requireOwnerProjectRoot } from "./owner-projects.ts";
 import type { OwnerProjectStore } from "./owner-projects.ts";
 

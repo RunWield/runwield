@@ -31,7 +31,7 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { getLockHostname } from "@runwield/resources/locks";
 import { seedPlanState } from "../testing/plan-state-fixture.ts";
-import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
+import { makeValidationProjectRoot } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";

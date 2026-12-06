@@ -81,6 +81,7 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/session-files",
     "@runwield/session-runtime",
     "@runwield/workflow",
+    "@runwield/workflow-presentation",
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-metrics-journal",
@@ -563,6 +564,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const root = await realpath(repoRoot);
     const rootSource = join(root, "src");
     const apps = join(root, "apps");
+    const retiredWorkflowDirectory = join(rootSource, "shared", "workflow");
     const packageSources = join(root, "packages");
     const ownerCoordination = join(rootSource, "shared", "owner-coordination");
     const workspace = join(rootSource, "ui", "workspace");
@@ -688,6 +690,21 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             paths: ["shared/session/agent-handler"],
             entry: "@runwield/session-runtime/host/active-agent",
             ownerPath: "packages/session-runtime/active-agent.ts",
+        },
+        {
+            paths: ["shared/workflow/usage-reporting"],
+            entry: "@runwield/workflow/usage-reporting",
+            ownerPath: "packages/workflow/usage-reporting.ts",
+        },
+        {
+            paths: ["shared/workflow/workflow-presentation"],
+            entry: "@runwield/workflow-presentation",
+            ownerPath: "packages/workflow-presentation/workflow-presentation.ts",
+        },
+        {
+            paths: ["shared/workflow/validation-progress-presentation"],
+            entry: "@runwield/workflow-presentation/validation-progress",
+            ownerPath: "packages/workflow-presentation/validation-progress-presentation.ts",
         },
         {
             paths: ["shared/workflow/planning-agent", "shared/workflow/plan-executor"],
@@ -1052,6 +1069,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         }
         const references = sourceModuleReferences(file, source);
         const diagnostics: PackageDiagnostic[] = [];
+        const retiredWorkflowMessage =
+            "Use the owning package or application outside the retired src/shared/workflow directory.";
+        if (contains(retiredWorkflowDirectory, importer))
+            diagnostics.push({ file, line: 1, message: retiredWorkflowMessage });
         if (importer === nativeAgentTurnsFile) {
             const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
             for (const statement of tree.statements) {
@@ -1133,6 +1154,15 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     line,
                     message: "Import Workflow prompts from @runwield/workflow/prompts.",
                 });
+            }
+            if (
+                !retiredHostPath &&
+                !workflowHostGuidance &&
+                !(direct && retiredWorkflowPromptPaths.has(direct)) &&
+                !(actual && retiredWorkflowPromptPaths.has(actual)) &&
+                [direct, actual].some((path) => path && contains(retiredWorkflowDirectory, path))
+            ) {
+                diagnostics.push({ file, line, message: retiredWorkflowMessage });
             }
             if (
                 workflowJournal &&

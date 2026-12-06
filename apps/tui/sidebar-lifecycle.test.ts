@@ -1,7 +1,7 @@
 import { assertEquals } from "../../src/testing/assertions.ts";
 import { test } from "node:test";
 import { tuiSessionSidebarProjection, type TuiSessionSidebarSnapshot } from "./session-sidebar.ts";
-import { buildWorkflowPresentation, type LiveValidationProgress } from "../../src/shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation, type LiveValidationProgress } from "@runwield/workflow-presentation";
 
 function workflow(context: TuiSessionSidebarSnapshot["workflowContext"], progress?: LiveValidationProgress) {
     return tuiSessionSidebarProjection({

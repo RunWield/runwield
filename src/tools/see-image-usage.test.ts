@@ -6,7 +6,7 @@ import type { CompletedTurn } from "@runwield/pi-ai/turn";
 import { withWorkflowMetricsFixture } from "../testing/workflow-metrics-fixture.ts";
 import { sessionExecutionRecording, type ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { UsageReporter } from "../shared/workflow/usage-reporting.ts";
+import { UsageReporter } from "@runwield/workflow/usage-reporting";
 import { createSeeImageTool } from "@runwield/session-runtime/host/native-tools/see-image";
 
 const measuredUsage = {

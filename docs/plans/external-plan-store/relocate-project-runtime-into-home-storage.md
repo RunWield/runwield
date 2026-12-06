@@ -10,7 +10,7 @@ affectedPaths:
     - "packages/project-runtime/owned-paths.ts"
     - "src/shared/worktree-registry.js"
     - "src/shared/worktree.js"
-    - "src/shared/workflow/publication-machine.ts"
+    - "packages/workflow/publication-machine.ts"
     - "src/shared/collaboration/secrets.js"
     - "src/shared/work-records/index-adapter.ts"
     - "docs/domain-language.md"
@@ -112,10 +112,10 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `packages/project-runtime/owned-paths.ts` — retire checkout runtime writers without exempting .wld wholesale
 - `src/shared/worktree-registry.js` — home registry and repository-scoped locks
 - `src/shared/worktree.js` — retire no-home fallback creation and preserve Git worktree bindings during relocation
-- `src/shared/workflow/publication-machine.ts` — relocated staging and repair paths
+- `packages/workflow/publication-machine.ts` — relocated staging and repair paths
 - `src/shared/collaboration/secrets.js` — private home-owned project secrets
 - `src/shared/work-records/index-adapter.ts` — home index location
-- `src/shared/workflow/controller-registry.ts` and existing Plan lock/transition callers — retain legacy authority
+- `packages/plans/workflow-controller.ts` and existing Plan lock/transition callers — retain legacy authority
   semantics while their persistence leaves the checkout
 - `src/shared/testing/project-runtime-migration-process-driver.ts` and runtime/publication tests — fresh-process
   failure recovery, real lock contention, and usable relocated Git state
@@ -176,7 +176,7 @@ Run these focused commands through the isolated runner:
 ```sh
 bun scripts/run-tests.js src/shared/project-runtime-home.integration.test.ts src/shared/project-runtime-home-recovery.test.ts
 bun scripts/run-tests.js src/shared/project-runtime-layout.test.ts src/shared/project-runtime-entry.integration.test.ts src/shared/project-runtime-read-scope.test.ts src/shared/project-runtime-passive-access.test.ts src/shared/project-runtime-read-denial.test.ts src/shared/project-runtime-portable.test.ts
-bun scripts/run-tests.js src/shared/workflow/publication-machine.test.ts src/shared/workflow/publication-machine.failure-matrix.test.ts src/shared/workflow/publication-machine-local.e2e.test.ts src/shared/worktree-registry.test.ts src/shared/worktree-creation.test.ts src/shared/collaboration/secrets.test.ts src/shared/work-records/work-records.test.js
+bun scripts/run-tests.js packages/workflow/publication-machine.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-machine-local.e2e.test.ts src/shared/worktree-registry.test.ts src/shared/worktree-creation.test.ts src/shared/collaboration/secrets.test.ts src/shared/work-records/work-records.test.js
 ```
 
 New coverage is proposed, not an existing passing inventory. Use `defineGitFixture`/`defineCommittedGitFixture`, real
