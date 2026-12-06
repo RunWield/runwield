@@ -110,7 +110,7 @@ async function makeValidatedCiRun(
         await import("../testing/plan-state-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-    const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
+    const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
     const root = await makeRepo();
     await savePlan(root, "p", "# p\n\nvalidation fixture\n", {
         classification: "QUICK_FIX",
@@ -131,7 +131,6 @@ async function makeValidatedCiRun(
             planName: "p",
             currentStatus: "ready_for_work",
             triageMeta: ready.attrs,
-            ports: createExecutionStartPorts(),
         });
         assertExists(active.executionCwd);
         for (const [path, text] of Object.entries(implementationFiles))

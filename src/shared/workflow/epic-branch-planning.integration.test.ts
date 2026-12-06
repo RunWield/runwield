@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
@@ -34,7 +35,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { resolveEpicContinuation, runEpicChildContinuation } from "./epic-continuation.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
@@ -620,8 +621,7 @@ test("Epic branch execution promotion rollback restores planning state", async (
             planName: "epic/02-next",
             triageMeta: plan.attrs,
             currentStatus: plan.attrs.status,
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         }).catch(() => null);
         const entries = await listEntries(repo);
 
@@ -647,8 +647,7 @@ test("Epic branch execution promotes the saved planning worktree", async () => {
             planName: "epic/02-next",
             triageMeta: plan.attrs,
             currentStatus: plan.attrs.status,
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
         const workflow = hostedSession.getActiveExecutionWorkflow();
         const entries = await listEntries(repo);
@@ -1045,8 +1044,7 @@ for (const status of ["approved", "ready_for_work"] as const) {
                 planName: "epic/02-next",
                 triageMeta: {},
                 currentStatus: status,
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             const entries = await listEntries(repo);
             assertEquals(entries.length, 1);
@@ -1241,8 +1239,7 @@ test("load-plan can cancel missing checkout recovery then continue from the save
                 planName: "epic/02-next",
                 triageMeta: {},
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             const workflow = hostedSession.getActiveExecutionWorkflow();
             assert(workflow?.executionCwd);

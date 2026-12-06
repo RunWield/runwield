@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -15,7 +16,7 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 
 const fixture = defineCommittedGitFixture({ "sentinel.txt": "original\n" });
 
@@ -66,8 +67,7 @@ test("isolated execution uses the canonical Plan authored from the selected unre
                 planName: "remote-delivery",
                 triageMeta: selectedPlan.attrs,
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             const workflow = hostedSession.getActiveExecutionWorkflow();

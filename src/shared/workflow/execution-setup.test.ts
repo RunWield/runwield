@@ -14,11 +14,14 @@ import { HostedSession } from "@runwield/session-runtime/host";
 
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
-import { sessionExecutionSetupInteraction } from "@runwield/session-runtime/execution-setup";
+import {
+    sessionExecutionPreparationHost,
+    sessionExecutionSetupInteraction,
+} from "@runwield/session-runtime/execution-setup";
 
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { setExactProjectCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -144,8 +147,7 @@ exec bun node_modules/hook.cjs
                 planName,
                 triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
                 currentStatus: "ready_for_work",
-                hostedSession: session,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(session),
             });
             const workflow = session.getActiveExecutionWorkflow();
             assert(workflow);
@@ -781,7 +783,6 @@ function startWithoutSession(cwd: string) {
         planName,
         triageMeta: { classification: "PLANNED_CHANGE", planId: "setup-plan" },
         currentStatus: "ready_for_work",
-        ports: createExecutionStartPorts(),
     });
 }
 

@@ -1,4 +1,4 @@
-import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 import type { PlanFrontMatter } from "@runwield/plans";
 import { ensureTargetBranchRef, slugify } from "@runwield/project-runtime/retained-worktree-git";

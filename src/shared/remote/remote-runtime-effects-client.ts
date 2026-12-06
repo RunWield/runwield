@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
@@ -125,6 +126,7 @@ async function runScenario() {
                                 await planWorkflow.startOrResume({
                                     executionCheckout: session.cwd,
                                     hostedSession: session,
+                                    executionHost: sessionExecutionPreparationHost(session),
                                 });
                                 const workflow = session.getActiveExecutionWorkflow();
                                 if (!workflow?.executionCwd || workflow.executionCwd === input.cwd)
@@ -190,6 +192,7 @@ async function runScenario() {
                                     await planWorkflow.startOrResume({
                                         executionCheckout: session.cwd,
                                         hostedSession: session,
+                                        executionHost: sessionExecutionPreparationHost(session),
                                     });
                                 } else if (input.scenario === "supervisor") {
                                     await continueWorkflowValidation(args);

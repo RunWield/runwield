@@ -248,7 +248,7 @@ the user, not to the file list.
   [PR #4032](https://github.com/backnotprop/plannotator/pull/4032)). Reuse the HTML viewer and bridge without adopting
   its server or live-app mode. No Plannotator source is edited inside RunWield. **Owner decision:** contribute them upstream from `gandazgul/plannotator` and build now on a fork
   integration branch that carries both. The first child owns the pin; return to upstream after both merge.
-- `src/cmd/load-plan/`, `src/shared/workflow/execution-start.ts`, `packages/tools/definitions/`, and
+- `src/cmd/load-plan/`, `packages/workflow/execution-start.ts`, `packages/tools/definitions/`, and
   `src/tools/plan-written.ts` — route by product phase; separate product outcomes; explicit technical submission.
 - `packages/agents/` (role IDs, registry, definitions, delegated roles) — selectable Product Planner, feasibility role,
   and Ideator/Planner/Architect handoff guidance. Router is unchanged.

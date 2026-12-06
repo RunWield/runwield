@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { seedPlan as saveOwnedPlan } from "../testing/plan-state-fixture.ts";
@@ -213,8 +214,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                     await import("@runwield/session-runtime/services");
                 const { SessionHost } = await import("@runwield/session-runtime/host");
                 const { openFileSessionStore } = await import("../session/file-session-store.ts");
-                const { createExecutionStartPorts, startActiveExecutionWorkflow } =
-                    await import("../workflow/execution-start.ts");
+                const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
                 const { runValidationPhase, createEngineValidationArgs } = await import("../workflow/validation.ts");
                 const { createValidationSessionPort } = await import("../workflow/validation-session-adapter.ts");
                 const { resolvePhaseContext } = await import("../workflow/validation-context.ts");
@@ -267,8 +267,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                                         planName: "effect-gate",
                                         triageMeta: plan.attrs,
                                         currentStatus: plan.attrs.status,
-                                        hostedSession: session,
-                                        ports: createExecutionStartPorts(),
+                                        host: sessionExecutionPreparationHost(session),
                                     });
                                     const workflow = session.getActiveExecutionWorkflow()!;
                                     if (boundary !== "handoff") {

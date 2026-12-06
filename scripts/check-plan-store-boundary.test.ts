@@ -96,7 +96,7 @@ test("checkout transaction hosts only import their named effects and qualificati
     const entry = "@runwield/plans/checkout-transitions";
     const qualification = "@runwield/plans/testing/checkout-transitions";
     for (const [file, source] of [
-        ["src/shared/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        ["packages/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
         [
             "src/shared/workflow/state-transition.test.ts",
             `import { runPlanFrontMatterTransition } from "${qualification}";`,
@@ -105,9 +105,9 @@ test("checkout transaction hosts only import their named effects and qualificati
         equal(inspectPlanStoreImports(file, source).length, 0, source);
     }
     for (const [file, source] of [
-        ["src/shared/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
+        ["packages/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
         ["src/ui/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
-        ["src/shared/workflow/execution-start.ts", `await import("${entry}");`],
+        ["packages/workflow/execution-start.ts", `await import("${entry}");`],
         ["src/plan-store/index.ts", `export { runRecoveryTransition } from "${entry}";`],
         ["src/tools/example.ts", `import { runPlanFrontMatterTransition } from "${qualification}";`],
         [

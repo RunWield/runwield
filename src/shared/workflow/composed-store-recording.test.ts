@@ -20,7 +20,7 @@ import { readPublishedDeliverySources } from "@runwield/plans/published-sources"
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
@@ -104,7 +104,6 @@ test("first canonical record after cleanup keeps sealed prose, record identity a
                 planName: "delivery",
                 currentStatus: "ready_for_work",
                 triageMeta: plan.attrs,
-                ports: createExecutionStartPorts(),
             });
             ok(workflow.executionCwd);
             await writeFile(join(workflow.executionCwd, "sentinel.ts"), 'export const delivered = "original";\n');

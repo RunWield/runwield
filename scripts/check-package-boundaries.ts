@@ -781,7 +781,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowPlanActions = workflow && join(workflow.directory, "plan-actions.ts");
     const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
     const workflowSetup = workflow && join(workflow.directory, "execution-setup.ts");
-    const nativeExecutionSetup = new Set([workflowSetup, session && join(session.directory, "execution-setup.ts")]);
+    const workflowStart = workflow && join(workflow.directory, "execution-start.ts");
+    const nativeExecutionSetup = new Set([
+        workflowSetup,
+        workflowStart,
+        session && join(session.directory, "execution-setup.ts"),
+    ]);
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
     const plans = byName.get("@runwield/plans");
@@ -1301,7 +1306,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     nativeImports.push({
                         file,
                         line,
-                        message: "Worktree setup and its Session interaction are available only to native hosts.",
+                        message:
+                            "Checkout execution preparation and its Session interactions are available only to native hosts.",
                     });
                 }
                 if (
@@ -1748,6 +1754,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "checkout-progress.ts",
                     "execution-preferences.ts",
                     "execution-setup.ts",
+                    "execution-start.ts",
                     "implementation-checkpoint.ts",
                     "metrics.ts",
                     "plan-actions.ts",
@@ -1784,6 +1791,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                       file === workflowPlanActions ||
                                       file === workflowValidationComposition ||
                                       file === workflowSetup ||
+                                      file === workflowStart ||
                                       file === workflowValidationContext ||
                                       file === workflowValidationRecovery ||
                                       [

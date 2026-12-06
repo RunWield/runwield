@@ -343,7 +343,7 @@ test("stale receipt cannot complete or promote an active attempt; fresh proof se
         });
         equal((await read(f.identity)).metadata.definition.status, "draft");
         ok((await read(f.identity)).metadata.workflow?.delivery?.source);
-        const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
+        const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
         const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
         let nextPath = "";
         try {
@@ -365,7 +365,6 @@ test("stale receipt cannot complete or promote an active attempt; fresh proof se
                     planName: "one",
                     currentStatus: "ready_for_work",
                     triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-                    ports: createExecutionStartPorts(),
                 });
                 nextPath = next.executionCwd!;
                 ok(next.worktreeId !== f.workflow.worktreeId);

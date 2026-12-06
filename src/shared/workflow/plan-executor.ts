@@ -1,4 +1,5 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { planActionEvidenceMismatch } from "@runwield/plans/workflow-observations";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
@@ -41,7 +42,6 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { workflowPrompts } from "@runwield/workflow/prompts";
-import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanFrontMatter } from "@runwield/plans";
@@ -611,6 +611,10 @@ async function executePlanInScope({
     };
 }
 
+function emitLaunchingExecutionAgent(hostedSession: HostedSession | undefined, agentDisplayName: string): boolean {
+    return emitSystemStatus(hostedSession, `Starting ${agentDisplayName}...`, { header: "RunWield" });
+}
+
 export async function executeSingleEngineerPlan({
     planName,
     planBody,
@@ -674,6 +678,7 @@ export async function executeSingleEngineerPlan({
             await workflow.startOrResume({
                 executionCheckout: hostedSession.cwd,
                 hostedSession,
+                executionHost: sessionExecutionPreparationHost(hostedSession),
                 expectedRevision:
                     approvalEvidence?.status === "ready_for_work" || approvalEvidence?.reviewOperationId
                         ? approvalEvidence.revision

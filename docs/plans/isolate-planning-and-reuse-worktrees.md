@@ -8,7 +8,7 @@ affectedPaths:
     - "src/shared/session/session-runtime.js"
     - "src/shared/worktree-registry.js"
     - "src/tools/plan-written.ts"
-    - "src/shared/workflow/execution-start.ts"
+    - "packages/workflow/execution-start.ts"
     - "src/shared/workflow/epic-continuation.ts"
     - "src/cmd/load-plan/"
     - "docs/adr/004-concurrent-worktree-isolation.md"

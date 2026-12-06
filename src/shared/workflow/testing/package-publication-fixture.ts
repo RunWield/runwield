@@ -10,7 +10,7 @@ import { packageFixture, create, read } from "../../testing/plan-package-fixture
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
@@ -90,7 +90,6 @@ export async function publicationFixture(
             planName: "one",
             currentStatus: "ready_for_work",
             triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-            ports: createExecutionStartPorts(),
         });
         await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "code\n");
         await (
@@ -162,7 +161,6 @@ export async function publicationFixture(
                         planName: "one",
                         currentStatus: "ready_for_work",
                         triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-                        ports: createExecutionStartPorts(),
                     });
                     await fs.writeFile(join(workflow.executionCwd!, "code.txt"), "second implementation\n");
                     await (

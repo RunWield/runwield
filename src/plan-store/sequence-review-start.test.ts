@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -171,6 +172,7 @@ test("by-reference execution requires verified retained Sequence authority and k
                     () =>
                         foreign.startOrResume({
                             hostedSession,
+                            executionHost: sessionExecutionPreparationHost(hostedSession),
                             executionCheckout: cwd,
                             expectedRevision: foreignChild.revision,
                             expectedControllerEvidence: foreignChild.controllerEvidence,
@@ -243,6 +245,7 @@ test("wrapping prose throughout a canonical Sequence preserves Run and freezes t
         const workflow = await openCheckoutWorkflow({ cwd, planName: evidence.planName, planId: evidence.planId });
         const result = await workflow.startOrResume({
             hostedSession,
+            executionHost: sessionExecutionPreparationHost(hostedSession),
             executionCheckout: cwd,
             expectedRevision: evidence.revision,
             expectedControllerEvidence: evidence.controllerEvidence,
@@ -364,6 +367,7 @@ test("a fresh native Session finishes the same canonical Git reservation before 
         const workflow = await openCheckoutWorkflow({ cwd, planName: "sequence/index", planId: evidence.planId });
         const started = await workflow.startOrResume({
             hostedSession,
+            executionHost: sessionExecutionPreparationHost(hostedSession),
             executionCheckout: cwd,
             expectedRevision: evidence.revision,
             reviewOperationId: evidence.reviewOperationId,

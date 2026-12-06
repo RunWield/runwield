@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -17,7 +18,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { createEngineValidationArgs } from "./validation.ts";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -198,8 +199,7 @@ for (const [variant, branch] of [
                     cwd: projectRoot,
                     planName: repair.name,
                     expectedPlanId: repair.attrs.planId,
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 });
                 const executionCwd = workflow.executionCwd;
                 assert(executionCwd);

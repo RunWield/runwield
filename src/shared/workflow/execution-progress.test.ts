@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
@@ -31,7 +32,7 @@ import {
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { updateEntry as updateWorktreeRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { executePlan } from "./workflow.ts";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { runInitCommand } from "../../cmd/init/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -192,8 +193,7 @@ test("execution from a linked worktree checkpoints the selected Plan even when G
                 planName,
                 triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             assert(workflow.executionCwd);
             executionCwd = workflow.executionCwd;
@@ -232,8 +232,7 @@ test("execution preparation progress reports reused worktree without claiming cr
                 planName: "reuse-progress",
                 triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             executionCwd = firstWorkflow.executionCwd || "";
             const inProgressPlan = await checkoutPlanDocuments.open(projectRoot).load("reuse-progress");
@@ -255,8 +254,7 @@ test("execution preparation progress reports reused worktree without claiming cr
                 planName: "reuse-progress",
                 triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             const messages = messagesFrom(events);
@@ -320,8 +318,7 @@ test("restart resumes a dirty ready-for-work worktree without repeating preparat
                     worktreeStatus: "active",
                 },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             const executionPlan = await checkoutPlanDocuments.open(worktree.path).load("restart-progress");
@@ -388,8 +385,7 @@ test("restart resumes a dirty ready-for-work worktree without repeating preparat
                     worktreeStatus: "active",
                 },
                 currentStatus: "in_progress",
-                hostedSession: resumedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(resumedSession),
             });
             assertEquals(resumedWorkflow.baselineTree, worktree.baseTree);
             assertEquals(
@@ -457,8 +453,7 @@ test("restart accepts an existing Plan-only preparation commit", async () => {
                     worktreeStatus: "active",
                 },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             assertEquals(
@@ -533,8 +528,7 @@ for (const checkpointed of [false, true]) {
                     planName,
                     triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE", parentPlan: parentName },
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 });
 
                 assertEquals(workflow.executionCwd, worktree.path);
@@ -583,8 +577,7 @@ test("reused child preparation does not require a local copy of its parent", asy
                 planName,
                 triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE", parentPlan: "epic" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             assertEquals(workflow.executionStarted, true);
@@ -662,8 +655,7 @@ test("execution starts with registered sibling scope moves and leftover planning
                 planName,
                 triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE", parentPlan: "remote" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
 
             assertEquals(workflow.executionStarted, true);
@@ -716,8 +708,7 @@ test("execution preparation progress reports non-Git in-place preparation withou
             planName: "non-git-progress",
             triageMeta: { planId: PLAN_ID, classification: "PLANNED_CHANGE" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         const messages = messagesFrom(events);
@@ -822,8 +813,7 @@ for (const tutorial of [false, true]) {
                         planName: "init-context",
                         triageMeta: plan.attrs,
                         currentStatus: "in_progress",
-                        hostedSession,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(hostedSession),
                     });
                     assertEquals(
                         await fsReadFile(join(executionCwd, "docs/domain-language.md"), "utf8"),

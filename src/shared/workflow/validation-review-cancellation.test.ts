@@ -3,7 +3,7 @@ import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 
@@ -254,7 +254,6 @@ for (const revise of [false, true]) {
                     planName: "p",
                     currentStatus: "ready_for_work",
                     triageMeta: ready.attrs,
-                    ports: createExecutionStartPorts(),
                 });
                 assertExists(active.executionCwd);
                 await writeFile(join(active.executionCwd, "label.ts"), "export const label = 'first';\n");

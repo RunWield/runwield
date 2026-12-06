@@ -33,15 +33,14 @@ export function openWorkflow({ cwd, planName, planId: requestedPlanId }: Checkou
         },
         async startOrResume(options = {}) {
             // A failed save can tear down the session while the import is pending.
-            options.hostedSession?.getManagedOperationCapability()?.assertLive();
-            const { createExecutionStartPorts, startActiveExecutionWorkflow } =
-                await import("../../src/shared/workflow/execution-start.ts");
+            options.executionHost?.assertLive();
+            const { startActiveExecutionWorkflow } = await import("./execution-start.ts");
             const state = await startActiveExecutionWorkflow({
                 ...options,
                 cwd,
                 planName,
                 expectedPlanId: planId,
-                ports: createExecutionStartPorts(),
+                host: options.executionHost,
             });
             const { bindAttempt } = await import("./attempt.ts");
             return bindAttempt(location, state, options.hostedSession);

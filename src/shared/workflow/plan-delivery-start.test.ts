@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
@@ -10,7 +11,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { effectiveDeliveryBranch } from "@runwield/workflow/publication";
 
 const repo = defineCommittedGitFixture();
@@ -44,8 +45,7 @@ for (const autoMerge of [false, true]) {
                         planName: "legacy",
                         triageMeta: {},
                         currentStatus: "ready_for_work",
-                        hostedSession: first,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(first),
                     });
                     const landing = autoMerge ? "trunk" : "plan/legacy";
                     assertEquals(started.worktreeBaseBranch, landing);
@@ -57,8 +57,7 @@ for (const autoMerge of [false, true]) {
                         planName: "legacy",
                         triageMeta: {},
                         currentStatus: "ready_for_work",
-                        hostedSession: resumed,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(resumed),
                     });
                     assertEquals(continued.worktreeId, started.worktreeId);
                     assertEquals(continued.worktreeBaseBranch, landing);
@@ -110,8 +109,7 @@ for (const scenario of ["authored", "child", "quick-fix"] as const) {
                         planName: "p",
                         triageMeta: {},
                         currentStatus: "ready_for_work",
-                        hostedSession: session,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(session),
                     });
                     assertEquals(workflow.worktreeBaseBranch, target);
                     assert(workflow.executionCwd);

@@ -3,7 +3,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../workflow/execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 
 import { createPlanReviewSubmission, preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
@@ -247,7 +247,6 @@ test("committed execution continuation reloads in one successor and writes one s
                             currentStatus: "ready_for_work",
                             triageMeta: ready.attrs,
                             reviewOperationId: submission.operationId,
-                            ports: createExecutionStartPorts(),
                         });
                     },
                 );
