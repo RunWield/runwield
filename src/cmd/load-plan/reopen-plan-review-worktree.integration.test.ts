@@ -2,6 +2,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { recordPlanEvent, seedPlan } from "../../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
@@ -42,10 +43,9 @@ import {
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 
 for (const next of ["recover", "later", "feedback", "new-request"] as const) {
-    test(`direct terminal Sequence approval supports ${next === "recover" ? "fresh Session recovery before execution starts" : next === "new-request" ? "a new Router request in the same Session" : `a deliberate second review for ${next}`}`, async () => {
+    test(`terminal Sequence approval supports ${next === "recover" ? "fresh Session recovery before execution starts" : next === "new-request" ? "a new Router request in the same Session" : `a deliberate second review for ${next}`}`, async () => {
         await withRuntimeCommandFixture(
             "reopen-terminal-sequence-run-",
             async ({ homeDir, projectRoot, setModelResponseFactory, setModelResponseFactories }) => {
@@ -109,19 +109,22 @@ for (const next of ["recover", "later", "feedback", "new-request"] as const) {
                             return { outcome: terminal.approved ? "accepted" : "selected", _meta: terminal };
                         },
                     });
-                    const reference = {
-                        planId,
-                        planName: name,
-                        planningAgentName: "architect",
-                        requestedAt: new Date().toISOString(),
-                    };
-                    const original = await reopenSavedPlanReview(runtime, sessionId, reference, () => {});
-                    assertEquals(original.kind, "complete");
-                    const execution = original.executionToStart?.options;
-                    const approval = execution?.approvalEvidence;
+                    const reviewThroughArchitect = () =>
+                        runtime.runPlanningAgent(sessionId, {
+                            agentName: "architect",
+                            initialRequest: "Present the saved Sequence for review.",
+                            planName: name,
+                            intent: "review",
+                        });
+                    setModelResponseFactory(() =>
+                        fauxAssistantMessage(fauxToolCall("plan_written", { planName: name })),
+                    );
+                    const original = await reviewThroughArchitect();
+                    assertEquals(original.outcome, "approved_execute");
+                    const approval = original.approval;
                     assert(approval?.sequenceReview && approval.reviewOperationId);
                     assertEquals(approval.reviewOperationId, approval.sequenceReview.operationId);
-                    assertEquals(execution?.planName, first);
+                    assertEquals(original.planName, first);
                     assertEquals(
                         (await checkoutPlanDocuments.open(projectRoot).load(first))?.attrs.status,
                         "ready_for_work",
@@ -202,14 +205,13 @@ for (const next of ["recover", "later", "feedback", "new-request"] as const) {
                         action = next;
                         let receivedFeedback = false;
                         setModelResponseFactory((context) => {
-                            receivedFeedback ||= JSON.stringify(context.messages).includes(
+                            receivedFeedback = JSON.stringify(context.messages).includes(
                                 "Revise the first child before running.",
                             );
                             return fauxAssistantMessage(fauxText("I will address the review feedback."));
                         });
-                        const saved = await reopenSavedPlanReview(runtime, sessionId, reference, () => {});
-                        assertEquals(saved.kind, "complete");
-                        assertEquals(saved.executionToStart, undefined);
+                        const saved = await runtime.reviewSavedPlan(sessionId, planId);
+                        assertEquals(saved.kind, next === "later" ? "saved" : "no_call");
                         assertEquals(reviews, 2);
                         assertEquals(receivedFeedback, next === "feedback");
                         assertEquals(
@@ -223,7 +225,7 @@ for (const next of ["recover", "later", "feedback", "new-request"] as const) {
                         return;
                     }
 
-                    // The first Session's direct review completed. Its deferred execution result is lost.
+                    // The first Session accepted the review. A fresh Session recovers its pending execution.
                     const { sessionId: fresh } = await runtime.createSession({ cwd: projectRoot });
                     runtime.setInteractionAdapter(fresh, {
                         requestInteraction() {
@@ -392,6 +394,101 @@ test("reopened Sequence refreshes and applies the complete group from its regist
     });
 });
 
+test("reopened retained Sequence runs the approved child from a Session opened on the primary checkout", async () => {
+    await withRuntimeCommandFixture("reopen-retained-sequence-run-", async ({ homeDir, setModelResponseFactory }) => {
+        const repo = await repoFixture.checkout();
+        await withRetainedPlanFixture(repo, async () => {
+            const name = "sequence";
+            const childName = "sequence/first";
+            const planning = await prepareRetainedPlanningFixture(repo, name, {
+                planId: "sequence-id",
+                targetBranch: "review-target",
+            });
+            assertEquals(await checkoutPlanDocuments.open(repo).load(name), null);
+            assertEquals(await checkoutPlanDocuments.open(repo).load(childName), null);
+            const before = await loadPlanActionEvidence(repo, "first-id");
+            assertEquals(before.kind === "success" && before.evidence.worktree.kind, "none");
+
+            let engineerRequest = "";
+            setModelResponseFactory((context) => {
+                if (getCurrentSystemPrompt(context.messages).includes("Engineer")) {
+                    engineerRequest = JSON.stringify(context.messages);
+                }
+                return fauxAssistantMessage(fauxText("I started work on the approved child."));
+            });
+            const store = openOwnerCoordinationStore({ dbPath: join(homeDir, "owner.sqlite3") });
+            const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: repo });
+                runtime.setInteractionAdapter(sessionId, { requestInteraction: () => ({ outcome: "canceled" }) });
+                await runtime.requestInteraction(sessionId, {
+                    type: RuntimeInteractionTypes.PLAN_REVIEW,
+                    prompt: "First review",
+                    _meta: { planId: "sequence-id", planName: name, planningAgentName: "planner" },
+                });
+
+                const approvedText = "Implement the reviewed retained child.";
+                const approvedFeedback = "Honor the retained Sequence review.";
+                let displayedChildren: string[] = [];
+                runtime.setInteractionAdapter(sessionId, {
+                    async requestInteraction(request) {
+                        if (request.type !== RuntimeInteractionTypes.PLAN_REVIEW) return { outcome: "canceled" };
+                        const { cwd, displayedVersion, sequenceDocuments } = request._meta ?? {};
+                        assert(cwd && displayedVersion && sequenceDocuments);
+                        assertEquals(cwd, planning.entry.path);
+                        displayedChildren = sequenceDocuments.map(({ planId }) => planId);
+                        const browser = createScriptedReviewBrowser("decision", {
+                            approved: true,
+                            approvalAction: "run",
+                            feedback: approvedFeedback,
+                            documents: sequenceDocuments.map(({ planId, plan }) => ({
+                                planId,
+                                plan: planId === "first-id" ? plan.replace("Review this child.", approvedText) : plan,
+                            })),
+                        });
+                        const answer = await submitPlanForReview({
+                            cwd,
+                            planName: name,
+                            planPath: sequenceDocuments[0].planPath,
+                            displayedVersion,
+                            sequenceDocuments,
+                            browser: browser.browser,
+                        });
+                        assertEquals(answer.approved, true);
+                        return { outcome: "accepted", _meta: answer };
+                    },
+                });
+
+                const result = await runtime.reopenPlanReview(sessionId);
+                assertEquals(result.kind, "complete", result.message);
+                assertEquals(displayedChildren, ["sequence-id", "first-id"]);
+                const current = await loadPlanActionEvidence(repo, "first-id");
+                assert(current.kind === "success", JSON.stringify(current));
+                assert(current.evidence.worktree.kind === "attempt", "The Run approval did not start a child attempt.");
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assert(managed);
+                const executionAssociation = store
+                    .listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId)
+                    .find(({ planId, purpose }) => planId === "first-id" && purpose === "execution");
+                assert(executionAssociation?.reviewOperationId, "The attempt lost the accepted review identity.");
+                assertEquals(executionAssociation.reviewAttemptId, current.evidence.worktree.id);
+                const { documentRoot, plan } = await checkoutPlanLocations.inspect(repo, childName);
+                assert(documentRoot !== repo && documentRoot !== planning.entry.path);
+                assertEquals(plan?.attrs.planId, "first-id");
+                assertEquals(plan?.attrs.status, "in_progress");
+                assertEquals(plan?.attrs.executionMode, "worktree");
+                assertStringIncludes(plan?.body || "", approvedText);
+                assertStringIncludes(engineerRequest, approvedText);
+                assertStringIncludes(engineerRequest, approvedFeedback);
+                assertEquals(await checkoutPlanDocuments.open(repo).load(childName), null);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        });
+    });
+});
+
 test("Approve & Run executes the first Sequence child saved only in its planning worktree", async () => {
     await withRuntimeCommandFixture("reopen-worktree-sequence-run-", async (fixture) => {
         const { homeDir, setModelMessages, setModelResponseFactory } = fixture;
@@ -438,20 +535,19 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                         };
                     },
                 });
-                const result = await reopenSavedPlanReview(
-                    runtime,
-                    sessionId,
-                    {
-                        planId: "sequence-id",
-                        planName: "sequence",
-                        planningAgentName: "planner",
-                        requestedAt: "2026-01-01T00:00:00.000Z",
-                    },
-                    () => {},
+                setModelResponseFactory(() =>
+                    fauxAssistantMessage(fauxToolCall("plan_written", { planName: "sequence" })),
                 );
-                assertEquals(result.kind, "complete", result.message);
-                assertEquals(result.executionToStart?.options.planName, "sequence/first");
-                assertEquals(result.executionToStart?.options.approvalEvidence?.planId, "first-id");
+                const result = await runtime.runPlanningAgent(sessionId, {
+                    planName: "sequence",
+                    agentName: "architect",
+                    initialRequest: "Present the retained Sequence for review.",
+                    intent: "review",
+                    cwd: planning.entry.path,
+                });
+                assertEquals(result.outcome, "approved_execute");
+                assertEquals(result.planName, "sequence/first");
+                assertEquals(result.approval?.planId, "first-id");
                 assertEquals(
                     (await checkoutPlanDocuments.open(planning.entry.path).load("sequence/first"))?.attrs.status,
                     "ready_for_work",
@@ -472,7 +568,7 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                     planningPrompts++;
                     return fauxAssistantMessage(fauxText("An unrelated Plan needs more detail."));
                 });
-                const approval = result.executionToStart?.options.approvalEvidence;
+                const approval = result.approval;
                 assert(approval?.sequenceReview);
                 const verified = await checkoutPlanApproval.readSequenceApprovalByReference(
                     repo,
@@ -540,8 +636,12 @@ test("Approve & Run executes the first Sequence child saved only in its planning
                 hostedSession.setRootSessionManager(sessionManager);
                 const execution = await executePlan({
                     planName: "sequence/first",
-                    triageMeta: result.executionToStart?.options.triageMeta,
-                    approvalEvidence: result.executionToStart?.options.approvalEvidence,
+                    triageMeta: result.triageMeta,
+                    approvalEvidence: await checkoutPlanApproval.readExecutionEvidence(
+                        repo,
+                        "sequence/first",
+                        approval,
+                    ),
                     sessionManager,
                     hostedSession,
                 });

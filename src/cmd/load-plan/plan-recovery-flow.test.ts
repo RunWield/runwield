@@ -1262,7 +1262,7 @@ for (const edit of ["before confirmation", "during confirmation", "no edit"] as 
             let executionStarts = 0;
             context.session.executePlan = () => {
                 executionStarts += 1;
-                return Promise.resolve({ result: "complete" });
+                return Promise.resolve({ executionComplete: false });
             };
             context.session.runValidation = () => Promise.resolve({ kind: "paused" });
             const before = await findWorktreeRegistryEntryById(projectRoot, id);
@@ -1392,7 +1392,7 @@ for (const status of ["failed", "implemented"] as const) {
                 options.session.executePlan = async () => {
                     resumedActions.push("continue");
                     await assertRescuedCheckout();
-                    return { result: "complete" };
+                    return { executionComplete: false };
                 };
                 options.session.runValidation = async () => {
                     resumedActions.push("validate");
@@ -1620,7 +1620,7 @@ test("implemented recovery places follow-up second and restores the execution Ag
             Promise.resolve(replacementWorkflows.push(workflow)).then(() => {});
         frontendContext.session.executePlan = () => {
             executeCalls++;
-            return Promise.resolve({ result: "complete" });
+            return Promise.resolve({ executionComplete: false });
         };
         frontendContext.session.runValidation = () => {
             validationCalls++;
@@ -1735,7 +1735,7 @@ test("continuing an in-progress worktree keeps its Plan authoritative and rebuil
             const options = await makeOptions(project.plan, ui, project.projectRoot);
             options.session.executePlan = () => {
                 executeCalls += 1;
-                return Promise.resolve({ result: "complete" });
+                return Promise.resolve({ executionComplete: false });
             };
 
             assertEquals(await handlePlanRecovery(options), "handled");

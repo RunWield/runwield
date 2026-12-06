@@ -19,7 +19,7 @@ import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workf
 import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
-import { formatCommitHeadsUp } from "./plan-presentation.ts";
+import { formatCommitHeadsUp } from "@runwield/session-runtime/plan-execution";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import { confirmWorktreeAction, hasWorktreeContext } from "./plan-recovery-worktree.ts";

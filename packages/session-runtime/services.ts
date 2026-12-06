@@ -16,3 +16,5 @@ export type {
     RuntimeTriageInput,
     RuntimeValidationOptions,
 } from "./runtime/workflow-options.ts";
+
+export type { ReopenPlanReviewResult } from "./runtime/saved-plan-review.ts";

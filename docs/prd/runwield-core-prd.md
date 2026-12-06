@@ -374,6 +374,9 @@ When the Session is idle, it opens the Session's most recently presented Plan fo
 identity and review eligibility. A Session with no earlier review, a busy Session, or a changed Plan receives an
 explanation.
 
+[Session Plan review and continuation](../plans/runwield-package-architecture/session-plan-review-conversations.md)
+describes the shared Session behavior behind `load-plan` and `/plan-review`.
+
 **Requirement: Keep long review waits responsive.** Plan Review can stay open for a long time. The waiting Session
 stays light, terminal animations pause during human input, and the decision continues the same Session.
 

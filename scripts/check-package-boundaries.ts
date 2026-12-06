@@ -689,6 +689,18 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         ),
     );
     const session = byName.get("@runwield/session-runtime");
+    const savedPlanReviewFiles = new Set(
+        session &&
+            [
+                "direct-plan-review.ts",
+                "plan-execution.ts",
+                "plan-review-recovery.ts",
+                "saved-plan-review.ts",
+                "runtime/saved-plan-review.ts",
+            ].map((file) => join(session.directory, file)),
+    );
+    const runtimeWorkflows = session && join(session.directory, "runtime", "workflows.ts");
+    const loadPlanCommand = join(rootSource, "cmd", "load-plan");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
     );
@@ -993,6 +1005,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     file,
                     line,
                     message: "Workflow segment handoffs cannot import Session Runtime.",
+                });
+            }
+            if (
+                importer === runtimeWorkflows &&
+                ((actual && contains(loadPlanCommand, actual)) || (direct && contains(loadPlanCommand, direct)))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Session workflows cannot import the load-plan command.",
                 });
             }
             if (
@@ -1445,6 +1467,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ]);
                 // Recovery consumes established host contracts. The checkout start and publication
                 // mutation graphs still have their own application adapters.
+                // Review uses the established Session host contracts and workflow owners.
+                const reviewHostContracts = new Set([
+                    ...nativeHostDependencies,
+                    ...["host.ts", "persistence.ts", "runtime/types.ts", "session-runtime.ts"].map((file) =>
+                        join(boundary.directory, file),
+                    ),
+                ]);
                 const recoveryHostContracts = new Set([
                     ...nativeHostDependencies,
                     ...(workflow
@@ -1493,6 +1522,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         fileDependencies,
                     ),
                     ...checkRootSourceDependencies(root, rootSource, boundary, sshEntries, runtimeDependencies),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => savedPlanReviewFiles.has(file)),
+                        fileDependencies,
+                        (target) => contains(boundary.directory, target) && !reviewHostContracts.has(target),
+                    ),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,

@@ -13,10 +13,7 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 import { applySequenceReviewDecision } from "../shared/testing/plan-query-fixture.ts";
 import { prepareSequenceReview } from "@runwield/plans/testing/retained-review";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
-import {
-    normalizePlanApprovalAction,
-    primaryPlanApprovalActionForClassification,
-} from "../shared/workflow/plan-approval.ts";
+import { normalizePlanApprovalAction, primaryPlanApprovalActionForClassification } from "@runwield/plans/plan-approval";
 import { isEpicPlan, isProjectPlan, isSequencePlan, projectPlanType } from "@runwield/plans/format";
 import { plans } from "@runwield/plans";
 import {

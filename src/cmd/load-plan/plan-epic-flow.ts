@@ -46,7 +46,7 @@ import {
     type EpicChildPlan,
 } from "./plan-epic-children.ts";
 import { isHoldableStatus, isUserVerifiableStatus, markPlanUserVerified, putPlanOnHold } from "./plan-hold.ts";
-import { validatePlanExecutionPolicyForReadiness } from "./plan-execution.ts";
+import { validatePlanExecutionPolicyForReadiness } from "@runwield/session-runtime/plan-execution";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";

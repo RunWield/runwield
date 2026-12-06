@@ -1,6 +1,4 @@
-import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { executionRoles } from "@runwield/workflow/decisions";
-import type { PlanApprovalAction, ReviewAnswerReference, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-surface
  * The command-local view of a runtime session, and the agent handoffs around it.
@@ -14,36 +12,11 @@ import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
 import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
 import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
-import { plans, type PlanFrontMatter } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
-
-/**
- * The review payload as it arrives from the runtime: unvalidated, so every
- * field below is checked before it is trusted.
- */
-interface RawReviewPayload {
-    approved?: unknown;
-    conversationTurn?: boolean;
-    feedback?: unknown;
-    cancellationReason?: unknown;
-    approvalAction?: PlanApprovalAction;
-    planId?: string;
-    planAttrs?: unknown;
-    images?: unknown;
-    remoteReview?: unknown;
-    reviewerUrl?: unknown;
-    spaceId?: unknown;
-    serverUrl?: unknown;
-    revision?: unknown;
-    documentRevision?: string;
-    reused?: unknown;
-    sequenceDecision?: SequenceReviewDecision;
-    committedPlanReview?: ReviewAnswerReference;
-}
 
 /**
  * How the command runs agents.
@@ -93,7 +66,9 @@ export function createPlanSessionSurface(
         managedRunwieldSessionId: snapshot.managed?.runwieldSessionId,
         getActiveAgentName: () => runtime.getRuntimeActiveAgentName(sessionId),
         getEffectiveAgentName: () => runtime.getEffectiveAgentName(sessionId),
-        switchAgent: (agentName, options = {}) => runtime.switchAgent(sessionId, { agentName, ...options }),
+        switchAgent: async (agentName, options = {}) => {
+            await runtime.switchAgent(sessionId, { agentName, ...options });
+        },
         executePlan: runners.executePlan,
         runPlanningAgent: runners.runPlanningAgent,
         runValidation: runners.runValidation,
@@ -110,58 +85,7 @@ export function createPlanSessionSurface(
         clearActiveExecutionWorkflow: async () => {
             await runtime.clearActiveExecutionWorkflow(sessionId);
         },
-        reviewPlan: async (meta) => {
-            const response = await runtime.requestInteraction(sessionId, {
-                type: RuntimeInteractionTypes.PLAN_REVIEW,
-                prompt: `Review plan "${meta.planName}"`,
-                _meta: { cwd: meta.documentRoot || snapshot.cwd, ...meta },
-            });
-            const responseAny = response as { _meta?: Record<string, unknown>; message?: unknown };
-            const review = (responseAny._meta || {}) as RawReviewPayload;
-            const hasReviewPayload =
-                responseAny._meta && typeof responseAny._meta === "object" && Object.keys(responseAny._meta).length > 0;
-            const runtimeCanceled = response.outcome === RuntimeInteractionOutcomes.CANCELED && !hasReviewPayload;
-            return {
-                outcome:
-                    response.outcome === RuntimeInteractionOutcomes.BLOCKED ||
-                    response.outcome === RuntimeInteractionOutcomes.UNSUPPORTED
-                        ? response.outcome
-                        : undefined,
-                canceled: response.outcome === RuntimeInteractionOutcomes.CANCELED,
-                cancellationReason:
-                    typeof review.cancellationReason === "string"
-                        ? review.cancellationReason
-                        : runtimeCanceled
-                          ? "runtime_cancel"
-                          : undefined,
-                conversationTurn:
-                    review.conversationTurn === true || review.sequenceDecision?.conversationTurn === true,
-                approved: review.approved === true || review.sequenceDecision?.approved === true,
-                feedback:
-                    typeof review.feedback === "string"
-                        ? review.feedback
-                        : typeof review.sequenceDecision?.feedback === "string"
-                          ? review.sequenceDecision.feedback
-                          : undefined,
-                approvalAction: review.approvalAction,
-                planId: plans.identity.parse(review.planId) ?? undefined,
-                planAttrs:
-                    review.planAttrs && typeof review.planAttrs === "object"
-                        ? (review.planAttrs as Partial<PlanFrontMatter>)
-                        : undefined,
-                images: Array.isArray(review.images) ? review.images : undefined,
-                remoteReview: review.remoteReview === true,
-                reviewerUrl: typeof review.reviewerUrl === "string" ? review.reviewerUrl : undefined,
-                spaceId: typeof review.spaceId === "string" ? review.spaceId : undefined,
-                serverUrl: typeof review.serverUrl === "string" ? review.serverUrl : undefined,
-                revision: typeof review.revision === "string" ? review.revision : undefined,
-                documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
-                reused: typeof review.reused === "boolean" ? review.reused : undefined,
-                sequenceDecision: review.sequenceDecision,
-                committedPlanReview: checkoutPlanReview.parseAnswerReference(review.committedPlanReview),
-                message: typeof response.message === "string" ? response.message : undefined,
-            };
-        },
+        reviewPlan: (meta) => requestSessionPlanReview(runtime, sessionId, snapshot.cwd, meta),
         activateForPlan: async (planName) => {
             // One-shot: menus can loop many times before the user chooses to
             // continue, and only the first continuation action should pay the

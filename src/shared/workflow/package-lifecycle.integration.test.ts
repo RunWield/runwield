@@ -26,7 +26,7 @@ import {
     prepareSequenceReviewVersion,
     refreshPlanReviewVersion,
 } from "@runwield/plans/retained-plan-review";
-import { PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
+import { PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";

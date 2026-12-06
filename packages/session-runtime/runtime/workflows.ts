@@ -1,4 +1,10 @@
 import {
+    reopenSavedPlanReview,
+    resolveSavedPlanReview,
+    startReopenedPlanExecution,
+    type ReopenPlanReviewResult,
+} from "./saved-plan-review.ts";
+import {
     AcceptedPlanReviewSupersededError,
     SAVED_APPROVAL_CHANGED,
     checkoutPlanApproval,
@@ -453,14 +459,7 @@ export class RuntimeWorkflows {
     async reopenPlanReview(
         sessionId: string,
         runtime: import("../session-runtime.ts").SessionRuntime,
-    ): Promise<
-        | import("../../../src/cmd/load-plan/reopen-plan-review.ts").ReopenPlanReviewResult
-        | {
-              kind: "busy" | "no_reference" | "live" | "starting";
-              message: string;
-              url?: string;
-          }
-    > {
+    ): Promise<ReopenPlanReviewResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { kind: "no_reference", message: "This Session is not available." };
         const active = [...session.getActiveInteractions().values()].find(
@@ -498,8 +497,6 @@ export class RuntimeWorkflows {
                 "reopenPlanReview",
                 {},
                 async () => {
-                    const { reopenSavedPlanReview, resolveSavedPlanReview } =
-                        await import("../../../src/cmd/load-plan/reopen-plan-review.ts");
                     const current = this.services.remotePersistence
                         ? this.services.remotePersistence.records(session).lastPlanReview
                         : managed
@@ -515,21 +512,14 @@ export class RuntimeWorkflows {
                         planName: current.planName,
                     });
                     session.rebindProjectRoot(prepared.documentRoot);
-                    return await reopenSavedPlanReview(runtime, sessionId, current, (message, isError) => {
-                        emitSystemStatus(session, message, { header: "RunWield", level: isError ? "error" : "info" });
-                    });
+                    return await reopenSavedPlanReview(runtime, session, current);
                 },
                 false,
             );
             if ("executionToStart" in result && result.executionToStart) {
-                const { startReopenedPlanExecution } = await import("../../../src/cmd/load-plan/reopen-plan-review.ts");
-                await startReopenedPlanExecution(runtime, sessionId, result.executionToStart);
+                await startReopenedPlanExecution(runtime, session, result.executionToStart);
             }
-            return {
-                kind: result.kind,
-                message: result.message,
-                ...("url" in result && result.url ? { url: result.url } : {}),
-            };
+            return { kind: result.kind, message: result.message };
         } catch (error) {
             if (
                 error instanceof Error &&
@@ -552,21 +542,13 @@ export class RuntimeWorkflows {
         planningAgentName: string,
     ): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
         const session = this.services.sessionHost.requireSession(sessionId);
-        const { reopenSavedPlanReview } = await import("../../../src/cmd/load-plan/reopen-plan-review.ts");
         const location = await checkoutPlanLocations.inspect(session.cwd, planName);
         if (!location.plan?.attrs.planId) throw new Error(`Plan ${planName} is unavailable for review.`);
-        const result = await reopenSavedPlanReview(
-            runtime,
-            sessionId,
-            {
-                planName,
-                planId: location.plan.attrs.planId,
-                planningAgentName,
-                requestedAt: new Date().toISOString(),
-            },
-            (message, isError) =>
-                emitSystemStatus(session, message, { header: "RunWield", level: isError ? "error" : "info" }),
-        );
+        const result = await reopenSavedPlanReview(runtime, session, {
+            planName,
+            planId: location.plan.attrs.planId,
+            planningAgentName,
+        });
         // Hand execution back to the workflow owner. Segment rollover must run
         // only after the current review writer has released its activation.
         if (result.executionToStart) {

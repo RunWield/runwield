@@ -5,7 +5,7 @@ import {
     PLAN_APPROVAL_ACTIONS,
     primaryPlanApprovalActionForClassification,
     readPlanApprovalAction,
-} from "./plan-approval.ts";
+} from "@runwield/plans/plan-approval";
 
 test("normalizes Planned Change approval actions", () => {
     assertEquals(

@@ -1,6 +1,6 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
+import { assertRecoveryWorktreeIsManaged, resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { stat as fsStat } from "node:fs/promises";
 /**
  * @module cmd/load-plan/plan-recovery-worktree
@@ -113,29 +113,6 @@ export async function persistRecoveredWorktreeMetadata(
     if (plan.attrs.status === "validated") return plan.attrs;
     if (!context.id || plan.attrs.worktreeId) return plan.attrs;
     return await refreshPlanExecutionReference(projectRoot, plan.planName, context.id, plan.revision);
-}
-
-/**
- * Refuse to detach a generation RunWield does not manage.
- *
- * Worktree metadata with a path or branch but no registry id is a worktree
- * nothing can abandon: there is no entry to mark. Detaching the Plan from it
- * anyway would strand a real working tree with no record pointing at it.
- *
- * @param {string} planName
- * @param {RecoveryWorktreeContext | null | undefined} priorWorktree
- */
-export function assertRecoveryWorktreeIsManaged(
-    planName: string,
-    priorWorktree: RecoveryWorktreeContext | null | undefined,
-): void {
-    if (priorWorktree?.id) return;
-    if (!priorWorktree?.path && !priorWorktree?.branch) return;
-    throw new Error(
-        `Cannot reopen ${planName} for review while recovery worktree metadata lacks a registry id. Resolve or abandon the recorded worktree (${
-            priorWorktree.path || "unknown path"
-        }, ${priorWorktree.branch || "unknown branch"}) before reopening review.`,
-    );
 }
 
 /**

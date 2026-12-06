@@ -79,7 +79,7 @@ import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { runWieldGitignoreNeedsUpdate } from "@runwield/project-runtime/owned-paths";
 import { VERSION } from "../version.js";
 
-import { isAnsweredPlanReview } from "../workflow/plan-review-recovery.ts";
+import { isAnsweredPlanReview } from "@runwield/session-runtime/plan-review-recovery";
 import { epicChildOrderProblem } from "../workflow/epic-child-order.ts";
 
 import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";

@@ -3,13 +3,18 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
-import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
+import {
+    buildPlanConversationRequest,
+    buildReReviewRevisionRequest,
+    type PlanReviewOutcome,
+    type PlanReviewRequest,
+} from "./plan-review.ts";
 import { isSequencePlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 
 /**
- * @module cmd/load-plan/plan-review-flow
+ * @module session-runtime/direct-plan-review
  * Direct Plan Review handling for Plans loaded from disk.
  *
  * This module owns the shortcut that opens Plannotator without first running
@@ -18,33 +23,48 @@ import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from 
  */
 
 import { agentRegistry } from "@runwield/agents";
-import { CLI_BIN } from "../../constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
 
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { isPlanReviewableWithoutReopen } from "@runwield/plans/lifecycle";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
 
-import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../../shared/workflow/plan-approval.ts";
+import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import {
     appendSessionCompleteGuidance,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
-} from "../../shared/workflow/plan-review-recovery.ts";
-import { RuntimeInteractionOutcomes } from "@runwield/session-runtime/interactions";
-import type { UiAPI } from "../../ui/tui/api.ts";
-import { buildReReviewRevisionRequest } from "./plan-presentation.ts";
+} from "./plan-review-recovery.ts";
+import { RuntimeInteractionOutcomes } from "./interactions.ts";
 import {
     confirmAffectedPathChangesBeforeExecution,
     executePostPlanningDecision,
     prepareApprovedPlanForWork,
+    postExecutionReport,
+    type PlanExecutionSession,
+    type PlanWorkflowPresentation,
     shouldKeepPlanningAgentActive,
     validatePlanExecutionPolicyForReadiness,
     validatePostExecutionDecision,
 } from "./plan-execution.ts";
-import { assertRecoveryWorktreeIsManaged } from "./plan-recovery-worktree.ts";
-import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
-import type { PlanSessionSurface } from "./plan-session-types.ts";
+import { assertRecoveryWorktreeIsManaged, resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
+import type { SessionRuntime } from "./session-runtime.ts";
+import type {
+    RuntimeExecutePlanOptions,
+    RuntimePlanningOptions,
+    RuntimeSlicerOptions,
+} from "./runtime/workflow-options.ts";
+
+interface DirectReviewSession extends PlanExecutionSession {
+    managedRunwieldSessionId?: string;
+    switchAgent(agentName: string): Promise<void>;
+    executePlan(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executePlan"]>;
+    runPlanningAgent(options: RuntimePlanningOptions): ReturnType<SessionRuntime["runPlanningAgent"]>;
+    runSlicerAgent(options: RuntimeSlicerOptions): ReturnType<SessionRuntime["runSlicerAgent"]>;
+    clearActiveExecutionWorkflow(): Promise<void>;
+    reviewPlan(request: PlanReviewRequest): Promise<PlanReviewOutcome>;
+}
 
 interface ReviewableLoadedPlan {
     planName: string;
@@ -55,18 +75,14 @@ interface ReviewableLoadedPlan {
     markdown?: string;
 }
 
-interface DirectReviewOptions {
+export interface DirectReviewOptions {
     projectRoot: string;
     plan: ReviewableLoadedPlan;
     agentName: string;
     activatePlanningAgent?: boolean;
     deferExecution?: boolean;
-    uiAPI: UiAPI;
-    executePlan: PlanSessionSurface["executePlan"];
-    continueWorkflowValidation: PlanSessionSurface["runValidation"];
-    runPlanningAgent: PlanSessionSurface["runPlanningAgent"];
-    runSlicerAgent: PlanSessionSurface["runSlicerAgent"];
-    session: PlanSessionSurface;
+    uiAPI: PlanWorkflowPresentation;
+    session: DirectReviewSession;
 }
 
 export interface DirectPlanReviewEligibility {
@@ -75,11 +91,17 @@ export interface DirectPlanReviewEligibility {
     message?: string;
 }
 
+interface ReviewedExecutionOptions extends Pick<RuntimeExecutePlanOptions, "reviewFeedback" | "reviewImages"> {
+    planName: string;
+    triageMeta: Partial<PlanFrontMatter>;
+    approvalEvidence: PlanActionEvidence;
+}
+
 export interface DirectPlanReviewResult {
     keepPlanAgentActive: boolean;
     reviewUnanswered?: boolean;
     executionToStart?: {
-        options: Parameters<PlanSessionSurface["executePlan"]>[0];
+        options: ReviewedExecutionOptions;
         fallbackPlanContent: string;
     };
 }
@@ -107,10 +129,6 @@ export async function reviewLoadedPlanDirectly({
     activatePlanningAgent = true,
     deferExecution = false,
     uiAPI,
-    executePlan,
-    continueWorkflowValidation,
-    runPlanningAgent,
-    runSlicerAgent,
     session,
 }: DirectReviewOptions): Promise<DirectPlanReviewResult> {
     await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, plan.planName);
@@ -129,10 +147,6 @@ export async function reviewLoadedPlanDirectly({
             activatePlanningAgent: false,
             deferExecution,
             uiAPI,
-            executePlan,
-            continueWorkflowValidation,
-            runPlanningAgent,
-            runSlicerAgent,
             session,
         });
     };
@@ -257,20 +271,22 @@ export async function reviewLoadedPlanDirectly({
         const sequence = applied.sequence;
         if (!sequence?.planAttrs) throw new Error("The lifecycle did not return the reviewed Sequence.");
         if (!applied.approved) {
-            const planningResult = await runPlanningAgent({
-                agentName,
-                initialRequest: applied.conversationTurn
-                    ? buildPlanConversationRequest({ planName: plan.planName, feedback: applied.feedback })
-                    : buildReReviewRevisionRequest(plan.planName, applied.feedback),
-                triageMeta: sequence.planAttrs,
-                images: sequence.images,
-                planName: plan.planName,
-                intent: "review",
-            }).catch((error: Error) => {
-                if (!applied.conversationTurn) throw error;
-                conversationError(error);
-                return { outcome: "no_call" as const };
-            });
+            const planningResult = await session
+                .runPlanningAgent({
+                    agentName,
+                    initialRequest: applied.conversationTurn
+                        ? buildPlanConversationRequest({ planName: plan.planName, feedback: applied.feedback })
+                        : buildReReviewRevisionRequest(plan.planName, applied.feedback),
+                    triageMeta: sequence.planAttrs,
+                    images: sequence.images,
+                    planName: plan.planName,
+                    intent: "review",
+                })
+                .catch((error: Error) => {
+                    if (!applied.conversationTurn) throw error;
+                    conversationError(error);
+                    return { outcome: "no_call" as const };
+                });
             if (applied.conversationTurn && planningResult?.outcome === "no_call") return await rearm();
             const decision = decidePostPlanning(planningResult, {
                 planningAgentName: agentName,
@@ -282,9 +298,7 @@ export async function reviewLoadedPlanDirectly({
                 decision,
                 fallbackPlanContent: plan.markdown || plan.body || "",
                 uiAPI,
-                executePlan,
-                continueWorkflowValidation,
-                runSlicerAgent,
+
                 session,
             });
             return { keepPlanAgentActive: shouldKeepPlanningAgentActive(decision) };
@@ -344,9 +358,9 @@ export async function reviewLoadedPlanDirectly({
                 },
             };
         }
-        const execRes = await executePlan(executionOptions);
+        const execRes = await session.executePlan(executionOptions);
         const policy = resolvePlanExecutionPolicy(sequence.planAttrs);
-        const executionDecision = decidePostExecution(execRes, {
+        const executionDecision = decidePostExecution(postExecutionReport(execRes), {
             planName: sequence.planName,
             triageMeta: sequence.planAttrs,
             executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
@@ -355,7 +369,7 @@ export async function reviewLoadedPlanDirectly({
             executionDecision,
             executionResult: execRes,
             fallbackPlanContent: child.markdown || child.body || "",
-            continueWorkflowValidation,
+
             session,
             uiAPI,
         });
@@ -475,7 +489,7 @@ export async function reviewLoadedPlanDirectly({
                 "RunWield",
             );
             if (approvalAction === PLAN_APPROVAL_ACTIONS.DECOMPOSE) {
-                await runSlicerAgent({
+                await session.runSlicerAgent({
                     planName: plan.planName,
                     triageMeta: plan.attrs,
                     reviewFeedback: reviewResult.feedback,
@@ -557,9 +571,9 @@ export async function reviewLoadedPlanDirectly({
                     },
                 };
             }
-            const execRes = await executePlan(executionOptions);
+            const execRes = await session.executePlan(executionOptions);
             const policy = resolvePlanExecutionPolicy(plan.attrs);
-            const executionDecision = decidePostExecution(execRes, {
+            const executionDecision = decidePostExecution(postExecutionReport(execRes), {
                 planName: plan.planName,
                 triageMeta: plan.attrs,
                 executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
@@ -568,7 +582,7 @@ export async function reviewLoadedPlanDirectly({
                 executionDecision,
                 executionResult: execRes,
                 fallbackPlanContent: plan.markdown || plan.body || "",
-                continueWorkflowValidation,
+
                 session,
                 uiAPI,
             });
@@ -583,20 +597,22 @@ export async function reviewLoadedPlanDirectly({
         return { keepPlanAgentActive: false };
     }
 
-    const outcome = await runPlanningAgent({
-        agentName,
-        initialRequest: reviewResult.conversationTurn
-            ? buildPlanConversationRequest({ planName: plan.planName, feedback: reviewResult.feedback })
-            : buildReReviewRevisionRequest(plan.planName, reviewResult.feedback),
-        triageMeta: plan.attrs,
-        images: reviewResult.images,
-        planName: plan.planName,
-        intent: "review",
-    }).catch((error: Error) => {
-        if (!reviewResult.conversationTurn) throw error;
-        conversationError(error);
-        return { outcome: "no_call" as const };
-    });
+    const outcome = await session
+        .runPlanningAgent({
+            agentName,
+            initialRequest: reviewResult.conversationTurn
+                ? buildPlanConversationRequest({ planName: plan.planName, feedback: reviewResult.feedback })
+                : buildReReviewRevisionRequest(plan.planName, reviewResult.feedback),
+            triageMeta: plan.attrs,
+            images: reviewResult.images,
+            planName: plan.planName,
+            intent: "review",
+        })
+        .catch((error: Error) => {
+            if (!reviewResult.conversationTurn) throw error;
+            conversationError(error);
+            return { outcome: "no_call" as const };
+        });
     if (reviewResult.conversationTurn && outcome?.outcome === "no_call") return await rearm();
 
     const planningDecision = decidePostPlanning(outcome, {
@@ -609,9 +625,7 @@ export async function reviewLoadedPlanDirectly({
         decision: planningDecision,
         fallbackPlanContent: plan.markdown || plan.body || "",
         uiAPI,
-        executePlan,
-        continueWorkflowValidation,
-        runSlicerAgent,
+
         session,
     });
     return {

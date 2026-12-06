@@ -48,10 +48,7 @@ import {
     readPlanReviewExecutionPolicy,
     updatePlanReviewExecutionPolicy,
 } from "./plan-review-policy.ts";
-import {
-    PLAN_APPROVAL_ACTIONS,
-    primaryPlanApprovalActionForClassification,
-} from "../../../shared/workflow/plan-approval.ts";
+import { PLAN_APPROVAL_ACTIONS, primaryPlanApprovalActionForClassification } from "@runwield/plans/plan-approval";
 import {
     createPlanReviewDraft,
     parsePlanReviewDraft,

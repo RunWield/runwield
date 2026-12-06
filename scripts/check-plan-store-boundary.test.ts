@@ -1347,7 +1347,7 @@ test("only Workflow checkout adapters resolve the Plan binding", () => {
         equal(inspectPlanStoreImports(adapter, `import { otherOperation } from "${entry}";`).length, 1);
     }
     equal(inspectPlanStoreImports("packages/workflow/progress.ts", source).length, 1);
-    equal(inspectPlanStoreImports("src/cmd/load-plan/plan-execution.ts", source).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/plan-execution.ts", source).length, 1);
 });
 
 test("checkout Plan review exposes decisions and approval checks through one Plans entry point", async () => {
