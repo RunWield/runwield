@@ -51,7 +51,7 @@ decompose and executable-Plan save branches do publish. Consumers now depend on 
 value is insufficient: they can report `no_call`, or retain an earlier feedback event, while the Plan is already ready
 for decomposition.
 
-- Producer: [PROJECT later branch](../../src/tools/plan-written.ts#L759), in `createPlanWrittenTool`.
+- Producer: [PROJECT later branch](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/tools/plan-written.ts#L759), in `createPlanWrittenTool`.
 - Consumer: [runPlanningAgent](../../src/shared/workflow/planning-agent.ts#L64) awaits the turn, claims the event, and
   maps an absent event to `no_call`.
 - Probe: [epic-save.probe.ts](probes/epic-save.probe.ts).

@@ -180,7 +180,7 @@ test("mounted and ordinary checkouts share the same Project and Plan files acros
             import { checkoutPlanDocuments } from ${JSON.stringify(import.meta.resolve("@runwield/plans/checkout-plan-documents"))};
             import { openProjectPlanStore } from ${JSON.stringify(import.meta.resolve("@runwield/plans/store"))};
             import { HostedSession } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/host"))};
-            import { createPlanWrittenTool } from ${JSON.stringify(new URL("../tools/plan-written.ts", import.meta.url).href)};
+            import { createPlanWrittenTool } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/host/plan-submission"))};
             import * as secrets from ${JSON.stringify(new URL("./collaboration/secrets.ts", import.meta.url).href)};
             const config = ${JSON.stringify({
                 remote,

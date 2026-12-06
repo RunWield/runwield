@@ -439,6 +439,14 @@ stays light, terminal animations pause during human input, and the decision cont
 **Scope and maturity:** Current baseline. The
 [Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption) describes the mechanics.
 
+**Requirement: Read the saved revision before submitting edits.** A planning Agent can use
+`plan_written` with `readForRevision` to read the current prose and exact write token for a Plan in the canonical
+Plan store without opening review.
+
+**Acceptance: Protect concurrent edits.** Given a canonical Plan that changes after the Agent reads its revision,
+RunWield rejects an edit submitted with the earlier token, preserves the saved prose, and asks the Agent to read
+the current revision before retrying.
+
 **Requirement: The user owns the Plan body.** Users edit Plan prose with any tool, at any time, in any style. RunWield
 owns the lifecycle metadata and keeps the user's current body intact through metadata repair, failed transitions, and
 rollback. A document save retains its assigned Plan identity and durable workflow decisions. Saving content protects edits made since that content was opened. Changes to the intended work follow normal

@@ -1129,6 +1129,10 @@ Its native startup dependencies stay behind a separate entry for hosted sessions
 
 Session Runtime owns the keyboard help shown by interactive clients. Each successful `requestSessionHelp` call emits a `keyboard_help` event with a fresh list of shortcuts for the requested Session. The TUI renders the title and items from the event payload. [Events](../../packages/session-runtime/events.ts)
 
+Session Runtime binds [native Plan submission](runwield-package-architecture/session-native-plan-submission.md)
+to Pi, Claude CLI, and the Session's saved-Plan review command. Tools owns the registration and schema. Plans
+owns the authoring transaction and accepted review receipts. Workflow interprets the resulting handoff.
+
 Session Runtime owns [saved-Plan review, continuation, and live review conversations](runwield-package-architecture/session-plan-review-conversations.md).
 It shares the direct review flow with `load-plan` and reopens the Session’s prior review through the interaction
 broker. The terminal review launcher owns the browser server and binds its close operation to the conversation.

@@ -539,7 +539,7 @@ test("local Plan owner operations are limited to their named adapters", () => {
         ).length,
         1,
     );
-    equal(inspectPlanStoreImports("src/tools/plan-written.ts", inspection).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/plan-written-tool.ts", inspection).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/access.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./local-plan-owner.ts";').length, 1);
 });
@@ -652,7 +652,7 @@ test("only named submission hosts can import the scoped checkout Plan submission
     const entry = "@runwield/plans/checkout-plan-submission";
     const source = `import { readPlanSubmissionRevision, withPlanSubmission, type PlanSubmissionDocument } from "${entry}";`;
     for (const host of [
-        "src/tools/plan-written.ts",
+        "packages/session-runtime/plan-written-tool.ts",
         "src/shared/attached/coordinator.ts",
         "src/plan-store/checkout-plan-store.test.ts",
     ]) {
@@ -660,12 +660,13 @@ test("only named submission hosts can import the scoped checkout Plan submission
         equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1, host);
     }
     for (const location of [
-        "../../packages/plans/checkout-plan-submission.ts",
-        "../plan-store/authoring.ts",
-        "../plan-store/index.ts",
+        "../plans/checkout-plan-submission.ts",
+        "../../src/plan-store/authoring.ts",
+        "../../src/plan-store/index.ts",
     ]) {
         equal(
-            inspectPlanStoreImports("src/tools/plan-written.ts", source.replace(entry, location)).length,
+            inspectPlanStoreImports("packages/session-runtime/plan-written-tool.ts", source.replace(entry, location))
+                .length,
             1,
             location,
         );
@@ -676,7 +677,7 @@ test("only named submission hosts can import the scoped checkout Plan submission
     equal(inspectPlanStoreImports("packages/workflow/checkout.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(
-            "src/tools/plan-written.ts",
+            "packages/session-runtime/plan-written-tool.ts",
             'import { saveCheckoutSubmissionDefinition } from "@runwield/plans/checkout-plan-writes";',
         ).length,
         1,

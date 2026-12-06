@@ -20,7 +20,7 @@ import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remo
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
-import { createPlanWrittenTool } from "../../tools/plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes, type TutorialContext, type TutorialContextUpdate } from "@runwield/session-runtime/events";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";

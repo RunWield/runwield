@@ -1928,6 +1928,73 @@ test("file and Bash tool bindings stay in the native Session host", async (conte
     assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(helper)}`)));
 });
 
+test("Plan submission uses the native Session host entry and keeps its helpers private", async (context) => {
+    const runtime = "packages/session-runtime";
+    const specifier = "@runwield/session-runtime/host/plan-submission";
+    const entry = `${runtime}/plan-written-tool.ts`;
+    const sequence = `${runtime}/plan-written-tool/sequence-review-handoff.ts`;
+    const settings = `${runtime}/plan-written-tool/planned-verification-command.ts`;
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const browser = "src/ui/workspace/browser/plan-submission.ts";
+    const host = "src/agent-host.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./host/plan-submission": "./plan-written-tool.ts",
+            },
+        }),
+        [entry]:
+            'import "./plan-written-tool/sequence-review-handoff.ts"; import "./plan-written-tool/planned-verification-command.ts"; import "../../src/settings.ts"; export interface PlanSubmission {}',
+        [sequence]: 'import "../../../src/settings.ts";',
+        [settings]: 'import type { Settings } from "../../../src/settings.ts";',
+        [worker]: 'import "../plan-written-tool/sequence-review-handoff.ts";',
+        "src/settings.ts": "export type Settings = string;",
+        [browser]: `import type { PlanSubmission } from "${specifier}";
+import "${specifier}";`,
+        [host]: [
+            `import "${specifier}";`,
+            'import "./tools/plan-written.ts";',
+            'import "./shared/workflow/sequence-review-handoff.ts";',
+            'import "./shared/workflow/planned-verification-command.ts";',
+            `import "../${entry}";`,
+            `import "../${sequence}"; import "../${settings}";`,
+        ].join("\n"),
+    });
+
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
+        [
+            {
+                file: browser,
+                line: 2,
+                message: "The Plan submission tool is available only to native Session hosts.",
+            },
+        ],
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === host).map(({ line, message }) => [line, message]),
+        [
+            [2, `Import from ${specifier}.`],
+            [3, `Import from ${specifier}.`],
+            [4, `Import from ${specifier}.`],
+            [5, `Import from ${specifier}.`],
+            ...[sequence, settings].map((file) => [
+                6,
+                `Private import "../${file}" from @runwield/session-runtime. Use an entry point declared in ${join(runtime, "package.json")}.`,
+            ]),
+        ],
+    );
+    for (const file of [entry, sequence, settings]) {
+        assert(
+            diagnostics.some(({ message }) => message.includes(`${normalize(file)} -> ${join("src", "settings.ts")}`)),
+            file,
+        );
+    }
+    assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(sequence)}`)));
+});
+
 test("runtime installation and binary checks use the Resources entries", async (context) => {
     const install = "@runwield/resources/runtime-install";
     const binaries = "@runwield/resources/runtime-binaries";

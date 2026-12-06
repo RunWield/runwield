@@ -146,16 +146,6 @@ export interface QueueSourceSubscription {
     unsubscribe(): void;
 }
 
-export interface RuntimeInteractionResult {
-    outcome?: string;
-    message?: string;
-    value?: string | boolean;
-    valueLabel?: string;
-    otherText?: string;
-    ok?: boolean;
-    error?: string;
-}
-
 export interface ManagedSyncOptions {
     emitEvents?: boolean;
     replayFromStart?: boolean;

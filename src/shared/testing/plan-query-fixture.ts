@@ -1,5 +1,5 @@
 import { commitSequenceReview, type SequenceReviewCommit } from "@runwield/plans/testing/retained-review";
-import { publishSequenceReviewHandoff } from "../workflow/sequence-review-handoff.ts";
+import { publishSequenceReviewHandoff } from "@runwield/session-runtime/host/plan-submission";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanArchive, type BulkArchiveOptions } from "@runwield/plans/checkout-archive";

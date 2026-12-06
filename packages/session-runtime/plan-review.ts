@@ -11,8 +11,8 @@ import {
     RuntimeInteractionTypes,
     type RuntimeInteractionResponseMetadata,
     type RuntimeInteractionRequest,
+    type RuntimeInteractionResult,
 } from "./interactions.ts";
-import type { RuntimeInteractionResult } from "./runtime/types.ts";
 
 /**
  * @module @runwield/session-runtime/plan-review

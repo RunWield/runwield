@@ -15,7 +15,7 @@ import {
     withUnavailableSequenceApprovalAuthority,
 } from "@runwield/plans/testing/retained-review";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
-import { createPlanWrittenTool } from "../tools/plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
     sequenceReviewFixture,

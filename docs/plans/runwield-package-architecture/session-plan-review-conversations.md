@@ -33,7 +33,7 @@ shutdown of any retained surfaces, including one whose browser is still opening.
 other Session cleanup. Headless Sessions and workers can load conversation state without loading the browser.
 
 The [native workflow](../../../packages/session-runtime/runtime/workflows.ts),
-[`plan_written`](../../../src/tools/plan-written.ts), and
+[`plan_written`](session-native-plan-submission.md), and
 [direct load-plan](../../../packages/session-runtime/direct-plan-review.ts) share the request text and existing turn flow. A
 text-only reply re-arms the same review. Agent errors remain visible in the conversation. Cancellation ends the
 pending turn. Workspace and ACP continue to use the existing interactions and decision paths.

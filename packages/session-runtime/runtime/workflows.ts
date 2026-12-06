@@ -641,7 +641,7 @@ export class RuntimeWorkflows {
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
-        const { createPlanWrittenTool } = await import("../../../src/tools/plan-written.ts");
+        const { createPlanWrittenTool } = await import("../plan-written-tool.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
         const agentName = plan.attrs.classification === "PROJECT" ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;

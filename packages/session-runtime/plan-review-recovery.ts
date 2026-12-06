@@ -10,7 +10,7 @@ import {
     type RuntimeInteractionRequest,
     type RuntimeInteractionResponse,
 } from "./interactions.ts";
-import type { HostedSession } from "./host.ts";
+import type { HostedInteractionSession } from "./interaction-broker.ts";
 
 export const SESSION_COMPLETE_GUIDANCE =
     "This session is complete. To work on something new, make a new session with `/new` or close `wld`.";
@@ -75,7 +75,7 @@ interface CompletedPlanReview<Response> {
 type PlanReviewRecoveryResult<Response> = AnsweredPlanReview<Response> | CompletedPlanReview<Response>;
 
 type RequestInteraction<Response> = (
-    hostedSession: HostedSession,
+    hostedSession: HostedInteractionSession,
     request: RuntimeInteractionRequest,
 ) => Promise<Response>;
 
@@ -173,7 +173,7 @@ export async function requestRecoverablePlanReview<Response extends PlanReviewRe
 }
 
 export function requestPlanReviewRetryConfirmation<Response>(
-    hostedSession: HostedSession,
+    hostedSession: HostedInteractionSession,
     requestInteraction: RequestInteraction<Response>,
     details: PlanReviewRecoveryDetails<PlanReviewResponse>,
 ): Promise<Response> {
