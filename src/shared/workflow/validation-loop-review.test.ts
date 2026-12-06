@@ -34,7 +34,8 @@ import {
     runValidationPhase,
     UNEXPECTED_VALIDATION_PORTS,
 } from "./validation-test-helpers.ts";
-import { createValidationSessionPort, type SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
+import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, type TextContent, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";

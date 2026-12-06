@@ -26,7 +26,7 @@ export {
     type PublicationCleanupNotice,
 } from "./resolution.ts";
 
-export { readPlanRecordingContinuation, readEpicIntegrationReview, hasPlanDeliveryEvidence } from "./continuation.ts";
+export { readPlanRecordingContinuation, hasPlanDeliveryEvidence } from "./continuation.ts";
 
 export { renamePlan } from "./names.ts";
 

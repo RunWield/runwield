@@ -35,6 +35,7 @@
         "./local-plan-owner": "./local-plan-owner.ts",
         "./epic-branch": "./epic-branch.ts",
         "./checkout-epic-decomposition": "./checkout-epic-decomposition.ts",
+        "./checkout-epic-delivery": "./checkout-epic-delivery.ts",
         "./checkout-epic-branches": "./checkout-epic-branches.ts",
         "./managed-retained-execution-files": "./managed-retained-execution-files.ts",
         "./checkout-plan-document-files": "./checkout-plan-document-files.ts",

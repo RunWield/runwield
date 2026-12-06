@@ -265,7 +265,7 @@ test("fabricated transcript completion cannot complete either initial repair or 
     const managers: Array<
         NonNullable<
             Parameters<
-                import("./validation-session-adapter.ts").SemanticReviewPort["runIsolatedAgentSession"]
+                import("@runwield/session-runtime/validation-reviewer").SemanticReviewPort["runIsolatedAgentSession"]
             >[0]["sessionManager"]
         >
     > = [];

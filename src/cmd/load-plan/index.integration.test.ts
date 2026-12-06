@@ -8,11 +8,9 @@ import {
     seedPlan,
     seedPlanController,
 } from "../../shared/testing/plan-state-fixture.ts";
-import {
-    readEpicDeliveryState,
-    reconcileEpicDelivery,
-    runEpicIntegrationGate,
-} from "../../shared/workflow/epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
+import { reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import {
     gateSession,
     PASSING_CHECKS,
@@ -20,7 +18,6 @@ import {
     scriptedReviewer,
     type ReviewerCall,
 } from "../../shared/workflow/epic-integration-test-fixture.ts";
-import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
@@ -1671,13 +1668,12 @@ for (const foreign of ["Epic", "child"] as const) {
                 const agentCalls: ReviewerCall[] = [];
                 const checkCwds: string[] = [];
                 try {
-                    const gate = await runEpicIntegrationGate({
+                    const gate = await runHostedEpicIntegrationGate({
                         hostedSession,
                         projectRoot,
                         epicPlanName: "epic",
                         semanticReviewPort: scriptedReviewer({ approved: true }, agentCalls),
                         localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
-                        workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                     });
                     assertEquals(gate.kind, "not_ready");
                     assertEquals(agentCalls, []);
@@ -1826,13 +1822,12 @@ for (const scenario of [
                 const calls: ReviewerCall[] = [];
                 const checkCwds: string[] = [];
                 try {
-                    const gate = await runEpicIntegrationGate({
+                    const gate = await runHostedEpicIntegrationGate({
                         hostedSession,
                         projectRoot: root,
                         epicPlanName: epic,
                         semanticReviewPort: scriptedReviewer({ approved: true }, calls),
                         localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
-                        workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                     });
                     assertEquals(gate.kind, conflict ? "not_ready" : "paused");
                     if (gate.kind === "paused") assertStringIncludes(gate.reason, "registered-family-gate-pause");

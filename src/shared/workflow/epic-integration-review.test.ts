@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 import { git } from "../git-test-fixture.ts";
-import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { readEpicDeliveryState, runEpicIntegrationGate } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
 import {
     type ScriptedReview,
     type ReviewerCall,
@@ -41,7 +41,7 @@ test("existing integration repair children count toward the automatic review lim
         await git(repo, ["commit", "-m", "earlier integration repairs"]);
         await git(repo, ["switch", "main"]);
         const { hostedSession } = gateSession();
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
@@ -51,7 +51,6 @@ test("existing integration repair children count toward the automatic review lim
                     { title: "Broken seam", requirement: "Ship together", evidence: "Not connected", status: "new" },
                 ],
             }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "paused");
@@ -78,7 +77,6 @@ async function readyGate() {
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         };
         return { repo, hostedSession, recorder, options };
@@ -126,7 +124,7 @@ test("integration findings retain their IDs across delivery and verify only the 
     return await withRetainedPlanFixture(repo, async () => {
         const calls: ReviewerCall[] = [];
         const head = await git(repo, ["rev-parse", "epic/epic"]);
-        const first = await runEpicIntegrationGate({
+        const first = await runHostedEpicIntegrationGate({
             ...options,
             semanticReviewPort: scriptedReviewer(SEAM_FINDINGS, calls),
         });
@@ -149,7 +147,7 @@ test("integration findings retain their IDs across delivery and verify only the 
         assertEquals(markdown.includes("epicIntegrationReview:"), false);
         await deliverRepair(repo, first.repairChild.childPlanName!);
         // A new hosted Session reads the ledger from disk, not from the earlier gate's memory.
-        const second = await runEpicIntegrationGate({
+        const second = await runHostedEpicIntegrationGate({
             ...options,
             hostedSession: gateSession().hostedSession,
             semanticReviewPort: scriptedReviewer(
@@ -196,11 +194,14 @@ test("integration findings retain their IDs across delivery and verify only the 
 test("a verify verdict cannot omit an open integration finding", async () => {
     const { repo, options } = await readyGate();
     return await withRetainedPlanFixture(repo, async () => {
-        const first = await runEpicIntegrationGate({ ...options, semanticReviewPort: scriptedReviewer(SEAM_FINDINGS) });
+        const first = await runHostedEpicIntegrationGate({
+            ...options,
+            semanticReviewPort: scriptedReviewer(SEAM_FINDINGS),
+        });
         assert(first.kind === "findings");
         await deliverRepair(repo, first.repairChild.childPlanName!);
         const calls: ReviewerCall[] = [];
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             ...options,
             semanticReviewPort: scriptedReviewer(
                 [
@@ -245,7 +246,7 @@ for (const choice of ["stop", "repair", "unanswered"]) {
                     return choice === "unanswered" ? { outcome: "canceled" } : { outcome: "selected", value: choice };
                 },
             });
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 ...options,
                 semanticReviewPort: scriptedReviewer(SEAM_FINDINGS),
             });
@@ -278,7 +279,7 @@ for (const checksPass of [true, false]) {
                     return Promise.resolve({ outcome: "accepted", _meta: { approved: true } });
                 },
             });
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 ...options,
                 semanticReviewPort: scriptedReviewer(SEAM_FINDINGS),
                 localCIPort: scriptedChecks(
@@ -317,7 +318,7 @@ for (const takeover of [true, false]) {
                     return Promise.resolve({ outcome: "accepted", message: "Connect the seam" });
                 },
             });
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 ...options,
                 semanticReviewPort: scriptedReviewer(takeover ? SEAM_FINDINGS : { approved: true }),
             });
@@ -333,7 +334,7 @@ for (const change of ["head", "controller"]) {
         const { repo, options } = await readyGate();
         return await withRetainedPlanFixture(repo, async () => {
             const reviewer = scriptedReviewer(SEAM_FINDINGS);
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 ...options,
                 semanticReviewPort: {
                     runIsolatedAgentSession: async (request) => {
@@ -364,7 +365,7 @@ test("a reviewer without a verdict pauses without consuming a round", async () =
     const { repo, options } = await readyGate();
     return await withRetainedPlanFixture(repo, async () => {
         await seedReviewRound(repo, 2);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             ...options,
             semanticReviewPort: {
                 runIsolatedAgentSession: () => Promise.resolve([]),
@@ -390,7 +391,7 @@ test("project-check failures alone reach the limit without becoming ledger findi
                 return Promise.resolve({ outcome: "selected", value: "stop" });
             },
         });
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             ...options,
             semanticReviewPort: scriptedReviewer({ approved: true }),
             localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "a deterministic failure" }),
@@ -414,12 +415,11 @@ test("repair names do not reuse a surviving repair after an earlier member is re
         await git(repo, ["commit", "-m", "surviving repair"]);
         const before = await git(repo, ["show", `epic/epic:docs/plans/${oldName}.md`]);
         await git(repo, ["switch", "main"]);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "repair required" }),
         });
         if (result.kind !== "findings") throw new Error(`Expected findings, got ${result.kind}`);

@@ -10,11 +10,6 @@ export async function readPlanRecordingContinuation(cwd: string, planId: string)
         : undefined;
 }
 
-export async function readEpicIntegrationReview(cwd: string, planName: string, planId?: string) {
-    const record = await readControllerRecord(cwd, { planName, planId });
-    return { review: record?.state.epicIntegrationReview, revision: record?.revision || 0 };
-}
-
 export async function hasPlanDeliveryEvidence(cwd: string, planName: string, planId: string): Promise<boolean> {
     if (inspectLocalHomeStore(cwd).kind === "local") {
         const plan = await checkoutPlanDocuments.open(cwd).evidenceById(planId);

@@ -28,7 +28,8 @@ import {
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
-import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "../workflow/validation.ts";
+import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
+import { runMechanicalValidation } from "../workflow/validation.ts";
 import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
 import { switchActiveAgent } from "./agent-switching.ts";
 import { agentRegistry } from "@runwield/agents";

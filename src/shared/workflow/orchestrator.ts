@@ -54,7 +54,8 @@ import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
-import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
+import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
+import { runMechanicalValidation } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";

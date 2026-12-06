@@ -55,6 +55,9 @@
         "./transcript": "./transcript.ts",
         "./transcript/host": "./segment-rollover.ts",
         "./validation-feedback": "./validation-feedback.ts",
+        "./validation-reviewer": "./validation-reviewer.ts",
+        "./review-complete-tool": "./review-complete-tool.ts",
+        "./epic-gate": "./runtime/epic-gate.ts",
         "./validation-position": "./validation-position.ts",
         "./work-record-recorder": "./work-record-recorder.ts",
         "./workflow-recovery": "./execution-workflow-recovery.ts"

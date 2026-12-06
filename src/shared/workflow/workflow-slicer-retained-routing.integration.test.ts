@@ -25,7 +25,7 @@ import { createValidationProgress } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { openEpicGateMenuFixture } from "./epic-integration-test-fixture.ts";
-import { readEpicDeliveryState } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { makeUi, attachRecorder, NO_ISOLATED_AGENT_PORT, runValidationLoop } from "./validation-test-helpers.ts";

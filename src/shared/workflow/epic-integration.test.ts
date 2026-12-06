@@ -19,16 +19,17 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 import { git } from "../git-test-fixture.ts";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
-import type { SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { parseDiffFiles } from "@runwield/workflow/review";
-import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
 import { addEntry, checkpointExecutionWorktree, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { projects } from "@runwield/projects";
 import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
-import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
+import { reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import {
     type ReviewerCall,
     writePlan,
@@ -63,13 +64,12 @@ test("a validated child with pending publication does not complete the Epic", as
         assertEquals((await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.status, "ready_for_work");
         const { hostedSession } = gateSession();
         try {
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
                 semanticReviewPort: scriptedReviewer({ approved: true }),
                 localCIPort: scriptedChecks(PASSING_CHECKS),
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             });
             assertEquals(result, {
                 kind: "not_ready",
@@ -153,13 +153,12 @@ for (const scenario of [
             const calls: ReviewerCall[] = [];
             const { hostedSession } = gateSession();
             const runGate = () =>
-                runEpicIntegrationGate({
+                runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }, calls),
                     localCIPort: scriptedChecks(PASSING_CHECKS),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
             try {
                 assertEquals((await runGate()).kind, "not_ready");
@@ -204,13 +203,12 @@ for (const scenario of [
             const calls: ReviewerCall[] = [];
             const { hostedSession } = gateSession();
             const runGate = () =>
-                runEpicIntegrationGate({
+                runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }, calls),
                     localCIPort: scriptedChecks(PASSING_CHECKS),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
             try {
                 if ("anonymous" in scenario) {
@@ -290,13 +288,12 @@ for (const collision of [
             const { hostedSession } = gateSession();
             const calls: ReviewerCall[] = [];
             try {
-                const result = await runEpicIntegrationGate({
+                const result = await runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }, calls),
                     localCIPort: scriptedChecks(PASSING_CHECKS),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
                 assertEquals(result.kind, "not_ready");
                 if (result.kind === "not_ready") assertStringIncludes(result.reason, `Published Epic child ${child}`);
@@ -364,13 +361,12 @@ for (const lifecycle of [
             const calls: ReviewerCall[] = [];
             const { hostedSession } = gateSession();
             try {
-                const result = await runEpicIntegrationGate({
+                const result = await runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }, calls),
                     localCIPort: scriptedChecks(PASSING_CHECKS),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 });
                 assertEquals(result.kind, lifecycle.gate);
                 assertEquals(calls.length, lifecycle.gate === "passed" ? 1 : 0);
@@ -443,12 +439,11 @@ test("the mixed Epic gate requires independent delivery proof on the child's rec
 
         const { hostedSession } = gateSession();
         const reviewerCalls: ReviewerCall[] = [];
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }, reviewerCalls),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result, { kind: "passed", commit: epicHead });
@@ -544,12 +539,11 @@ test("the integration gate validates the exact Epic branch head", async () => {
         const reviewerCalls: ReviewerCall[] = [];
         const checkCwds: string[] = [];
 
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }, reviewerCalls),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
         });
 
@@ -590,12 +584,11 @@ test("an integration review nudge keeps one controller request identity and a ne
             },
         };
 
-        const first = await runEpicIntegrationGate({
+        const first = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: port,
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(first.kind, "passed");
@@ -611,12 +604,11 @@ test("an integration review nudge keeps one controller request identity and a ne
         await git(repo, ["commit", "-m", "late change"]);
         await git(repo, ["switch", "main"]);
         await reconcileEpicDelivery(repo, "epic");
-        const second = await runEpicIntegrationGate({
+        const second = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: port,
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(second.kind, "passed");
@@ -630,12 +622,11 @@ test("a new commit on the Epic branch makes a passed gate stale", async () => {
     return await withRetainedPlanFixture(repo, async () => {
         await deliverSecondChild(repo);
         const { hostedSession } = gateSession();
-        await runEpicIntegrationGate({
+        await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         await git(repo, ["switch", "epic/epic"]);
@@ -670,7 +661,7 @@ test("integration findings produce a report and a draft repair child on the Epic
         const head = await git(repo, ["rev-parse", "epic/epic"]);
         const { hostedSession } = gateSession();
 
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
@@ -685,7 +676,6 @@ test("integration findings produce a report and a draft repair child on the Epic
                     },
                 ],
             }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "1 test failed" }),
         });
 
@@ -719,12 +709,11 @@ test("the gate does not run before every child is delivered", async () => {
     return await withRetainedPlanFixture(repo, async () => {
         const { hostedSession } = gateSession();
 
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
 
@@ -761,7 +750,7 @@ test("Epic gate events apply only to Epics and a pass must name the checked comm
 });
 
 test("review_complete carries an Epic child's Integration Notes without blocking approval", async () => {
-    const { createReviewCompletedTool } = await import("../../tools/review-complete.ts");
+    const { createReviewCompletedTool } = await import("@runwield/session-runtime/review-complete-tool");
     const { hostedSession } = gateSession();
     const tool = createReviewCompletedTool({ hostedSession });
     type Details = { outcome?: string; integrationNotes?: Array<{ check: string; where: string }> };
@@ -785,12 +774,11 @@ test("a reviewed Epic becomes verified only after its checked work reaches the f
         await setCustomSetting("codereview", "none", "project", repo);
         await deliverSecondChild(repo);
         const { hostedSession } = gateSession();
-        await runEpicIntegrationGate({
+        await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals((await reconcileEpicDelivery(repo, "epic")).status, "reviewed");
@@ -810,7 +798,7 @@ test("the gate installs fresh-checkout dependencies before checks and review", a
         await deliverSecondChild(repo);
         const { hostedSession } = gateSession();
         const accepted = scriptedReviewer({ approved: true });
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
@@ -820,7 +808,6 @@ test("the gate installs fresh-checkout dependencies before checks and review", a
                     return accepted.runIsolatedAgentSession(options);
                 },
             },
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: {
                 run: async ({ cwd }) => {
                     assertEquals(await fsReadFile(join(cwd, "dependency.txt"), "utf8"), "installed");
@@ -855,12 +842,11 @@ test("the gate initializes submodules before running project setup", async () =>
                 );
                 await deliverSecondChild(repo);
                 const { hostedSession } = gateSession();
-                const result = await runEpicIntegrationGate({
+                const result = await runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                     localCIPort: {
                         run: async ({ cwd }) => {
                             assertEquals(await fsReadFile(join(cwd, "dependency.txt"), "utf8"), "# Fixture\n");
@@ -886,12 +872,11 @@ test("failed gate setup pauses without checks, review, or a repair child", async
         const { hostedSession } = gateSession();
         const reviewerCalls: ReviewerCall[] = [];
         const checkCwds: string[] = [];
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }, reviewerCalls),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS, checkCwds),
         });
         assertEquals(result.kind, "paused");
@@ -921,12 +906,11 @@ test("integration review uses Epic requirements from the checked branch, not pri
         await deliverSecondChild(repo);
         const { hostedSession } = gateSession();
         const calls: ReviewerCall[] = [];
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }, calls),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "passed");
@@ -946,12 +930,11 @@ test("a missing branch Epic pauses rather than reviewing the primary document", 
         const { hostedSession } = gateSession();
         const calls: ReviewerCall[] = [];
         const cwds: string[] = [];
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }, calls),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS, cwds),
         });
         assertEquals(result.kind, "paused");
@@ -1033,7 +1016,7 @@ test("child deviations and Integration Notes travel through delivery to the bran
 
             const calls: ReviewerCall[] = [];
             const { hostedSession } = gateSession();
-            const gate = await runEpicIntegrationGate({
+            const gate = await runHostedEpicIntegrationGate({
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
@@ -1049,7 +1032,6 @@ test("child deviations and Integration Notes travel through delivery to the bran
                     },
                     calls,
                 ),
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks(PASSING_CHECKS),
             });
             assertEquals(gate.kind, "passed");
@@ -1077,11 +1059,10 @@ test("integration review keeps readable file headers with user prefix settings",
         const { hostedSession } = gateSession();
         const reviewer = scriptedReviewer({ approved: true });
         try {
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks(PASSING_CHECKS),
                 semanticReviewPort: {
                     runIsolatedAgentSession: async (options) => {

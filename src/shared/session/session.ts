@@ -482,7 +482,7 @@ export async function buildAgentSession({
         targetHostedSession &&
         !finalCustomTools.find((t) => t.name === "review_complete")
     ) {
-        const { createReviewCompletedTool } = await import("../../tools/review-complete.ts");
+        const { createReviewCompletedTool } = await import("@runwield/session-runtime/review-complete-tool");
         finalCustomTools.push(
             createReviewCompletedTool({ hostedSession: targetHostedSession, agentName: agentDef.displayName }),
         );
@@ -830,7 +830,7 @@ export async function composeClaudeCliBridgedTools({
         finalCustomTools.push(createTaskCompletedTool({ hostedSession, agentName: agentDef.displayName }));
     }
     if (declared.has("review_complete") && hostedSession && !hasTool("review_complete")) {
-        const { createReviewCompletedTool } = await import("../../tools/review-complete.ts");
+        const { createReviewCompletedTool } = await import("@runwield/session-runtime/review-complete-tool");
         finalCustomTools.push(createReviewCompletedTool({ hostedSession, agentName: agentDef.displayName }));
     }
     if (declared.has(triageReport.definition.name) && hostedSession && !hasTool(triageReport.definition.name)) {

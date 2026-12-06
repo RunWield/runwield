@@ -1,5 +1,5 @@
 /**
- * @module tools/review-complete
+ * @module session-runtime/review-complete-tool
  * Custom tool for the semantic code reviewer to signal completion with a
  * structured outcome (approved + optional feedback). Analogous to
  * plan_written for planners.
@@ -8,8 +8,8 @@
 import { toolRegistry, type ReviewOutcomeDetails } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { HostedSession } from "@runwield/session-runtime/host";
-import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
+import type { HostedSession } from "./hosted-session.ts";
+import { sessionValidationFeedback } from "./validation-feedback.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { ReviewLedger } from "@runwield/plans/controller-state";

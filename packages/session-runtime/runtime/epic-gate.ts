@@ -1,5 +1,5 @@
 /**
- * @module shared/session/runtime/epic-gate
+ * @module session-runtime/runtime/epic-gate
  * Runs the Epic integration gate inside a hosted Session: the manual entry from
  * the Epic menu and the automatic run after an Epic's last child is delivered.
  * The gate itself lives in `workflow/epic-integration.ts`; this module supplies
@@ -7,8 +7,11 @@
  */
 
 import { emitSystemStatus } from "../event-publication.ts";
+import { requestHostedSessionInteraction } from "../interaction-broker.ts";
+import type { LocalCIPort } from "../mechanical-validation.ts";
+import type { SemanticReviewPort } from "../validation-reviewer.ts";
+import type { EpicIntegrationGateResult } from "@runwield/workflow/epic-integration";
 import type { HostedSession } from "../host.ts";
-import type { EpicIntegrationGateResult } from "../../../src/shared/workflow/epic-integration.ts";
 
 /** Which Epic the integration gate checks. */
 export interface RuntimeEpicIntegrationGateOptions {
@@ -16,24 +19,66 @@ export interface RuntimeEpicIntegrationGateOptions {
     expectedGeneration?: number;
 }
 
-/** Run the integration gate with the system reviewer and check runner, reporting a pause in the Session. */
+/** Bind the workflow's external capabilities to a live Session. */
+interface HostedEpicIntegrationGateOptions {
+    hostedSession: HostedSession;
+    projectRoot: string;
+    epicPlanName: string;
+    semanticReviewPort?: SemanticReviewPort;
+    localCIPort?: LocalCIPort;
+}
+
+export async function runHostedEpicIntegrationGate({
+    hostedSession,
+    projectRoot,
+    epicPlanName,
+    semanticReviewPort,
+    localCIPort,
+}: HostedEpicIntegrationGateOptions): Promise<EpicIntegrationGateResult> {
+    const [
+        { runEpicIntegrationGate },
+        { sessionMechanicalValidation },
+        { sessionValidationFeedback },
+        { createHostedValidationReviewer },
+    ] = await Promise.all([
+        import("@runwield/workflow/epic-integration"),
+        import("../mechanical-validation.ts"),
+        import("../validation-feedback.ts"),
+        import("../validation-reviewer.ts"),
+    ]);
+    const localCI = localCIPort || sessionMechanicalValidation;
+    return await runEpicIntegrationGate({
+        projectRoot,
+        epicPlanName,
+        host: {
+            runReviewer: createHostedValidationReviewer(hostedSession, semanticReviewPort),
+            emitStatus: (message, level) => {
+                hostedSession.getManagedOperationCapability?.()?.assertLive();
+                sessionValidationFeedback.emitStatus(hostedSession, message, level);
+                hostedSession.getManagedOperationCapability?.()?.assertLive();
+            },
+            requestInteraction: (request) =>
+                requestHostedSessionInteraction(
+                    hostedSession,
+                    request,
+                    undefined,
+                    hostedSession.getManagedOperationCapability?.() || null,
+                ),
+            registerActiveInteraction: (id, abortController) =>
+                hostedSession.addActiveInteraction(id, { abortController }),
+            unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),
+        },
+        localCI: { run: ({ cwd }) => localCI.run({ hostedSession, cwd }) },
+    });
+}
+
+/** Report the manual or automatic gate result in the Session. */
 export async function runEpicGateInSession(
     session: HostedSession,
     projectRoot: string,
     epicPlanName: string,
 ): Promise<EpicIntegrationGateResult> {
-    const { runEpicIntegrationGate } = await import("../../../src/shared/workflow/epic-integration.ts");
-    const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../../../src/shared/workflow/validation.ts");
-    const { sessionMechanicalValidation } = await import("../mechanical-validation.ts");
-    const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
-    const gate = await runEpicIntegrationGate({
-        hostedSession: session,
-        projectRoot,
-        epicPlanName,
-        semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-        localCIPort: sessionMechanicalValidation,
-        workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    });
+    const gate = await runHostedEpicIntegrationGate({ hostedSession: session, projectRoot, epicPlanName });
     if (gate.kind === "not_ready" || gate.kind === "paused") {
         emitSystemStatus(session, gate.reason, { level: "warning", header: "RunWield" });
     }
@@ -50,7 +95,7 @@ export async function isEpicGateReadyAfterChildren(
     projectRoot: string,
     epicPlanName: string,
 ): Promise<boolean> {
-    const { reconcileEpicDelivery } = await import("../../../src/shared/workflow/epic-integration.ts");
+    const { reconcileEpicDelivery } = await import("@runwield/workflow/epic-integration");
     const reconciled = await reconcileEpicDelivery(projectRoot, epicPlanName);
     if (!reconciled.state || reconciled.gateReady) return reconciled.gateReady;
     const waiting = reconciled.state.children.filter((child) => !child.settled).map((child) => child.name);
