@@ -235,8 +235,11 @@ test("direct lifecycle writes cannot be reexported through the Plan store", () =
     );
     equal(inspectPlanStoreImports(surface, 'export { listPlanDocuments } from "./checkout-mutations.ts";').length, 0);
     equal(
-        inspectPlanStoreImports(surface, 'export { openProjectPlanLifecycle } from "./project-lifecycle.ts";').length,
-        0,
+        inspectPlanStoreImports(
+            surface,
+            'export { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";',
+        ).length,
+        1,
     );
 });
 
@@ -264,6 +267,33 @@ test("the Plan facade rejects aliased or private owner exports", () => {
             'import { applyWorkflowPlanEvent as apply } from "../../plan-store/project-lifecycle.ts";',
         ).length,
         1,
+    );
+});
+
+test("Project and checkout lifecycle callers use the public Plans entry point", async () => {
+    const workflow = "src/shared/workflow/validation-context.ts";
+    const runtime = "packages/session-runtime/runtime/workflows.ts";
+    const facade = "src/plan-store/index.ts";
+    for (const [file, source] of [
+        [workflow, 'import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";'],
+        [workflow, 'import type { WorkflowPlanEvent } from "@runwield/plans/project-lifecycle";'],
+        [runtime, 'const { checkoutPlanLifecycle } = await import("@runwield/plans/project-lifecycle");'],
+    ])
+        equal(inspectPlanStoreImports(file, source).length, 0, source);
+    for (const [file, source] of [
+        [workflow, 'import { checkoutPlanLifecycle } from "../../../packages/plans/project-lifecycle.ts";'],
+        [workflow, 'import { openProjectPlanLifecycle } from "../../plan-store/index.ts";'],
+        [workflow, 'type Event = import("../../plan-store/project-lifecycle.ts").WorkflowPlanEvent;'],
+        [runtime, 'const { applyWorkflowPlanEvent } = await import("../../../src/plan-store/project-lifecycle.ts");'],
+        [facade, 'export { checkoutPlanLifecycle as lifecycle } from "@runwield/plans/project-lifecycle";'],
+        [workflow, 'import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";'],
+    ])
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    const lifecycle = await import("@runwield/plans/project-lifecycle");
+    equal(Object.keys(lifecycle).sort().join(","), "checkoutPlanLifecycle,openProjectPlanLifecycle");
+    equal(
+        Object.keys(lifecycle.checkoutPlanLifecycle).sort().join(","),
+        "applyObservedEvent,applyObservedEventAndRead,applyWorkflowEvent,commitObservedEvent,observe,open",
     );
 });
 

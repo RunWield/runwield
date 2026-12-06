@@ -12,7 +12,7 @@ import { hasRetainedCheckoutSource, validatedRetainedCheckoutSource } from "./re
 import { PlanAccessMismatchError, StalePlanWriteError } from "./store-errors.ts";
 import type { ProjectPlanStoreOptions } from "./store.ts";
 
-/** Preconditions shared by bound store operations and the host lifecycle adapters. */
+/** Preconditions shared by bound store and lifecycle operations. */
 export const planStorePreconditions = {
     /** Accept only an exact durable Plan ID. */
     requireId(planId: string): PlanId {

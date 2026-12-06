@@ -19,7 +19,7 @@ import {
     type PlanActionResult,
 } from "@runwield/workflow/plan-actions";
 
-import { applyObservedPlanEvent } from "./project-lifecycle.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 
 /** Prepare the journal and commit the Workflow's action through the public lifecycle. */
@@ -124,7 +124,7 @@ export async function executePlanAction(projectRoot: string, request: PlanAction
     const dispatch = planActionEvent(request, attrs);
     if ("error" in dispatch) return { kind: "invalid_action", message: dispatch.error };
     try {
-        await applyObservedPlanEvent(
+        await checkoutPlanLifecycle.applyObservedEvent(
             cwd,
             { planId, planName, status: attrs.status || "draft", revision },
             dispatch.event,

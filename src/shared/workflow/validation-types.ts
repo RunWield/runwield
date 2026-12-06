@@ -13,21 +13,13 @@ import type {
 import type { ValidationWorkflowState } from "@runwield/workflow/state";
 import type { RuntimeInteractionRequestMetadata } from "@runwield/session-runtime/interactions";
 
-type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
-type RecordPlanEventArgs = Parameters<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>[0];
-type RecordPlanEventResult = Awaited<
-    ReturnType<typeof import("../../plan-store/project-lifecycle.ts").applyWorkflowPlanEvent>
->;
-
 export type ValidationPhaseResult = WorkflowValidationResult & {
     awaitingTaskCompletion?: true;
     awaitingUserAction?: true;
     retainTaskCompletionClaim?: true;
 };
 
-type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
-type PlanEvent = RecordPlanEventArgs["event"];
-type PlanEventStatus = RecordPlanEventArgs["currentStatus"];
+export type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
 
 /** The live Code Review surface enriches the workflow's decision request. */
 type LiveValidationInteractionMetadata = ValidationInteractionRequestMetadata &
@@ -100,5 +92,3 @@ export type PublicationOutcome = {
     result: ValidationPhaseResult;
     recorded: boolean;
 };
-
-export type { PlanEvent, PlanEventStatus, PlanFrontMatter, PlanStatus, RecordPlanEventArgs, RecordPlanEventResult };

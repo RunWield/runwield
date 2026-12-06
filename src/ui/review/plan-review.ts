@@ -1,7 +1,7 @@
 import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import { openPlanLifecycleForCheckout } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     planReviewDocumentRevision,
     preparePlanReviewVersion,
@@ -229,7 +229,7 @@ async function submitPlanForReviewInScope({
                 ...(decision.conversationTurn === true && { conversationTurn: true }),
             };
         }
-        const lifecycle = openPlanLifecycleForCheckout(cwd);
+        const lifecycle = checkoutPlanLifecycle.open(cwd);
         if (!lifecycle) throw new Error("The review Project is no longer available.");
         const actionResult = decision.conversationTurn
             ? await checkoutPlanReview.converse(cwd, version, decision)

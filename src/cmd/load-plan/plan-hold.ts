@@ -12,7 +12,7 @@ import { projects } from "@runwield/projects";
 import { CLI_BIN } from "../../constants.ts";
 
 import { isProjectPlan } from "@runwield/plans/format";
-import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
@@ -163,7 +163,7 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
         return false;
     }
 
-    const observed = await observeCheckoutPlan(projectRoot, plan);
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
     if (isProjectPlan(plan.attrs)) {
         const children = await checkoutPlanDocuments.open(projectRoot).children(plan.planName);
         const childSummary = children.length > 0 ? `\n\n${formatEpicProgressSummary(children)}` : "";
@@ -185,7 +185,7 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
         holdReason = String((await uiAPI.promptText("Optional hold reason:")) || "").trim();
     }
 
-    const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "plan_held", {
+    const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(projectRoot, observed, "plan_held", {
         holdReason: holdReason || undefined,
         holdStalenessBaseline: getHoldStalenessBaseline(plan.attrs),
     });
@@ -222,7 +222,7 @@ export async function markPlanUserVerified({
         );
         return false;
     }
-    const observed = await observeCheckoutPlan(projectRoot, plan);
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
     uiAPI.appendSystemMessage(
         "User Verification records your attestation. RunWield Workflow Validation, verifiedAt, and Delivery Evidence will not be claimed.",
         false,
@@ -245,9 +245,14 @@ export async function markPlanUserVerified({
             uiAPI.appendSystemMessage("A User Verification note is required.", true, "RunWield");
         }
     }
-    const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "manual_user_verified", {
-        userVerificationNote: note,
-    });
+    const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+        projectRoot,
+        observed,
+        "manual_user_verified",
+        {
+            userVerificationNote: note,
+        },
+    );
     plan.attrs = { ...plan.attrs, ...updatedAttrs };
     const { plan: refreshed } = await checkoutPlanLocations.inspect(projectRoot, plan.planName);
     if (refreshed) Object.assign(plan, refreshed);
@@ -379,7 +384,7 @@ export async function runResumeCheck({
  * @returns {Promise<boolean>}
  */
 export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHeldPlanOptions): Promise<boolean> {
-    const observed = await observeCheckoutPlan(projectRoot, plan);
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
     const worktreeContext = await resolveRecoveryWorktree(projectRoot, plan);
     let action = "reset_keep";
     if (hasWorktreeContext(worktreeContext)) {
@@ -440,9 +445,9 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
             );
             await markEffect("recovery_discard_registry_settled", { worktreeId: worktreeContext?.id, retained });
             await detachPlanExecution(projectRoot, plan.planName, plan.attrs.planId, beforePlan?.controllerRevision);
-            return await applyObservedPlanEventAndRead(
+            return await checkoutPlanLifecycle.applyObservedEventAndRead(
                 projectRoot,
-                await observeCheckoutPlan(projectRoot, { ...plan, revision: undefined }),
+                await checkoutPlanLifecycle.observe(projectRoot, { ...plan, revision: undefined }),
                 "hold_reset_to_draft",
             );
         },
@@ -524,7 +529,7 @@ export async function handleOnHoldPlan({
                 continue;
             }
             const resumed = await runAction(async () => {
-                const observed = await observeCheckoutPlan(projectRoot, plan);
+                const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
                 const check = await runResumeCheck({
                     projectRoot,
                     plan,
@@ -553,9 +558,14 @@ export async function handleOnHoldPlan({
                     );
                     if (proceed !== "proceed") return false;
                 }
-                const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "hold_resumed", {
-                    heldFromStatus: restoredStatus,
-                });
+                const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+                    projectRoot,
+                    observed,
+                    "hold_resumed",
+                    {
+                        heldFromStatus: restoredStatus,
+                    },
+                );
                 plan.attrs = { ...plan.attrs, ...updatedAttrs };
                 const refreshed = await checkoutPlanDocuments.open(projectRoot).load(plan.planName);
                 if (refreshed) Object.assign(plan, refreshed);

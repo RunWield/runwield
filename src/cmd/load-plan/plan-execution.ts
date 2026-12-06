@@ -15,7 +15,7 @@ import { isPlannedChangeClassification, resolvePlanExecutionPolicy, isProjectPla
 import { isInValidation } from "@runwield/plans/lifecycle";
 
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
-import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
 
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
@@ -509,9 +509,9 @@ export async function prepareApprovedPlanForWork(
     uiAPI: UiAPI,
 ): Promise<boolean> {
     if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
-    const observed = await observeCheckoutPlan(projectRoot, plan);
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
     if (isProjectPlan(plan.attrs)) {
-        await applyObservedPlanEvent(projectRoot, observed, "epic_readiness_passed");
+        await checkoutPlanLifecycle.applyObservedEvent(projectRoot, observed, "epic_readiness_passed");
         plan.attrs.status = "ready_for_decomposition";
         uiAPI.appendSystemMessage(
             `PROJECT Epic ready for decomposition or child plan selection: ${plan.planName}`,
@@ -521,7 +521,7 @@ export async function prepareApprovedPlanForWork(
         return false;
     }
 
-    const readiness = await applyObservedPlanEventCommit(projectRoot, observed, "readiness_passed");
+    const readiness = await checkoutPlanLifecycle.commitObservedEvent(projectRoot, observed, "readiness_passed");
     plan.revision = readiness.revision;
     plan.attrs.status = "ready_for_work";
     plan.attrs.planId = readiness.planId;

@@ -27,7 +27,7 @@ import { buildPlanSummary } from "../../shared/plan-presentation.ts";
 
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
-import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { UiAPI } from "../../ui/tui/api.ts";
@@ -156,13 +156,17 @@ export async function reopenPlanForReview({
     worktreeContext,
     session,
 }: ReopenPlanForReviewOptions): Promise<void> {
-    const observed = await observeCheckoutPlan(projectRoot, plan);
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
     const priorWorktree =
         worktreeContext === undefined ? await resolveRecoveryWorktree(projectRoot, plan) : worktreeContext;
     if (!priorWorktree?.id) {
         assertRecoveryWorktreeIsManaged(plan.planName, priorWorktree);
         session.clearActiveExecutionWorkflow();
-        const updatedAttrs = await applyObservedPlanEventAndRead(projectRoot, observed, "review_reopened");
+        const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+            projectRoot,
+            observed,
+            "review_reopened",
+        );
         plan.attrs = { ...plan.attrs, ...updatedAttrs };
         return;
     }

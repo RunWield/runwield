@@ -18,7 +18,8 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
 
 import { hashPlanBody } from "@runwield/plans/format";
-import { observeCheckoutPlan, updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
 
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
@@ -154,7 +155,7 @@ test("archive rejects an explicit primary revision without changing the executio
         const execution = await checkoutPlanDocuments.open(tree).load("demo");
         assert(primary && execution);
         assert(primary.revision !== execution.revision);
-        const observed = await observeCheckoutPlan(root, { ...primary, planName: "demo" });
+        const observed = await checkoutPlanLifecycle.observe(root, { ...primary, planName: "demo" });
         await assertRejects(
             () => checkoutPlanArchive.archiveObserved(root, observed),
             Error,

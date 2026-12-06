@@ -23,7 +23,7 @@ import { CLI_BIN } from "../../constants.ts";
 import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
-import { applyObservedPlanEventCommit } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 
 import { plans } from "@runwield/plans";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
@@ -357,7 +357,7 @@ async function executePlanInScope({
                               reviewOperationId: submission.operationId,
                               controllerEvidence: prepared.controllerEvidence,
                           }
-                        : await applyObservedPlanEventCommit(
+                        : await checkoutPlanLifecycle.commitObservedEvent(
                               projectRoot,
                               { planName, planId: approvedPlanId, revision: approvedRevision, status: currentStatus },
                               epic ? "epic_readiness_passed" : "readiness_passed",

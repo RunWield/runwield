@@ -6,17 +6,17 @@ import { projects, type HomeProjectOwner } from "@runwield/projects";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
+import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
-import {
-    editCheckoutPlanBody,
-    importPlans,
-    openProjectPlanLifecycle,
-    savePlanBodyById,
-} from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { editCheckoutPlanBody, importPlans, savePlanBodyById } from "../../plan-store/index.ts";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { openProjectPlanStore } from "@runwield/plans/store";
@@ -385,6 +385,118 @@ test("Project lifecycle uses the original live Plan revision and refuses to arch
         await fixture.cleanup();
     }
 });
+
+test("Project lifecycle keeps its first write on a Plan with historical controller metadata", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const markdown = await fs.readFile(fixture.checkoutPath, "utf8");
+        await fs.writeFile(
+            fixture.checkoutPath,
+            markdown.replace("status: implemented", "status: implemented\nexecutionReport: Historical report"),
+        );
+        const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+        const observed = await fixture.store.read(fixture.planId);
+        equal(observed.readAvailability?.kind, "pending");
+
+        const receipt = await lifecycle.applyEvent(fixture.planId, {
+            event: "plan_held",
+            expectedRevision: observed.revision,
+        });
+        const current = await fixture.store.read(fixture.planId);
+        equal(current.attrs.status, "on_hold");
+        equal(current.attrs.executionReport, "Historical report");
+        equal(current.readAvailability?.kind, "ready");
+        deepEqual(receipt, { planId: fixture.planId, revision: current.revision });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("Project lifecycle verifies a retained child with historical controller metadata", async () => {
+    const epicId = plans.identity.parse("retained-epic")!;
+    const fixture = await retainedFixture(epicId);
+    try {
+        const markdown = await fs.readFile(fixture.checkoutPath, "utf8");
+        await fs.writeFile(
+            fixture.checkoutPath,
+            markdown.replace("status: implemented", "status: implemented\nexecutionReport: Historical child report"),
+        );
+        const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+        const observed = await fixture.store.read(fixture.planId);
+        equal(observed.readAvailability?.kind, "pending");
+
+        const receipt = await lifecycle.applyEvent(fixture.planId, {
+            event: "manual_user_verified",
+            expectedRevision: observed.revision,
+            details: { userVerificationNote: "Checked the original attempt." },
+        });
+        const child = await fixture.store.read(fixture.planId);
+        equal(child.attrs.status, "user_verified");
+        equal(child.attrs.executionReport, "Historical child report");
+        equal(child.readAvailability?.kind, "ready");
+        deepEqual(receipt, { planId: fixture.planId, revision: child.revision });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test(
+    "Project lifecycle returns the committed retained revision after an outside edit",
+    { skip: process.platform === "win32" },
+    async () => {
+        const fixture = await retainedFixture();
+        const marker = await getWorkspaceSearchRefreshMarker(fixture.root);
+        try {
+            const lifecycle = openProjectPlanLifecycle(fixture.identity.projectId, { admitted: fixture.identity });
+            const observed = await fixture.store.read(fixture.planId);
+            await fs.mkdir(dirname(marker), { recursive: true });
+            await fs.rm(marker, { force: true });
+            execFileSync("mkfifo", [marker]);
+
+            let settled = false;
+            const pending = lifecycle.applyEvent(fixture.planId, {
+                event: "plan_held",
+                expectedRevision: observed.revision,
+                details: { holdReason: "Wait for the dependency." },
+            });
+            const markSettled = () => {
+                settled = true;
+            };
+            void pending.then(markSettled, markSettled);
+            let committed: Awaited<ReturnType<typeof fixture.store.read>> | undefined;
+            let receipt: Awaited<typeof pending>;
+            try {
+                const deadline = Date.now() + 10_000;
+                while (!settled && Date.now() < deadline) {
+                    const current = await fixture.store.read(fixture.planId);
+                    if (current.attrs.status === "on_hold") {
+                        committed = current;
+                        break;
+                    }
+                    await delay(10);
+                }
+                ok(committed, "The retained transition must be visible before its response.");
+                ok(!settled, "Search invalidation must still be waiting on the FIFO.");
+                const markdown = await fs.readFile(fixture.checkoutPath, "utf8");
+                await fs.writeFile(fixture.checkoutPath, markdown.replace("# Original attempt", "# Outside edit"));
+            } finally {
+                const reader = await fs.open(marker, fsConstants.O_RDWR | fsConstants.O_NONBLOCK);
+                try {
+                    receipt = await pending;
+                } finally {
+                    await reader.close();
+                }
+            }
+            deepEqual(receipt, { planId: fixture.planId, revision: committed.revision });
+            const latest = await fixture.store.read(fixture.planId);
+            equal(latest.body, "# Outside edit\n");
+            notEqual(latest.revision, committed.revision);
+        } finally {
+            await fs.rm(marker, { force: true });
+            await fixture.cleanup();
+        }
+    },
+);
 
 async function writeManagedAbandonment(owner: HomeProjectOwner, checkoutId: string, attempt: WorktreeRegistryEntry) {
     const { projectId, repositoryId } = owner;

@@ -33,7 +33,8 @@ import { recordAttrs, recordBody } from "./test-fixtures/package-records.ts";
 import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { plans } from "@runwield/plans";
-import { importPlans, openProjectPlanLifecycle, renamePlan } from "../../plan-store/index.ts";
+import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { importPlans, renamePlan } from "../../plan-store/index.ts";
 
 for (const operation of ["retry", "backfill"] as const) {
     test(`admitted ${operation} refuses a verified import without retained publication evidence`, async () => {

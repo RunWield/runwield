@@ -19,7 +19,7 @@ import {
     seedPlanPublicationPolicy,
 } from "../shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { openPlanLifecycleForCheckout, openProjectPlanLifecycle } from "./index.ts";
+import { checkoutPlanLifecycle, openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -45,7 +45,7 @@ test("a retained checkout review reports stale after a body edit and preserves t
             });
             const documents = checkoutPlanDocuments.open(fixture.root);
             const original = await documents.load("review");
-            const lifecycle = openPlanLifecycleForCheckout(fixture.root);
+            const lifecycle = checkoutPlanLifecycle.open(fixture.root);
             ok(original && lifecycle);
             const { displayedVersion } = await preparePlanReviewVersion(fixture.root, "review", original.path);
             await writeFile(original.path, original.markdown.replace("Original prose", "Later prose"));

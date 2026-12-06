@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { resetPlanExecutionMetadata, restoreRecreatedPlanExecution } from "@runwield/plans/checkout-recovery";
 
-import { applyObservedPlanEventAndRead, observeCheckoutPlan } from "../../plan-store/index.ts";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { buildPlanRecoveryUserMessage, planRecoveryMessage } from "@runwield/workflow/decisions";
 import { restoreRetainedCheckout, retireLostCheckout } from "@runwield/project-runtime/retained-recovery";
@@ -114,7 +114,7 @@ export async function resetRecoveryPlan(
         }
     }
     if (!recreatedWorktree) {
-        const observed = await observeCheckoutPlan(projectRoot, plan);
+        const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
         const resetTransition = await runPlanRecoveryEffects({
             projectRoot,
             planName: plan.planName,
@@ -122,7 +122,7 @@ export async function resetRecoveryPlan(
             worktreeId: context.worktreeContext?.id,
             expectedRevision: observed.revision,
             action: "reset",
-            recover: () => applyObservedPlanEventAndRead(projectRoot, observed, "recovery_reset"),
+            recover: () => checkoutPlanLifecycle.applyObservedEventAndRead(projectRoot, observed, "recovery_reset"),
         });
         if (resetTransition.status !== "committed") {
             throw transitionFailureError(resetTransition, `Recovery reset transaction failed for ${plan.planName}.`);

@@ -50,12 +50,14 @@ export async function findCompletionSiblings(cwd: string, parentPlan: string) {
 }
 
 /** A lifecycle action confirms publication before reading completion siblings. */
-export async function prepareCompletionSiblings(cwd: string, parentPlan: string) {
+export async function prepareCompletionSiblings(cwd: string, parentPlan: string, childInTransaction?: string) {
     const primaryRoot = projects.checkout.primaryRoot(cwd);
     const definitions = new Map(
         (await checkoutPlanDocuments.open(primaryRoot).children(parentPlan)).map((child) => [child.name, primaryRoot]),
     );
     for (const child of await checkoutPlanDocuments.open(cwd).children(parentPlan)) definitions.set(child.name, cwd);
-    for (const [name, root] of definitions) await checkoutWorkflowPreparation.prepareWorkflow(root, name);
+    // The selected retained child validates and prepares its own generation under the family locks.
+    for (const [name, root] of definitions)
+        if (name !== childInTransaction) await checkoutWorkflowPreparation.prepareWorkflow(root, name);
     return await findCompletionSiblings(cwd, parentPlan);
 }
