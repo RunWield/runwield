@@ -1,15 +1,16 @@
 import { mock } from "bun:test";
 import { realpathSync } from "node:fs";
 import process from "node:process";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import * as resourceFiles from "@runwield/resources/fs";
 
-const open = openNativeFileLock;
+const open = resourceFiles.openNativeFileLock;
 const target = realpathSync(process.argv[2]);
 let reportedContention = false;
 
 // Delegate every operation to the original OS lock. The test gets a receipt
 // only when this child actually tries the exact Plan lock and the OS refuses.
-mock.module("../native-file-lock.ts", () => ({
+mock.module("@runwield/resources/fs", () => ({
+    ...resourceFiles,
     openNativeFileLock: (path: string, create?: boolean | "exclusive") => {
         const lock = open(path, create);
         return {
