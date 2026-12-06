@@ -215,8 +215,9 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                 const { SessionHost } = await import("@runwield/session-runtime/host");
                 const { openFileSessionStore } = await import("../session/file-session-store.ts");
                 const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
-                const { runValidationPhase, createEngineValidationArgs } = await import("../workflow/validation.ts");
-                const { createValidationSessionPort } = await import("../workflow/validation-session-adapter.ts");
+                const { runValidationPhase, createEngineValidationArgs } =
+                    await import("@runwield/session-runtime/host/validation");
+                const { createValidationSessionPort } = await import("@runwield/session-runtime/host/validation");
                 const { resolvePhaseContext } = await import("@runwield/workflow/validation-context");
                 const { runPublicationPhase } = await import("@runwield/workflow/validation-publication");
                 const { createGitPort } = await import("@runwield/project-runtime/git-port");

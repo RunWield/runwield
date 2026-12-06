@@ -23,7 +23,7 @@ import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-t
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
-import { runValidationPhase } from "./validation.ts";
+import { runValidationPhase } from "@runwield/session-runtime/host/validation";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
 

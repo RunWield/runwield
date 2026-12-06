@@ -11,7 +11,8 @@ import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-se
 import { attachRecorder, makeUi, type ValidationUiRecorder } from "./validation-test-helpers.ts";
 import { sessionMechanicalValidation, type LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { runMechanicalValidation } from "./validation.ts";
+import { runMechanicalValidation } from "@runwield/session-runtime/host/validation";
+import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
 
 interface MechanicalFixture {
     hostedSession: HostedSession;
@@ -41,9 +42,11 @@ function defineLocalCIFixture(results: ValidationLocalCIResult[]): LocalCIFixtur
     };
 }
 
-async function activateMechanicalFixture(projectRoot: string): Promise<MechanicalFixture> {
+async function activateMechanicalFixture(
+    projectRoot: string,
+    sessionManager = SessionManager.inMemory(projectRoot),
+): Promise<MechanicalFixture> {
     const ui = makeUi();
-    const sessionManager = SessionManager.inMemory(projectRoot);
     const hostedSession = attachRecorder(
         new HostedSession({
             id: `mechanical-validation-${crypto.randomUUID()}`,
@@ -197,13 +200,25 @@ test("Mechanical Validation repairs through the real Engineer turn and then pass
 test("Mechanical Validation ignores task completion from an earlier Engineer turn", async () => {
     await withRuntimeCommandFixture(
         "mechanical-stale-completion-",
-        async ({ projectRoot, setModelResponseFactory }) => {
+        async ({ projectRoot, alternateRoot, setModelResponseFactory }) => {
             let prompt = "";
             setModelResponseFactory((context) => {
                 prompt = JSON.stringify(context);
                 return fauxAssistantMessage(fauxText("I stopped before completing the repair."));
             });
-            const fixture = await activateMechanicalFixture(projectRoot);
+            const manager = SessionManager.create(projectRoot, alternateRoot);
+            const fixture = await activateMechanicalFixture(projectRoot, manager);
+            fixture.hostedSession.setActiveExecutionWorkflow({
+                planName: "quick-fix",
+                triageMeta: { classification: "QUICK_FIX", summary: "Preserve settings" },
+                executionAgent: "engineer",
+                executionStarted: true,
+                executionAttemptStartedAtMs: 42,
+                projectRoot,
+                executionCwd: projectRoot,
+                manualQaName: "settings",
+                manualQaContext: "Verify after a reload.",
+            });
             fixture.rootAgentSession.agent.state.messages.push({
                 role: "toolResult",
                 toolCallId: "stale-task-completed",
@@ -235,7 +250,27 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
                 result.reason,
                 "Engineer stopped on a blocker during the QUICK_FIX repair. Its last message says what stopped it.",
             );
-            assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.validationContinuation, true);
+            const sessionFile = manager.getSessionFile();
+            assert(sessionFile);
+            const reopened = SessionManager.open(sessionFile, alternateRoot, projectRoot);
+            const firstPending = reopened
+                .getBranch()
+                .map((entry) => readExecutionWorkflowSnapshot({ getBranch: () => [entry] })?.workflow)
+                .find((workflow) => workflow?.validationContinuation);
+            assertEquals(firstPending?.executionAttemptStartedAtMs, 42);
+            assertEquals(firstPending?.projectRoot, projectRoot);
+            assertEquals(firstPending?.triageMeta.summary, "Preserve settings");
+            assertEquals(firstPending?.manualQaName, "settings");
+            assertEquals(firstPending?.manualQaContext, "Verify after a reload.");
+            assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), firstPending);
+
+            const retryCI = defineLocalCIFixture([{ kind: "canceled", output: "Retry canceled." }]);
+            const retry = await runMechanicalValidation(
+                { hostedSession: fixture.hostedSession, sessionManager: manager },
+                retryCI.port,
+            );
+            assertEquals(retry.reason, "canceled");
+            assertEquals(readExecutionWorkflowSnapshot(manager)?.workflow, firstPending);
             fixture.hostedSession.dispose();
         },
     );

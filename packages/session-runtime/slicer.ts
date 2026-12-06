@@ -8,7 +8,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import { checkoutEpicDecomposition, type EpicDecompositionIdentity } from "@runwield/plans/checkout-epic-decomposition";
 import { emitSystemStatus, type HostedSession } from "./host.ts";
-import { runActiveAgentTurn, switchActiveAgent } from "../../src/shared/session/agent-switching.ts";
+import { runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
 import { hasRecordedRequestDispatch } from "./request-attempts.ts";
 import type { RuntimeSlicerOptions } from "./runtime/workflow-options.ts";
 import { SAVED_APPROVAL_CHANGED } from "@runwield/plans/checkout-plan-review";

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
-import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
+import { createQaChecklistGeneratedTool } from "@runwield/session-runtime/host/qa-checklist";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;
 

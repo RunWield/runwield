@@ -31,7 +31,7 @@ import {
 } from "@runwield/project-runtime/test-fixtures";
 import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../testing/legacy-worktree.ts";
 import { updateEntry as updateWorktreeRegistryEntry } from "@runwield/project-runtime/test-fixtures";
-import { executePlan } from "./workflow.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { runInitCommand } from "../../cmd/init/index.ts";

@@ -18,7 +18,7 @@ import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixtu
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 
 test("outcomes use only the committed Plan association in their observation time scope", async () => {
     await withWorkflowMetricsFixture(async (metrics) => {

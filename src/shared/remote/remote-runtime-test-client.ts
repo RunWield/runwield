@@ -33,7 +33,7 @@ import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { Buffer } from "node:buffer";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { switchActiveAgent } from "../session/agent-switching.ts";
+import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import {
     appendExecutionWorkflowSnapshot,
     recordNormalizedWorkflowContext,
@@ -45,7 +45,7 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 import { withRetainedPlanReadFixture } from "../testing/retained-plan-fixture.ts";
-import { continueWorkflowValidation } from "../workflow/validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";

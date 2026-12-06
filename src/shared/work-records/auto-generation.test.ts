@@ -1,7 +1,7 @@
 import { ok } from "node:assert/strict";
 import { recorderSubmitting } from "./test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
-import { openNativeWorkRecordRecording } from "./native-recording.ts";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { runWorkRecordsCommand } from "../../cmd/wr/index.ts";
 import { runHostValidation } from "../workflow/testing/run-host-validation.ts";
@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { createEngineValidationArgs } from "../workflow/validation.ts";
+import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { buildVerifiedResult, runPublicationPhase } from "@runwield/workflow/validation-publication";

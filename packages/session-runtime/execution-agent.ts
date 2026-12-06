@@ -1,28 +1,51 @@
-// @ts-nocheck: Callback parameters and result shapes are implicit.
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { ImageAttachment } from "./image-attachment.ts";
+import type { DisposableLike, HostedSession } from "./host.ts";
+import type { ExecutionSegmentContinuation } from "@runwield/workflow/segment-handoff";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "@runwield/session-runtime/host";
-import { runActiveAgentTurn } from "../session/agent-switching.ts";
+import { runActiveAgentTurn } from "./active-agent.ts";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
-import { workflowPrompts } from "@runwield/workflow/prompts";
-import { claimPendingTaskCompletion } from "@runwield/workflow/completion-outbox";
+import { buildEngineerPausedMessage, buildPairPausedMessage, workflowPrompts } from "@runwield/workflow/prompts";
+import { claimPendingTaskCompletion, type PendingTaskCompletionClaim } from "@runwield/workflow/completion-outbox";
 import { pairCheckpointForWorkflow, readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
+interface NativeExecutionRoot extends DisposableLike {
+    agent?: { state?: { messages?: AgentMessage[] } };
+}
+
+/** Reports the accepted completion or checkpoint for a native Engineer turn. */
+export interface EngineerTurnResult {
+    completed: boolean;
+    messages: AgentMessage[];
+    checkpointPending?: boolean;
+    checkpointId?: string;
+    paused?: boolean;
+    pauseReason?: ActiveExecutionWorkflow["pairPauseReason"];
+    completionReport?: string;
+    completionClaim?: PendingTaskCompletionClaim;
+    error?: string;
+}
+
+/** Run the execution owner against an approved Plan in the prepared checkout. */
 export async function runEngineerWithPlan(
-    planName,
-    planBody,
-    sessionManager,
-    executionCwd,
-    hostedSession,
-    projectRoot,
-    routerMessage,
-    reviewFeedback,
-    reviewImages,
+    planName: string,
+    planBody: string,
+    sessionManager: SessionManager | undefined,
+    executionCwd: string,
+    hostedSession: HostedSession,
+    projectRoot: string | undefined,
+    routerMessage?: string,
+    reviewFeedback?: string,
+    reviewImages?: ImageAttachment[],
     executionAgent: string = primaryAgentIds.ENGINEER,
     resumePreviousRequest = false,
-) {
+): Promise<EngineerTurnResult> {
     if (!hostedSession) throw new Error("runEngineerWithPlan: hostedSession is required");
     const workflow = hostedSession.getActiveExecutionWorkflow?.();
     const runtimeAgent = executionRoles.planRuntimeAgent(executionAgent);
@@ -50,11 +73,15 @@ export async function runEngineerWithPlan(
         });
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        const hostedRootSession = /** @type {any} */ hostedSession?.getRootAgentSession?.();
+        const hostedRootSession = hostedSession.getRootAgentSession() as NativeExecutionRoot | null;
         const rootMessages = hostedRootSession?.agent?.state?.messages || [];
         emitSystemStatus(
             hostedSession,
-            buildEngineerPausedMessage(error, projectRoot || hostedSession?.cwd, runtimeAgent),
+            buildEngineerPausedMessage(
+                error ? errorMessage : undefined,
+                projectRoot || hostedSession?.cwd,
+                runtimeAgent,
+            ),
             { level: "error", header: "RunWield" },
         );
         return { completed: false, messages: rootMessages, error: errorMessage };
@@ -92,30 +119,17 @@ export async function runEngineerWithPlan(
     };
 }
 
-/**
- * @param {Error|string} [reason]
- * @param {string} [projectRoot]
- */
-export function buildEngineerPausedMessage(reason, projectRoot, executionAgent = primaryAgentIds.ENGINEER) {
-    const base = `${agentRegistry.displayName(
-        executionAgent,
-        projectRoot,
-    )} stopped before reporting the task complete, so the work is unfinished and the Plan stays In Progress. Say "continue" to resume with the execution owner.`;
-    return reason ? `${base}\nReason: ${reason instanceof Error ? reason.message : reason}` : base;
+interface EngineerSegmentHandoff {
+    continuation: ExecutionSegmentContinuation;
+    sessionManager?: SessionManager;
+    hostedSession: HostedSession;
 }
 
-/**
- * @param {"stop"|"canceled"} pauseReason
- * @param {string} [projectRoot]
- */
-export function buildPairPausedMessage(pauseReason, projectRoot, executionAgent: string = primaryAgentIds.ENGINEER) {
-    const owner = agentRegistry.displayName(executionRoles.planRuntimeAgent(executionAgent), projectRoot);
-    return pauseReason === "stop"
-        ? `${owner} stopped Pair Execution at your checkpoint direction. The Plan remains In Progress; say "continue" to resume Pair Execution.`
-        : `${owner} paused Pair Execution because the checkpoint interaction was canceled. No approval or Task Completion was recorded; say "continue" to resume.`;
-}
-
-export async function runEngineerWithSegmentHandoff({ continuation, sessionManager, hostedSession }) {
+export async function runEngineerWithSegmentHandoff({
+    continuation,
+    sessionManager,
+    hostedSession,
+}: EngineerSegmentHandoff): Promise<EngineerTurnResult> {
     const workflow = hostedSession.getActiveExecutionWorkflow?.();
     // Continuations written by this version already carry a runtime identity, but
     // one persisted before the split says `engineer`. Resolving is idempotent and
@@ -145,11 +159,15 @@ export async function runEngineerWithSegmentHandoff({ continuation, sessionManag
         });
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        const hostedRootSession = /** @type {any} */ hostedSession?.getRootAgentSession?.();
+        const hostedRootSession = hostedSession.getRootAgentSession() as NativeExecutionRoot | null;
         const rootMessages = hostedRootSession?.agent?.state?.messages || [];
         emitSystemStatus(
             hostedSession,
-            buildEngineerPausedMessage(error, workflow?.projectRoot || hostedSession?.cwd, runtimeAgent),
+            buildEngineerPausedMessage(
+                error ? errorMessage : undefined,
+                workflow?.projectRoot || hostedSession?.cwd,
+                runtimeAgent,
+            ),
             { level: "error", header: "RunWield" },
         );
         return { completed: false, messages: rootMessages, error: errorMessage };

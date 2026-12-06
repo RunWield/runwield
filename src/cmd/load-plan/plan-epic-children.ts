@@ -11,7 +11,7 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { isPlannedChangeClassification } from "@runwield/plans/format";
 
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { buildPlanSummary, type SummarisablePlan } from "../../shared/plan-presentation.ts";
+import { buildPlanSummary, type SummarisablePlan } from "@runwield/workflow/plan-summary";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { SelectOption, UiAPI } from "../../ui/tui/api.ts";
 

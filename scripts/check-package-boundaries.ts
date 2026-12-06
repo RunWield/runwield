@@ -79,6 +79,8 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/parsing",
     "@runwield/resources",
     "@runwield/session-files",
+    "@runwield/session-runtime",
+    "@runwield/workflow",
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-metrics-journal",
@@ -681,6 +683,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ownerPath: "packages/plans/work-record-result-format.ts",
         },
         {
+            paths: ["shared/session/agent-handler"],
+            entry: "@runwield/session-runtime/host/active-agent",
+            ownerPath: "packages/session-runtime/active-agent.ts",
+        },
+        {
+            paths: ["shared/workflow/planning-agent", "shared/workflow/plan-executor"],
+            entry: "@runwield/session-runtime/host/interactive-workflow",
+            ownerPath: "packages/session-runtime/interactive-workflow.ts",
+        },
+        {
+            paths: ["shared/workflow/validation", "shared/workflow/validation-session-adapter"],
+            entry: "@runwield/session-runtime/host/validation",
+            ownerPath: "packages/session-runtime/interactive-validation.ts",
+        },
+        {
+            paths: ["shared/workflow/epic-continuation"],
+            entry: "@runwield/session-runtime/host/epic-continuation",
+            ownerPath: "packages/session-runtime/interactive-epic-continuation.ts",
+        },
+        {
             paths: [
                 "tools/plan-written",
                 "shared/workflow/sequence-review-handoff",
@@ -725,6 +747,38 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ownerPath: "packages/pi-ai/package-resources.ts",
         },
     ];
+    const retiredWorkflowHostGuidance = [
+        {
+            paths: ["shared/session/root-workflow-turn"],
+            message:
+                "Root workflow turns are private to Session Runtime. Use @runwield/session-runtime/host/interactive-workflow to launch a workflow.",
+        },
+        {
+            paths: ["shared/session/agent-switching"],
+            message:
+                "Import active Agent switching from @runwield/session-runtime/host/active-agent. Root workflow turns are private to Session Runtime.",
+        },
+        {
+            paths: ["shared/workflow/workflow"],
+            message:
+                "Use @runwield/session-runtime/host/interactive-workflow for native workflow turns or @runwield/session-runtime/host/workflow-results for transcript readers.",
+        },
+        {
+            paths: ["shared/workflow/orchestrator"],
+            message:
+                "Use @runwield/session-runtime/host/interactive-workflow for interactive routing, @runwield/session-runtime/host/workflow-results for transcript readers, or @runwield/session-runtime/host/validation for runMechanicalValidation.",
+        },
+        {
+            paths: ["shared/workflow/validation-helpers"],
+            message:
+                "Use @runwield/session-runtime/host/validation for validation, @runwield/session-runtime/host/work-records for supersession, or src/ui/tui/work-record-supersession.ts for the direct TUI prompt.",
+        },
+    ];
+    const retiredWorkflowHostPaths = new Map(
+        retiredWorkflowHostGuidance.flatMap(({ paths, message }) =>
+            paths.flatMap((file) => ["", ".ts", ".js"].map((ext) => [join(rootSource, file + ext), message])),
+        ),
+    );
     const retiredHostPaths = new Map(
         relocatedHostFiles.flatMap(({ paths, entry }) =>
             paths.flatMap((file) => ["", ".ts", ".js"].map((extension) => [join(rootSource, file + extension), entry])),
@@ -1056,6 +1110,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Use the Session Runtime native Pi hooks host entry.",
                 });
             }
+            const workflowHostGuidance =
+                (direct && retiredWorkflowHostPaths.get(direct)) || (actual && retiredWorkflowHostPaths.get(actual));
+            if (workflowHostGuidance) diagnostics.push({ file, line, message: workflowHostGuidance });
             const retiredHostPath =
                 (direct && retiredHostPaths.get(direct)) || (actual && retiredHostPaths.get(actual));
             const hostPackageEntry = actual && hostPackageEntries.get(actual);
@@ -1595,7 +1652,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         const graph = new Map(
             packages.map((boundary) => [boundary, packageDependencies(boundary, filesByOwner.get(boundary) ?? [])]),
         );
-        return packages.flatMap((boundary) => {
+        const diagnostics = packages.flatMap((boundary) => {
             const files = filesByOwner.get(boundary) ?? [];
             if (boundary.name === "@runwield/session-runtime") {
                 const persistence = join(boundary.directory, "persistence");
@@ -2005,6 +2062,28 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ...checkPackageCycles(root, boundary, graph),
             ];
         });
+
+        // Keep the narrower diagnostics for restricted host surfaces. Check
+        // every file in Session Runtime and Workflow for additional root edges.
+        for (const boundary of [session, workflow]) {
+            if (!boundary) continue;
+            const rootEdges = new Set(
+                diagnostics
+                    .filter(({ message }) => message.startsWith(`${boundary.name} depends on root src/:`))
+                    .map(({ file, line }) => `${file}:${line}`),
+            );
+            for (const diagnostic of checkRootSourceDependencies(
+                root,
+                rootSource,
+                boundary,
+                filesByOwner.get(boundary) ?? [],
+                fileDependencies,
+            )) {
+                if (!rootEdges.has(`${diagnostic.file}:${diagnostic.line}`)) diagnostics.push(diagnostic);
+            }
+            diagnostics.push(...checkPackageCycles(root, boundary, graph));
+        }
+        return diagnostics;
     }
 
     return {

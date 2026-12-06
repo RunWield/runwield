@@ -17,12 +17,12 @@ import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
-import { runValidationPhase, createEngineValidationArgs } from "../workflow/validation.ts";
-import { continueWorkflowValidation } from "../workflow/validation.ts";
+import { runValidationPhase, createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { runPublicationPhase } from "@runwield/workflow/validation-publication";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import type { PhaseContext } from "@runwield/workflow/validation-types";
-import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 

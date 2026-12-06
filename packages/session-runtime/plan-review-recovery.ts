@@ -122,7 +122,8 @@ export function planReviewUnansweredReason(response: PlanReviewResponse | null |
     return "malformed_review_response";
 }
 
-function isRetryAccepted(response: ReviewRetryResponse | null | undefined) {
+/** Recognize a user decision to open Plan review again. */
+export function isPlanReviewRetryAccepted(response: ReviewRetryResponse | null | undefined) {
     if (!response || typeof response !== "object") return false;
     if (response.outcome === RuntimeInteractionOutcomes.ACCEPTED) return true;
     if (response.value === true) return true;
@@ -167,7 +168,7 @@ export async function requestRecoverablePlanReview<Response extends PlanReviewRe
                 message: SESSION_COMPLETE_GUIDANCE,
             };
         }
-        if (isRetryAccepted(retryResponse)) continue;
+        if (isPlanReviewRetryAccepted(retryResponse)) continue;
         return { kind: "complete", response, reason, message: SESSION_COMPLETE_GUIDANCE };
     }
 }

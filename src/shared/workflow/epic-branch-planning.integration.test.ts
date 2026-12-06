@@ -36,13 +36,13 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { runEpicChildContinuation } from "./epic-continuation.ts";
+import { runEpicChildContinuation } from "@runwield/session-runtime/host/epic-continuation";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
-import { executePlan } from "./plan-executor.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 

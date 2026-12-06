@@ -15,7 +15,7 @@ import {
     openItems,
 } from "@runwield/workflow/state";
 import { buildSemanticReviewAttempt, reviewFindingMetrics } from "@runwield/workflow/validation-semantic";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 
 const ROOT = makeToolProjectFixture("review-contract-");

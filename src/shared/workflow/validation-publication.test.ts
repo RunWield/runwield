@@ -1,5 +1,5 @@
 import { ok } from "node:assert/strict";
-import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
@@ -27,7 +27,7 @@ import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwie
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeSystemStatusEvent, SessionRuntimeEvent } from "@runwield/session-runtime/events";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";

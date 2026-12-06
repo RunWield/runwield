@@ -26,7 +26,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
-import { executePlan } from "../../shared/workflow/plan-executor.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { join } from "node:path";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";

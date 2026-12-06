@@ -2,7 +2,11 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { JsonValue } from "@earendil-works/pi-ai";
-import { readLatestPlanOutcome, readLatestReviewOutcome, readLatestTaskCompletedReport } from "./workflow-results.ts";
+import {
+    readLatestPlanOutcome,
+    readLatestReviewOutcome,
+    readLatestTaskCompletedReport,
+} from "@runwield/session-runtime/host/workflow-results";
 
 function toolResult(toolName: string, details: JsonValue | undefined): AgentMessage {
     return {

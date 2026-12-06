@@ -10,9 +10,9 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { buildEngineerPausedMessage, runEngineerWithPlan } from "./engineer-runner.ts";
-import { runPlanningAgent } from "./planning-agent.ts";
-import { executePlan } from "./plan-executor.ts";
+import { runEngineerWithPlan } from "@runwield/session-runtime/host/execution-agent";
+import { buildEngineerPausedMessage } from "@runwield/workflow/prompts";
+import { executePlan, runPlanningAgent } from "@runwield/session-runtime/host/interactive-workflow";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
 import { restoreExecutionWorkflow } from "@runwield/session-runtime/workflow-recovery";

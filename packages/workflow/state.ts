@@ -3,7 +3,8 @@ import type { ReviewLedger, ValidationCheckpoint, ValidationCheckpointPhase } fr
 import type { PlanAccess } from "@runwield/plans/checkout-access";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanClassification } from "@runwield/plans/format";
-import type { WorkKind } from "@runwield/tools";
+import type { TriageOutcome, WorkKind } from "@runwield/tools";
+import { executionRoles } from "./execution-roles.ts";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
 export interface TriageMeta extends Partial<PlanFrontMatter> {
@@ -56,6 +57,73 @@ export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     pairStopRequested?: boolean;
     manualQaName?: string;
     manualQaContext?: string;
+}
+
+/** Facts recorded when native routing starts a Quick Fix. */
+export interface QuickFixWorkflowStart {
+    triage: TriageOutcome;
+    projectRoot: string;
+    manualQaName: string;
+    manualQaContext: string;
+    startedAtMs: number;
+}
+
+/** Build the initial execution state for a Quick Fix in the current checkout. */
+export function createQuickFixWorkflow({
+    triage,
+    projectRoot,
+    manualQaName,
+    manualQaContext,
+    startedAtMs,
+}: QuickFixWorkflowStart): ActiveExecutionWorkflow {
+    return {
+        planName: "quick-fix",
+        triageMeta: { ...triage, classification: "QUICK_FIX" },
+        executionAgent: executionRoles.quickFixAgent,
+        executionStarted: true,
+        executionAttemptStartedAtMs: startedAtMs,
+        projectRoot,
+        executionCwd: projectRoot,
+        manualQaName,
+        manualQaContext,
+    };
+}
+
+/** Checkout and QA context to retain while the Engineer addresses a blocker. */
+export interface QuickFixPendingRepair {
+    projectRoot: string;
+    executionCwd: string;
+    manualQaName: string;
+    manualQaContext: string;
+}
+
+/** Record the pending repair on the same Quick Fix attempt and preserve its triage. */
+export function createPendingQuickFixRepair(
+    repair: QuickFixPendingRepair,
+    workflow?: ActiveExecutionWorkflow | null,
+): ActiveExecutionWorkflow {
+    return {
+        planName: "quick-fix",
+        triageMeta: { classification: "QUICK_FIX" },
+        executionAgent: executionRoles.quickFixAgent,
+        ...workflow,
+        ...repair,
+        projectRoot: workflow?.projectRoot ?? repair.projectRoot,
+        validationContinuation: true,
+    };
+}
+
+/** Start a fresh Quick Fix completion attempt after validation settles without a pending repair. */
+export function rearmQuickFixExecution(
+    workflow: ActiveExecutionWorkflow,
+    startedAtMs: number,
+): ActiveExecutionWorkflow {
+    return {
+        ...workflow,
+        validationContinuation: undefined,
+        executionStarted: true,
+        executionAttemptStartedAtMs: startedAtMs,
+    };
 }
 
 /** Review state used to validate the next semantic round. */

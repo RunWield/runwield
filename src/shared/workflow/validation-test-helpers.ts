@@ -22,7 +22,7 @@ import {
     runValidationLoop as runValidationLoopImpl,
     runValidationPhase as runValidationPhaseImpl,
     type ValidationLoopArgs,
-} from "./validation.ts";
+} from "@runwield/session-runtime/host/validation";
 
 export async function git(cwd: string, args: string[]) {
     const output = await captureForegroundProcess("git", { cwd, args });

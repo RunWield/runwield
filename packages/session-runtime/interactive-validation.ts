@@ -4,17 +4,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-/**
- * @module shared/workflow/validation
- * Workflow Validation public entry point.
- *
- * The validation sequencing, convergence policy and gate predicates live in the
- * Workflow package engine and phase modules. This
- * file is the Core Session runtime's composition root. It builds the session port
- * over the real HostedSession machinery (`validation-session-adapter.ts`) and
- * delegates, keeping the pre-split argument shape so existing callers and tests
- * import unchanged.
- */
+/** Bind a live Session to Workflow's validation engine and attempt supervisor. */
 
 import * as engine from "@runwield/workflow/validation-engine";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
@@ -26,7 +16,6 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { RuntimeValidationOptions } from "@runwield/session-runtime/services";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
-import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
 import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
 import type {
     ValidationLoopArgs as EngineValidationLoopArgs,
@@ -34,7 +23,14 @@ import type {
 } from "@runwield/workflow/validation-types";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
-export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
+export { createValidationSessionPort, type ValidationSessionOptions } from "./validation-session-adapter.ts";
+export {
+    runMechanicalValidation,
+    runManualQaChecklistPrompt,
+    type MechanicalValidationResult,
+    type RunMechanicalValidationOptions,
+    type RunManualQaChecklistPromptOptions,
+} from "./interactive-validation-handoffs.ts";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;
@@ -42,7 +38,7 @@ type HostedSession = import("@runwield/session-runtime/host").HostedSession;
 type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 
 /**
- * The public loop arguments, unchanged from before the split.
+ * Inputs for validation of a Plan in a live Session.
  *
  * `hostedSession` stays required; the port is built internally. `semanticReviewPort`
  * stays injectable at the external Agent boundary. Fixtures must invoke real
@@ -64,21 +60,9 @@ export interface ValidationLoopArgs extends Pick<
     supportsSemanticRepairHandoff?: boolean;
 }
 
-type ContinueWorkflowValidationArgs = ValidationLoopArgs &
+/** Identify the durable trigger and optional Task Completion that advances validation. */
+export type ContinueWorkflowValidationArgs = ValidationLoopArgs &
     Pick<RuntimeValidationOptions, "trigger" | "taskCompletionId">;
-
-type MechanicalValidationArgs = {
-    sessionManager?: SessionManager;
-    hostedSession?: HostedSession;
-    cwd?: string;
-    manualQaName?: string;
-    manualQaContext?: string;
-};
-
-export const runMechanicalValidation = runQuickFixMechanicalValidation as (
-    args: MechanicalValidationArgs,
-    localCI: LocalCIPort,
-) => Promise<{ passed: boolean; attempts: number; reason?: string }>;
 
 /**
  * One phase for the Plan's current status.

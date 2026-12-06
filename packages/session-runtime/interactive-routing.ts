@@ -33,7 +33,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { switchActiveAgent } from "../session/agent-switching.ts";
+import { switchActiveAgent } from "./active-agent.ts";
 import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
 import {
@@ -51,12 +51,14 @@ import {
     summarizeWorkflowDecision,
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
+import { createQuickFixWorkflow, rearmQuickFixExecution } from "@runwield/workflow/state";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
-import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
-import { runMechanicalValidation } from "./validation.ts";
-import { runWorkflowValidationToStableBoundary } from "./validation.ts";
+import { executePlan } from "./interactive-execution.ts";
+import { runPlanningAgent } from "./interactive-planning.ts";
+import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -65,16 +67,8 @@ import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
-export { runMechanicalValidation } from "./validation.ts";
-
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
 const { sanitize: sanitizeSessionName } = toolRegistry.get("set_session_name");
-
-interface TriageToolResultMessage {
-    role: "toolResult";
-    toolName: string;
-    details?: TriageOutcomeInput;
-}
 
 export interface DispatchPostTriageArgs {
     hostedSession: import("@runwield/session-runtime/host").HostedSession;
@@ -96,42 +90,6 @@ function buildQuickFixManualQaContext(decoratedRequest: string, messages?: Agent
     return [decoratedRequest, manualQaSummary ? `## Implementation Summary\n${manualQaSummary}` : ""]
         .filter(Boolean)
         .join("\n\n");
-}
-
-/**
- * @param {TriageOutcome} triage
- * @param {string} projectRoot
- * @param {string} manualQaName
- * @param {string} manualQaContext
- * @returns {import("@runwield/workflow/state").ActiveExecutionWorkflow}
- */
-function createQuickFixWorkflow(
-    triage: TriageOutcome,
-    projectRoot: string,
-    manualQaName: string,
-    manualQaContext: string,
-): import("@runwield/workflow/state").ActiveExecutionWorkflow {
-    return {
-        planName: "quick-fix",
-        triageMeta: { ...triage, classification: "QUICK_FIX" },
-        executionAgent: executionRoles.quickFixAgent,
-        executionStarted: true,
-        executionAttemptStartedAtMs: Date.now(),
-        projectRoot,
-        executionCwd: projectRoot,
-        manualQaName,
-        manualQaContext,
-    };
-}
-
-function refreshedQuickFixWorkflow(
-    workflow: import("@runwield/workflow/state").ActiveExecutionWorkflow,
-): import("@runwield/workflow/state").ActiveExecutionWorkflow {
-    return {
-        ...workflow,
-        executionStarted: true,
-        executionAttemptStartedAtMs: Date.now(),
-    };
 }
 
 async function runRootTurnUntilTaskCompletion(args: {
@@ -210,34 +168,6 @@ async function confirmNonGitQuickFixExecution(
     if (response.outcome !== "selected" || response.value !== "proceed") return false;
     workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "quickFix");
     return true;
-}
-
-/**
- * Read the latest triage_report tool result's details from a message stream.
- * This is a compatibility helper for legacy tests and transcript display. Live
- * routing uses accepted Workflow Tool Events.
- *
- * @param {import('@earendil-works/pi-agent-core').AgentMessage[]} messages
- * @param {number} [fromIndex]
- * @returns {TriageOutcome | null}
- */
-export function readLatestTriageOutcome(messages: AgentMessage[], fromIndex?: number): TriageOutcome | null {
-    const start = fromIndex != null ? fromIndex : 0;
-    for (let i = messages.length - 1; i >= start; i--) {
-        const msg = messages[i];
-        if (
-            msg &&
-            "role" in msg &&
-            msg.role === "toolResult" &&
-            "toolName" in msg &&
-            msg.toolName === "triage_report"
-        ) {
-            const toolResult = msg as AgentMessage & TriageToolResultMessage;
-            const normalized = normalizeTriageOutcome(toolResult.details);
-            if (normalized) return normalized;
-        }
-    }
-    return null;
 }
 
 /**
@@ -408,7 +338,13 @@ export async function dispatchPostTriage({
 
         await activateAgent(route.agentName);
         hostedSession.setActiveExecutionWorkflow(
-            createQuickFixWorkflow(normalizedTriage, projectRoot, manualQaName, initialManualQaContext),
+            createQuickFixWorkflow({
+                triage: normalizedTriage,
+                projectRoot,
+                manualQaName,
+                manualQaContext: initialManualQaContext,
+                startedAtMs: Date.now(),
+            }),
         );
 
         const { messages, completion: acceptedCompletion } = await runRootTurnUntilTaskCompletion({
@@ -439,6 +375,7 @@ export async function dispatchPostTriage({
         hostedSession.clearActiveExecutionWorkflow();
         const mechanicalResult = await runMechanicalValidation(
             {
+                completingWorkflow: quickFixWorkflow ?? undefined,
                 hostedSession,
                 sessionManager,
                 manualQaName,
@@ -447,8 +384,10 @@ export async function dispatchPostTriage({
             localCI,
         );
         acknowledgeTaskCompletion(hostedSession, acceptedCompletion);
-        if (quickFixWorkflow) {
-            hostedSession.setActiveExecutionWorkflow(refreshedQuickFixWorkflow(quickFixWorkflow));
+        if (quickFixWorkflow && !hostedSession.getActiveExecutionWorkflow()) {
+            hostedSession.setActiveExecutionWorkflow(
+                rearmQuickFixExecution({ ...quickFixWorkflow, manualQaName, manualQaContext }, Date.now()),
+            );
         }
         await recordMetric({
             category: "execution",

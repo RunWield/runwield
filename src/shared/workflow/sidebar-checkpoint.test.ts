@@ -6,7 +6,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { makeValidationProjectRoot, NO_ISOLATED_AGENT_PORT } from "./validation-test-helpers.ts";
 import { tuiSessionSidebarProjection } from "../../ui/tui/session-sidebar.ts";
 

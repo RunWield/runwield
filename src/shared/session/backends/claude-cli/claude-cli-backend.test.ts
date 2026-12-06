@@ -27,7 +27,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { UsageReporter } from "../../../workflow/usage-reporting.ts";
-import { readLatestTaskCompletedOutcome } from "../../../workflow/workflow-results.ts";
+import { readLatestTaskCompletedOutcome } from "@runwield/session-runtime/host/workflow-results";
 import { ClaudeCliBackendError, openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
 
 async function withTempDir(callback: (dir: string) => Promise<void>): Promise<void> {

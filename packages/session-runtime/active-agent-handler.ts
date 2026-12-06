@@ -15,8 +15,8 @@ import { parseProjectId } from "@runwield/projects";
  */
 
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
-import { executePlan } from "../workflow/workflow.ts";
-import { dispatchPostTriage } from "../workflow/orchestrator.ts";
+import { executePlan } from "./interactive-execution.ts";
+import { dispatchPostTriage } from "./interactive-routing.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
@@ -29,9 +29,9 @@ import {
 } from "@runwield/workflow/decisions";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
-import { runMechanicalValidation } from "../workflow/validation.ts";
-import { runWorkflowValidationToStableBoundary } from "../workflow/validation.ts";
-import { switchActiveAgent } from "./agent-switching.ts";
+import { runMechanicalValidation } from "./interactive-validation.ts";
+import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
+import { switchActiveAgent } from "./active-agent.ts";
 import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
@@ -56,7 +56,11 @@ import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } 
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
-import { isPlanExecutionWorkflow, validationCheckpointCanResume } from "@runwield/workflow/state";
+import {
+    isPlanExecutionWorkflow,
+    rearmQuickFixExecution,
+    validationCheckpointCanResume,
+} from "@runwield/workflow/state";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
@@ -67,10 +71,11 @@ const SAVED_EXECUTION_ORIGIN_REQUIRED =
 
 type ActiveExecutionWorkflow = import("@runwield/workflow/state").ActiveExecutionWorkflow;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta;
-type PlanExecutionResult = import("../workflow/workflow.ts").PlanExecutionResult;
+type PlanExecutionResult = import("./interactive-execution.ts").PlanExecutionResult;
 type WorkflowMetric = WorkflowMetricV1Input;
 
-interface AgentHandlerOptions {
+/** Inputs for the live root Agent handler. */
+export interface AgentHandlerOptions {
     hostedSession: HostedSession;
     customTools?: ToolDefinition[];
 }
@@ -132,14 +137,6 @@ async function resumeReportedPlanAttempt(
         reviewAttemptId: approval?.reviewAttemptId,
         hostedSession,
     });
-}
-
-function refreshedQuickFixWorkflow(workflow: ActiveExecutionWorkflow): ActiveExecutionWorkflow {
-    return {
-        ...workflow,
-        executionStarted: true,
-        executionAttemptStartedAtMs: Date.now(),
-    };
 }
 
 /**
@@ -759,6 +756,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 hostedSession.clearActiveExecutionWorkflow();
                 await runMechanicalValidation(
                     {
+                        completingWorkflow: workflow,
                         hostedSession,
                         sessionManager,
                         cwd: completionCwd,
@@ -767,12 +765,14 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     },
                     sessionMechanicalValidation,
                 ).catch((error) => {
-                    hostedSession.setActiveExecutionWorkflow(workflow);
+                    if (!hostedSession.getActiveExecutionWorkflow()) hostedSession.setActiveExecutionWorkflow(workflow);
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
                     throw error;
                 });
                 acknowledgeCompletion();
-                hostedSession.setActiveExecutionWorkflow(refreshedQuickFixWorkflow(workflow));
+                if (!hostedSession.getActiveExecutionWorkflow()) {
+                    hostedSession.setActiveExecutionWorkflow(rearmQuickFixExecution(workflow, Date.now()));
+                }
                 requestAgentStoppedAttention();
                 return { kind: "complete" };
             }

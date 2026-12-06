@@ -364,7 +364,7 @@ test("committed execution continuation reloads in one successor and writes one s
                 handle.runtime.subscribeSessionEvents(handle.adoptedSessionId, (event) => {
                     if (event.type === RuntimeEventTypes.TOOL_START) resolveToolStarted();
                 });
-                const execution = handle.runtime.executePlan(handle.adoptedSessionId, savedAttempt);
+                const execution = handle.runtime.executePlan(handle.adoptedSessionId, {});
                 await toolStarted;
                 let closeSettled = false;
                 const close = handle.runtime.closeSession(handle.adoptedSessionId).then((result) => {

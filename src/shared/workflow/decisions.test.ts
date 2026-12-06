@@ -1,5 +1,5 @@
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { PlanOutcome } from "./workflow.ts";
+import type { PlanOutcome } from "@runwield/session-runtime/host/interactive-workflow";
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";

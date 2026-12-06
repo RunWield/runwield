@@ -14,7 +14,7 @@ import {
     normalizeContext,
 } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { runActiveAgentTurn, switchActiveAgent } from "./agent-switching.ts";
+import { runActiveAgentTurn, switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";

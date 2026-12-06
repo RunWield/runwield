@@ -132,9 +132,9 @@ Session Runtime presents optional command confirmation and status and registers 
 | Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, active workflow reference, interactions    | `packages/session-runtime/hosted-session.ts`                                                                                                                   |
 | Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                       | `packages/session-runtime/host.ts`                                                                                                                     |
 | Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots | `packages/session-runtime/native-session.ts`                                                                                                                          |
-| Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                             | `packages/workflow/`, `src/shared/session/agent-handler.ts`, `src/shared/workflow/orchestrator.ts`                                         |
+| Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                             | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                         |
 | Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `src/plan-store.ts`, `packages/plans/lifecycle.ts`, `@runwield/plans/plan-server`                                                             |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
 | Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `packages/agents/registry.ts`, `src/shared/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                  |
 | Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks                   | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](plans/runwield-package-architecture/runtime-helpers.md) |
 
@@ -1163,12 +1163,13 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Interaction contract                      | `packages/session-runtime/interactions.ts`                          |
 | Pi session construction and prompt bridge | `packages/session-runtime/native-session.ts`                                               |
 | Agent definition layering                 | `packages/agents/registry.ts`                                                |
-| Agent switching                           | `src/shared/session/agent-switching.ts`                                       |
-| Workflow-aware turn handling              | `src/shared/session/agent-handler.ts`                                         |
-| Routing orchestration                     | `src/shared/workflow/orchestrator.ts`                                         |
-| Workflow decisions and outcome parsing    | `packages/workflow/decisions.ts`, `src/shared/workflow/workflow-results.ts` |
+| Agent switching                           | `packages/session-runtime/active-agent.ts`                                       |
+| Workflow-aware turn handling              | `packages/session-runtime/active-agent-handler.ts`                                         |
+| Routing orchestration                     | `packages/session-runtime/interactive-routing.ts`                                         |
+| Workflow decisions                        | `packages/workflow/decisions.ts` |
+| Session transcript outcome parsing        | `packages/session-runtime/workflow-results.ts` |
 | Plan execution attempt                    | `packages/workflow/index.ts`                                             |
-| Validation and repair                     | `src/shared/workflow/validation.ts`                                           |
+| Validation and repair                     | `packages/session-runtime/interactive-validation.ts`                                           |
 | Plan lifecycle                            | `packages/plans/lifecycle.ts`                                       |
 | Plan persistence                          | `src/plan-store.ts`, `src/plan-front-matter.ts`                               |
 | Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`                   |

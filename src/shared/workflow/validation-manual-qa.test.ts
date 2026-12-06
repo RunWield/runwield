@@ -11,12 +11,12 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { createManualQaCompletedTool } from "../../tools/manual-qa-completed.ts";
+import { createManualQaCompletedTool } from "@runwield/session-runtime/host/qa-checklist";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes, type RuntimeEventDraft } from "@runwield/session-runtime/events";
 import { workflowEvents, WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
-import { runManualQaChecklistPrompt } from "./validation.ts";
+import { runManualQaChecklistPrompt } from "@runwield/session-runtime/host/validation";
 
 test("Manual QA runs the bundled isolated Operator and persists its visible checklist", async () => {
     await withRuntimeCommandFixture("validation-manual-qa-", async ({ projectRoot, setModelResponseFactory }) => {
