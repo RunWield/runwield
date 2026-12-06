@@ -4,7 +4,7 @@ import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 import {
     validationAttempt,
     ValidationAlreadyRunningError,
@@ -12,15 +12,16 @@ import {
     type ValidationAttemptClaim,
     type ValidationAttemptLiveness,
     type ValidationAttemptOptions,
-} from "@runwield/workflow/validation-attempt";
-import { readValidationReviewState, renderOpenItems } from "@runwield/workflow/state";
+} from "./validation-attempt.ts";
+import { readValidationReviewState, renderOpenItems } from "./state.ts";
 import { runValidationLoop } from "./validation-engine.ts";
-import type { ValidationLoopArgs } from "./validation-types.ts";
+import type { ValidationLoopArgs, ValidationLoopPorts } from "./validation-types.ts";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { logValidationFailure } from "./validation-state-errors.ts";
-import { executionRoles, validationUserMessage } from "@runwield/workflow/decisions";
-import { validationRecovery } from "@runwield/workflow/validation-recovery";
+import { executionRoles, validationUserMessage } from "./decisions.ts";
+import { validationRecovery } from "./validation-recovery.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
+import { createHostTurnValidationPorts } from "./validation-host-composition.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     assertHostValidationLive,
@@ -29,15 +30,19 @@ import {
     ValidationHostRejected,
     ValidationHostShutdown,
     ValidationHostWait,
-    type ValidationTrigger,
+    type ValidationSessionPort,
     type WorkflowValidationResult,
-} from "@runwield/workflow/host-contract";
+} from "./host-contract.ts";
 
 type ValidationRuntime =
-    { kind: "core"; args: import("./validation.ts").ValidationLoopArgs } | { kind: "host"; signal?: AbortSignal };
+    | {
+          kind: "core";
+          session: Pick<ValidationSessionPort, "assertLive">;
+          bindPorts(): ValidationLoopPorts;
+      }
+    | { kind: "host"; signal?: AbortSignal };
 
 type RunValidationAttemptArgs = ValidationAttemptOptions & {
-    trigger?: ValidationTrigger;
     runtime: ValidationRuntime;
 };
 
@@ -169,9 +174,7 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
             ? runtime
             : {
                   kind: "core",
-                  session: {
-                      assertLive: () => runtime.args.hostedSession.getManagedOperationCapability?.()?.assertLive(),
-                  },
+                  session: runtime.session,
               };
     return await continueValidationAttempt(
         { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
@@ -218,12 +221,10 @@ async function continueValidationAttempt(
             };
         }
         claim = claimed;
-        // Select only product-owned compositions. Core is loaded lazily so a
-        // host validation attempt does not load the Session runtime.
         const composition =
             args.runtime.kind === "core"
-                ? (await import("./validation.ts")).createEngineValidationArgs(args.runtime.args)
-                : (await import("@runwield/workflow/validation-host-composition")).createHostTurnValidationPorts({
+                ? { ...args.runtime.bindPorts(), hostTurn: undefined }
+                : createHostTurnValidationPorts({
                       projectRoot: args.projectRoot,
                       resume: args.hostResume,
                       signal: args.runtime.signal,

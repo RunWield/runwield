@@ -1,7 +1,7 @@
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getHomeDir } from "../../constants.ts";
-import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
+import { getHomeDir } from "@runwield/resources/home";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/resources/remote-background-task-logs";
 
 /** Diagnostics must never write over the TUI or prevent recovery. */
 export async function logValidationFailure(error: Error, operation: string): Promise<void> {

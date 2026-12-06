@@ -1,4 +1,4 @@
-import { recoverWindowsRename } from "./native-file-replace-windows.ts";
+import { recoverWindowsRename } from "@runwield/resources/fs";
 import { rename as fsRename } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import process from "node:process";

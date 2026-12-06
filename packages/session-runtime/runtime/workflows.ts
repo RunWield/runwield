@@ -1321,8 +1321,8 @@ ${outcome.feedback || ""}`,
         let currentOldSession = oldSession;
         let latestSessionId;
         while (currentContinuation) {
-            const { resolveEpicContinuation, runEpicChildContinuation } =
-                await import("../../../src/shared/workflow/epic-continuation.ts");
+            const { runEpicChildContinuation } = await import("../../../src/shared/workflow/epic-continuation.ts");
+            const { resolveEpicContinuation } = await import("@runwield/workflow/epic-continuation");
             let resolution: EpicContinuationResolution =
                 currentContinuation.resolution ||
                 (await resolveEpicContinuation({

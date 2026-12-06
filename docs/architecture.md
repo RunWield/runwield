@@ -110,7 +110,7 @@ flowchart TB
 ```
 
 The session runtime is the application boundary for interactive conversations. Plan persistence and lifecycle form a
-second core boundary used by Session workflows and Workspace. Workflow binds a Plan attempt, accepts structured reports, and uses recorded evidence to decide the next action. Project Runtime prepares checkout storage and uses Workflow's saved publication format during inspection and migration. [Workflow interface](../packages/workflow/index.ts) · [Publication ownership](adr/015-proof-bearing-publication-state-machine.md)
+second core boundary used by Session workflows and Workspace. Workflow binds a Plan attempt, accepts structured reports, and uses recorded evidence to decide the next action. Project Runtime prepares checkout storage and uses Workflow's saved publication format during inspection and migration. [Workflow interface](../packages/workflow/index.ts) · [Validation execution](plans/runwield-package-architecture/workflow-validation.md#validation-execution) · [Publication ownership](adr/015-proof-bearing-publication-state-machine.md)
 
 Project Runtime supplies the Git subprocess port for branch reachability, tree snapshots and
 diffs. Workflow uses that evidence in validation and publication. [Git port](../packages/project-runtime/git-port.ts)
@@ -902,8 +902,9 @@ Mechanical Validation is the narrow QUICK_FIX path: configured local CI plus up 
 Engineer repair attempts. It has no Plan lifecycle, semantic review, review UI, worktree merge, or registry mutation.
 
 Workflow Validation is the Plan path: local CI, implementation-diff checks, semantic review, repair loops, optional
-human code review, and merge-back. Browser code review is an adapter at one point in this larger core workflow; the
-validation loop owns whether the result is sufficient to continue.
+Code Review, and merge-back. Workflow runs the same saved phases with a live Session or a worker that returns typed
+requests. The host presents decisions and runs the requested Agent turns. The validation loop checks the recorded
+evidence before continuing. [Validation execution](plans/runwield-package-architecture/workflow-validation.md#validation-execution)
 
 ## Configuration and extension services
 

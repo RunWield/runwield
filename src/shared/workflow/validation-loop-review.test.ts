@@ -21,8 +21,8 @@ import {
     type ReviewDiffTexts,
 } from "@runwield/workflow/review";
 import { createEngineValidationArgs } from "./validation.ts";
-import { resolvePhaseContext } from "./validation-context.ts";
-import { runReviewerRound } from "./validation-semantic.ts";
+import { resolvePhaseContext } from "@runwield/workflow/validation-context";
+import { runReviewerRound } from "@runwield/workflow/validation-semantic";
 import { type ReviewLedger } from "@runwield/plans/controller-state";
 import { createLedger, type TriageMeta } from "@runwield/workflow/state";
 import {
@@ -41,7 +41,7 @@ import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-cod
 import { type RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
 import { type ReviewAdvisoryInput, type ReviewCompleteParams, type ReviewFindingInput } from "@runwield/tools";
-import { type ValidationLoopArgs } from "./validation-types.ts";
+import { type ValidationLoopArgs } from "@runwield/workflow/validation-types";
 
 type ValidatedCiRunAttrs = Record<string, string | number> & Pick<TriageMeta, "executionAgent">;
 

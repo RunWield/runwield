@@ -1,32 +1,28 @@
-import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
 import { projects } from "@runwield/projects";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { formatWorkRecordRetryCommand } from "@runwield/workflow/work-record-recording";
-import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { formatWorkRecordRetryCommand } from "./work-record-recording.ts";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
-import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
+import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "./publication-runtime.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { ProjectRuntimeReadPendingError } from "@runwield/project-runtime/layout";
 import { stat as fsStat } from "node:fs/promises";
-import {
-    ValidationHostRejected,
-    ValidationHostWait,
-    type EpicContinuationResolution,
-} from "@runwield/workflow/host-contract";
-import { runHostRecorder } from "@runwield/workflow/validation-host-recorder";
-import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
-import { effectiveDeliveryBranch, type PublicationAttempt } from "@runwield/workflow/publication";
-import { preparePublishedDeliveryEvidence, writeDeliveryEvidenceArtifacts } from "@runwield/workflow/delivery-evidence";
+import { ValidationHostRejected, ValidationHostWait, type EpicContinuationResolution } from "./host-contract.ts";
+import { runHostRecorder } from "./validation-host-recorder.ts";
+import { syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
+import { effectiveDeliveryBranch, type PublicationAttempt } from "./publication.ts";
+import { preparePublishedDeliveryEvidence, writeDeliveryEvidenceArtifacts } from "./delivery-evidence.ts";
 import { relative } from "node:path";
-import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
+import { buildDeliveryReport } from "./delivery-report.ts";
+import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 
 /**
- * @module shared/workflow/validation-publication
+ * @module workflow/validation-publication
  * The publication phase: merging the validated worktree into the target branch
  * through the durable publication state machine, settling the worktree registry, running
  * post-verification handoffs, and building the verified result.
@@ -42,20 +38,20 @@ import { logValidationFailure } from "./validation-state-errors.ts";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 import {
     shouldContinueParentEpicAfterValidation,
     buildValidationUserMessage,
     validationUserMessage,
-} from "@runwield/workflow/decisions";
+} from "./decisions.ts";
 import type {
     PhaseContext,
     PublicationOutcome,
     ValidationLoopArgs,
     ValidationPhaseResult,
 } from "./validation-types.ts";
-import { MAX_AGENT_MERGE_REPAIRS } from "@runwield/workflow/decisions";
+import { MAX_AGENT_MERGE_REPAIRS } from "./decisions.ts";
 import {
     annotatePublicationStage,
     describeMergePause,
@@ -68,11 +64,11 @@ import {
     publicationFailureNeedsUserAction,
     type PublicationStage,
 } from "./validation-merge-repair.ts";
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
-import { emitProgress, emitStatus } from "@runwield/workflow/validation-feedback";
-import { pauseForUserAction } from "@runwield/workflow/interactions";
-import { validationRecovery, type ValidationOperationalFailure } from "@runwield/workflow/validation-recovery";
+import { workflowMetrics } from "./metrics.ts";
+import { completeValidationProgress, updateValidationProgress } from "./state.ts";
+import { emitProgress, emitStatus } from "./validation-feedback.ts";
+import { pauseForUserAction } from "./interactions.ts";
+import { validationRecovery, type ValidationOperationalFailure } from "./validation-recovery.ts";
 
 type DeliveryEvidence = import("@runwield/plans").DeliveryEvidence;
 type WorktreeDeliveryEvidence = import("@runwield/plans").WorktreeDeliveryEvidence;

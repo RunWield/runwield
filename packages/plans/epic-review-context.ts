@@ -1,8 +1,8 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { projects } from "@runwield/projects";
 /**
- * @module shared/workflow/epic-review-context
+ * @module workflow/epic-review-context
  * What a child's Semantic Review needs from its Epic, and where its notes go.
  *
  * A child of an Epic with its own branch is reviewed for its own correctness.
@@ -13,20 +13,25 @@ import { projects } from "@runwield/projects";
  * Verification Plan, which the Integration Reviewer reads as places to look.
  */
 
-import { writePlanMarkdownWithRevisionLocked } from "@runwield/plans/checkout-plan-writes";
+import { writePlanMarkdownWithRevisionLocked } from "./checkout-plan-writes.ts";
 import {
     compareChildPlansByOrder,
     isEpicPlan,
     readPlanDeviations,
     formatPlanDeviationForPrompt,
     isPlannedChangeClassification,
-} from "@runwield/plans/format";
+} from "./format.ts";
 
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanFrontMatter } from "./index.ts";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
-import type { ReviewIntegrationNote } from "@runwield/tools";
-import { SharedPlanLockError } from "@runwield/plans/collaboration-lock";
+import { checkoutPlanningTarget } from "./planning-target.ts";
+
+import { SharedPlanLockError } from "./collaboration-lock.ts";
+
+interface EpicIntegrationNote {
+    check: string;
+    where?: string;
+}
 
 /** The Epic a child belongs to, and the request section that describes it. */
 export interface EpicReviewContext {
@@ -177,7 +182,11 @@ function withChildBlock(markdown: string, section: ChildBlockSection, childPlanN
 }
 
 /** Place one child's notes in the Epic's managed Verification Plan subsection. */
-export function withIntegrationNotes(markdown: string, childPlanName: string, notes: ReviewIntegrationNote[]): string {
+export function withIntegrationNotes(
+    markdown: string,
+    childPlanName: string,
+    notes: ReadonlyArray<EpicIntegrationNote>,
+): string {
     return withChildBlock(
         markdown,
         NOTES_SECTION,
@@ -231,7 +240,7 @@ export async function recordIntegrationNotes(
     checkoutRoot: string,
     epicPlanName: string,
     childPlanName: string,
-    notes: ReviewIntegrationNote[] | undefined,
+    notes: ReadonlyArray<EpicIntegrationNote> | undefined,
 ): Promise<string | null> {
     if (!notes || notes.length === 0) return null;
     const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);

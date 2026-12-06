@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";

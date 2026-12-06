@@ -67,13 +67,13 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 6. [ ] **Quick win — Preserve annotation locations.** Matching free-text feedback must not remove an annotation's file
        and line reference. Keep this separate from the larger review work below. Evidence:
-       [human review feedback](src/shared/workflow/validation-human-review.ts).
+       [human review feedback](packages/workflow/validation-human-review.ts).
 
 7. [ ] **Needs Plan — Make review match its promised checks.** Require the second whole-change review, distinguish
        reading changed code from listing filenames, and retain useful human-review conversation through repair and
-       checks. Evidence: [semantic review](src/shared/workflow/validation-semantic.ts),
+       checks. Evidence: [semantic review](packages/workflow/validation-semantic.ts),
        [diff inspection](packages/session-runtime/review-diff-tool.ts),
-       [human review](src/shared/workflow/validation-human-review.ts).
+       [human review](packages/workflow/validation-human-review.ts).
 
 8. [ ] **Needs Plan — Retain image access across Session handoffs.** Planning attachments must remain available after
        execution, repair, and resume without exposing another Session's images. Evidence:

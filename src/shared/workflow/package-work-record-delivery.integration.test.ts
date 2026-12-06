@@ -57,7 +57,8 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
     await withRuntimeCommandFixture("package-ordinary-recorder-", async ({ setModelResponseFactories }) => {
         const { fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
         const { HostedSession } = await import("@runwield/session-runtime/host");
-        const { runValidationAttempt } = await import("./validation-supervisor.ts");
+        const { runValidationAttempt } = await import("@runwield/workflow/validation-supervisor");
+        const { createEngineValidationArgs } = await import("./validation.ts");
         const { loadPackageWorkflowPlan } = await import("@runwield/plans/lifecycle-metadata");
         const { createGitPort } = await import("@runwield/project-runtime/git-port");
         const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
@@ -87,16 +88,18 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
                     planName: "one",
                     runtime: {
                         kind: "core",
-                        args: {
-                            planName: "one",
-                            planContent: plan.markdown,
-                            triageMeta: plan.attrs,
-                            hostedSession: hosted,
-                            executionContext: f.workflow,
-                            git: createGitPort(),
-                            localCI: sessionMechanicalValidation,
-                            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
-                        },
+                        session: { assertLive: () => hosted.getManagedOperationCapability?.()?.assertLive() },
+                        bindPorts: () =>
+                            createEngineValidationArgs({
+                                planName: "one",
+                                planContent: plan.markdown,
+                                triageMeta: plan.attrs,
+                                hostedSession: hosted,
+                                executionContext: f.workflow,
+                                git: createGitPort(),
+                                localCI: sessionMechanicalValidation,
+                                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                            }),
                     },
                 });
                 equal(outcome.kind, "verified", JSON.stringify(outcome));

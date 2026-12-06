@@ -31,13 +31,13 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { executePlan } from "./plan-executor.ts";
-import { runValidationAttempt } from "./validation-supervisor.ts";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { createEngineValidationArgs } from "./validation.ts";
-import { resolvePhaseContext } from "./validation-context.ts";
-import { runPublicationPhase } from "./validation-publication.ts";
+import { resolvePhaseContext } from "@runwield/workflow/validation-context";
+import { runPublicationPhase } from "@runwield/workflow/validation-publication";
 import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -1006,6 +1006,32 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                         "package implementation\n",
                     );
                     await rejects(fs.access(join(result.executionContext!.executionCwd!, "docs/plans/one.md")));
+                    let bindings = 0;
+                    const runtime = {
+                        kind: "core" as const,
+                        session: { assertLive: () => session.getManagedOperationCapability?.()?.assertLive() },
+                        bindPorts: () => {
+                            bindings++;
+                            return createEngineValidationArgs({
+                                planName: "one",
+                                hostedSession: session,
+                                planContent: "",
+                                triageMeta: {},
+                                git: createGitPort(),
+                                localCI: sessionMechanicalValidation,
+                                workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                            });
+                        },
+                    };
+                    const rejectedClaim = await runValidationAttempt({
+                        projectRoot,
+                        planName: "one",
+                        expectedPlanId: parent.metadata.planId,
+                        runtime,
+                    });
+                    equal(rejectedClaim.kind, "paused");
+                    equal(rejectedClaim.recovery?.code, "validation_operation_interrupted");
+                    equal(bindings, 0);
                     const input = current.metadata.workflow!.attempt!.input;
                     await fs.writeFile(join(p.path, "context.md"), "# Later child edit\n");
                     await fs.writeFile(join(parent.path, "context.md"), "# Later parent edit\n");
@@ -1041,25 +1067,8 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                         ).acceptCompletion({}),
                         /changed/,
                     );
-                    await rejects(
-                        runValidationAttempt({
-                            projectRoot,
-                            planName: "one",
-                            runtime: {
-                                kind: "core",
-                                args: {
-                                    planName: "one",
-                                    hostedSession: session,
-                                    planContent: "",
-                                    triageMeta: {},
-                                    git: createGitPort(),
-                                    localCI: sessionMechanicalValidation,
-                                    workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                                },
-                            },
-                        }),
-                        /documents changed/,
-                    );
+                    await rejects(runValidationAttempt({ projectRoot, planName: "one", runtime }), /documents changed/);
+                    equal(bindings, 0);
                     equal((await read(identity)).metadata.controller.verifiedAt, null);
                     await git(projectRoot, ["worktree", "remove", "--force", result.executionContext!.executionCwd!]);
                 },

@@ -91,11 +91,10 @@ Resources owns the [native HTTP listener](runwield-package-architecture/native-h
 commands, the native Agent MCP bridge, and package smoke checks import its public entry point.
 
 Pi-AI owns model selection for an invocation. Session Runtime owns native Session persistence and live transport.
-Its native hosts still import root code for Pi Session construction, agent switching, validation and execution
-composition, and Plan lifecycle operations. Workflow still imports root validation, execution start, publication
-composition, and Plan lifecycle code. ACP has zero direct references to root `src/`, and its dependency on Session
-Runtime still reaches root code. Moving the remaining implementations to their owners makes full independence checks
-possible for Workflow, Session Runtime, and ACP. [Invocation model selection](#invocation-model-selection) ·
+Its native hosts still import root code for Pi Session construction and agent switching. Workflow's validation,
+execution start, and publication entry points run from packages. ACP imports Session Runtime, whose native hosts
+still reach root code. Moving the remaining native host implementations to their owners makes full independence
+checks possible for Session Runtime and ACP. [Invocation model selection](#invocation-model-selection) ·
 [Live Session transport](runwield-package-architecture/session-live-transport.md) ·
 [Workflow host binding](../../packages/workflow/project-host.ts) · [ACP connections](#acp-connections)
 
@@ -861,7 +860,7 @@ A client opens a Workflow for the selected Plan in its Project. Starting or resu
 | Tool adapters and Session runners | Publish, claim, wait for and settle typed reports through a Session-bound queue. An accepted root report stays in the existing Session outbox until settled. Isolated agent reports keep their invocation scope. |
 | Publication and recovery | Open the publication attempt in its Project to prepare copies, advance with evidence, reconcile or finish cleanup. Plans supplies the frozen documents. Workflow owns the publication transition and its receipt. |
 
-The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. The validation engine and Session execution still use runtime code under `src/`. The independence pass moves those implementations to their owners. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
+The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. Workflow owns the validation engine and execution start. Session Runtime owns native Plan execution, and the application binds the interactive Session ports. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
 
 ### Project-bound Workflow contract
 
@@ -1011,8 +1010,8 @@ application code or Session Runtime. The execution, setup, and Session interacti
 ### Validation contract
 
 Workflow owns validation admission and process claims, checkpoint settlement and repair receipts, phase inputs,
-progress, and host evidence checks. The application composes the phase loop and the live Session adapter. Plans owns
-the saved checkpoint and decisions. [Validation attempt ownership](runwield-package-architecture/workflow-validation.md#validation-attempt-ownership) · [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
+progress, host evidence checks, and the phase loop. The application supplies the live Session ports after Workflow
+claims an attempt. Workflow also runs saved host turns without a Session. Plans owns the saved checkpoint and decisions. [Validation attempt ownership](runwield-package-architecture/workflow-validation.md#validation-attempt-ownership) · [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
 
 ### Review and delivery reports
 

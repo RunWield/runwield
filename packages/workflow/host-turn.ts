@@ -24,7 +24,7 @@ import {
     requireDisplayedPlan,
 } from "./host-checkpoint-evidence.ts";
 import { validationRecovery } from "./validation-recovery.ts";
-import { runValidationAttempt } from "../../src/shared/workflow/validation-supervisor.ts";
+import { runValidationAttempt } from "./validation-supervisor.ts";
 import { tryCleanupConfirmedPublication } from "./publication-machine.ts";
 import { isPublicationCleanupPending } from "./publication-attempt.ts";
 import type { WorkflowLocation } from "./workflow-source.ts";

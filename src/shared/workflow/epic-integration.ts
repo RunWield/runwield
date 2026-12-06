@@ -39,7 +39,7 @@ import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstre
 import { inspectTargetCommit, inspectTargetCommits } from "@runwield/project-runtime/publication-git";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { getCodeReviewMode } from "../settings.ts";
+import { getCodeReviewMode } from "@runwield/workflow/review-settings";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
 import type { HostedSession } from "@runwield/session-runtime/host";
@@ -65,7 +65,7 @@ import type { ReviewLedger, EpicIntegrationReviewState } from "@runwield/plans/c
 import { readEpicIntegrationReview } from "../../plan-store/index.ts";
 import { PlanAccessMismatchError, StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
-import { formatCodeReviewAnnotations, normalizeHumanReview } from "./validation-human-review.ts";
+import { formatCodeReviewAnnotations, normalizeHumanReview } from "@runwield/workflow/validation-human-review";
 import type {
     EpicContinuationResolution,
     ReviewerRoundMode,
@@ -74,7 +74,7 @@ import type {
     ValidationReviewOutcome,
 } from "@runwield/workflow/host-contract";
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
-import { type ValidationSessionPort } from "./validation-types.ts";
+import { type LiveValidationSessionPort as ValidationSessionPort } from "@runwield/workflow/validation-types";
 
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 

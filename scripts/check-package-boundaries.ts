@@ -804,6 +804,27 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     ]);
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
+    const workflowValidationExecution = new Set(
+        workflow &&
+            [
+                "epic-continuation.ts",
+                "host-turn.ts",
+                "isolated-publication.ts",
+                "project-context-publication.ts",
+                "publication-lifecycle.ts",
+                "review-settings.ts",
+                "validation-context.ts",
+                "validation-engine.ts",
+                "validation-human-review.ts",
+                "validation-mechanical.ts",
+                "validation-merge-repair.ts",
+                "validation-publication.ts",
+                "validation-semantic.ts",
+                "validation-state-errors.ts",
+                "validation-supervisor.ts",
+                "validation-types.ts",
+            ].map((file) => join(workflow.directory, file)),
+    );
     const plans = byName.get("@runwield/plans");
     const projectRuntime = byName.get("@runwield/project-runtime");
     const executionEvidenceFiles = new Set([
@@ -1346,10 +1367,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 }
                 if (
                     workflow &&
-                    destinations.some((destination) =>
-                        ["validation-attempt.ts", "validation-lifecycle.ts"].some(
-                            (entry) => destination === join(workflow.directory, entry),
-                        ),
+                    destinations.some(
+                        (destination) =>
+                            workflowValidationExecution.has(destination) ||
+                            ["validation-attempt.ts", "validation-lifecycle.ts"].some(
+                                (entry) => destination === join(workflow.directory, entry),
+                            ),
                     )
                 ) {
                     nativeImports.push({
@@ -1813,12 +1836,20 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "validation-lifecycle.ts",
                     "validation-recovery.ts",
                 ].map((entry) => join(boundary.directory, entry));
+                const workerEntries = ["checkout.ts", "project-host.ts", "legacy-checkout.ts"].map((entry) =>
+                    join(boundary.directory, entry),
+                );
+                const validationExecutionFiles = files.filter(
+                    (file) => workflowValidationExecution.has(file) || isTestFile(file),
+                );
                 return [
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
                         boundary,
-                        files.filter((file) => independentEntries.includes(file)),
+                        files.filter(
+                            (file) => independentEntries.includes(file) || validationExecutionFiles.includes(file),
+                        ),
                         fileDependencies,
                     ),
                     ...(session
@@ -1828,7 +1859,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               boundary,
                               files.filter(
                                   (file) =>
+                                      workerEntries.includes(file) ||
                                       workflowMetricsFiles.has(file) ||
+                                      validationExecutionFiles.includes(file) ||
                                       file === join(boundary.directory, "implementation-checkpoint.ts") ||
                                       file === workflowPlanActions ||
                                       file === workflowValidationComposition ||
@@ -1855,9 +1888,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         boundary,
                         files.filter((file) => file === workflowCheckout),
                         fileDependencies,
-                        (target) =>
-                            target !== join(boundary.directory, "project-host.ts") &&
-                            target !== join(boundary.directory, "legacy-checkout.ts"),
                     ),
                 ];
             }

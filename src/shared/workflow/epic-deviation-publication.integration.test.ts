@@ -19,8 +19,8 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { createEngineValidationArgs } from "./validation.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { resolvePhaseContext } from "./validation-context.ts";
-import { runPublicationPhase } from "./validation-publication.ts";
+import { resolvePhaseContext } from "@runwield/workflow/validation-context";
+import { runPublicationPhase } from "@runwield/workflow/validation-publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 // Both sync boundaries must run through the real publication phase, not a test-side sync call.

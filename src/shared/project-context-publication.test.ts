@@ -14,8 +14,11 @@ import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helper
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { ensureRunWieldOwnedGitignoreBlock, RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
-import { prepareProjectContextPublication, settleProjectContextPublication } from "./project-context-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
+import {
+    prepareProjectContextPublication,
+    settleProjectContextPublication,
+} from "@runwield/workflow/project-context-publication";
 
 async function fixture(tracked: boolean, staged: boolean) {
     const root = await makeRepo();

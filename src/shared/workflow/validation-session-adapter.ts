@@ -18,13 +18,13 @@ import {
     sessionValidationFeedback,
     type ReviewerInput,
 } from "@runwield/session-runtime/validation-feedback";
-import { clearValidationPosition, rememberValidationPosition } from "./validation-position.ts";
+import { clearValidationPosition, rememberValidationPosition } from "@runwield/session-runtime/validation-position";
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
 import {
     runAgentUntilWorkflowEvent,
     type IsolatedAgentSessionPort,
 } from "@runwield/session-runtime/agent-workflow-step";
-import { logValidationFailure } from "./validation-state-errors.ts";
+import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getLockHostname } from "@runwield/resources/locks";
@@ -39,8 +39,9 @@ import {
     type IndependentRepairTurnRequest,
     type IsolatedAgentSessionOutcome,
     type IsolatedAgentSessionRequest,
+    type ValidationSessionPort,
 } from "@runwield/workflow/host-contract";
-import { type ValidationSessionPort } from "./validation-types.ts";
+import type { LiveValidationInteractionMetadata } from "@runwield/workflow/validation-types";
 import {
     validationRecovery,
     type ProviderErrorKind,
@@ -358,7 +359,7 @@ export function createValidationSessionPort(
         semanticReviewPort?: SemanticReviewPort;
         reviewerInput?: ReviewerInput;
     } = {},
-): ValidationSessionPort {
+): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = hostedValidationAgents.reviewer.forValidationRequest(
         hostedSession,

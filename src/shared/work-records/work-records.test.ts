@@ -20,7 +20,7 @@ import {
 import { holdPlanFixtureCatalogLock, seedPlan, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { tree } from "../testing/plan-package-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
+import { syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { captureForegroundProcess } from "@runwield/resources/process";

@@ -448,7 +448,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutPlanUpdates]: ["assertDefinitionChanges", "savePlanProse", "updatePlanFrontMatter"],
         [checkoutPlanSubmission]: ["saveCheckoutSubmissionDefinition"],
         [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
-        "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
+        "packages/plans/epic-review-context.ts": ["writePlanMarkdownWithRevisionLocked"],
         [checkoutLifecycleEvents]: [
             "prepareControllerMetadata",
             "updatePlanFrontMatter",
@@ -578,7 +578,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/plan-store/artifacts.test.ts": ["workflowEpicArtifacts"],
         "src/shared/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
         "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
+        "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
         "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
         "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
@@ -693,7 +693,7 @@ const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
     "packages/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
+    "packages/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
     "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
     "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
     "src/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
@@ -1123,6 +1123,7 @@ function isCollaborationLockImport(file: string, specifier: ts.Node): boolean {
     return bindings.elements.every((member) => {
         const name = (member.propertyName ?? member.name).text;
         if (uiImports) return uiImports.includes(name);
+        if (file === "packages/plans/epic-review-context.ts") return name === "SharedPlanLockError";
         if (name === "COLLABORATION_LOCK_BYPASS") return collaborationBypassCallers.has(file);
         return qualified || (ownerMember(file) && !isTestCaller(file));
     });
@@ -1858,9 +1859,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (
-            ["src/shared/workflow/validation-supervisor.ts", "packages/workflow/validation-attempt.ts"].includes(
-                file,
-            ) &&
+            ["packages/workflow/validation-supervisor.ts", "packages/workflow/validation-attempt.ts"].includes(file) &&
             target === "src/cmd/plans/doctor.ts"
         ) {
             violations.push({

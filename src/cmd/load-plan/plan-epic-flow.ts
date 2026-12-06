@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { epicChildOrderProblem } from "../../shared/workflow/epic-child-order.ts";
+import { epicChildOrderProblem } from "@runwield/workflow/epic-child-order";
 import {
     isSequencePlan,
     projectPlanType,

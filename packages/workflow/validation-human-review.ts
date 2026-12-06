@@ -1,26 +1,26 @@
-import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
-import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { readDeliveryEvidence, recordDeliveryEvidence } from "./delivery-evidence.ts";
 /**
- * @module shared/workflow/validation-human-review
+ * @module workflow/validation-human-review
  * The Code Review phase: asking the user to review the diff, handling
  * approval/feedback/closed-window, and persisting the review metadata.
  */
 
-import { getCodeReviewMode, getGuidedReviewMode } from "../settings.ts";
+import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 import { agentRegistry } from "@runwield/agents";
 import { recordPlanHumanReview } from "@runwield/plans/checkout-transitions";
-import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwield/workflow/host-contract";
-import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
+import type { CodeReviewAnnotation, ValidationInteractionResponse } from "./host-contract.ts";
+import { ValidationInteractionTypes } from "./decisions.ts";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
-import type { UserActionPause } from "@runwield/workflow/decisions";
+import type { UserActionPause } from "./decisions.ts";
 import { getPlanAttrs, readSemanticRoundState } from "./validation-context.ts";
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics } from "./metrics.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { emitProgress } from "@runwield/workflow/validation-feedback";
-import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
+import { emitProgress } from "./validation-feedback.ts";
+import { pauseForUserAction, requestInteraction } from "./interactions.ts";
 import { dispatchReviewConversationTurn, dispatchReviewFeedbackRepair } from "./validation-semantic.ts";
-import { buildValidationUserMessage } from "@runwield/workflow/decisions";
+import { buildValidationUserMessage } from "./decisions.ts";
 
 type HumanReviewAnnotations = CodeReviewAnnotation[];
 

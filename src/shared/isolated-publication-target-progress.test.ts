@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { join } from "node:path";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
 
 for (const targetChange of ["advanced", "rewritten"] as const) {
@@ -71,7 +71,7 @@ for (const targetChange of ["advanced", "rewritten"] as const) {
                 const result = await publish();
                 assert(verified);
                 assertEquals(result.publicationCommit, publishedCommit);
-                assert(publishedCommit !== await git(remote, ["rev-parse", "main"]));
+                assert(publishedCommit !== (await git(remote, ["rev-parse", "main"])));
                 await git(remote, ["merge-base", "--is-ancestor", publishedCommit, "main"]);
             } else {
                 await assertRejects(publish, Error, "did not retain the completed publication");

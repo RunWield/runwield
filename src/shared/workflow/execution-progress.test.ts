@@ -38,7 +38,7 @@ import { runInitCommand } from "../../cmd/init/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { recordTutorialContext } from "@runwield/session-runtime/transcript";
 import { createInitialTutorialContext } from "../../ui/tui/onboarding-content.ts";
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 import { type PlanFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { seedPlan as savePlan } from "../testing/plan-state-fixture.ts";

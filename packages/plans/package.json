@@ -50,6 +50,7 @@
         "./checkout-access-host": "./checkout-access-host.ts",
         "./project-workflow-access": "./project-workflow-access.ts",
         "./retained-plan-location": "./retained-plan-location.ts",
+        "./epic-review-context": "./epic-review-context.ts",
         "./workflow-epic-artifacts": "./workflow-epic-artifacts.ts",
         "./project-plan-authoring": "./project-plan-authoring.ts",
         "./project-plan-documents": "./project-plan-documents.ts",

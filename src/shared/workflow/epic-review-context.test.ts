@@ -9,8 +9,12 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { dirname, join } from "node:path";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { withIntegrationNotes } from "../../plan-store/epic-context.ts";
-import { loadEpicReviewContext, recordIntegrationNotes, syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
+import {
+    loadEpicReviewContext,
+    recordIntegrationNotes,
+    syncEpicChildPlanDeviations,
+    withIntegrationNotes,
+} from "@runwield/plans/epic-review-context";
 
 type PlanFixtureAttribute = string | number | string[];
 type PlanFixtureAttributes = Record<string, PlanFixtureAttribute>;

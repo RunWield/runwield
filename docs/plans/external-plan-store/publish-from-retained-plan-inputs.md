@@ -6,7 +6,7 @@ complexity: "HIGH"
 affectedPaths:
     - "src/shared/plan-package-store.ts"
     - "src/shared/workflow/package-workflow.ts"
-    - "src/shared/workflow/validation-supervisor.ts"
+    - "packages/workflow/validation-supervisor.ts"
     - "src/shared/workflow/plan-lifecycle.js"
     - "src/shared/workflow/publication-machine.ts"
     - "src/shared/workflow/publication-attempt.ts"
@@ -160,7 +160,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `src/shared/plan-package-store.ts` and `src/shared/workflow/package-workflow.ts` — retained publication manifest,
   strict references, final metadata settlement and evidence-based release of the owner-wide attempt.
-- `src/shared/workflow/validation-supervisor.ts`, `plan-lifecycle.js`, `validation-publication.ts` and
+- `packages/workflow/validation-supervisor.ts`, `plan-lifecycle.js`, `validation-publication.ts` and
   `publication-revalidation.ts` — replace the package stop with the existing validation/delivery flow and preserve
   package context across continuation, repair and code revalidation.
 - `src/shared/workflow/publication-attempt.ts`, `publication-machine.ts` and `publication-receipt.ts` — explicit input

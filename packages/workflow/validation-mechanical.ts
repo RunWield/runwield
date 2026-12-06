@@ -1,31 +1,31 @@
-import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { recordDeliveryEvidence } from "./delivery-evidence.ts";
 /**
- * @module shared/workflow/validation-mechanical
+ * @module workflow/validation-mechanical
  * Repository CI and the repair loop that returns failures to the execution Agent.
  */
 
-import { workflowMetrics } from "@runwield/workflow/metrics";
+import { workflowMetrics } from "./metrics.ts";
 import { agentRegistry } from "@runwield/agents";
 
-import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
+import type { AgentTurnOutcome, ValidationLocalCIResult } from "./host-contract.ts";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
-import type { UserActionPause } from "@runwield/workflow/decisions";
+import type { UserActionPause } from "./decisions.ts";
 import { getProjectRoot, preserveValidationContinuationState, resolvePhaseContext } from "./validation-context.ts";
-import { CI_REPAIR_CYCLES, readCiAttempts } from "@runwield/workflow/decisions";
-import type { UserActionOption } from "@runwield/workflow/decisions";
-import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "@runwield/workflow/validation-feedback";
-import { pauseForUserAction, requestInteraction } from "@runwield/workflow/interactions";
-import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
-import { buildValidationUserMessage, candidateIdentity } from "@runwield/workflow/decisions";
-import { validationRecovery } from "@runwield/workflow/validation-recovery";
+import { CI_REPAIR_CYCLES, readCiAttempts } from "./decisions.ts";
+import type { UserActionOption } from "./decisions.ts";
+import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "./validation-feedback.ts";
+import { pauseForUserAction, requestInteraction } from "./interactions.ts";
+import { ValidationInteractionTypes } from "./decisions.ts";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
+import { buildValidationUserMessage, candidateIdentity } from "./decisions.ts";
+import { validationRecovery } from "./validation-recovery.ts";
 
 import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { workflowValidationCommand } from "@runwield/workflow/validation-command";
-import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
+import { workflowValidationCommand } from "./validation-command.ts";
+import { ValidationHostShutdown } from "./host-contract.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 

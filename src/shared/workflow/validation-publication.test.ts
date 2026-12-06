@@ -19,7 +19,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { createTestWorktreeAttempt, git, makeRepo } from "../worktree-test-helpers.ts";
@@ -31,7 +31,7 @@ import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
-import { buildVerifiedResult } from "./validation-publication.ts";
+import { buildVerifiedResult } from "@runwield/workflow/validation-publication";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
@@ -41,7 +41,7 @@ import {
     annotatePublicationStage,
     normalizePublicationFailure,
     publicationFailureNeedsUserAction,
-} from "./validation-merge-repair.ts";
+} from "@runwield/workflow/validation-merge-repair";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 function decidePublicationFailure(kind: GitPublicationErrorKind) {
@@ -95,7 +95,10 @@ test("publication maps local merge conflicts to correction and protected-branch 
     );
 
     assertEquals(validationRecovery.publicationFailureKind("policy_violation"), "policy_violation");
-    assertEquals(decidePublicationFailure(validationRecovery.publicationFailureKind("policy_violation")).action, "halt");
+    assertEquals(
+        decidePublicationFailure(validationRecovery.publicationFailureKind("policy_violation")).action,
+        "halt",
+    );
 });
 
 test("publication offers Retry only when the user can change the outcome", () => {
