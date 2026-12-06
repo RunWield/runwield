@@ -128,8 +128,11 @@ export async function readImportedExecutionPlan(
     identity: ProjectIdentity,
     selected: LoadedPlanPackage,
 ): Promise<PlanTextLoaded | undefined> {
-    const reference = selected.metadata.references.legacyImport;
-    if (!reference || selected.metadata.workflow?.legacySettlement) return undefined;
+    const { references, workflow, archive } = selected.metadata;
+    const reference = references.legacyImport;
+    // An archived package owns its own document; the original execution
+    // checkout may have archived or removed its copy since import.
+    if (!reference || workflow?.legacySettlement || (archive && !archive.restoredAt)) return undefined;
     const retained = await readPlanImportEvidence(identity, reference);
     if (!retained.attempts.length) return undefined;
     if (retained.repositoryId !== identity.repositoryId)
