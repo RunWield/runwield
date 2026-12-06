@@ -1,8 +1,8 @@
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import { checkBashCommand, describeBashAllowedCommands } from "../shared/bash-command-policy.ts";
-import type { BashAllowedCommands } from "../shared/bash-command-policy.ts";
+import { checkBashCommand, describeBashAllowedCommands } from "@runwield/parsing/bash-command-policy";
+import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 
 const backgroundTask = toolRegistry.get("background_task");
 

@@ -13,7 +13,7 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import type { ExtensionToolContext, EditToolDetails } from "@earendil-works/pi-coding-agent";
 import { validateToolArguments, type TextContent } from "@earendil-works/pi-ai";
-import { createSingleEditToolDefinition } from "../edit.ts";
+import { createSingleEditToolDefinition } from "@runwield/session-runtime/host/native-file-shell-tools";
 
 type EditTool = ReturnType<typeof createSingleEditToolDefinition>;
 

@@ -13,13 +13,20 @@ import {
 import {
     createRunWieldReadToolDefinition,
     type DisplayImage,
-    type ReadToolArgs,
-    type ToolContentPart,
-} from "../read.ts";
+} from "@runwield/session-runtime/host/native-file-shell-tools";
 
 initTheme();
 
 type ReadTool = ReturnType<typeof createRunWieldReadToolDefinition>;
+
+type ReadToolArgs = Parameters<ReadTool["execute"]>[1];
+
+interface ToolContentPart {
+    type?: string;
+    text?: string;
+    data?: string;
+    mimeType?: string;
+}
 
 interface FixtureReadDetails {
     blocked?: boolean;

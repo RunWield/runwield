@@ -5,7 +5,7 @@ import {
     describeBashAllowedCommands,
     intersectBashAllowedCommands,
     normalizeBashAllowedCommands,
-} from "./bash-command-policy.ts";
+} from "@runwield/parsing/bash-command-policy";
 
 const inspection = [
     "git status",

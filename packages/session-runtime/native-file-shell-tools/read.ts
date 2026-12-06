@@ -1,12 +1,10 @@
-import { open as fsOpen, readFile as fsReadFile } from "node:fs/promises";
 /**
- * @module tools/read
- *
  * Wraps the pi-coding-agent `read` tool with RunWield presentation safety so
  * binary/control-byte text does not get projected into terminal output.
  */
 
-import { createReadToolDefinition, type ReadToolDetails } from "@earendil-works/pi-coding-agent";
+import { open as fsOpen, readFile as fsReadFile } from "node:fs/promises";
+import { createReadToolDefinition, type ReadToolDetails, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Buffer } from "node:buffer";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -16,7 +14,7 @@ const BINARY_DISPLAY_SAMPLE_BYTES = 8192;
 const BINARY_DISPLAY_SUPPRESSED_DETAIL = "binary_display_suppressed";
 const binaryDisplayResults = new WeakSet<ToolResult>();
 
-export interface ToolContentPart {
+interface ToolContentPart {
     type?: string;
     text?: string;
     data?: string;
@@ -28,17 +26,17 @@ export interface DisplayImage {
     mimeType: string;
 }
 
-interface ToolResultDetails extends ReadToolDetails {
+export interface RunWieldReadDetails extends ReadToolDetails {
     runwieldDisplay?: string;
     runwieldDisplayImages?: DisplayImage[];
 }
 
 interface ToolResult {
     content?: ToolContentPart[];
-    details?: ToolResultDetails;
+    details?: RunWieldReadDetails;
 }
 
-export interface ReadToolArgs {
+interface ReadToolArgs {
     path?: string;
     file_path?: string;
 }
@@ -52,16 +50,16 @@ function containsUnsafeDisplayText(text: string): boolean {
     return false;
 }
 
-function getResultContent(result: unknown): ToolContentPart[] {
-    const content = (result as ToolResult | undefined)?.content;
+function getResultContent(result: ToolResult): ToolContentPart[] {
+    const content = result?.content;
     return Array.isArray(content) ? content : [];
 }
 
-function resultHasImageContent(result: unknown): boolean {
+function resultHasImageContent(result: ToolResult): boolean {
     return getResultContent(result).some((part) => part?.type === "image");
 }
 
-function resultLooksUnsafeForDisplay(result: unknown): boolean {
+function resultLooksUnsafeForDisplay(result: ToolResult): boolean {
     for (const part of getResultContent(result)) {
         if (part?.type === "text" && typeof part.text === "string" && containsUnsafeDisplayText(part.text)) {
             return true;
@@ -70,15 +68,14 @@ function resultLooksUnsafeForDisplay(result: unknown): boolean {
     return false;
 }
 
-function resultHasBinaryDisplaySuppression(result: unknown): boolean {
-    return (result as ToolResult | undefined)?.details?.runwieldDisplay === BINARY_DISPLAY_SUPPRESSED_DETAIL;
+function resultHasBinaryDisplaySuppression(result: ToolResult): boolean {
+    return result?.details?.runwieldDisplay === BINARY_DISPLAY_SUPPRESSED_DETAIL;
 }
 
-function markBinaryDisplaySuppressed(result: unknown) {
+function markBinaryDisplaySuppressed(result: ToolResult) {
     if (typeof result !== "object" || result === null) return;
-    const toolResult = result as ToolResult;
-    toolResult.details = {
-        ...(toolResult.details || {}),
+    result.details = {
+        ...(result.details || {}),
         runwieldDisplay: BINARY_DISPLAY_SUPPRESSED_DETAIL,
     };
     binaryDisplayResults.add(result);
@@ -111,9 +108,8 @@ async function readDisplaySampleBytes(absolutePath: string): Promise<Uint8Array>
     }
 }
 
-function readToolPath(args: unknown): string | undefined {
-    const readArgs = args as ReadToolArgs | undefined;
-    return readArgs?.path ?? readArgs?.file_path;
+function readToolPath(args: ReadToolArgs): string | undefined {
+    return args?.path ?? args?.file_path;
 }
 
 function normalizeReadToolPath(path: string): string {
@@ -125,7 +121,7 @@ function resolveReadToolPath(cwd: string, path: string): string {
     return isAbsolute(normalizedPath) ? normalizedPath : resolvePath(cwd, normalizedPath);
 }
 
-async function fileLooksBinaryForDisplay(cwd: string, args: unknown): Promise<boolean> {
+async function fileLooksBinaryForDisplay(cwd: string, args: ReadToolArgs): Promise<boolean> {
     const path = readToolPath(args);
     if (typeof path !== "string" || path.length === 0) return false;
 
@@ -137,7 +133,7 @@ async function fileLooksBinaryForDisplay(cwd: string, args: unknown): Promise<bo
     }
 }
 
-async function readDisplayImage(cwd: string, args: unknown): Promise<DisplayImage | null> {
+async function readDisplayImage(cwd: string, args: ReadToolArgs): Promise<DisplayImage | null> {
     const path = readToolPath(args);
     if (typeof path !== "string" || path.length === 0) return null;
 
@@ -150,21 +146,25 @@ async function readDisplayImage(cwd: string, args: unknown): Promise<DisplayImag
     }
 }
 
-function attachImageContent(result: unknown, image: DisplayImage) {
+function attachImageContent(result: ToolResult, image: DisplayImage) {
     if (typeof result !== "object" || result === null) return;
-    const toolResult = result as ToolResult;
-    toolResult.details = {
-        ...(toolResult.details || {}),
+    result.details = {
+        ...(result.details || {}),
         runwieldDisplayImages: [image],
     };
-    if (!Array.isArray(toolResult.content)) toolResult.content = [];
-    if (!resultHasImageContent(toolResult)) {
-        toolResult.content.push({ type: "image", data: image.base64, mimeType: image.mimeType });
+    if (!Array.isArray(result.content)) result.content = [];
+    if (!resultHasImageContent(result)) {
+        result.content.push({ type: "image", data: image.base64, mimeType: image.mimeType });
     }
 }
 
-export function createRunWieldReadToolDefinition(cwd: string) {
-    const original = createReadToolDefinition(cwd);
+export type RunWieldReadToolDefinition = ToolDefinition<
+    ReturnType<typeof createReadToolDefinition>["parameters"],
+    RunWieldReadDetails | undefined
+>;
+
+export function createRunWieldReadToolDefinition(cwd: string): RunWieldReadToolDefinition {
+    const original: RunWieldReadToolDefinition = createReadToolDefinition(cwd);
     const originalExecute = original.execute;
     const originalRenderResult = original.renderResult;
     const tool = original;
@@ -202,9 +202,3 @@ export function createRunWieldReadToolDefinition(cwd: string) {
 
     return tool;
 }
-
-export const __test = {
-    containsUnsafeDisplayText,
-    resultLooksUnsafeForDisplay,
-    resultHasBinaryDisplaySuppression,
-};

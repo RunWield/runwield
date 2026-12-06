@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { assertExists, assertThrows } from "../../testing/assertions.ts";
-import { checkBashCommand, intersectBashAllowedCommands } from "../bash-command-policy.ts";
+import { checkBashCommand, intersectBashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import { agentRegistry } from "@runwield/agents";
 
 test("read delegates can inspect GitHub and GitLab without forge mutation commands", async () => {

@@ -619,6 +619,32 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             "extensions/snip/leading-simple-command",
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
+    const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
+    const relocatedToolFiles = [
+        {
+            paths: ["read", "grep", "edit", "docs-file-tools", "bash"].map((tool) => `tools/${tool}`),
+            entry: nativeFileShellEntry,
+            ownerPath: "packages/session-runtime/native-file-shell-tools.ts",
+        },
+        {
+            paths: ["shared/bash-command-policy"],
+            entry: "@runwield/parsing/bash-command-policy",
+            ownerPath: "packages/parsing/bash-command-policy.ts",
+        },
+        {
+            paths: ["shared/windows-bash"],
+            entry: "@runwield/resources/windows-bash",
+            ownerPath: "packages/resources/windows-bash.ts",
+        },
+    ];
+    const retiredToolPaths = new Map(
+        relocatedToolFiles.flatMap(({ paths, entry }) =>
+            paths.flatMap((file) => ["", ".ts", ".js"].map((extension) => [join(rootSource, file + extension), entry])),
+        ),
+    );
+    const toolPackageEntries = new Map(
+        relocatedToolFiles.map(({ ownerPath, entry }) => [join(root, ownerPath), entry]),
+    );
     const retiredClaudeCliPaths = new Set(
         [
             "external-cli-conversation",
@@ -672,6 +698,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const nativePiHookDirectory = session && join(session.directory, "native-pi-hooks");
     const isNativePiHookFile = (file: string) =>
         file === nativePiHookEntry || Boolean(nativePiHookDirectory && contains(nativePiHookDirectory, file));
+    const nativeFileShellEntryFile = session && join(session.directory, "native-file-shell-tools.ts");
+    const nativeFileShellDirectory = session && join(session.directory, "native-file-shell-tools");
+    const isNativeFileShellFile = (file: string) =>
+        file === nativeFileShellEntryFile ||
+        Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -851,6 +882,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     line,
                     message: "Use the Session Runtime native Pi hooks host entry.",
                 });
+            }
+            const toolPath = (direct && retiredToolPaths.get(direct)) || (actual && retiredToolPaths.get(actual));
+            const toolEntry = actual && toolPackageEntries.get(actual);
+            if (toolPath || (toolEntry && owner !== target && specifier.replace(/[?#].*$/, "") !== toolEntry)) {
+                diagnostics.push({ file, line, message: `Import from ${toolPath || toolEntry}.` });
             }
             if (
                 (direct && retiredWorkflowPromptPaths.has(direct)) ||
@@ -1090,6 +1126,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Built-in Pi hooks are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some(isNativeFileShellFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "File and Bash tool bindings are available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1214,6 +1257,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !nativeSystemPromptFiles.has(target) &&
                     !isNativeCapabilityFile(target) &&
                     !isNativePiHookFile(target) &&
+                    !isNativeFileShellFile(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1374,6 +1418,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         boundary,
                         files.filter((file) => isNativePiHookFile(file) && !isTestFile(file)),
                         runtimeDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativeFileShellFile),
+                        fileDependencies,
+                    ),
+                    ...[nativeFileShellEntryFile, nativeFileShellDirectory].flatMap((target) =>
+                        target
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  "native file and Bash tool bindings",
+                              )
+                            : [],
                     ),
                     ...[nativePiHookEntry, nativePiHookDirectory].flatMap((target) =>
                         target
