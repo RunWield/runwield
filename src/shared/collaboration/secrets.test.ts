@@ -126,7 +126,7 @@ test("different Plans retain their secret records across concurrent writer proce
             schemaVersion: SECRET_STORE_SCHEMA_VERSION,
             records: Object.fromEntries(deletedIds.map((planId) => [planId, { ...secretRecord(), planId }])),
         });
-        const moduleUrl = JSON.stringify(new URL("./secrets.ts", import.meta.url).href);
+        const moduleUrl = JSON.stringify(import.meta.resolve("@runwield/plans/testing/collaboration-secrets"));
         const reports = await Promise.all(
             writers.map((index) =>
                 captureForegroundProcess(process.execPath, {
