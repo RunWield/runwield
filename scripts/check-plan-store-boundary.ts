@@ -1083,7 +1083,7 @@ const retainedReviewWireOperations = [
 const retainedReviewTestImports: Record<string, string[]> = {
     "test-support/integration/plans/lifecycle-review.test.ts": retainedReviewWireOperations,
     "test-support/integration/plans/sequence-review-persistence.test.ts": ["serializePlanReviewVersion"],
-    "src/shared/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
+    "test-support/integration/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
     "test-support/integration/workflow/package-lifecycle-recovery.test.ts": [
         "restorePlanReviewVersion",
         "serializePlanReviewVersion",

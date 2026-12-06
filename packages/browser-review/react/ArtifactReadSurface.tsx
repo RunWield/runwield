@@ -13,7 +13,7 @@ import { useConfigValue } from "@plannotator/ui/config/index.ts";
 import { extractFrontmatter, parseMarkdownToBlocks } from "@plannotator/ui/utils/parser.ts";
 import { getUIPreferences, PLAN_WIDTH_OPTIONS } from "@plannotator/ui/utils/uiPreferences.ts";
 import { RunWieldPanelToggle, RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
-import { sessionArtifactKindLabel } from "../../../src/shared/session/session-sidebar.ts";
+import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
 import { WorkspaceHeaderActionsPortal } from "./WorkspaceHeaderActionsPortal.tsx";
 import "./plannotator.css";
 

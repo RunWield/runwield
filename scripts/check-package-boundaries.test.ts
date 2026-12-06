@@ -1055,7 +1055,7 @@ test("Session MCP admission stays outside the executable Workspace browser graph
     const mcp = "packages/session-runtime/mcp";
     const host = `${mcp}/host.ts`;
     const helper = "packages/session-runtime/mcp-relay-helper.ts";
-    const native = "src/shared/remote/entry.ts";
+    const native = "apps/cli/cmd/remote/entry.ts";
     const browser = `${workspace}/browser/session-commands.ts`;
     const browserHelper = "src/shared/session-mcp-browser-helper.ts";
     const route = `${workspace}/pages/session.astro`;

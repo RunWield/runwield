@@ -6,8 +6,8 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openFileSessionStore } from "../shared/session/file-session-store.ts";
-import { readSessionArtifact } from "../shared/session/read-session-artifact.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
+import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
 import { create, documents } from "../shared/testing/plan-package-fixture.ts";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { renamePlan } from "@runwield/plans/checkout-plan-rename";

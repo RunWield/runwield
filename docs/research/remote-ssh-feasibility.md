@@ -84,7 +84,7 @@ Official provider documentation confirms that remote browser login is not the sa
   [`helper execution`](../../packages/session-runtime/native-capabilities/helper-binary-exec.ts).
 - Working outside Git is already supported in parts of Core. A remote home directory is not inherently invalid, but
   Git-dependent workflows must retain their existing checks. Sources:
-  [`Session prompt tests`](../../src/shared/session/session-prompt.test.ts),
+  [`Session prompt tests`](../../test-support/integration/session/session-prompt.test.ts),
   [`execution start`](../../packages/workflow/execution-start.ts).
 
 ### Sessions, browser reviews, and disconnects
@@ -93,7 +93,7 @@ Official provider documentation confirms that remote browser login is not the sa
   ownership, but current project locators require local paths. The existing live socket explicitly assumes the same user
   and machine/container; it is not already a remote transport. Sources:
   [`local-root-session.ts`](../../packages/session-runtime/persistence/local-root-session.ts),
-  [`file-session-store.ts`](../../src/shared/session/file-session-store.ts),
+  [`file-session-store.ts`](../../packages/session-runtime/persistence/file-session-store.ts),
   [`live-session-connection.ts`](../../packages/session-runtime/live/connection.ts).
 - Reviews currently bind a server to machine-local loopback. Remote reviews need laptop access and must return decisions
   to the same Session. Sources: [`review server`](../../apps/workspace/server.ts),

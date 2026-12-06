@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { withMetricsExportFixture } from "../../src/testing/metrics-export-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { configureRemotePersonalResources } from "../../src/shared/remote/personal-resources.ts";
+import { configureRemotePersonalResources } from "../cli/cmd/remote/personal-resources.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 
 // Remote resources activate once for a process. Keep this contract in its own isolated file.

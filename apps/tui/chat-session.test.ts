@@ -29,7 +29,8 @@ import { createInteractiveTuiComposition } from "./interactive-tui-composition.t
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { ONBOARDING_TUTORIAL_REQUEST, ONBOARDING_WARNING } from "./onboarding-content.ts";
-import { persistThinkingLevel, setActiveModel } from "./chat-session.ts";
+import { setActiveSessionModel as setActiveModel } from "@runwield/session-runtime/model-selection";
+import { persistThinkingLevel } from "./chat-session.ts";
 
 async function waitForFolderConsent(terminal: VirtualTerminal): Promise<void> {
     const marker = "System or home folder detected. Continue?";
@@ -776,7 +777,7 @@ test("resuming a home Session from an ordinary cwd requires consent for the sele
 for (const explicit of [true, false]) {
     test(`multisegment ${explicit ? "explicit resume" : "implicit continue"} rejects a foreign execution segment`, async () => {
         await withRuntimeCommandFixture("segment-root-consent-", async ({ homeDir, projectRoot }) => {
-            const { openFileSessionStore } = await import("../../src/shared/session/file-session-store.ts");
+            const { openFileSessionStore } = await import("@runwield/session-runtime/persistence/file-store");
             const { getRunWieldSessionDir } = await import("@runwield/session-runtime/persistence/host");
             const { join } = await import("node:path");
             const runtime = createSessionRuntime();

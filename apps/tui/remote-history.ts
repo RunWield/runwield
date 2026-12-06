@@ -1,5 +1,5 @@
 import { Container, isViewportTUI, Key, matchesKey, ScrollView, Text, type TUI, VStack } from "@earendil-works/pi-tui";
-import type { SavedRemoteSession } from "../../src/shared/remote/laptop-session-control.ts";
+import type { SavedRemoteSession } from "../cli/cmd/remote/laptop-session-control.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
 import { createUiApi } from "./api.ts";

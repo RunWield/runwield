@@ -1,12 +1,12 @@
 import { projects } from "@runwield/projects";
 import process from "node:process";
-import type { RemoteConnectionViewConfig } from "../../src/shared/remote/supervisor.ts";
-import { readPrivateHeader } from "../../src/shared/remote/private-header.ts";
+import type { RemoteConnectionViewConfig } from "../cli/cmd/remote/supervisor.ts";
+import { readPrivateHeader } from "../cli/cmd/remote/private-header.ts";
 
 export interface RemoteInteractiveConfig {
     view: RemoteConnectionViewConfig;
     connection: import("@runwield/session-runtime/remote").RemoteSessionControlConnection;
-    resources: import("../../src/shared/remote/personal-resources.ts").RemotePersonalResources;
+    resources: import("../cli/cmd/remote/personal-resources.ts").RemotePersonalResources;
     cwd: string;
     memoryCollection: string;
     review: import("@runwield/browser-review/server/review-host").RemoteReviewHostConfig;
@@ -75,14 +75,14 @@ export async function runRemoteView(): Promise<void> {
         const { configureRemoteModelConnection } = await import("@runwield/pi-ai/models");
         clearModels = await configureRemoteModelConnection(config.connection);
         const { configureGuideRunner } = await import("@runwield/browser-review/routes/api/review-agent-handlers");
-        const { runRemoteGuideCommand } = await import("../../src/shared/remote/guide-runner.ts");
+        const { runRemoteGuideCommand } = await import("../cli/cmd/remote/guide-runner.ts");
         clearGuideRunner = configureGuideRunner(runRemoteGuideCommand);
         const tuiModule = await import("./tui.ts");
         stopTUI = tuiModule.stopTUI;
         for (const signal of signals) process.on(signal, end);
         process.chdir(config.cwd);
         const { RemoteSessionControl } = await import("@runwield/session-runtime/remote");
-        const { createRemoteBrowserPort } = await import("../../src/shared/remote/browser-bridge.ts");
+        const { createRemoteBrowserPort } = await import("../cli/cmd/remote/browser-bridge.ts");
         const { startInteractiveSession } = await import("./chat-session.ts");
         const browser = createRemoteBrowserPort(config.connection);
         // The supervisor pipes terminal input. Open the TUI before directory consent needs it.

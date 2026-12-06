@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { getCwd } from "../../constants.ts";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { openFileSessionStore } from "../session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";

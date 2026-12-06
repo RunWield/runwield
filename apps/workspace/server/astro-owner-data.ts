@@ -159,6 +159,6 @@ export async function loadOwnerSessionArtifact(projectId: string, runwieldSessio
         .listSessionArtifacts(runwieldSessionId)
         .find((candidate) => candidate.artifactId === artifactId);
     if (!artifact) throw new Error("Session artifact not found.");
-    const { readSessionArtifact } = await workspaceProjectArtifacts();
+    const { readSessionArtifact } = await import("@runwield/session-runtime/read-session-artifact");
     return await readSessionArtifact(root, artifact, { projectId, registry: store.projects });
 }

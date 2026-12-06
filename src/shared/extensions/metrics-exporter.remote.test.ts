@@ -12,7 +12,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { configureRemotePersonalResources } from "../remote/personal-resources.ts";
+import { configureRemotePersonalResources } from "../../../apps/cli/cmd/remote/personal-resources.ts";
 import { listInstalledMetricsExporters, resolveApprovedMetricsExporters } from "./metrics-exporter.ts";
 
 test("remote exporter inventory reads only laptop-verified package roots", async () => {

@@ -37,7 +37,10 @@ async function withClaudeTui(callback: (fixture: ClaudeTuiFixture) => Promise<vo
         await writeRuntimeExecutableFixture(
             join(binDir, "claude"),
             fileURLToPath(
-                new URL("../../src/shared/session/backends/claude-cli/testing/fake-claude-mcp-client.ts", import.meta.url),
+                new URL(
+                    "../../test-support/integration/session/backends/claude-cli/testing/fake-claude-mcp-client.ts",
+                    import.meta.url,
+                ),
             ),
         );
         await writeFile(logPath, "");

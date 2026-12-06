@@ -15,7 +15,7 @@ import { assertEquals } from "../../assertions.ts";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
-import { openFileSessionStore } from "../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
-import { createRemoteBrowserPort } from "../../src/shared/remote/browser-bridge.ts";
+import { createRemoteBrowserPort } from "../cli/cmd/remote/browser-bridge.ts";
 import { createChatView } from "./chat-view.ts";
 import { RunWieldTui } from "./tui.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
@@ -12,10 +12,10 @@ import { assertEquals, assertStringIncludes } from "../../src/testing/assertions
 import { delimiter, join } from "node:path";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { listProjectsFromDisk, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 
-import { startRemoteControlService } from "../../src/shared/remote/control.ts";
+import { startRemoteControlService } from "../cli/cmd/remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

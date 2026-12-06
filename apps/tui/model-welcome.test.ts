@@ -12,7 +12,7 @@ import {
 } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { getConfiguredModelAvailability, getSelectedDefaultModelAvailability } from "./model-welcome.ts";
+import { getConfiguredModelAvailability, getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
 import {
     createInteractiveCompositionHarness,
     type InteractiveCompositionHarness,

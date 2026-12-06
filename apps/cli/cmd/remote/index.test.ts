@@ -279,7 +279,6 @@ tee "$SSH_LOG.json" | /bin/sh -c "$4"
                   }
                 : {}),
             [fromFileUrl(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-            [fromFileUrl(new URL("../../../../packages/resources/version.ts", import.meta.url))]: version,
         };
         await fsWriteFile(
             preload,
@@ -292,7 +291,11 @@ globalThis.fetch = (input, init) => String(input).startsWith("https://github.com
     ? Promise.resolve(new Response("Unpublished release", { status: 404 }))
     : realFetch(input, init);
 plugin({ name: "fixture-build-boundary", setup(build) {
-    build.onResolve({ filter: /(?:build-identity|version)\\.js$|tested-dependencies\\.json$/ }, ({ path, importer }) => {
+    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/]version[.]ts$/ }, () => ({
+        contents: readFileSync(${JSON.stringify(version)}, "utf8"),
+        loader: "ts",
+    }));
+    build.onResolve({ filter: /build-identity\\.js$|tested-dependencies\\.json$/ }, ({ path, importer }) => {
         const target = resolve(dirname(importer), path);
         const replacement = replacements[target];
         if (replacement) return { path: replacement };
@@ -474,7 +477,7 @@ test("remote CLI help and invalid arity do not contact SSH", async () => {
 test("source remote help works without a generated identity and connection explains the build step", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
-        for (const path of ["apps/cli/cmd/remote", "src/shared/remote", "scripts", "packaging/remote"]) {
+        for (const path of ["apps/cli/cmd/remote", "src/shared", "scripts", "packaging/remote"]) {
             await fsMkdir(join(root, path), { recursive: true });
         }
         for (const path of [
@@ -482,20 +485,19 @@ test("source remote help works without a generated identity and connection expla
             "src/shared/native-file-lock.ts",
             "src/shared/socket-listener.ts",
             "src/shared/stdin-stream.ts",
-            "src/shared/remote/runtime.ts",
-            "src/shared/remote/target.ts",
-            "src/shared/remote/host-prerequisites.ts",
-            "src/shared/remote/control.ts",
-            "src/shared/remote/release-artifact.ts",
-            "src/shared/remote/helpers.ts",
+            "apps/cli/cmd/remote/runtime.ts",
+            "apps/cli/cmd/remote/target.ts",
+            "apps/cli/cmd/remote/host-prerequisites.ts",
+            "apps/cli/cmd/remote/control.ts",
+            "apps/cli/cmd/remote/release-artifact.ts",
+            "apps/cli/cmd/remote/helpers.ts",
             "packaging/remote/tested-dependencies.json",
-            "src/shared/remote/sftp-mount.ts",
-            "src/shared/remote/model-proof-config.ts",
+            "apps/cli/cmd/remote/sftp-mount.ts",
+            "apps/cli/cmd/remote/model-proof-config.ts",
             "src/constants.ts",
             "src/shared/cli-name.ts",
             "runtime-root.ts",
             "scripts/build-metadata.ts",
-            "packages/resources/version.ts",
         ])
             await fsCopyFile(path, join(root, path));
 

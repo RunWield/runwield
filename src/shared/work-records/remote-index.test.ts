@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals } from "../../testing/assertions.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
-import { configureRemotePersonalResources } from "../remote/personal-resources.ts";
+import { configureRemotePersonalResources } from "../../../apps/cli/cmd/remote/personal-resources.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
@@ -16,7 +16,7 @@ import {
     type WorkRecordMnemotecaCommandOptions,
 } from "@runwield/plans/work-record-mnemoteca";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { installMemoryProcessFixture } from "../remote/memory-process-fixture.ts";
+import { installMemoryProcessFixture } from "../../../apps/cli/cmd/remote/testing/memory-process-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 
 const fixture = defineCommittedGitFixture();

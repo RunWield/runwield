@@ -5,7 +5,7 @@ import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { RunWieldTui } from "./tui.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { remoteHistoryFooter, showRemoteHistory } from "./remote-history.ts";
-import { type SavedRemoteSession } from "../../src/shared/remote/laptop-session-control.ts";
+import { type SavedRemoteSession } from "../cli/cmd/remote/laptop-session-control.ts";
 
 function savedSession(): SavedRemoteSession {
     const timestamp = "2026-01-01T00:00:00.000Z";

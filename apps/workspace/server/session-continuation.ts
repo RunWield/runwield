@@ -22,7 +22,7 @@ import type {
     ImageAttachment,
 } from "@runwield/session-runtime/events";
 import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
-import type { BrowserNotificationPolicy } from "../../../src/shared/session/notification-content.ts";
+import type { BrowserNotificationPolicy } from "@runwield/session-runtime/notification-content";
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { PlanReviewVersion } from "@runwield/plans/lifecycle";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
@@ -67,11 +67,11 @@ import {
     listUserModelOptions,
     requireUserAgentOption,
     requireUserModelOption,
-} from "../../../src/shared/session/user-selection.ts";
+} from "@runwield/session-runtime/user-selection";
 import {
     normalizeBrowserNotificationPolicy,
     type NotificationSettingsRecord,
-} from "../../../src/shared/session/notification-content.ts";
+} from "@runwield/session-runtime/notification-content";
 import { loadReviewFeedbackImages } from "@runwield/plans/review-images";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {

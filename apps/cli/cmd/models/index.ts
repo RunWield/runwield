@@ -12,7 +12,7 @@ import {
     applyUserModelSelection,
     listUserModelOptions,
     parseUserModelSelection,
-} from "../../../../src/shared/session/user-selection.ts";
+} from "@runwield/session-runtime/user-selection";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getCwd } from "../../../../src/constants.ts";
 import { COMMAND_NAMES } from "../registry.ts";

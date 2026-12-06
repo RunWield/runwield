@@ -25,8 +25,6 @@ export async function assertContainedProjectPath(root, path) {
     return canonicalPath;
 }
 
-export { readSessionArtifact } from "../../../src/shared/session/read-session-artifact.ts";
-
 /** @param {string} root @param {string} relativePath */
 export async function readSafeProjectMarkdown(root, relativePath) {
     if (

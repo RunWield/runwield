@@ -3,7 +3,7 @@ import { projects } from "@runwield/projects";
 import { ok, equal, rejects } from "node:assert/strict";
 import { lstat, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";

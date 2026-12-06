@@ -7,7 +7,7 @@ import type {
     WorkflowContext,
 } from "@runwield/session-runtime/events";
 import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
-import type { SessionSidebarTab } from "../../../src/shared/session/session-sidebar.ts";
+import type { SessionSidebarTab } from "@runwield/workflow-presentation/session-sidebar";
 import type { WorkflowPresentationAction } from "@runwield/workflow-presentation";
 import type { PlanFrontMatter } from "@runwield/plans/format";
 import type { OwnerProjectView } from "../server/owner-projects.ts";
@@ -27,7 +27,10 @@ import type {
     SessionCommandSuggestion,
     SessionModelOption,
 } from "../browser/session-commands.ts";
-import type { SessionTabNotificationController } from "../browser/session-tab-notifications.ts";
+import {
+    createSessionTabNotificationController,
+    type SessionTabNotificationController,
+} from "../browser/session-tab-notifications.ts";
 import { submitWorkflowAction } from "../browser/workflow-action.ts";
 import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -55,8 +58,7 @@ import {
     SESSION_SIDEBAR_TABS,
     sessionArtifactKindLabel,
     sessionSidebarFields,
-} from "../../../src/shared/session/session-sidebar.ts";
-import { createSessionTabNotificationController } from "../browser/session-tab-notifications.ts";
+} from "@runwield/workflow-presentation/session-sidebar";
 import { WorkspaceHeaderActionsPortal } from "@runwield/browser-review/react/WorkspaceHeaderActionsPortal";
 import { loadSessionDrafts, readSessionDraft, saveSessionDraft } from "../browser/session-drafts.ts";
 import { sessionAgentSelection, sessionCommandSuggestions, sessionModelLabel } from "../browser/session-commands.ts";

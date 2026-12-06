@@ -123,7 +123,7 @@ Fresh matching inspection permits a new root on the same authenticated host. Ins
 Plan-store admission. The Session namespace and native writer lock remain fixed. Missing historical identity cannot
 be inferred after a move; legacy and non-Git history retain exact-root lookup.
 
-The two [managed rebinding regressions](../../src/shared/remote/managed-session-rebinding.test.ts) use real Git identity,
+The two [managed rebinding regressions](../../apps/cli/cmd/remote/managed-session-rebinding.test.ts) use real Git identity,
 the production Session HTTP control and native locks, with only SSH transport replaced. The original implementation
 returned zero Sessions after rename instead of one. After repair, discovery and hydration preserve the same Session,
 historical header cwd and transcript. A competing operation is refused until settlement. Different host, personal

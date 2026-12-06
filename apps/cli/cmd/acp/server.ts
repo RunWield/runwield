@@ -5,12 +5,12 @@ import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from 
 import { getCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 import { VERSION } from "@runwield/resources/version";
-import { startBrowserQuestionServer } from "../../../../src/shared/session/browser-question.ts";
+import { startBrowserQuestionServer } from "../../session-interactions/browser-question.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
-import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
-import { getSelectedDefaultModelAvailability } from "../../../../src/shared/session/model-readiness.ts";
-import { applyUserModelSelection, listUserModelOptions } from "../../../../src/shared/session/user-selection.ts";
+import { requestLocalReviewInteraction } from "../../session-interactions/local-review-interactions.ts";
+import { getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
+import { applyUserModelSelection, listUserModelOptions } from "@runwield/session-runtime/user-selection";
 import { createAcpCommandHost } from "./commands.ts";
 
 interface LocalAcpServerOptions {

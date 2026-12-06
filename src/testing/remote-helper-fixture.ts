@@ -19,9 +19,9 @@ export async function readRemoteFixtureSource(
 
 /** Copy production code with fixture artifact metadata. All owned behavior stays intact. */
 export async function writeFixtureHelperModule(root: string, manifestPath: string): Promise<string> {
-    const sourceUrl = new URL("../shared/remote/helpers.ts", import.meta.url);
+    const sourceUrl = new URL("../../apps/cli/cmd/remote/helpers.ts", import.meta.url);
     const source = await readRemoteFixtureSource(sourceUrl, {
-        "../../../packaging/remote/tested-dependencies.json": manifestPath,
+        "../../../../packaging/remote/tested-dependencies.json": manifestPath,
     });
     const path = join(root, "helpers.ts");
     await writeFile(path, source);
@@ -29,7 +29,7 @@ export async function writeFixtureHelperModule(root: string, manifestPath: strin
 }
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { sha256Bytes } from "../../scripts/build-metadata.ts";
-import { remoteHelperPaths, type RemoteHelperPin } from "../shared/remote/helpers.ts";
+import { remoteHelperPaths, type RemoteHelperPin } from "../../apps/cli/cmd/remote/helpers.ts";
 
 export interface HelperArtifactFixture {
     pins: RemoteHelperPin[];

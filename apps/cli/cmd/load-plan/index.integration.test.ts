@@ -58,7 +58,7 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
-import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { addEntry, findById, listEntries, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";

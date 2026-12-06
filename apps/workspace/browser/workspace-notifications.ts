@@ -1,4 +1,4 @@
-import { type BrowserNotificationPolicy } from "../../../src/shared/session/notification-content.ts";
+import { type BrowserNotificationPolicy } from "@runwield/session-runtime/notification-content";
 import { createSessionTabNotificationController } from "./session-tab-notifications.ts";
 
 type WorkspaceNotification = {

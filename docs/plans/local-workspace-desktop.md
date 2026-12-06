@@ -3,7 +3,7 @@ planId: "ef41ec9b-f1ff-4184-aeb1-56c22224469e"
 classification: "PROJECT"
 complexity: "HIGH"
 affectedPaths:
-    - "src/acp/"
+    - "packages/acp/"
     - "src/cmd/acp/"
     - "src/shared/session/"
     - "packages/owner-coordination/"
@@ -267,7 +267,7 @@ Prerequisite: the Bun version in the checkout’s root `.bun-version` and `bun r
 `scripts/bun-test-files.json` when required. Existing relevant commands include:
 
 ```sh
-bun scripts/run-tests.ts src/acp/server.test.ts src/acp/managed-session.integration.test.ts
+bun scripts/run-tests.ts apps/cli/cmd/acp/server.test.ts apps/cli/cmd/acp/managed-session.integration.test.ts
 bun scripts/run-tests.ts apps/workspace/workspace-session-ux.test.tsx apps/workspace/workspace-plan-review.integration.test.ts apps/workspace/workspace-code-review.integration.test.ts
 bun scripts/run-tests.ts apps/workspace/workspace-renderer-lifecycle.test.ts apps/workspace/workspace-operation-memory.test.ts
 bun run workspace:check

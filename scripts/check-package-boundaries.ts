@@ -523,10 +523,7 @@ function mayUseWorktreeFixtures(file: string): boolean {
         isTestFile(file) ||
         file.split(/[\\/]/).includes("testing") ||
         file.startsWith("test-support/") ||
-        file.endsWith("-test-helpers.ts") ||
-        file === "src/shared/remote/remote-runtime-test-client.ts" ||
-        file === "src/shared/remote/managed-store-client.ts" ||
-        file === "src/shared/remote/composed-store-process.ts"
+        file.endsWith("-test-helpers.ts")
     );
 }
 

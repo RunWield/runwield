@@ -6,12 +6,12 @@ import { assertEquals } from "../../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { processLines } from "../../../src/shared/remote/remote-runtime-lines.ts";
+import { processLines } from "../../cli/cmd/remote/testing/remote-runtime-lines.ts";
 import {
     type RuntimeFixture,
     within,
     withRemoteRuntimeFixture,
-} from "../../../src/shared/remote/remote-runtime-test-fixture.ts";
+} from "../../cli/cmd/remote/testing/remote-runtime-test-fixture.ts";
 import { type RemoteSubmitCommand, type RemoteSubmitReport } from "./remote-submit-client.ts";
 import process from "node:process";
 

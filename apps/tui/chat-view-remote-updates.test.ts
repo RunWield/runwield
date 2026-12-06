@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { getHomeDir } from "../../src/constants.ts";
 import { assertEquals } from "../../src/testing/assertions.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
-import { configureRemotePersonalResources } from "../../src/shared/remote/personal-resources.ts";
+import { configureRemotePersonalResources } from "../cli/cmd/remote/personal-resources.ts";
 import { createChatView } from "./chat-view.ts";
 import { initTUIWithPair, stopTUI } from "./tui.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";

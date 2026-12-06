@@ -4089,7 +4089,7 @@ the rollover before it can change the transcript or settle the lock.
 **Qualification records:** The [Remote SSH manual QA record](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md) retains
 conversation, image, save-bridge, workflow, and recovery evidence with original build IDs and provider limits. These
 records do not extend the [qualified matrix](#remote-connection) or claim power-loss durability. Run
-`bun run src/shared/remote/verify-remote-session-save.ts` for the owned-scratch SSH save qualification.
+`bun run scripts/verify-remote-session-save.ts` for the owned-scratch SSH save qualification.
 
 **Acceptance scenario: Choose a planning Session by its title.**
 

@@ -8,7 +8,7 @@ import type {
     InstalledMetricsExporter,
     MetricsExporterCredentialField,
 } from "../../../src/shared/extensions/metrics-exporter.ts";
-import { remotePersonalResourcesActive } from "../../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../../cli/cmd/remote/personal-resources.ts";
 import { getCustomSetting, getMergedCustomSetting, refreshNativeSettings } from "@runwield/pi-ai/settings";
 import {
     grantMetricsExportDestination,

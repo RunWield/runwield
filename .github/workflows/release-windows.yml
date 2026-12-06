@@ -226,7 +226,7 @@ jobs:
                   test_path() {
                     if [ -f "$1" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
                   }
-                  checkout_test=$(test_path test-support/integration/project-runtime/project-checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")
+                  checkout_test=$(test_path packages/projects/checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")
                   bun "$runner" \
                     "$(test_path test-support/integration/resources/native-file-lock.test.ts src/shared/native-file-lock.test.ts)" \
                     "$(test_path test-support/integration/resources/foreground-process.test.ts src/shared/foreground-process.test.ts)" \

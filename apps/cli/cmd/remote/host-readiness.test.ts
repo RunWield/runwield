@@ -60,17 +60,21 @@ if (args[0] === "-G") {
             await writeFile(version, 'export const VERSION = "v1.2.3";');
             const replacements = {
                 [fileURLToPath(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-                [fileURLToPath(new URL("../../../../packages/resources/version.ts", import.meta.url))]: version,
             };
             const preload = join(root, "release-boundary.ts");
             await writeFile(
                 preload,
                 `
 import { plugin } from "bun";
+import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 const replacements = ${JSON.stringify(replacements)};
 plugin({ name: "release-identity", setup(build) {
-    build.onResolve({ filter: /(?:build-identity|version)\\.js$/ }, ({ path, importer }) => {
+    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/]version[.]ts$/ }, () => ({
+        contents: readFileSync(${JSON.stringify(version)}, "utf8"),
+        loader: "ts",
+    }));
+    build.onResolve({ filter: /build-identity\\.js$/ }, ({ path, importer }) => {
         const replacement = replacements[resolve(dirname(importer), path)];
         if (replacement) return { path: replacement };
     });

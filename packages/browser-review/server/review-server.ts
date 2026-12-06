@@ -10,7 +10,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { realpath } from "node:fs/promises";
 import { readContainedTextFile } from "@runwield/resources/fs";
-import { sessionArtifactKindLabel } from "../../../src/shared/session/session-sidebar.ts";
+import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { isEpicArtifactPlanName } from "@runwield/plans/format";
 import { getCwd } from "../../../src/constants.ts";

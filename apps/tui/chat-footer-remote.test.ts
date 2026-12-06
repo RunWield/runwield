@@ -3,7 +3,7 @@ import { rename as fsRename } from "node:fs/promises";
 import { assertStringIncludes, assertThrows } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { getHomeDir } from "../../src/constants.ts";
-import { configureRemotePersonalResources, PersonalResourcePathError } from "../../src/shared/remote/personal-resources.ts";
+import { configureRemotePersonalResources, PersonalResourcePathError } from "../cli/cmd/remote/personal-resources.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createChatFooterController } from "./chat-footer.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";

@@ -5,7 +5,7 @@ import { assertEquals, assertStringIncludes, assertThrows } from "../../src/test
 import { join } from "node:path";
 import { TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import { getHomeDir } from "../../src/constants.ts";
-import { configureRemotePersonalResources, PersonalResourcePathError } from "../../src/shared/remote/personal-resources.ts";
+import { configureRemotePersonalResources, PersonalResourcePathError } from "../cli/cmd/remote/personal-resources.ts";
 import { isMascotEnabled, getSettingsManager } from "@runwield/pi-ai/settings";
 import { createChatView } from "./chat-view.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";

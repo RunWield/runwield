@@ -7,7 +7,7 @@ import {
     sessionSidebarFields,
     type SessionSidebarProjection,
     type SessionSidebarTab,
-} from "../../src/shared/session/session-sidebar.ts";
+} from "@runwield/workflow-presentation/session-sidebar";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 import type { LiveValidationProgress } from "@runwield/workflow-presentation";
 import { theme } from "@runwield/terminal-theme";

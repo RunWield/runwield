@@ -3,6 +3,11 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./persistence/file-store": "./persistence/file-session-store.ts",
+        "./model-selection": "./model-selection.ts",
+        "./notification-content": "./notification-content.ts",
+        "./read-session-artifact": "./read-session-artifact.ts",
+        "./user-selection": "./user-selection.ts",
         ".": "./index.ts",
         "./host/active-agent": "./active-agent.ts",
         "./host/interactive-workflow": "./interactive-workflow.ts",

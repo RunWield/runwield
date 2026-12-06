@@ -6,7 +6,7 @@ import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executa
 import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
 import { compileBun } from "./compile-bun.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { customEntry, makeControlFixture } from "../src/shared/remote/session-save-test-fixture.ts";
+import { customEntry, makeControlFixture } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
 
 test("diagnostic entrypoints compile with the real embedded runtime payload", async () => {
     await mkdir(".ci-cache", { recursive: true });
