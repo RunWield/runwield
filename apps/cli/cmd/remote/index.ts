@@ -15,7 +15,7 @@ import {
 import { fixedPythonCommand, resolveRemoteTarget } from "../../../../src/shared/remote/target.ts";
 import { assertRemoteHostReady } from "../../../../src/shared/remote/host-prerequisites.ts";
 import { startLaptopSftp } from "../../../../src/shared/remote/sftp-mount.ts";
-import { VERSION } from "../../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import { obtainReleaseRuntime } from "../../../../src/shared/remote/release-artifact.ts";
 import { obtainRemoteHelpers, prepareRemoteHelpers } from "../../../../src/shared/remote/helpers.ts";
 import { parseRemoteModelProof } from "../../../../src/shared/remote/model-proof-config.ts";

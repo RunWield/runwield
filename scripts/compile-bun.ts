@@ -6,7 +6,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import { argv, versions } from "node:process";
 import { fileURLToPath } from "node:url";
 import { requireSupportedBun } from "./check-bun-runtime.ts";
-import { BUILD_METADATA_SCHEMA, computeBuildIdentity, REMOTE_PROTOCOL_VERSION, sha256File } from "./build-metadata.ts";
+import {
+    BUILD_METADATA_SCHEMA,
+    BUILD_VERSION_PATH,
+    computeBuildIdentity,
+    REMOTE_PROTOCOL_VERSION,
+    sha256File,
+} from "./build-metadata.ts";
 import { resolveBuildVersion, writeBuildIdentityFile, writeVersionFile } from "./write-version.ts";
 
 import { SIDEBAR_MOTION_SOURCE } from "../src/ui/workspace/server/public-workspace-assets.ts";
@@ -134,7 +140,7 @@ export async function compileBun(
             return result.status === 0 ? result.stdout.trim() || undefined : undefined;
         },
     });
-    await writeVersionFile(join(ROOT, "src/shared/version.js"), version);
+    await writeVersionFile(join(ROOT, BUILD_VERSION_PATH), version);
     try {
         await stat(join(ROOT, "src/shared/build-identity.js"));
     } catch (error) {

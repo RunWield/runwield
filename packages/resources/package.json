@@ -19,6 +19,7 @@
         "./runtime-install": "./runtime-install.ts",
         "./runtime-recovery-files": "./runtime-recovery-files.ts",
         "./sqlite": "./sqlite.ts",
+        "./version": "./version.ts",
         "./windows-bash": "./windows-bash.ts",
         "./workspace-search-refresh": "./workspace-search-refresh.ts"
     }

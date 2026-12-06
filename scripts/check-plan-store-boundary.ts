@@ -40,7 +40,7 @@ const checkoutPlanSubmissionMembers = [
 const movedCheckoutPlanSubmissionMembers = new Set(checkoutPlanSubmissionMembers);
 const checkoutPlanSubmissionHosts = new Set([
     "packages/session-runtime/plan-written-tool.ts",
-    "src/shared/attached/coordinator.ts",
+    "packages/connect/coordinator.ts",
     "test-support/integration/plans/checkout-plan-store.test.ts",
 ]);
 const checkoutPlanStoreHosts = new Set([
@@ -594,7 +594,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutWorkflowAccess]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
         "test-support/integration/plans/operations.test.ts": ["withPackageWorkflow"],
         "test-support/integration/plans/testing/review-contention.ts": ["withPackageWorkflow"],
-        "src/shared/attached/document-host-fixture.ts": ["withPackageWorkflow"],
+        "apps/cli/cmd/attached/document-host-fixture.ts": ["withPackageWorkflow"],
         "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],

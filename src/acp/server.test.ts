@@ -49,7 +49,7 @@ import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript"
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
-import { VERSION } from "../shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import { assertAcpFrameSchema, assertAcpSchema } from "../testing/acp-schema.ts";
 import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
 

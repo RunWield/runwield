@@ -221,7 +221,7 @@ uses Workflow’s supplied resolution or asks Workflow to resolve the next actio
 
 The `@runwield/workflow/interactions` entry point accepts `ValidationInteractionContext`. It carries the Plan name and content, current checkpoint, optional host turn, checkout and execution location, and the host's prompt and status operations. `requestInteraction` presents a live request or records a wait and accepts its matching answer. `pauseForUserAction` presents the recovery choices and returns the selected action. Both use the existing checkpoint writer, which compares attempt and owner identity and checks the Plan revision before it saves. [Interaction entry point](../../../packages/workflow/interactions.ts) · [Checkpoint writer](#host-checkpoints-and-reviewer-evidence)
 
-Plans records pending waits, candidate and attempt identity, and JSON interaction metadata. The interactive callback stays process-local when the request is saved. Workflow checks request identity and review evidence before it advances the attempt. Attached handles a lost Recorder acknowledgement by parsing the submitted sections through the Work Record owner when needed. [Saved host contract](../../../packages/workflow/host-contract.ts) · [Attached recovery](../../../src/shared/attached/coordinator.ts)
+Plans records pending waits, candidate and attempt identity, and JSON interaction metadata. The interactive callback stays process-local when the request is saved. Workflow checks request identity and review evidence before it advances the attempt. Attached handles a lost Recorder acknowledgement by parsing the submitted sections through the Work Record owner when needed. [Saved host contract](../../../packages/workflow/host-contract.ts) · [Attached recovery](../../../packages/connect/coordinator.ts)
 
 The host turn runs Mechanical Validation through the Workflow command. Calls to the interactive CI port or to a live prompt, Agent turn, or post-verification handoff raise an error. When resuming confirmed publication cleanup, Workflow reopens the sealed delivery sources, retains failed Work Record sources for retry, and exports evidence artifacts. The interactive completion report uses the same evidence export. [Host turn](../../../packages/workflow/host-turn.ts) · [Delivery evidence](../../../packages/workflow/delivery-evidence.ts)
 
@@ -242,7 +242,7 @@ generation. Workflow saves normalized sections before returning them to recordin
 on replay. After one invalid report it advances the request generation and provides the validation error.
 A second invalid report settles the recording as failed and leaves delivery able to continue. Cancellation stops
 the Recorder turn with the checkpoint available to resume. Attached owns replay of lost acknowledgements and
-publication owns the final delivery receipt and artifacts. [Checkpoint writer](#host-checkpoints-and-reviewer-evidence) · [Attached recovery](../../../src/shared/attached/coordinator.ts) · [Delivery evidence](../../../packages/workflow/delivery-evidence.ts)
+publication owns the final delivery receipt and artifacts. [Checkpoint writer](#host-checkpoints-and-reviewer-evidence) · [Attached recovery](../../../packages/connect/coordinator.ts) · [Delivery evidence](../../../packages/workflow/delivery-evidence.ts)
 
 ## Host checkpoints and reviewer evidence
 

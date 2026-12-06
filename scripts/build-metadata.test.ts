@@ -27,6 +27,7 @@ async function fixture() {
         "packages/acp",
         "packages/agents/definitions",
         "packages/bundled-assets",
+        "packages/connect",
         "packages/parsing",
         "packages/pi-ai",
         "packages/plans/storage-format",
@@ -37,6 +38,8 @@ async function fixture() {
         "packages/session-runtime",
         "packages/tools",
         "packages/workflow/publication-format",
+        "packages/workflow-presentation",
+        "plugins",
         "third_party/plannotator/packages",
         "brand",
         "packaging/remote",
@@ -55,7 +58,7 @@ async function fixture() {
         "image-resize-worker.ts",
         "apps/cli/cli.ts",
         "packaging/remote/tested-dependencies.json",
-        "src/shared/version.js",
+        "packages/resources/version.ts",
         "scripts/compile-bun.ts",
         "packages/tools/routing.ts",
         "dist/workspace-runtime/server.mjs",
@@ -75,7 +78,7 @@ test("common identity changes for dirty included source and resources, not gener
         await fsWriteFile(join(root, "deno.lock"), "obsolete Deno lock");
         assertEquals(await identity(), first);
         await writeBuildIdentityFile(join(root, "src/shared/build-identity.js"), first);
-        await fsWriteFile(join(root, "src/shared/version.js"), "release");
+        await fsWriteFile(join(root, "packages/resources/version.ts"), "release");
         assertEquals(await identity(), first);
         await fsWriteFile(join(root, "apps/cli/cli.ts"), "dirty, same commit");
         assertNotEquals(await identity(), first);
@@ -88,6 +91,8 @@ test("common identity changes for dirty included source and resources, not gener
             "apps/tui/tui.ts",
             "packages/acp/index.ts",
             "packages/agents/definitions/router.md",
+            "packages/connect/coordinator.ts",
+            "plugins/runwield-adapter.json",
             "packages/bundled-assets/index.ts",
             "packages/parsing/front-matter.ts",
             "packages/pi-ai/index.ts",
@@ -99,6 +104,7 @@ test("common identity changes for dirty included source and resources, not gener
             "packages/session-files/index.ts",
             "packages/session-runtime/index.ts",
             "packages/workflow/index.ts",
+            "packages/workflow-presentation/workflow-presentation.ts",
             "packages/workflow/publication-format/index.ts",
         ]) {
             const before = await identity();

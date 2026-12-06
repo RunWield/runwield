@@ -7,7 +7,7 @@ affectedPaths:
     - "packages/workflow/"
     - "src/shared/work-records/"
     - "src/shared/session/"
-    - "src/shared/attached/"
+    - "apps/cli/cmd/attached/"
     - "src/shared/remote/"
     - "src/shared/owner-coordination/"
     - "src/shared/project-runtime-layout.ts"

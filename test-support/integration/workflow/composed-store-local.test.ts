@@ -16,9 +16,9 @@ import {
     runOperation,
     spawnAttachedCli,
     EVIDENCE,
-} from "../../../src/shared/attached/attached-test-fixture.ts";
-import { executionInput, completionInput } from "../../../src/shared/attached/execution-test-fixture.ts";
-import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../src/shared/attached/review-host.ts";
+} from "../../../apps/cli/cmd/attached/attached-test-fixture.ts";
+import { executionInput, completionInput } from "../../../apps/cli/cmd/attached/execution-test-fixture.ts";
+import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../apps/cli/cmd/attached/review-host.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { readReviewPagePayload } from "../../../src/ui/review/review-test-fixture.ts";

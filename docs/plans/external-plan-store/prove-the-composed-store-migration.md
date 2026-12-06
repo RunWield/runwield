@@ -123,7 +123,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 ```sh
 bun run test test-support/integration/workflow/composed-store-local.test.ts test-support/integration/workflow/composed-store-recovery.test.ts
 bun run test src/shared/remote/composed-store-ownership.test.ts src/shared/remote/composed-store-recovery.test.ts
-bun run test test-support/integration/workflow/epic-sibling-drafts.test.ts src/shared/session/publication-session-restart.integration.test.ts src/shared/session/project-continuity.test.ts src/shared/attached/project-continuity.test.ts
+bun run test test-support/integration/workflow/epic-sibling-drafts.test.ts src/shared/session/publication-session-restart.integration.test.ts src/shared/session/project-continuity.test.ts apps/cli/cmd/attached/project-continuity.test.ts
 bun run test src/shared/remote/managed-store-activation.test.ts src/shared/remote/managed-store-publication.test.ts src/shared/remote/remote-runtime-workflows-end-to-end.test.ts
 bun run plan-store:check
 bun run seams:check

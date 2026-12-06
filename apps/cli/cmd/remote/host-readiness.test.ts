@@ -60,7 +60,7 @@ if (args[0] === "-G") {
             await writeFile(version, 'export const VERSION = "v1.2.3";');
             const replacements = {
                 [fileURLToPath(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-                [fileURLToPath(new URL("../../../../src/shared/version.js", import.meta.url))]: version,
+                [fileURLToPath(new URL("../../../../packages/resources/version.ts", import.meta.url))]: version,
             };
             const preload = join(root, "release-boundary.ts");
             await writeFile(

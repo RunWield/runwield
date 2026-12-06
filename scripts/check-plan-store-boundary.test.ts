@@ -670,7 +670,7 @@ test("only named submission hosts can import the scoped checkout Plan submission
     const source = `import { readPlanSubmissionRevision, withPlanSubmission, type PlanSubmissionDocument } from "${entry}";`;
     for (const host of [
         "packages/session-runtime/plan-written-tool.ts",
-        "src/shared/attached/coordinator.ts",
+        "packages/connect/coordinator.ts",
         "test-support/integration/plans/checkout-plan-store.test.ts",
     ]) {
         equal(inspectPlanStoreImports(host, source).length, 0, host);
@@ -1129,7 +1129,7 @@ test("planning uses the grouped checkout target entry point", () => {
 });
 
 test("checkout planning exports only deliberate operations to hosts", () => {
-    const file = "src/shared/attached/planning.ts";
+    const file = "packages/workflow/attached/planning.ts";
     const entry = "@runwield/plans/checkout-planning";
     equal(
         inspectPlanStoreImports(
@@ -1142,14 +1142,14 @@ test("checkout planning exports only deliberate operations to hosts", () => {
         `export { checkoutPlanning } from "${entry}";`,
         `import { preparePlanningWorktreeForPlan } from "${entry}";`,
         `import { reconcileSiblingScopes } from "${entry}";`,
-        'import { reconcileSiblingScopes } from "../../../packages/plans/planning-sibling-scopes.ts";',
-        'import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";',
-        'import { prepareEditedSiblingPlans } from "../../plan-store/sibling-scopes.ts";',
-        'import { checkoutPlanning } from "../../../packages/plans/checkout-planning.ts";',
-        'import { preparePlanningWorktreeForPlan } from "../../../packages/plans/planning-worktree.ts";',
-        'import { bindPlanningDocument } from "../../../packages/plans/planning-source.ts";',
+        'import { reconcileSiblingScopes } from "../../plans/planning-sibling-scopes.ts";',
+        'import { prepareEditedSiblingPlans } from "../../../src/plan-store/index.ts";',
+        'import { prepareEditedSiblingPlans } from "../../../src/plan-store/sibling-scopes.ts";',
+        'import { checkoutPlanning } from "../../plans/checkout-planning.ts";',
+        'import { preparePlanningWorktreeForPlan } from "../../plans/planning-worktree.ts";',
+        'import { bindPlanningDocument } from "../../plans/planning-source.ts";',
         'import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";',
-        'import { prepareSessionPlanningWorktree } from "../workflow/session-planning-worktree.ts";',
+        'import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";',
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }
@@ -1232,7 +1232,7 @@ test("Plan review presentation uses the owner entry and keeps raw source private
     );
     const authorityFault =
         'import { withUnavailableSequenceApprovalAuthority } from "@runwield/plans/testing/retained-review";';
-    equal(inspectPlanStoreImports("src/shared/attached/sequence-review.test.ts", authorityFault).length, 0);
+    equal(inspectPlanStoreImports("apps/cli/cmd/attached/sequence-review.test.ts", authorityFault).length, 0);
     equal(inspectPlanStoreImports(browserHost, authorityFault).length, 1);
     for (const source of [
         `import * as review from "${entry}";`,

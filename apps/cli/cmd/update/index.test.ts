@@ -17,7 +17,7 @@ import {
 import process, { platform } from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 import { dirname, join } from "node:path";
-import { VERSION } from "../../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import { parseRunWieldReleaseVersion } from "../../../../src/shared/update-check.ts";
 import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
 import { type InstallerProcessPort, type ProcessExitPort, runUpdateCommand, type UpdateNetworkPort } from "./index.ts";

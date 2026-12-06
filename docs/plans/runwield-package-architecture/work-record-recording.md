@@ -325,7 +325,7 @@ same executor through their existing application composition without an interact
 Workflow supplies the connected Recorder callback. It gives the host the Plan, execution diff, and available
 delivery evidence, then accepts a report against the saved request identity. The connected coordinator still
 owns external execution and acknowledges submitted sections. Both Recorder transports build input from the
-task and recorded artifacts. [Connected Recorder](workflow-validation.md#connected-recorder) · [Connected coordinator](../../../src/shared/attached/coordinator.ts)
+task and recorded artifacts. [Connected Recorder](workflow-validation.md#connected-recorder) · [Connected coordinator](../../../packages/connect/coordinator.ts)
 
 ## Callers and retained state
 

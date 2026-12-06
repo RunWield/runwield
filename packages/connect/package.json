@@ -1,0 +1,22 @@
+{
+    "name": "@runwield/connect",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts",
+        "./codex-role-settings": "./codex-role-settings.ts",
+        "./compatibility": "./compatibility.ts",
+        "./hosts": "./hosts.ts",
+        "./role-instructions": "./role-instructions.ts"
+    },
+    "dependencies": {
+        "@runwield/agents": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/plans": "workspace:*",
+        "@runwield/project-runtime": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
+        "@runwield/tools": "workspace:*",
+        "@runwield/workflow": "workspace:*"
+    }
+}

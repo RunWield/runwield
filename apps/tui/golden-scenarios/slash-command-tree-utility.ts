@@ -1,5 +1,5 @@
 import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-runner.ts";
-import { VERSION } from "../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 
 function typed(command: string) {
     return (result: Parameters<typeof assertEventIncludes>[0]) =>

@@ -10,8 +10,8 @@ affectedPaths:
     - "src/shared/session/file-session-control.ts"
     - "src/shared/session/root-session.js"
     - "packages/session-runtime/live/resume-list.ts"
-    - "src/shared/attached/record-store.ts"
-    - "src/shared/attached/coordinator.ts"
+    - "packages/workflow/attached/record-store.ts"
+    - "packages/connect/coordinator.ts"
     - "packages/projects/registration.ts"
     - "src/shared/owner-coordination/index.js"
     - "src/ui/workspace/server/owner-projects.ts"
@@ -130,7 +130,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/shared/session/file-session-control.ts` — retain the original operation-scoped native lock and generation checks.
 - `src/shared/session/root-session.js`, `live/resume-list.ts`, `plan-session-lookup.ts`, and runtime loading callers —
   list and resume bound history while separating current execution cwd from historical transcript validation.
-- `src/shared/attached/record-store.ts` and `coordinator.ts` — bind original record/lock directories and replace
+- `packages/workflow/attached/record-store.ts` and `packages/connect/coordinator.ts` — bind original record/lock directories and replace
   path-equality ownership decisions with verified Project/repository evidence, including callbacks and replay.
 - `packages/projects/registration.ts`, `src/shared/owner-coordination/index.ts`, and Workspace `server/owner-projects.ts` and
   `session-continuation.js` — retain registration IDs/access policy and translate Session membership/current roots.
@@ -197,7 +197,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `./scripts/w
 planned test files, not existing passing evidence. Run them with the related regressions, then `./scripts/with-bun.sh run ci`:
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts src/shared/session/project-continuity.test.ts src/shared/attached/project-continuity.test.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/session/file-session-storage.test.ts src/shared/session/file-session-store.test.ts src/shared/session/file-session-store-owner.test.ts packages/session-runtime/live/resume-list.test.ts src/shared/session/root-session-locator-classifier.test.ts src/shared/session/plan-session-lookup.test.ts src/shared/session/remote-project-identity.test.ts src/shared/session/local-project-visibility.test.ts src/shared/owner-coordination/file-session-bridge.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts src/shared/attached/status-restore.test.ts src/shared/attached/compatibility.test.ts src/ui/workspace/session-continuation.integration.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts src/shared/session/project-continuity.test.ts apps/cli/cmd/attached/project-continuity.test.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/session/file-session-storage.test.ts src/shared/session/file-session-store.test.ts src/shared/session/file-session-store-owner.test.ts packages/session-runtime/live/resume-list.test.ts src/shared/session/root-session-locator-classifier.test.ts src/shared/session/plan-session-lookup.test.ts src/shared/session/remote-project-identity.test.ts src/shared/session/local-project-visibility.test.ts src/shared/owner-coordination/file-session-bridge.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts apps/cli/cmd/attached/status-restore.test.ts apps/cli/cmd/attached/compatibility.test.ts src/ui/workspace/session-continuation.integration.test.ts
 ./scripts/with-bun.sh run ci
 ```
 

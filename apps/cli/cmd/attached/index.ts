@@ -1,10 +1,10 @@
 import { getCwd } from "../../../../src/constants.ts";
-import { compactResult, compactStatus } from "../../../../src/shared/attached/presentation.ts";
-import { runAttachedOperation } from "../../../../src/shared/attached/coordinator.ts";
-import { ATTACHED_OPERATIONS, MAX_ATTACHED_INPUT_BYTES } from "../../../../src/shared/attached/operations.ts";
-import { VERSION } from "../../../../src/shared/version.js";
+import { compactResult, compactStatus } from "./presentation.ts";
+import { runAttachedOperation } from "@runwield/connect";
+import { ATTACHED_OPERATIONS, MAX_ATTACHED_INPUT_BYTES } from "@runwield/workflow/attached-operations";
+import { VERSION } from "@runwield/resources/version";
 import process from "node:process";
-import type { AttachedAdapterManifest } from "../../../../src/attached/mcp.ts";
+import type { AttachedAdapterManifest } from "./mcp.ts";
 /**
  * @module cmd/attached
  * `wld attached` supports activate, triage_report, status, plan_written,
@@ -79,10 +79,10 @@ export async function runAttachedCommand(argv: string[]): Promise<void> {
             process.exit(1);
         }
         if (launch.host === "codex") {
-            const { runAttachedMcpServer } = await import("../../../../src/attached/codex/mcp.ts");
+            const { runAttachedMcpServer } = await import("./codex/mcp.ts");
             await runAttachedMcpServer(getCwd(), VERSION, launch.adapter);
         } else {
-            const { runAttachedMcpServer } = await import("../../../../src/attached/claude/mcp.ts");
+            const { runAttachedMcpServer } = await import("./claude/mcp.ts");
             await runAttachedMcpServer(getCwd(), VERSION);
         }
         process.exit(0);

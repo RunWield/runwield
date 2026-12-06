@@ -279,7 +279,7 @@ tee "$SSH_LOG.json" | /bin/sh -c "$4"
                   }
                 : {}),
             [fromFileUrl(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-            [fromFileUrl(new URL("../../../../src/shared/version.js", import.meta.url))]: version,
+            [fromFileUrl(new URL("../../../../packages/resources/version.ts", import.meta.url))]: version,
         };
         await fsWriteFile(
             preload,
@@ -495,7 +495,7 @@ test("source remote help works without a generated identity and connection expla
             "src/shared/cli-name.ts",
             "runtime-root.ts",
             "scripts/build-metadata.ts",
-            "src/shared/version.js",
+            "packages/resources/version.ts",
         ])
             await fsCopyFile(path, join(root, path));
 

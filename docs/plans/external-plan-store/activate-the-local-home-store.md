@@ -15,7 +15,7 @@ affectedPaths:
     - "packages/plans/project-workflow-access.ts"
     - "src/shared/work-records/owner.ts"
     - "src/cmd/wr/"
-    - "src/shared/attached/"
+    - "apps/cli/cmd/attached/"
     - "docs/adr/019-home-project-state-and-launch-mode-ownership.md"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
@@ -129,7 +129,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   only where public authoring or settled continuation needs owner-controlled mutations
 - `src/shared/work-records/owner.ts` and `src/cmd/wr/index.ts` — select canonical records without requiring a Plan;
   expose existing explicit import/list/read/search/rebuild through ordinary entry
-- `src/shared/attached/`, `src/acp/`, `src/ui/workspace/` and `src/ui/review/` — connect normal public entry to child 9's
+- `apps/cli/cmd/attached/`, `src/acp/`, `src/ui/workspace/` and `src/ui/review/` — connect normal public entry to child 9's
   resource/revision contracts, preserving independent request authorization
 - settings and command-help owners — persist the one-time folder-import answer and separate delivery-copy settings
 - `docs/adr/019-home-project-state-and-launch-mode-ownership.md` and affected ADR-004/015/016/017/018 clauses — reconcile

@@ -69,6 +69,7 @@ interface ModuleDependency {
 
 // Add each package here once its code and tests can run without importing root src/.
 const INDEPENDENT_PACKAGES = new Set([
+    "@runwield/connect",
     "@runwield/tools",
     "@runwield/agents",
     "@runwield/projects",
