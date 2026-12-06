@@ -22,6 +22,7 @@ import {
     changesReviewedInput,
     definitionHash,
     reviewInputWithDefinition,
+    reviewPackageDocumentsEvidence,
     type PackageReviewChange,
     type ReviewDocumentEquivalence,
     type ReviewInputComparison,
@@ -884,6 +885,20 @@ function forOwner(identity: ProjectStoreIdentity) {
         },
         reviewInputDocumentsRevision: (input: PackageWorkflowInput) => reviewInputDocumentsRevision(identity, input),
         reviewWorkflowRevision,
+        async observeReviewDocuments(target: PackagePlanTarget, selection: PackageReadSelection) {
+            return reviewPackageDocumentsEvidence(await requiredReviewPackages(await select(target, selection)));
+        },
+        /** Freeze the current exact bytes for a Sequence whose approved meaning still matches. */
+        async captureSequenceExecutionInput(
+            target: PackagePlanTarget,
+            selection: PackageReadSelection,
+            approved: PackageWorkflowInput,
+        ): Promise<PackageWorkflowInput> {
+            await assertInput(target, selection, approved, { kind: "markdown" });
+            const live = reviewPackageDocumentsEvidence(await requiredReviewPackages(await select(target, selection)));
+            const retained = await reviewInputDocumentsRevision(identity, approved);
+            return live.exact === retained ? approved : await captureReviewInput(target, selection);
+        },
         captureManagedReviewInput: (
             target: PackagePlanTarget,
             selection: PackageReadSelection,

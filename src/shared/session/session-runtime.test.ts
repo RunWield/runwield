@@ -1,5 +1,12 @@
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import {
+    withMissingSequenceOperationRecords,
+    withUnavailableSequenceApprovalAuthority,
+} from "@runwield/plans/testing/retained-review";
+import { projects } from "@runwield/projects";
 import type {
     RuntimeBusyChangedEvent,
     RuntimeToolEndEvent,
@@ -4494,9 +4501,170 @@ test("managed Plan review requests persist the container before the adapter star
     });
 });
 
+test("a fresh managed Session retries the same Sequence approval after a transient authority read failure", async () => {
+    await withRuntimeCommandFixture(
+        "runtime-reopen-sequence-approval-",
+        async ({ projectRoot, setModelResponseFactory }) => {
+            const { createPlanWrittenTool } = await import("../../tools/plan-written.ts");
+            const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
+            const { workflowEvents } = await import("@runwield/workflow/events");
+            const planId = "runtime-review-sequence";
+            await seedPlan(projectRoot, "sequence", "# Sequence", {
+                planId,
+                status: "draft",
+                classification: "PROJECT",
+                type: "sequence",
+            });
+            await seedPlan(projectRoot, "sequence/first", "# First", {
+                parentPlan: "sequence",
+                status: "draft",
+                classification: "PLANNED_CHANGE",
+                order: 1,
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            });
+            const original = new HostedSession({
+                id: "original-sequence",
+                cwd: projectRoot,
+                sessionManager: SessionManager.inMemory(projectRoot),
+            });
+            original.setRootAgentSession({ dispose() {} });
+            original.beginTurn("approve-sequence");
+            let reviews = 0;
+            original.setInteractionAdapter({
+                requestInteraction(request) {
+                    reviews++;
+                    const documents = request._meta?.sequenceDocuments;
+                    const version = request._meta?.displayedVersion;
+                    assert(documents && version);
+                    return {
+                        outcome: "accepted",
+                        _meta: {
+                            documentRevision: planReviewDocumentRevision(version),
+                            sequenceDecision: {
+                                approved: true,
+                                approvalAction: "run",
+                                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+                            },
+                        },
+                    };
+                },
+            });
+            const approved = await createPlanWrittenTool({ hostedSession: original }).execute(
+                "approval-before-downtime",
+                { planName: "sequence" },
+                undefined,
+                undefined,
+                {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
+            );
+            assertEquals(approved.details?.outcome, "approved_execute");
+            const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
+            assert(abandoned);
+            workflowEvents(original).settle(abandoned);
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
+            try {
+                setModelResponseFactory(() => fauxAssistantMessage(fauxText("Continuing the approved child.")));
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+                runtime.setInteractionAdapter(sessionId, {
+                    requestInteraction() {
+                        throw new Error("Reopening the accepted Sequence requested another review.");
+                    },
+                });
+                const result = await runtime.runPlanningAgent(sessionId, {
+                    intent: "resume",
+                    planName: "sequence",
+                    agentName: "architect",
+                    initialRequest: "Continue the saved Sequence.",
+                });
+                assertEquals(result.outcome, "approved_execute");
+                const approval = result.approval;
+                assert(approval?.sequenceReview && result.planName);
+                const operationId = approval.sequenceReview.operationId;
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assert(managed);
+                const savedReview = () => store.getLastPlanReview(managed.runwieldSessionId, managed.projectId);
+                assertEquals(savedReview()?.submission?.operationId, operationId);
+                const project = await projects.checkout.admit(projectRoot);
+                assert(project.kind === "existing");
+                for (const fault of ["directory", "missing"] as const) {
+                    await withUnavailableSequenceApprovalAuthority(project.identity, planId, fault, async () => {
+                        const error = fault === "missing" ? "approval authority is temporarily unavailable" : "EISDIR";
+                        await assertRejects(() => runtime.recoverAcceptedPlanReview(sessionId), Error, error);
+                        assertEquals(savedReview()?.submission?.operationId, operationId);
+                        assertEquals(savedReview()?.handledOperationId, undefined);
+                        assertEquals(
+                            (await checkoutPlanDocuments.open(projectRoot).load("sequence/first"))?.attrs.status,
+                            "ready_for_work",
+                        );
+                        assertEquals(
+                            await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
+                            undefined,
+                        );
+                    });
+                }
+                for (const record of ["operations", "sequence-review-results"] as const) {
+                    await withMissingSequenceOperationRecords(project.identity, operationId, [record], async () => {
+                        await assertRejects(
+                            async () => {
+                                if (record === "operations") await runtime.reopenPlanReview(sessionId);
+                                else await runtime.recoverAcceptedPlanReview(sessionId);
+                            },
+                            Error,
+                            "approval authority is temporarily unavailable",
+                        );
+                        assertEquals(savedReview()?.submission?.operationId, operationId);
+                        assertEquals(savedReview()?.handledOperationId, undefined);
+                        assertEquals(
+                            await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
+                            undefined,
+                        );
+                    });
+                }
+                let consents = 0;
+                runtime.setInteractionAdapter(sessionId, {
+                    async requestInteraction(request) {
+                        assertEquals(request.type, RuntimeInteractionTypes.SELECT);
+                        assertStringIncludes(request.prompt, "Git is not available");
+                        consents++;
+                        const before = await checkoutPlanDocuments.open(projectRoot).load("sequence/first");
+                        assertExists(before);
+                        await checkoutPlanUpdates.saveDefinition(
+                            projectRoot,
+                            "sequence/first",
+                            { summary: "Refreshed catalog summary." },
+                            { expectedPlanId: before.attrs.planId, expectedRevision: before.revision },
+                        );
+                        const after = await checkoutPlanDocuments.open(projectRoot).load("sequence/first");
+                        assertExists(after);
+                        assert(after.revision !== before.revision);
+                        return { outcome: "selected", value: "proceed" };
+                    },
+                });
+                assertEquals(await runtime.recoverAcceptedPlanReview(sessionId), "handled");
+                assertEquals(await runtime.recoverAcceptedPlanReview(sessionId), "absent");
+                assertEquals(consents, 1);
+                assertEquals(savedReview()?.handledOperationId, operationId);
+                assertEquals(
+                    await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
+                    operationId,
+                );
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).load("sequence/first"))?.attrs.status,
+                    "in_progress",
+                );
+                assertEquals(reviews, 1);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
+
 test("review conversation rearm carries the committed approval into Plan execution", async () => {
     await withRuntimeCommandFixture("runtime-rearmed-approval-", async ({ projectRoot, setModelResponseFactory }) => {
-        const { acceptPlanReview } = await import("../../plan-store/index.ts");
+        const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
         const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
         const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
         const planId = "rearmed-review";
@@ -4539,7 +4707,7 @@ test("review conversation rearm carries the committed approval into Plan executi
                     const submission = createPlanReviewSubmission(version, decision);
                     assert(submission);
                     assert(runtime.recordPlanReviewSubmission(sessionId, request.id, submission));
-                    const accepted = await acceptPlanReview(projectRoot, version, decision, submission);
+                    const accepted = await checkoutPlanReview.accept(projectRoot, version, decision, submission);
                     assertEquals(accepted.approved, true, accepted.feedback);
                     acceptedOperationId = submission.operationId;
                     return { outcome: "accepted", _meta: { approved: true, committedPlanReview: submission } };
@@ -4937,7 +5105,7 @@ for (const activationFails of [false, true]) {
             await withRuntimeCommandFixture(
                 "runtime-slicer-approval-",
                 async ({ projectRoot, settingsPath, setModelResponseFactory }) => {
-                    const { acceptPlanReview } = await import("../../plan-store/index.ts");
+                    const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                     const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
                     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
                     const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
@@ -5001,7 +5169,12 @@ for (const activationFails of [false, true]) {
                                         images,
                                     ),
                                 );
-                                const accepted = await acceptPlanReview(projectRoot, version, decision, submission);
+                                const accepted = await checkoutPlanReview.accept(
+                                    projectRoot,
+                                    version,
+                                    decision,
+                                    submission,
+                                );
                                 assertEquals(accepted.approved, true, accepted.feedback);
                                 if (activationFails) {
                                     await fsWriteFile(

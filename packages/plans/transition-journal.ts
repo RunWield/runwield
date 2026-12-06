@@ -22,6 +22,7 @@ import type { LoadedPlan } from "./project-plan-catalog.ts";
 import { inspectLocalHomeStore } from "./local-plan-owner.ts";
 import {
     captureBatchOperation,
+    pendingNativeSequenceApprovalIntent,
     pendingReviewAnswerIntent,
     readCommittedReviewAnswer,
     planOperationReceiptDirectory,
@@ -614,25 +615,63 @@ export async function recoverAcceptedSequenceReview(
             const accepted = acceptedPackageSequenceProof(journal);
             if (!accepted || accepted.operationId !== intent.operationId)
                 throw new Error("Accepted Sequence review has invalid journal evidence.");
-            if (
-                !journal.transitionId ||
-                !/^[a-f0-9-]{36}$/.test(journal.transitionId) ||
-                !journal.packageSource ||
-                !journalBelongsToPackageOwner(journal.packageSource, owner, intent.planId)
-            )
-                throw new Error("Accepted Sequence review belongs to another Plan owner.");
-            const result = verifyRetainedSequenceOperationResult(
-                planOperationReceiptDirectory(owner),
-                intent,
-                accepted.revision,
-                true,
-                undefined,
-                legacySequenceApprovalProof(journal.completedEffects),
-            );
-            // The receipt is complete even when deleting its owner journal needs another attempt.
-            await fsRm(join(directory, `${journal.transitionId}.json`)).catch(() => {});
-            return result;
+            return await settleAcceptedPackageSequenceJournal(owner, journal, intent, accepted.revision);
         }
+    });
+}
+
+async function settleAcceptedPackageSequenceJournal(
+    owner: ProjectStoreIdentity,
+    journal: TransitionJournalRecord,
+    intent: BatchOperationIntent,
+    revision: string,
+) {
+    if (
+        !journal.transitionId ||
+        !/^[a-f0-9-]{36}$/.test(journal.transitionId) ||
+        !journal.packageSource ||
+        !journalBelongsToPackageOwner(journal.packageSource, owner, intent.planId)
+    )
+        throw new Error("Accepted Sequence review belongs to another Plan owner.");
+    const result = verifyRetainedSequenceOperationResult(
+        planOperationReceiptDirectory(owner),
+        intent,
+        revision,
+        true,
+        undefined,
+        legacySequenceApprovalProof(journal.completedEffects ?? []),
+    );
+    // The receipt is complete even when deleting its owner journal needs another attempt.
+    await fsRm(join(planPackageJournalDirectory(owner), `${journal.transitionId}.json`)).catch(() => {});
+    return result;
+}
+
+interface PendingPackageSequenceApproval {
+    journal: TransitionJournalRecord;
+    intent: BatchOperationIntent;
+    revision: string;
+}
+
+/** Settle a native Run that committed its group but stopped before publishing the current authority. */
+export async function recoverAcceptedPackageSequenceForParent(
+    owner: ProjectStoreIdentity,
+    planId: string,
+    planName: string,
+): Promise<void> {
+    await withPlanPackageCatalogDiscovery(owner, async () => {
+        const directory = planOperationReceiptDirectory(owner);
+        let pending: PendingPackageSequenceApproval | undefined;
+        for (const journal of await packageSequenceApprovals(owner)) {
+            if (journal.planName !== planName || journal.packageSource?.planId !== planId) continue;
+            const accepted = acceptedPackageSequenceProof(journal);
+            if (typeof accepted?.operationId !== "string") continue;
+            const intent = pendingNativeSequenceApprovalIntent(directory, planId, accepted.operationId);
+            if (!intent) continue;
+            if (pending) throw new Error("The accepted Sequence decision needs recovery.");
+            pending = { journal, intent, revision: accepted.revision };
+        }
+        if (pending)
+            await settleAcceptedPackageSequenceJournal(owner, pending.journal, pending.intent, pending.revision);
     });
 }
 

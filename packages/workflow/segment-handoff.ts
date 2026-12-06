@@ -1,3 +1,4 @@
+import { planActionEvidenceMismatch } from "@runwield/plans/workflow-observations";
 /** Workflow state persisted for execution and repair segment handoffs. */
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { realpath } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projects } from "@runwield/projects";
 import { resolveCurrentCheckoutBranch } from "@runwield/project-runtime/retained-worktree-git";
 import { observePlanAction, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { planActionEvidenceMismatch } from "./plan-actions.ts";
+
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import type { PlanRuntimeAgent } from "./execution-roles.ts";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";

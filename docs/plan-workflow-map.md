@@ -149,7 +149,7 @@ The queue, isolated question sends, and approval warning follow
 [Workspace Browser Plan review](prd/runwield-workspace-prd.md#browser-plan-review-and-workflow).
 
 Sources: [plan_written](../src/tools/plan-written.ts),
-[shared review decision](../src/plan-store/review.ts),
+[checkout Plan review decisions](plans/runwield-package-architecture/checkout-plan-review.md),
 [planning runner](../src/shared/workflow/planning-agent.ts),
 [decision interpreter](../packages/workflow/decisions.ts), [root handler](../src/shared/session/agent-handler.ts).
 

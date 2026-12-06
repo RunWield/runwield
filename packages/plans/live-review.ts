@@ -7,8 +7,9 @@ import type { PlanFrontMatter } from "./document.ts";
 import type { PlanWorktreeExpectation, SequenceReviewPresentation } from "./lifecycle.ts";
 import type { PackageWorkflowInput } from "./package-storage.ts";
 import { mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
-import { reviewFrontMatterEvidence, reviewSourceStillMatches } from "./review-markdown.ts";
-import { operationDigest, operationHash } from "./operation-receipts.ts";
+import { reviewedDefinitionEvidence, reviewFrontMatterEvidence, reviewSourceStillMatches } from "./review-markdown.ts";
+import type { PackageReviewDocumentsEvidence } from "./review-input.ts";
+import { operationDigest, operationHash, type SequenceApprovalMember } from "./operation-receipts.ts";
 
 export interface PlanReviewSubmissionSource {
     planId: PlanId;
@@ -330,4 +331,27 @@ export function decodeLegacyPlanReviewSource(
             },
         },
     };
+}
+
+/** Document and package evidence observed without retaining new execution inputs. */
+export interface SequenceApprovalObservation {
+    document: SequenceReviewDocument;
+    packageDocuments?: PackageReviewDocumentsEvidence;
+}
+
+/** Identify the approved meaning without binding the authorization to a storage generation. */
+export function sequenceApprovalMeaning(
+    { document, packageDocuments }: SequenceApprovalObservation,
+    version?: SequenceApprovalMember["meaningVersion"],
+): string {
+    return operationDigest(
+        JSON.stringify({
+            definition: reviewedDefinitionEvidence({
+                attrs: document.frontmatter,
+                body: sequenceReviewBody(document.plan, Boolean(packageDocuments)),
+            }),
+            workflow: reviewControllerEvidence(document.frontmatter),
+            documents: version === "reviewed-markdown" ? packageDocuments?.meaning : packageDocuments?.exact,
+        }),
+    );
 }

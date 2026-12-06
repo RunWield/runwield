@@ -6,29 +6,29 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Inspect the actual derived collection, without search bootstrap, in isolated Work Record tests.",
         modules: ["packages/plans/work-records/index-storage.ts"],
     },
-    "src/plan-store/plan-question-approval.test.ts": {
-        reason: "Check the review writer's settlement of answers in the original Plan document.",
-        modules: ["src/plan-store/review.ts"],
+    "src/plan-store/sequence-review-cold-recovery.test.ts": {
+        reason: "Temporarily damage existing operation evidence when qualifying a fresh native review.",
+        modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/plan-review-actions.test.ts": {
-        reason: "Qualify individual review transactions against stale and retained checkout evidence.",
-        modules: ["src/plan-store/review.ts"],
+    "src/plan-store/sequence-review-handoff.test.ts": {
+        reason: "Observe the exact durable Sequence receipt when the real Session consumer receives its handoff.",
+        modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/sequence-review.test.ts": {
-        reason: "Exercise the owner transaction at Sequence approval, handoff, and interruption boundaries.",
-        modules: ["src/plan-store/lifecycle-review.ts", "src/plan-store/sequence-review.ts"],
+    "src/plan-store/sequence-review-persistence.test.ts": {
+        reason: "Compare restored receipt digests with the saved bytes after a physical interruption.",
+        modules: ["packages/plans/operation-receipts.ts"],
+    },
+    "src/plan-store/sequence-review-receipts.test.ts": {
+        reason: "Change saved decision fields under an unchanged receipt to qualify exact replay.",
+        modules: ["packages/plans/operation-receipts.ts"],
+    },
+    "src/plan-store/sequence-review-start.test.ts": {
+        reason: "Observe that a passive approval read creates no durable input or receipt evidence.",
+        modules: ["packages/plans/operation-receipts.ts"],
     },
     "src/shared/testing/retained-sequence-process-driver.ts": {
         reason: "Interrupt real retained Sequence file and receipt writes in a subprocess.",
-        modules: [
-            "packages/plans/live-review.ts",
-            "src/plan-store/lifecycle-review.ts",
-            "src/plan-store/sequence-review.ts",
-        ],
-    },
-    "src/plan-store/lifecycle-review.test.ts": {
-        reason: "Qualify current and older Session wire snapshots through the socket reader and the Plan lifecycle.",
-        modules: ["src/plan-store/lifecycle-review.ts"],
+        modules: ["packages/plans/live-review.ts"],
     },
     "packages/plans/artifact-files.test.ts": {
         reason: "Verify archive and restore roll back earlier artifact moves after a destination collision.",
@@ -148,7 +148,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/plan-store/retained-review-receipts.test.ts": {
         reason: "Prove retained review recovery resumes committed writes and preserves outside edits.",
-        modules: ["packages/plans/operation-receipts.ts", "src/plan-store/review.ts"],
+        modules: ["packages/plans/operation-receipts.ts"],
     },
     "src/plan-store/testing/review-contention.ts": {
         reason: "Exercise the native review transition from another process while the Plan owner holds the lock.",
@@ -190,24 +190,19 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/shared/testing/plan-package-process-driver.ts": {
         reason: "Cross-process owner qualification for package contention, crash points, input capture and recovery.",
         modules: [
-            "src/plan-store/lifecycle-review.ts",
-            "src/plan-store/project-lifecycle.ts",
-
             "packages/plans/lifecycle-metadata.ts",
             "src/plan-store/import-packages.ts",
             "packages/plans/package-storage.ts",
         ],
     },
     "packages/plans/testing/retained-review.ts": {
-        reason: "Provide raw retained review inputs to the existing checkout and managed review fixtures.",
-        modules: ["packages/plans/review-snapshots.ts", "packages/plans/sequence-review-display.ts"],
-    },
-    "src/shared/testing/plan-query-fixture.ts": {
-        reason: "Observe historical checkout query behavior in retained and managed Plan qualification.",
+        reason: "Arrange raw retained review inputs and authority read failures for Plan and host integration fixtures.",
         modules: [
-            "src/plan-store/review.ts",
-            "src/plan-store/sequence-review.ts",
-            "src/plan-store/project-lifecycle.ts",
+            "packages/plans/operation-receipts.ts",
+            "packages/plans/review-snapshots.ts",
+            "packages/plans/sequence-review-display.ts",
+            "packages/plans/individual-review.ts",
+            "packages/plans/sequence-review.ts",
         ],
     },
     "src/shared/testing/plan-state-fixture.ts": {
@@ -261,9 +256,6 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Poison/recover lifecycle journals and qualify the private retained-source continuation boundary.",
         modules: [
             "packages/plans/operation-receipts.ts",
-            "src/plan-store/lifecycle-review.ts",
-            "src/plan-store/project-lifecycle.ts",
-
             "src/plan-store/import-packages.ts",
             "packages/plans/package-storage.ts",
             "packages/plans/retained-checkout.ts",
@@ -368,7 +360,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/workflow-transition-attribution.test.ts": {
         reason: "Owner unit qualification proves each named semantic transition attributes journal writes to its operation.",
-        modules: ["src/plan-store/review.ts", "packages/plans/testing/checkout-transitions.ts"],
+        modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
     "src/testing/usage-export-journey-workflows.ts": {
         reason: "Golden usage fixture prepares a real lifecycle transition before the public workflow journey.",
@@ -391,6 +383,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
 /** Test-only targets include dependent fixtures, process and Golden qualification drivers. */
 export const PLAN_TEST_SUPPORT = new Set([
     "packages/plans/testing/work-record-index.ts",
+    "src/shared/testing/sequence-review-fixture.ts",
     "src/shared/work-records/test-fixtures/package-record-process.ts",
     "src/shared/remote/composed-replay-process.ts",
     "src/shared/remote/composed-store-fixture.ts",

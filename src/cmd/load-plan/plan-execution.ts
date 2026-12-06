@@ -1,3 +1,4 @@
+import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -16,7 +17,7 @@ import { isInValidation } from "@runwield/plans/lifecycle";
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { applyObservedPlanEvent, applyObservedPlanEventCommit, observeCheckoutPlan } from "../../plan-store/index.ts";
 import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
-import { readApprovedExecutionEvidence, SAVED_APPROVAL_CHANGED } from "@runwield/workflow/plan-actions";
+
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
     type ExecutionContextCandidate,
@@ -441,7 +442,8 @@ export async function executePostPlanningDecision({
     if (!confirmed) return true;
 
     const approval = decision.payload.approval;
-    const approvalEvidence = approval && (await readApprovedExecutionEvidence(projectRoot, planName, approval));
+    const approvalEvidence =
+        approval && (await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval));
     if (approval && !approvalEvidence) {
         uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
         return true;

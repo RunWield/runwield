@@ -1,3 +1,4 @@
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
@@ -39,9 +40,9 @@ import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,
 } from "@runwield/plans/retained-plan-review";
-import { recoverPlanReviewResult } from "../../plan-store/lifecycle-review.ts";
+
 import { restorePlanReviewVersion, serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
-import { applySequencePlanReviewForWorkflow } from "../../plan-store/project-lifecycle.ts";
+
 import { importPlanPackages } from "../../plan-store/import-packages.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
@@ -924,8 +925,8 @@ for (const [boundary, conversationTurn] of [
             const updatedChild = await read(f.identity, child.metadata.planId);
             const restored = restorePlanReviewVersion(version, sessionId);
             ok(restored);
-            const first = await applySequencePlanReviewForWorkflow(f.root, restored, decision);
-            const second = await applySequencePlanReviewForWorkflow(f.root, restored, decision);
+            const first = await checkoutPlanReview.applySequence(f.root, restored, decision);
+            const second = await checkoutPlanReview.applySequence(f.root, restored, decision);
             deepEqual(second, first);
             equal((await fs.readdir(journal)).length, 0);
             const settled = await read(f.identity, child.metadata.planId);
@@ -1006,13 +1007,15 @@ for (const live of [false, true]) {
             const reference = getPlanReviewOperationReference(restored);
             ok(reference);
             if (live) {
-                const recovered = await recoverPlanReviewResult(f.root, reference, decision, { original: restored });
+                const recovered = await checkoutPlanReview.recoverResult(f.root, reference, decision, {
+                    original: restored,
+                });
                 equal(recovered?.approved, true);
                 ok(recovered?.revision);
-                const receiptOnly = await recoverPlanReviewResult(f.root, reference, decision);
+                const receiptOnly = await checkoutPlanReview.recoverResult(f.root, reference, decision);
                 equal(receiptOnly?.revision, recovered.revision);
             }
-            const recovered = await applySequencePlanReviewForWorkflow(f.root, restored, decision);
+            const recovered = await checkoutPlanReview.applySequence(f.root, restored, decision);
             equal(recovered.approved, true);
             deepEqual(recovered.sequence?.approval, expectedApproval);
             equal((await read(f.identity, child.metadata.planId)).metadata.name, "sequence/renamed");
@@ -1098,7 +1101,7 @@ for (const [boundary, candidates] of [
                 ok(restored);
                 const reference = getPlanReviewOperationReference(restored);
                 ok(reference);
-                const recovered = await recoverPlanReviewResult(f.root, reference, decision);
+                const recovered = await checkoutPlanReview.recoverResult(f.root, reference, decision);
                 equal(recovered?.approved, true);
             } else {
                 const edited = join(parent.path, "context.md");

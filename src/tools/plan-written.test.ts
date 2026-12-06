@@ -4,7 +4,7 @@ import { projects } from "@runwield/projects";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { recordPlanEvent, seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { applySharedPlanReviewDecision } from "../shared/testing/plan-query-fixture.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
 import { importPlans } from "../plan-store/index.ts";

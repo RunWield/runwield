@@ -1,4 +1,6 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
+import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
+import { planActionEvidenceMismatch } from "@runwield/plans/workflow-observations";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import {
@@ -22,8 +24,7 @@ import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession }
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
 import { applyObservedPlanEventCommit } from "../../plan-store/index.ts";
-import { recoverAcceptedPlanReview } from "../../plan-store/index.ts";
-import { finishAcceptedIndividualPlanReadiness, readCommittedPlanReviewReference } from "./accepted-plan-review.ts";
+
 import { plans } from "@runwield/plans";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
 import {
@@ -36,16 +37,12 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import {
-    planActionEvidenceMismatch,
-    readApprovedExecutionEvidence,
-    SAVED_APPROVAL_CHANGED,
-} from "@runwield/workflow/plan-actions";
+
 import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
 import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { emitLaunchingExecutionAgent } from "./execution-preparation-progress.ts";
-import { retainedApprovedExecutionStillCurrent } from "../../plan-store/index.ts";
+
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -236,8 +233,9 @@ async function executePlanInScope({
             }
 
             const reviewResponse = recoverableReview.response || {};
-            const submission = readCommittedPlanReviewReference(reviewResponse._meta);
-            const committed = submission && (await recoverAcceptedPlanReview(projectRoot, submission, planName));
+            const submission = checkoutPlanReview.parseAnswerReference(reviewResponse._meta?.committedPlanReview);
+            const committed =
+                submission && (await checkoutPlanReview.recoverAccepted(projectRoot, submission, planName));
             if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
             const reviewMeta = { ...(reviewResponse._meta || reviewResponse), ...committed };
             if (reviewMeta.remoteReview === true) {
@@ -255,6 +253,7 @@ async function executePlanInScope({
                 const planningAgentName = isEpicPlan(_triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
                 const revisionOutcome = await runPlanningAgent({
                     agentName: planningAgentName,
+                    intent: "review",
                     initialRequest: [
                         `## Plan Review Re-opened: ${planName}`,
                         "",
@@ -272,7 +271,8 @@ async function executePlanInScope({
                     const approvedPlanName = revisionOutcome.planName || planName;
                     const approval = revisionOutcome.approval;
                     const approvalEvidence =
-                        approval && (await readApprovedExecutionEvidence(projectRoot, approvedPlanName, approval));
+                        approval &&
+                        (await checkoutPlanApproval.readExecutionEvidence(projectRoot, approvedPlanName, approval));
                     if (approval && !approvalEvidence) {
                         emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
                         return { repairRequired: false, executionComplete: false, message: SAVED_APPROVAL_CHANGED };
@@ -344,7 +344,7 @@ async function executePlanInScope({
                     const prepared =
                         submission &&
                         committed &&
-                        (await finishAcceptedIndividualPlanReadiness(
+                        (await checkoutPlanApproval.finishReadiness(
                             projectRoot,
                             planName,
                             committed,
@@ -391,7 +391,7 @@ async function executePlanInScope({
                     message: SESSION_COMPLETE_GUIDANCE,
                 };
             }
-            effectiveApprovalEvidence = await readApprovedExecutionEvidence(projectRoot, planName, ready);
+            effectiveApprovalEvidence = await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, ready);
             if (!effectiveApprovalEvidence) {
                 emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
                 recoveryReason = "stale_plan_review";
@@ -631,6 +631,15 @@ export async function executeSingleEngineerPlan({
     resumePreviousRequest = false,
 }: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult & { completionClaim?: PendingTaskCompletionClaim }> {
     hostedSession.getManagedOperationCapability?.()?.assertLive();
+    if (approvalEvidence?.sequenceReview && approvalEvidence.status === "ready_for_work") {
+        const verified = await checkoutPlanApproval.readExecutionEvidence(
+            hostedSession.cwd,
+            planName,
+            approvalEvidence,
+        );
+        if (!verified) return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };
+        approvalEvidence = verified;
+    }
     const approvalSnapshot = approvalEvidence
         ? {
               planId: approvalEvidence.planId,
@@ -647,6 +656,7 @@ export async function executeSingleEngineerPlan({
             triageMeta,
             approvalSnapshot,
             currentStatus,
+            sequenceEvidence: approvalEvidence?.sequenceReview ? approvalEvidence : undefined,
         });
         if (approvalValidation.kind !== "ok") {
             return { repairRequired: false, executionComplete: false, error: approvalValidation.message };
@@ -669,6 +679,8 @@ export async function executeSingleEngineerPlan({
                         ? approvalEvidence.revision
                         : undefined,
                 reviewOperationId: approvalEvidence?.reviewOperationId,
+                sequenceReview:
+                    approvalEvidence?.status === "ready_for_work" ? approvalEvidence.sequenceReview : undefined,
                 expectedControllerEvidence: approvalEvidence?.controllerEvidence,
                 collaborationStyle,
                 collaborationRecommendation,
@@ -702,7 +714,7 @@ export async function executeSingleEngineerPlan({
         executionContext.packageInput,
     );
     if (approvalEvidence?.reviewOperationId && executionContext.nonGitInPlace && !frozenDocuments) {
-        if (!retainedApprovedExecutionStillCurrent(preparedPlan, approvalEvidence.reviewOperationId))
+        if (!checkoutPlanApproval.isRetainedExecutionCurrent(preparedPlan, approvalEvidence.reviewOperationId))
             return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };
     }
     planBody = frozenDocuments?.planBody ?? workflowPrompts.engineerPlanBody(preparedPlan.markdown);
@@ -798,6 +810,7 @@ async function validateApprovedPlanSnapshotForHandoff({
     triageMeta,
     approvalSnapshot,
     currentStatus,
+    sequenceEvidence,
 }) {
     if (!approvalSnapshot) {
         return {
@@ -805,9 +818,13 @@ async function validateApprovedPlanSnapshotForHandoff({
             message: "Managed execution handoff requires complete approval-time Plan action evidence.",
         };
     }
-    const evidence = await loadPlanActionEvidence(projectRoot, approvalSnapshot.planId);
-    if (evidence.kind !== "success") return { kind: "rejected", message: evidence.message };
-    const mismatch = planActionEvidenceMismatch(evidence.evidence, { ...approvalSnapshot, planName });
+    // The Sequence owner supplies live execution guards again under its family locks at start.
+    const observation = sequenceEvidence
+        ? undefined
+        : await loadPlanActionEvidence(projectRoot, approvalSnapshot.planId);
+    const evidence = sequenceEvidence ?? (observation?.kind === "success" ? observation.evidence : undefined);
+    if (!evidence) return { kind: "rejected", message: observation?.message ?? SAVED_APPROVAL_CHANGED };
+    const mismatch = planActionEvidenceMismatch(evidence, { ...approvalSnapshot, planName });
     if (mismatch === "identity" || (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId)) {
         return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
     }
@@ -817,7 +834,7 @@ async function validateApprovedPlanSnapshotForHandoff({
             message: "Plan revision changed after approval. Refresh Plan review before execution handoff.",
         };
     }
-    if (mismatch === "status" || currentStatus !== evidence.evidence.status) {
+    if (mismatch === "status" || currentStatus !== evidence.status) {
         return {
             kind: "rejected",
             message: "Plan status changed after approval. Refresh Plan review before execution handoff.",

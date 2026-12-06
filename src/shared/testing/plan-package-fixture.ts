@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { createPlanPackage, readPlanPackage, readPlanPackageInput } from "@runwield/plans/package-storage";
 import type { CreatePlanPackage, PackageInspection, LoadedPlanPackage } from "@runwield/plans/package-storage";
+import type { PlanReviewOperationReference } from "@runwield/plans/checkout-plan-review";
 import type { SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import type {
     ReviewAnswerReference,
@@ -106,6 +107,7 @@ export interface DriverRequest {
         sessionId: string;
         retained?: boolean;
     };
+    sequenceStart?: PlanReviewOperationReference;
     localSequenceReview?: { version: SerializedPlanReviewVersion; decision: SequenceReviewDecision; sessionId: string };
     barrier?: string;
     expectedRevision?: number;

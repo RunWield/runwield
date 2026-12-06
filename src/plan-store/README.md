@@ -3,8 +3,7 @@
 `index.ts` provides Plan commands and queries for the checkout host. It binds project access and coordinates
 Git, worktree and Session operations. Apps use the project-bound Plan store and lifecycle for reads, writes and
 decisions. Plans owns the review inputs, individual and Sequence commits, and the journal used to recover them.
-[Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
-[Recovery](../../packages/plans/transition-journal.ts)
+[Checkout Plan review decisions](../../docs/plans/runwield-package-architecture/checkout-plan-review.md)
 
 For project-scoped commands, call `openProjectPlanStore(projectId)` from `@runwield/plans/store`. The returned
 [`ProjectPlanStore`](../../packages/plans/store.ts) reads Plans by ID and requires the observed revision for changes.
@@ -71,7 +70,8 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 
 Applications open or refresh the selected Plan or complete Sequence review through
 `@runwield/plans/retained-plan-review`. The Plans owner retains the source, checks the displayed revision,
-and binds that revision to a submitted decision. Lifecycle owns acceptance and recovery of that decision.
+and binds that revision to a submitted decision. Use `@runwield/plans/checkout-plan-review` to settle or recover it
+and continue its approved generation into readiness.
 [Native Plan review and transport](../../docs/plans/runwield-package-architecture/session-live-transport.md#review-evidence-and-compatibility)
 
 `openRegisteredPlanDocuments` binds Workspace document, progress, search, and review operations to a Project registration.
@@ -107,7 +107,7 @@ entering the runtime again.
 
 ## Private implementation and formats
 
-Apps enter through `index.ts`. During extraction, the host has a few named imports from private modules. Workflow and its tool and command adapters use the checkout-bound lifecycle to finish execution or hand off a committed Sequence. The Session socket carries private review evidence. Workspace uses the Plan receipt reference to recover an interrupted answer. The boundary checker lists the callers and allowed imports for each handoff. Two retained compatibility implementations
+Apps enter through `index.ts`. During extraction, the host has a few named imports from private modules. Workflow and its tool and command adapters use checkout Plan review decisions for approval readiness and a committed Sequence handoff. The Session socket carries private review evidence. Workspace uses the Plan receipt reference to recover an interrupted answer. The boundary checker lists the callers and allowed imports for each handoff. Two retained compatibility implementations
 also belong to the owner: `../plan-store.ts` and `../../packages/plans/checkout-execution-documents.ts`. They are not alternate
 public interfaces. Canonical live packages, retained legacy execution documents, explicit import provenance, and Git
 delivery copies are distinct sources inside the module. A missing canonical store never enables checkout fallback.

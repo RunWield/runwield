@@ -33,6 +33,7 @@ interface ClientInput {
         | "fault"
         | "manual-fault"
         | "workflow"
+        | "sequence-handoff"
         | "lifecycle"
         | "mount"
         | "reload"
@@ -103,7 +104,8 @@ async function privateInput(): Promise<ClientInput> {
     throw new Error("Missing private input");
 }
 const input = await privateInput();
-configureRemotePersonalResources({ globalRoot: input.mount });
+// The Sequence fixture uses the local Plan owner with a real remote Session journal.
+if (input.mode !== "sequence-handoff") configureRemotePersonalResources({ globalRoot: input.mount });
 interface SaveSample {
     kind: string;
     sequence: number;
@@ -414,6 +416,117 @@ try {
                 pendingStopped,
                 settlementStopped,
                 checkpointStopped,
+            }),
+        );
+    } else if (input.mode === "sequence-handoff") {
+        const { createPlanWrittenTool } = await import("../../tools/plan-written.ts");
+        const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
+        const { checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
+        const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
+        const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+        const cwd = input.cwd;
+        const authoring = new HostedSession({ id: "sequence-fixture-authoring", cwd });
+        authoring.setRootAgentSession({ dispose() {} });
+        authoring.beginTurn("author");
+        authoring.setInteractionAdapter({ requestInteraction: () => ({ outcome: "canceled" }) });
+        const author = createPlanWrittenTool({ hostedSession: authoring });
+        const context = {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext;
+        await author.execute(
+            "author-parent",
+            {
+                planName: "sequence",
+                contextMarkdown: "# Sequence",
+                planType: "sequence",
+            },
+            undefined,
+            undefined,
+            context,
+        );
+        await author.execute(
+            "author-child",
+            {
+                planName: "sequence/first",
+                contextMarkdown: "# First child",
+                parentPlan: "sequence",
+                order: 1,
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            },
+            undefined,
+            undefined,
+            context,
+        );
+        const original = new HostedSession({ id: "remote-sequence", cwd, sessionManager: manager });
+        original.setRootAgentSession({ dispose() {} });
+        original.beginTurn("remote-approval");
+        let reviews = 0;
+        original.setInteractionAdapter({
+            requestInteraction: (request) => {
+                reviews++;
+                const version = request._meta?.displayedVersion;
+                const documents = request._meta?.sequenceDocuments;
+                if (!version || !documents) throw new Error("The native Sequence did not open.");
+                return {
+                    outcome: "accepted",
+                    _meta: {
+                        documentRevision: planReviewDocumentRevision(version),
+                        sequenceDecision: {
+                            approved: true,
+                            approvalAction: "run",
+                            documents: documents.map(({ planId, plan }) => ({ planId, plan })),
+                        },
+                    },
+                };
+            },
+        });
+        const submit = (session: HostedSession, toolCallId: string) =>
+            createPlanWrittenTool({ hostedSession: session }).execute(
+                toolCallId,
+                { planName: "sequence" },
+                undefined,
+                undefined,
+                {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
+            );
+        manager.appendMessage({ role: "user", content: "Approve the Sequence.", timestamp: Date.now() });
+        const approved = await submit(original, "original");
+        const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
+        if (!abandoned || approved.details?.outcome !== "approved_execute")
+            throw new Error("Sequence was not approved.");
+        const fresh = new HostedSession({
+            id: "fresh-after-remote",
+            cwd,
+            sessionManager: SessionManager.inMemory(cwd),
+        });
+        fresh.setRootAgentSession({ dispose() {} });
+        fresh.beginTurn("recover");
+        fresh.setInteractionAdapter({
+            requestInteraction(request) {
+                if (request.type !== "select") throw new Error("Retry unexpectedly asked for another approval.");
+                return { outcome: "selected", value: "proceed" };
+            },
+        });
+        const recovered = await submit(fresh, "fresh");
+        const event = workflowEvents(fresh).claim({ kinds: ["plan_written"], owningSession: null });
+        if (!event || recovered.details?.outcome !== "approved_execute")
+            throw new Error("Fresh Session received no handoff.");
+        const approval = (event.payload as import("@runwield/workflow/events").PlanWrittenEventPayload).approval;
+        if (!approval?.sequenceReview) throw new Error("The handoff did not identify its approval.");
+        const evidence = await checkoutPlanApproval.readExecutionEvidence(cwd, "sequence/first", approval);
+        if (!evidence) throw new Error("The fresh Session lost its approved input.");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: evidence.planName, planId: evidence.planId });
+        const attempt = await workflow.startOrResume({
+            hostedSession: fresh,
+            executionCheckout: cwd,
+            expectedRevision: evidence.revision,
+            reviewOperationId: evidence.reviewOperationId,
+            sequenceReview: evidence.sequenceReview,
+        });
+        bridge.request("checkpoint");
+        console.log(
+            JSON.stringify({
+                reviews,
+                started: attempt.state.executionStarted,
+                file: manager.getSessionFile() ?? null,
             }),
         );
     } else if (input.mode === "workflow") {

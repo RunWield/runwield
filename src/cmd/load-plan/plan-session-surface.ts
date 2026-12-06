@@ -1,5 +1,6 @@
+import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { executionRoles } from "@runwield/workflow/decisions";
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type { PlanApprovalAction, ReviewAnswerReference, SequenceReviewDecision } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-surface
  * The command-local view of a runtime session, and the agent handoffs around it.
@@ -17,10 +18,8 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/s
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "../../ui/tui/api.ts";
 import { plans, type PlanFrontMatter } from "@runwield/plans";
-import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
-import { readCommittedPlanReviewReference } from "../../shared/workflow/accepted-plan-review.ts";
 
 /**
  * The review payload as it arrives from the runtime: unvalidated, so every
@@ -43,6 +42,7 @@ interface RawReviewPayload {
     documentRevision?: string;
     reused?: unknown;
     sequenceDecision?: SequenceReviewDecision;
+    committedPlanReview?: ReviewAnswerReference;
 }
 
 /**
@@ -158,7 +158,7 @@ export function createPlanSessionSurface(
                 documentRevision: typeof review.documentRevision === "string" ? review.documentRevision : undefined,
                 reused: typeof review.reused === "boolean" ? review.reused : undefined,
                 sequenceDecision: review.sequenceDecision,
-                committedPlanReview: readCommittedPlanReviewReference(responseAny._meta),
+                committedPlanReview: checkoutPlanReview.parseAnswerReference(review.committedPlanReview),
                 message: typeof response.message === "string" ? response.message : undefined,
             };
         },

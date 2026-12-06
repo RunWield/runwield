@@ -409,8 +409,9 @@ async function requestHostedSessionInteractionInScope(
             reviewContainerPlanId &&
             (response.outcome === RuntimeInteractionOutcomes.CANCELED ||
                 (response.outcome === RuntimeInteractionOutcomes.ACCEPTED &&
-                    response._meta?.approved === true &&
-                    response._meta?.conversationTurn !== true))
+                    (response._meta?.approved === true || response._meta?.sequenceDecision?.approved === true) &&
+                    response._meta?.conversationTurn !== true &&
+                    response._meta?.sequenceDecision?.conversationTurn !== true))
         )
             hostedSession.planReviewConversations.stopCapture(reviewContainerPlanId);
         return response;

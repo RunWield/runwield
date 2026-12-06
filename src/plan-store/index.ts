@@ -70,20 +70,6 @@ export {
     type ObservedCheckoutPlan,
     openPlanLifecycleForCheckout,
 } from "./project-lifecycle.ts";
-export {
-    RetainedPlanReviewWriteInterruptedError,
-    applyPlanReviewConversation,
-    acceptPlanReview,
-    recoverAcceptedPlanReview,
-} from "./lifecycle-review.ts";
-export {
-    AcceptedPlanReviewSupersededError,
-    acceptedSequenceApprovalIsCurrent,
-    finishAcceptedIndividualPlanReadiness,
-    finishAcceptedRetainedExecutionStart,
-    establishRetainedInPlaceAttempt,
-    retainedApprovedExecutionStillCurrent,
-} from "./approval-readiness.ts";
 export { executePlanAction } from "./plan-actions.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";

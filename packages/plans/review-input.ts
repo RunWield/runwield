@@ -1,7 +1,8 @@
 import type { ProjectStoreIdentity } from "@runwield/projects";
 import type { PlanFrontMatter } from "./document.ts";
-import type { PackageDocument, PackageDocuments } from "./package-data.ts";
-import { reviewSourceStillMatches, sameReviewedMarkdown } from "./review-markdown.ts";
+import { packageDocumentText, type PackageDocument, type PackageDocuments } from "./package-data.ts";
+import { operationDigest } from "./operation-receipts.ts";
+import { reviewMarkdownEvidence, reviewSourceStillMatches, sameReviewedMarkdown } from "./review-markdown.ts";
 import {
     canonicalReviewedDefinitionHash,
     readPlanPackageInput,
@@ -29,6 +30,36 @@ export function definitionHash(packages: readonly LoadedPlanPackage[]): string {
 }
 function reviewedDefinitionChanged(current: LoadedPlanPackage, next: ReviewedDefinition) {
     return definitionHash([current]) !== definitionHash([{ ...current, metadata: { ...current.metadata, ...next } }]);
+}
+
+export interface PackageReviewDocumentsEvidence {
+    exact: string;
+    meaning: string;
+}
+
+/** Read canonical family documents without allocating frozen copies. */
+export function reviewPackageDocumentsEvidence(packages: readonly LoadedPlanPackage[]): PackageReviewDocumentsEvidence {
+    return {
+        exact: operationDigest(
+            JSON.stringify(
+                packages.map(({ metadata, documents }) => [
+                    metadata.planId,
+                    documents.map(({ name, role, hash }) => ({ name, role, hash })),
+                ]),
+            ),
+        ),
+        meaning: operationDigest(
+            JSON.stringify(
+                packages.map(({ metadata, documents }) => {
+                    const text = packageDocumentText(documents);
+                    return [
+                        metadata.planId,
+                        documents.map(({ name, role }) => [name, role, reviewMarkdownEvidence(text[name] ?? "")]),
+                    ];
+                }),
+            ),
+        ),
+    };
 }
 
 /** Rebind only the selected definition, preserving the frozen documents and family order. */

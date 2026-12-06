@@ -25,7 +25,7 @@ import {
     runValidationOutcomeTransition,
 } from "@runwield/plans/testing/checkout-transitions";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
-import { applySharedPlanReviewDecision } from "../../plan-store/review.ts";
+import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 
 const options = { planName: "demo", worktreeId: "attempt-demo" };
 const transitions = [
