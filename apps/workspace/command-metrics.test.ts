@@ -1,7 +1,7 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { makeTempFile } from "../../src/testing/temp-file.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { makeTempFile } from "../../test-support/temp-file.ts";
 import { test } from "node:test";
 import {
     copyFile as fsCopyFile,
@@ -11,10 +11,10 @@ import {
     rm as fsRm,
 } from "node:fs/promises";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { basename, join } from "node:path";
 
 test("Owner command observations require authentication, catalog names, and a registered Project", async () => {

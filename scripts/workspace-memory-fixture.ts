@@ -1,5 +1,5 @@
 import { gc } from "bun";
-import { isStandaloneExecutable } from "../src/shared/runtime-identity.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
 import { serveHttp } from "@runwield/resources/http-server";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
@@ -33,7 +33,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
     const { createReviewWorkspaceApp } = await import("@runwield/browser-review/server/review-server");
     const { createSessionQuestionWorkspaceApp } = await import("@runwield/browser-review/server/question-server");
     const { createWorkRecordMnemotecaFixture } =
-        await import("../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+        await import("../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts");
     const projects = [join(root, "project-a"), join(root, "project-b")];
     for (const [index, project] of projects.entries()) {
         await fsMkdir(project, { recursive: true });
@@ -71,7 +71,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
         (project, index) =>
             store.projects.register({ root: project, displayName: `Memory Project ${index}` }).projectId,
     );
-    const { writeBareSessionTranscript } = await import("../src/testing/bare-session-transcript-fixture.ts");
+    const { writeBareSessionTranscript } = await import("../test-support/integration/session-runtime/testing/bare-session-transcript-fixture.ts");
     const runtimeProject = store.ensureRuntimeProject({ root: projects[0] });
     const sessionIds: string[] = [];
     for (let index = 0; index < 2; index++) {
@@ -87,7 +87,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
         });
         sessionIds.push(session.runwieldSessionId);
     }
-    const { makeManagedSessionFixture } = await import("../src/testing/managed-session-fixture.ts");
+    const { makeManagedSessionFixture } = await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const managed = await makeManagedSessionFixture({
         home: process.env["HOME"]!,
         projectRoot: projects[0],
@@ -262,7 +262,7 @@ async function configureModelFixture(home: string) {
 // remain production implementations.
 async function runOperationWorkload(root: string, combined: boolean, forceGc: boolean): Promise<void> {
     const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
-    const { makeManagedSessionFixture } = await import("../src/testing/managed-session-fixture.ts");
+    const { makeManagedSessionFixture } = await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const { WorkspaceSessionContinuationService } = await import("../apps/workspace/server/session-continuation.ts");
     const { ownerSessionOperationStatusApi, ownerSessionOperationStreamApi } =
         await import("../apps/workspace/routes/owner-session-api.ts");

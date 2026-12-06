@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";

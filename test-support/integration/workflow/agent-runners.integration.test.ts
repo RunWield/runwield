@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";

@@ -1,4 +1,4 @@
-import { recorderSubmitting } from "../../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
@@ -18,7 +18,7 @@ const source = await withPackageWorkflow(
             return (await readPublishedDeliverySources(root, JSON.parse(process.argv[4]))).delivered;
         if (process.argv[3] === "fail" || process.argv[3] === "retry") {
             const { createWorkRecordMnemotecaFixture } =
-                await import("../../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+                await import("../../work-records/test-fixtures/mnemoteca-port.ts");
             return await openWorkRecordRecording(root, {
                 localIndexProcess: createWorkRecordMnemotecaFixture(),
                 runRecorder: recorderSubmitting(async (prompt) => {

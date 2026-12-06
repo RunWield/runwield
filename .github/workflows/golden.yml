@@ -84,7 +84,7 @@ jobs:
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   mkdir -p "$HOME/.config/snip/filters"
-                  cp src/snip-filters/*.yaml "$HOME/.config/snip/filters/"
+                  cp packages/bundled-assets/snip-filters/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Run Golden TUI gate

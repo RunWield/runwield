@@ -2,7 +2,7 @@ import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createOwnerWorkspaceApp } from "./server.ts";
 

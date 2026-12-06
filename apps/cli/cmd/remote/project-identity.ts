@@ -1,5 +1,5 @@
 import type { ProjectIdentity } from "@runwield/projects";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { fixedPythonCommand } from "./target.ts";
 

@@ -1,12 +1,12 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import {
     fauxAssistantMessage,

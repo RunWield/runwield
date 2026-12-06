@@ -1,4 +1,4 @@
-import { stdinStream } from "../../../src/testing/stdin-stream.ts";
+import { stdinStream } from "../../../test-support/stdin-stream.ts";
 import { processLines } from "../../cli/cmd/remote/testing/remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "../../cli/cmd/remote/personal-resources.ts";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
@@ -7,7 +7,7 @@ import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host
 import { configureRemoteClipboardConnection } from "../clipboard.ts";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { recordInitOffered } from "../../cli/cmd/init/init-state.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { type InteractiveLifecycleHandle, startInteractiveSession } from "../chat-session.ts";
 import { initTUIWithPair, RunWieldTui, stopTUI } from "../tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";

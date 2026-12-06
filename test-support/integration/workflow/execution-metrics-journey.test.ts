@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 test("saved observations reconstruct tool order, repeated use, batch children, and a zero-call delegate", async () => {

@@ -1,6 +1,6 @@
 import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -9,12 +9,12 @@ import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promis
 import { createPlanReviewSubmission, preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { makeManagedSessionFixture } from "../../../src/testing/managed-session-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import {

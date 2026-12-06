@@ -1,9 +1,9 @@
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { makeTempDirectory } from "../../../src/testing/temp-file.ts";
+import { makeTempDirectory } from "../../../test-support/temp-file.ts";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { normalize } from "node:path";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { resolveReviewTarget, resolveReviewTargetWithForge } from "./review-target.ts";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
 const fixture = defineGitFixture(async (cwd) => {
@@ -133,7 +133,7 @@ for (const changed of [false, true]) {
                     },
                 }),
             );
-            const { assertRejects } = await import("../../../src/testing/assertions.ts");
+            const { assertRejects } = await import("../../../test-support/assertions.ts");
             await assertRejects(() => ensureReviewWorktree(target), Error, "checkout failed");
             failing = false;
             if (changed) {

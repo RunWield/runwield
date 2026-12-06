@@ -23,7 +23,7 @@ import { readPinnedBunVersion } from "./check-bun-runtime.ts";
 import { promisify } from "node:util";
 import { Terminal } from "@xterm/headless";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
-import { getHomeDir } from "../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import {
     extractReleaseRuntime,
     releaseRuntimeCacheDirectory,

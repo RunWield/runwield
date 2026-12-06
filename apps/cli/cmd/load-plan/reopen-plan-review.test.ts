@@ -1,8 +1,8 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

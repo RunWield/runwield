@@ -1,10 +1,10 @@
 import { type CapturedProcessOutput, captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { Container, Editor, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";

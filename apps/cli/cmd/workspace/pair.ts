@@ -1,6 +1,6 @@
 /** @module cmd/workspace/pair */
 
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { normalizePairingCode } from "@runwield/owner-coordination/crypto";
 import { stripTerminalControlCharacters } from "@runwield/owner-coordination/pairing";

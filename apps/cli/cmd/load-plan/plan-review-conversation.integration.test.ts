@@ -1,11 +1,11 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
 

@@ -6,8 +6,8 @@ import { mkdtemp, writeFile, chmod, readFile, rm } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { BUILD_ID, REMOTE_PROTOCOL_VERSION } from "../../../../src/shared/build-identity.js";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
+import { BUILD_ID, REMOTE_PROTOCOL_VERSION } from "@runwield/resources/build-identity";
 import { startRemoteControlService } from "./control.ts";
 import { createRemoteBrowserPort, handleBrowserOpen } from "./browser-bridge.ts";
 

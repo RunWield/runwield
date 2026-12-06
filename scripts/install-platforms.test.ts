@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import type { TestOs, TestArch } from "./install-test-helpers.ts";
 import { mkdir as fsMkdir, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
 import {

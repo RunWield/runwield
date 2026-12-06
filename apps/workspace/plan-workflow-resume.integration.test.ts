@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -10,14 +10,14 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../src/shared/worktree-test-helpers.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { createTestWorktreeAttempt } from "../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";

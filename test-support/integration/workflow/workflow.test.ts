@@ -11,9 +11,9 @@ import {
     planFixtureJournalDirectory,
     seedPlan,
     seedPlanController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../runtime-executable-fixture.ts";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -32,7 +32,7 @@ import { rmSync as fsRmSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import { assertEquals, assertRejects, assertStringIncludes, assertExists } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../../../src/shared/testing/legacy-worktree.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../project-runtime/testing/legacy-worktree.ts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
 import { readLatestPlanOutcome } from "@runwield/session-runtime/host/workflow-results";
 import { runPlanningAgent } from "@runwield/session-runtime/host/interactive-workflow";
@@ -41,10 +41,10 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     findById as findWorktreeRegistryEntryById,
     listEntries as listWorktreeRegistryEntries,

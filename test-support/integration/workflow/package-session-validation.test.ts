@@ -1,6 +1,6 @@
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { create, read } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, read } from "../plans/testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
@@ -24,7 +24,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 async function withImplementedPlan(run: (args: ValidationLoopArgs, identity: ProjectIdentity) => Promise<void>) {
     const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "package-session-validation-")));

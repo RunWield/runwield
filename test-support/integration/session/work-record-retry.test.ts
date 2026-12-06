@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture as withBaseRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";

@@ -13,7 +13,7 @@ import { runCodeReview } from "@runwield/browser-review/code-review";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
 import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { RuntimeInteractionAdapter } from "@runwield/session-runtime/interactions";
 import type { UiAPI } from "./api.ts";
 

@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, realpath as fsRealpath, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { listOwnerProjects } from "../../../apps/workspace/server/owner-projects.ts";
 import { type RemoteHostIdentity, type RemoteTarget } from "../../../apps/cli/cmd/remote/target.ts";

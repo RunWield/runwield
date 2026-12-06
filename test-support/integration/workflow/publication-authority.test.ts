@@ -1,13 +1,13 @@
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals, assertRejects } from "../../assertions.ts";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 const planId = "11111111-1111-4111-8111-111111111111";

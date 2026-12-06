@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -14,7 +14,7 @@ import { assertEquals, assertExists } from "../../assertions.ts";
 import { join } from "node:path";
 
 import { buildPlanEventUpdates } from "@runwield/plans/lifecycle";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 

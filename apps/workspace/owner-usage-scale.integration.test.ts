@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { loadOwnerUsageReport } from "./server/owner-usage.ts";
 
 function usageRow(sessionId: string, index: number) {

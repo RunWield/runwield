@@ -1,9 +1,9 @@
-import { decodeTextStream } from "../../../../../src/testing/decode-text-stream.ts";
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
+import { decodeTextStream } from "../../../../../test-support/decode-text-stream.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, writeFile as fsWriteFile, chmod as fsChmod, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
-import { getCwd } from "../../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { type RemoteControlService } from "../control.ts";
 import process from "node:process";

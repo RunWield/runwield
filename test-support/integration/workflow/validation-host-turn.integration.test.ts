@@ -2,13 +2,13 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { planDoctor } from "@runwield/plans/maintenance";
 import { findById, reconcileEntryIdentity } from "@runwield/project-runtime/test-fixtures";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import {
     planFixtureEvidenceDirectory,
     planFixtureReviewContinuityPath,
     seedPlanState,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import {
     realpath as fsRealpath,
@@ -20,7 +20,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { basename, dirname, join } from "node:path";
-import { getHomeDir } from "../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";

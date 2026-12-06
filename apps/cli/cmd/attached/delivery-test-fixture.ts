@@ -1,5 +1,5 @@
 import { ok as assert } from "node:assert/strict";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { writeFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { join } from "node:path";

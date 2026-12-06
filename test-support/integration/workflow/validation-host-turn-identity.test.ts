@@ -3,9 +3,9 @@ import { writeFile as fsWriteFile, utimes as fsUtimes, readFile as fsReadFile } 
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 
 test("review identity uses actual file contents even when Git's cached stat data still matches", async () => {

@@ -5,19 +5,19 @@ import {
     recordPlanEvent,
     holdPlanFixtureCatalogLock,
     holdPlanFixtureLock,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 import {
     seedPlanState,
     seedPlan,
     inspectPlanFixtureController,
     seedPlanController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { assertEquals, assertRejects } from "../../assertions.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { realpathSync as fsRealpathSync } from "node:fs";
@@ -35,7 +35,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
 import { findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";

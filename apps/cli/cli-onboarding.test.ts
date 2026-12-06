@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
     assertWorkflowBinaryCallsSupported,
     writeWorkflowBinaryFixtures,
-} from "../../src/testing/workflow-binary-fixtures.ts";
+} from "../../test-support/workflow-binary-fixtures.ts";
 
 for (const hasRequest of [false, true])
     test(

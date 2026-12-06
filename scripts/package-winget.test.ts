@@ -9,7 +9,7 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { packageWinget } from "./package-winget.ts";
 import { sha256 } from "./package-windows.ts";

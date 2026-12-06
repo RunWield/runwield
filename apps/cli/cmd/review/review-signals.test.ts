@@ -2,9 +2,9 @@ import process from "node:process";
 import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { resolveReviewTarget } from "@runwield/browser-review/standalone/review-target";
 import { runStandaloneReview } from "@runwield/browser-review/standalone/review-loop";
 

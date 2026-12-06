@@ -1,15 +1,15 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 import { parseAttachedMcpArgs } from "./index.ts";
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
 import { compactResult, compactStatus } from "./presentation.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { ATTACHED_OPERATIONS, type AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import {
     activateInput,

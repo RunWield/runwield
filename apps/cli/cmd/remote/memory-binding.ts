@@ -2,7 +2,7 @@ import { projects } from "@runwield/projects";
 import { createHash } from "node:crypto";
 import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import {
     listProjectsFromDisk,

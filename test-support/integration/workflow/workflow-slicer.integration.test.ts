@@ -1,6 +1,6 @@
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { renameSync, watch, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeFile as fsWriteFile } from "node:fs/promises";
@@ -10,8 +10,8 @@ import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";

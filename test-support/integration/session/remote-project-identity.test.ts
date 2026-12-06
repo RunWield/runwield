@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, realpath as fsRealpath, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { type RemoteHostIdentity, type RemoteTarget } from "../../../apps/cli/cmd/remote/target.ts";
 import { ensureProject, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";

@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { compareChildPlansByOrder } from "@runwield/plans/format";
 
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import type { CommandCompletionItem } from "../registry.ts";
 
 export async function getLoadPlanCompletions(argumentPrefix: string, cwd = getCwd()): Promise<CommandCompletionItem[]> {

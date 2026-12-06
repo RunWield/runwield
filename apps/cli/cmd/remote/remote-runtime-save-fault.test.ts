@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
 import {

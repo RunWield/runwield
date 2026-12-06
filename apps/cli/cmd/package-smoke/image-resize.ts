@@ -1,5 +1,5 @@
 import { versions } from "node:process";
-import { isStandaloneExecutable } from "../../../../src/shared/runtime-identity.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
 import { Worker } from "node:worker_threads";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 import { encodeCreatedImage } from "@runwield/session-runtime/host/native-images";
@@ -11,7 +11,7 @@ interface ResizeWorkerResponse {
 
 /** Require the compiled Bun worker itself, so Pi's fallback cannot hide a missing asset. */
 async function checkBunWorker(bytes: Uint8Array): Promise<void> {
-    const worker = new Worker("./src/utils/image-resize-worker.ts");
+    const worker = new Worker("./packages/pi-ai/image-resize-worker.ts");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         const response = await new Promise<ResizeWorkerResponse>((resolve, reject) => {

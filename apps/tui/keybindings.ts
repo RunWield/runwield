@@ -7,7 +7,7 @@ import process from "node:process";
 
 import { type Container, type Editor, Image, Key, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { stopTUI } from "./tui.ts";
-import { cleanupAgentBrowserSessionSync } from "../../src/shared/agent-browser-session.ts";
+import { cleanupAgentBrowserSessionSync } from "@runwield/resources/agent-browser-session";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import { imageTheme } from "@runwield/terminal-theme";
 import type { GenerationGuard } from "./generation-guard.ts";

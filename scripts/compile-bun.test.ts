@@ -3,7 +3,7 @@ import { ok as assert } from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertEquals, assertThrows } from "../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../test-support/assertions.ts";
 import { bunArtifactTarget, PASSIVE_PATHS } from "./compile-bun.ts";
 import bunAdapter from "../apps/workspace/integrations/bun-adapter.ts";
 import { SIDEBAR_MOTION_SOURCE, SIDEBAR_MOTION_URL } from "@runwield/browser-review/server/public-workspace-assets";

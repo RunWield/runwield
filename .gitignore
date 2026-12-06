@@ -36,11 +36,12 @@ debug.log
 .runwield-workspace-search-refresh/
 
 # Local throwaway prototypes. Executable prototype files must stay under
-# prototypes/<kebab-case-slug>/ and must not be tracked or placed beside src/ code.
+# prototypes/<kebab-case-slug>/ and must not be tracked or placed beside owned code.
 prototypes/
 
 packages/resources/version.ts
 src/shared/version.js
+packages/resources/build-identity.ts
 src/shared/build-identity.js
 
 # BEGIN RunWield owned runtime state

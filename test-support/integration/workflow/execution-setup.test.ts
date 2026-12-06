@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { planFixtureJournalPath, recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "no
 import { join } from "node:path";
 import { kill, platform } from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
@@ -23,7 +23,7 @@ import {
     sessionExecutionSetupInteraction,
 } from "@runwield/session-runtime/execution-setup";
 
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { setExactProjectCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
     captureValidationSettingsWrite,

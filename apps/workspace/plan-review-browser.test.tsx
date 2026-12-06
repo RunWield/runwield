@@ -1,4 +1,4 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 // @ts-nocheck: browser test sets happy-dom globals.
 import { test } from "node:test";
 import { Window } from "happy-dom";

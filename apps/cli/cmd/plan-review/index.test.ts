@@ -1,6 +1,6 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";

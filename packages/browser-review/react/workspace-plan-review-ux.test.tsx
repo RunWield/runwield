@@ -9,7 +9,7 @@ import {
     planReviewDraftKey,
     serializePlanReviewDraft,
 } from "./plan-review-draft.ts";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 
 test("Plan annotations use default chat and a per-type queue instead of sending or attaching from the pane", async () => {
     await withReview(async ({ container, button, addNote, openChat, fill, submitted }) => {

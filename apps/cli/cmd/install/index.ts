@@ -6,11 +6,11 @@ import process from "node:process";
 
 import { DefaultPackageManager, type PackageSource, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { relative } from "node:path";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
-} from "../../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import {
     countPackageResourcesForSource,
     packageCodeExtensions,

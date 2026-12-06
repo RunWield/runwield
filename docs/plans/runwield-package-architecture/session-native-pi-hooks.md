@@ -59,6 +59,6 @@ entry points. The build includes the Codemode worker separately from the Session
 [Bun asset adapter](../../../scripts/compile-bun.ts) ·
 [Packaged Codemode smoke](../../../apps/cli/cmd/package-smoke/codemode.ts)
 
-[Re-anchor tests](../../../src/shared/session/native-pi-re-anchor.test.ts) ·
-[Codemode tests](../../../src/shared/session/codemode.test.ts) ·
-[Snip tests](../../../src/shared/session/native-pi-snip.test.ts)
+[Re-anchor tests](../../../test-support/integration/session/native-pi-re-anchor.test.ts) ·
+[Codemode tests](../../../test-support/integration/session/codemode.test.ts) ·
+[Snip tests](../../../test-support/integration/session/native-pi-snip.test.ts)

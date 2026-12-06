@@ -1,12 +1,12 @@
 import { projects } from "@runwield/projects";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertRejects, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import {
     captureTranscriptEvidence,
     createReplayEvents,

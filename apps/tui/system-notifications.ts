@@ -15,7 +15,7 @@ import {
     type NotificationEventName,
     type NotificationSettingsRecord,
 } from "@runwield/session-runtime/notification-content";
-import { formatSessionTerminalTitle } from "../../src/shared/session-name.ts";
+import { formatSessionTerminalTitle } from "./session-name.ts";
 import { getCurrentTerminalFocusState, type TerminalFocusState } from "./terminal-focus-state.ts";
 
 const TERMINAL_BELL_BYTES = new Uint8Array([7]);

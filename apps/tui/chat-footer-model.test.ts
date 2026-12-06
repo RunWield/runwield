@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createChatFooterController } from "./chat-footer.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";

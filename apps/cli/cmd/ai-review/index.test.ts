@@ -1,7 +1,7 @@
 import process from "node:process";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, getSystemMessageText } from "@earendil-works/pi-ai";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { parseGuidedReviewMetadataLine, parseGuidedReviewUsageEventLine } from "@runwield/browser-review/guided-review-protocol";
 import { getCliCommandDefinitions, requiresProjectDirectoryConsent } from "../registry.ts";

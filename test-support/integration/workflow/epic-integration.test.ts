@@ -5,19 +5,19 @@ import {
     seedPlan,
     seedPlanController,
     seedPlanState,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { parseDiffFiles } from "@runwield/workflow/review";

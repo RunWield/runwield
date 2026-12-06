@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";

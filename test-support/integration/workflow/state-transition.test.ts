@@ -1,7 +1,7 @@
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { realpathSync as fsRealpathSync } from "node:fs";
@@ -21,7 +21,7 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import {
     recordPlanEvent,
     seedPlanState as updatePlanFrontMatter,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
 import { runExecutionPreparationTransition, runRecoveryTransition } from "@runwield/plans/checkout-transitions";
@@ -35,8 +35,8 @@ import {
 } from "@runwield/plans/testing/checkout-transitions";
 import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";
 
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { projects } from "@runwield/projects";
 

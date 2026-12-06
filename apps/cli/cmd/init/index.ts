@@ -9,16 +9,16 @@
  */
 
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { parseArgs } from "../../args.ts";
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { COMMAND_NAMES } from "../registry.ts";
 import {
     EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY,
     isEmptyProjectDirectory,
-} from "../../../../src/shared/project-state.ts";
+} from "@runwield/project-runtime/empty-project";
 import { bundledSkills } from "@runwield/session-runtime/native-commands";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
@@ -30,7 +30,7 @@ import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { printCommandHelp } from "../help/index.ts";
 import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
-import { createInitVerificationCommandOperation } from "../../../../src/tools/init-verification-command.ts";
+import { createInitVerificationCommandOperation } from "./verification-command.ts";
 import type { InteractiveSessionPort } from "../../../tui/interactive-session-port.ts";
 import { enter } from "@runwield/project-runtime";
 import { confirmInitFiles, INIT_DECLINED_MESSAGE } from "./init-consent.ts";

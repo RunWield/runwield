@@ -1,7 +1,7 @@
 import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { reviewFileContentApi } from "./review-file-handlers.ts";
 
 const fixture = defineGitFixture(async (cwd) => {

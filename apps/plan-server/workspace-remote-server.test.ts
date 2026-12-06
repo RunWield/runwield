@@ -1,10 +1,10 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { test } from "node:test";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 
 import {
@@ -27,7 +27,7 @@ import {
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 import { createTestApiContext, createTestEnv } from "../workspace/workspace-test-helpers.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 
 interface RemoteStatusResponse {
     ok: boolean;

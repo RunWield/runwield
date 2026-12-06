@@ -1,4 +1,4 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { REMOTE_PYTHON_REQUIRED } from "./host-prerequisites.ts";
 /* Remote location resolution. This source is constant: only JSON on stdin contains user input.

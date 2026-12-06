@@ -1,10 +1,10 @@
-import { decodeTextStream } from "../../src/testing/decode-text-stream.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { decodeTextStream } from "../../test-support/decode-text-stream.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile, writeFile as fsWriteFile, mkdir as fsMkdir, stat as fsStat } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { readdirSync } from "node:fs";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
@@ -90,7 +90,7 @@ terminal.typeText("Unsubmitted production prompt");
 await new Promise((resolve) => setTimeout(resolve, 200));
 await terminal.flush();
 console.log(JSON.stringify({ returned, screen: terminal.getScreenText(), home: (await import(${JSON.stringify(
-                new URL("../../src/constants.ts", import.meta.url).href,
+                new URL("../../packages/resources/home.ts", import.meta.url).href,
             )})).getHomeDir() }));
 await running;
 console.log("RETURNED_AFTER_TERMINATION");

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
-import { assertEquals, assertThrows } from "../../../../src/testing/assertions.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { assertEquals, assertThrows } from "../../../../test-support/assertions.ts";
 import { lockPath, manifestPath } from "@runwield/session-files";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { customEntry, makeControlFixture } from "./testing/session-save-test-fixture.ts";

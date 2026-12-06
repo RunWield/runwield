@@ -1,10 +1,10 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import process from "node:process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { startRemoteControlService } from "./control.ts";
 

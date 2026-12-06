@@ -1,11 +1,11 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 // @ts-nocheck: Owner-service result records have implicit types.
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 

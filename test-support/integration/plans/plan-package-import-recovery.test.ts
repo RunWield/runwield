@@ -13,7 +13,7 @@ import {
     create,
     documents,
     startDriver,
-} from "../../../src/shared/testing/plan-package-fixture.ts";
+} from "./testing/plan-package-fixture.ts";
 import {
     listPlanPackages,
     listPlanPackageHeaders,
@@ -26,7 +26,7 @@ import {
     type PackageInspection,
     type PlanImportResult,
 } from "@runwield/plans/package-storage";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 interface PendingImportInspection {

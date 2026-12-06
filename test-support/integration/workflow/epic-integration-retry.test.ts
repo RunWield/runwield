@@ -2,8 +2,8 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { StalePlanWriteError } from "@runwield/plans/store-errors";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { recordPlanEvent } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, rename, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { rejects } from "node:assert/strict";
@@ -11,7 +11,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../asserti
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";

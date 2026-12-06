@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
-import { makeTempDirectory } from "../../../../src/testing/temp-file.ts";
+import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { cleanupReviewAgentState, createReviewAgentState, reviewAgentApi } from "./review-agent-handlers.ts";
 
 test("Guide uses the current lazy review workspace on each invocation", async () => {

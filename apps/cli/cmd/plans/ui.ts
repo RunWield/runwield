@@ -5,14 +5,13 @@ import process from "node:process";
  * Secure local Workspace launcher for read-only Plan UI.
  */
 
-import {
-    getCwd,
-    PLAN_UI_COMMAND_LABEL,
-    PLAN_UI_DEFAULT_HOST,
-    PLAN_UI_DEFAULT_PORT,
-} from "../../../../src/constants.ts";
-import type { BrowserPort } from "../../../../src/shared/browser-port.ts";
+import { getCwd } from "@runwield/resources/home";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { startWorkspaceServer } from "../../../workspace/server.ts";
+
+const PLAN_UI_DEFAULT_HOST = "127.0.0.1";
+const PLAN_UI_DEFAULT_PORT = 0;
+const PLAN_UI_COMMAND_LABEL = "plans ui";
 
 interface PlansUiOptions {
     host: string;

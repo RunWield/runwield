@@ -6,7 +6,7 @@ import type { RequestDispatchKind } from "@runwield/session-runtime/request-atte
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { join } from "node:path";
 import {
     createAssistantMessageEventStream,

@@ -70,7 +70,7 @@ Official provider documentation confirms that remote browser login is not the sa
 
 - Settings, Agents, skills, and project tools currently share a filesystem context. Skills can contain absolute local
   paths. Copying settings alone does not make those resources or their executable dependencies available remotely.
-  Sources: [`settings.js`](../../src/shared/settings.ts), [`native-session.ts`](../../packages/session-runtime/native-session.ts),
+  Sources: [`settings.js`](../../packages/plans/collaboration/settings.ts), [`native-session.ts`](../../packages/session-runtime/native-session.ts),
   [customization documentation](../user-documentation/customization.md).
 - Project Memory currently uses the primary repository directory name, with a current-directory name fallback. Unrelated
   same-name folders can select the same collection. Core Memory injection and `/sleep` use additional selection paths.
@@ -101,7 +101,7 @@ Official provider documentation confirms that remote browser login is not the sa
 - RunWield has process-tree cancellation, but this does not prove cleanup after SSH loss. CLI backends, helpers, and MCP
   subprocesses do not all share the same termination path. Sources:
   [`foreground-process.ts`](../../packages/resources/foreground-process.ts),
-  [`foreground-process tests`](../../src/shared/foreground-process.test.ts),
+  [`foreground-process tests`](../../test-support/integration/resources/foreground-process.test.ts),
   [`MCP integration`](../../packages/pi-ai/mcp.ts).
 - Network loss is not instantly detectable. Stopping a process does not undo files already written or an external action
   already accepted. Remote output that never reached local storage cannot be described as saved history.

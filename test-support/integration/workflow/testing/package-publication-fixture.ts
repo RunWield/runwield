@@ -1,17 +1,17 @@
 import { equal, ok } from "node:assert/strict";
 import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checkout-lifecycle-events";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
-import { recordPlanEvent } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent } from "../../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packageFixture, create, read } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, create, read } from "../../plans/testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";

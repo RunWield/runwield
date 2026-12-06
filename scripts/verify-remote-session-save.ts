@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { connect as connectSocket } from "node:net";
-import { collectProcessOutput } from "../src/testing/subprocess-output.ts";
+import { collectProcessOutput } from "../test-support/subprocess-output.ts";
 import { compileBun } from "./compile-bun.ts";
 import { tmpdir } from "node:os";
 import {
@@ -13,9 +13,9 @@ import {
 import { join } from "node:path";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 
 import process from "node:process";
 

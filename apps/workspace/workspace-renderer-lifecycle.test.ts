@@ -1,11 +1,11 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 

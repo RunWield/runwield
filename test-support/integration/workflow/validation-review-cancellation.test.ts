@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -10,11 +10,11 @@ import { assertEquals, assertExists, assertStringIncludes } from "../../assertio
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { defineGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture } from "../../git-test-fixture.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import { createTuiInteractionAdapter } from "../../../apps/tui/runtime-interaction-adapter.ts";
 import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";

@@ -3,7 +3,7 @@
  * Central command handler registry.
  */
 
-import { CLI_BIN, DEV_CLI_RUN } from "../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { EditorAPI, SelectOption, TuiAPI, UiAPI } from "../../tui/api.ts";
 import type { NotificationResult, RunWieldEventNotifier } from "../../tui/system-notifications.ts";
@@ -85,6 +85,8 @@ type NotifyCommandEvent = (
     eventName: string,
     options?: Parameters<RunWieldEventNotifier>[1],
 ) => void | Promise<void | NotificationResult>;
+
+const DEV_CLI_RUN = "bun apps/cli/cli.ts";
 
 export interface CommandContext {
     uiAPI?: UiAPI;

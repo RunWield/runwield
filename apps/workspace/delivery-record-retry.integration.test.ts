@@ -1,8 +1,8 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
-import { holdPlanFixtureLock, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
+import { holdPlanFixtureLock, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -11,7 +11,7 @@ import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "no
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";

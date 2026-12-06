@@ -6,7 +6,7 @@ import type { ProjectId } from "@runwield/projects";
 import {
     type InstalledMetricsExporter,
     resolveApprovedMetricsExporters,
-} from "../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { remotePersonalResourcesActive } from "../cmd/remote/personal-resources.ts";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 

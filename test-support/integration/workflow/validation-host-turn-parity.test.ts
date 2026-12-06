@@ -15,7 +15,7 @@ import {
     type HostFixtureOptions,
     hostRequest,
 } from "./testing/validation-host-fixture.ts";
-import { sessionScript } from "../../../src/testing/validation-session-script.ts";
+import { sessionScript } from "../session-runtime/testing/validation-session-script.ts";
 
 const finding = {
     title: "Wrong value",

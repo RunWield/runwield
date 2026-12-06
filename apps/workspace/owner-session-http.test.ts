@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 

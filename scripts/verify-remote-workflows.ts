@@ -16,7 +16,7 @@ import process from "node:process";
 import { compileBun } from "./compile-bun.ts";
 import { readPinnedBunVersion } from "./check-bun-runtime.ts";
 import { fileURLToPath } from "node:url";
-import { collectProcessOutput } from "../src/testing/subprocess-output.ts";
+import { collectProcessOutput } from "../test-support/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
 import { withRuntimeCommandFixture } from "../apps/cli/cmd/testing/runtime-command-fixture.ts";
@@ -274,16 +274,23 @@ async function main(): Promise<void> {
                 "--exclude=.ci-cache",
                 "--exclude=docs-site",
                 "--exclude=.wld",
-                `${sourceRoot}/src`,
+                `${sourceRoot}/apps`,
+                `${sourceRoot}/test-support`,
+                `${sourceRoot}/plugins`,
+                `${sourceRoot}/packaging`,
                 `${sourceRoot}/packages`,
                 `${sourceRoot}/scripts`,
                 `${sourceRoot}/node_modules`,
                 `${sourceRoot}/package.json`,
                 `${sourceRoot}/.bun-version`,
+                `${sourceRoot}/bun.lock`,
+                `${sourceRoot}/bunfig.toml`,
+                `${sourceRoot}/config.schema.json`,
                 `${sourceRoot}/runtime-root.ts`,
                 `${sourceRoot}/brand`,
                 `${sourceRoot}/third_party`,
                 `${sourceRoot}/tsconfig.json`,
+                `${sourceRoot}/tsconfig.bun.json`,
                 `sct:${remoteRoot}/source/`,
             ]);
             await record(

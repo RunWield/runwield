@@ -10,7 +10,7 @@ import { runLiveAcceptance } from "./live.ts";
 import { AcceptanceWorld } from "./world.ts";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import type { Snapshot } from "../../claude/acceptance/evidence.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 
 // Authentication qualification owns its source inputs; concurrent builds must not alter its baseline.
 const authenticationSource = defineGitFixture(async (root) => {

@@ -120,12 +120,12 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   translation and result/diagnostic contract; preserve all existing legacy exports.
 - `src/shared/plan-package-store.ts` — schema extensions, preserved creation/archive facts, batch intent, publication,
   provenance and read/recovery coherence through the same persistence owner.
-- `src/plan-front-matter.ts`, `src/shared/front-matter.ts`, `src/shared/epic-artifacts.ts` — reuse field and resource
+- `src/plan-front-matter.ts`, `packages/parsing/front-matter.ts`, `src/shared/epic-artifacts.ts` — reuse field and resource
   inventories; preserve exact body bytes and distinguish Epic resources from executable Plans.
 - `packages/plans/checkout-plan-locations.ts`, `controller-registry.ts` and `src/shared/worktree-registry.js` — bounded
   authority/evidence inspection and revalidation; no general lifecycle rerouting or registry relocation.
 - Proposed `src/plan-package-import.test.ts`, `src/plan-package-import-recovery.test.ts` and
-  `src/plan-package-import-evidence.test.ts`, plus `src/shared/testing/plan-package-process-driver.ts` and its fixture —
+  `src/plan-package-import-evidence.test.ts`, plus `test-support/integration/plans/testing/plan-package-process-driver.ts` and its fixture —
   behavioral import, restart, concurrent-reader and evidence tests through real boundaries.
 - `docs/prd/runwield-core-prd.md`, `docs/prd/plan-store-prd.md` and
   `docs/adr/019-home-project-state-and-launch-mode-ownership.md` — record the internal import guarantee and schema/

@@ -1,5 +1,5 @@
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { assertEventIncludes } from "../testing/scenario-runner.ts";
 
 const GOLDEN_PROVIDER = "golden";

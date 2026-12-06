@@ -1,5 +1,5 @@
 import process from "node:process";
-import { readStreamInto } from "../../../../../src/shared/socket-listener.ts";
+import { readStreamInto } from "@runwield/resources/socket-listener";
 import { startRemoteControlService } from "../control.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 

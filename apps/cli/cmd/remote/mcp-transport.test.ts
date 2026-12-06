@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpClient, type McpTransport } from "@earendil-works/pi-mcp";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { ok as assert, throws } from "node:assert/strict";
 import { serveHttp } from "@runwield/resources/http-server";
 import { configureRemoteMcpConnection, LaptopMcpBridge, resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 
 async function withWire(
     chunks: (string | Uint8Array)[],
@@ -139,7 +139,7 @@ test("an admitted real call with a lost acknowledgement is not replayed after re
                         args: runtimeSourceArgs([
                             "run",
                             "-A",
-                            fileURLToPath(new URL("../../../../src/shared/mcp/fixture-server.ts", import.meta.url)),
+                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
                         ]),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: log },
                     },

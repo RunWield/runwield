@@ -1,6 +1,6 @@
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { existsSync } from "node:fs";
@@ -12,7 +12,7 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { WORKTREE_REGISTRY_FILE } from "@runwield/project-runtime/legacy-paths";
 
 import { assertEquals } from "../../assertions.ts";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";

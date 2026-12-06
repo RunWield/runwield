@@ -11,9 +11,9 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import {
     assertPersonalResourcePath,
     assertPersonalResourcePathSync,

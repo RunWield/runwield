@@ -11,11 +11,11 @@ import {
     rm as fsRm,
 } from "node:fs/promises";
 import { throws as assertThrows, ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { toolRegistry } from "@runwield/tools";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { ATTACHED_OPERATIONS, type AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import {
     loadAttachedWorkflowRecord,

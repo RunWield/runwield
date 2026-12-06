@@ -2,7 +2,7 @@ import { projects, type DirectoryInspection } from "@runwield/projects";
 import process from "node:process";
 import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { Key, matchesKey } from "@earendil-works/pi-tui";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { PromptSelectBlock } from "./blocks.ts";
 import { getTUI, initTUI, stopTUI } from "./tui.ts";
 

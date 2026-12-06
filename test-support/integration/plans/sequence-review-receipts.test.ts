@@ -1,8 +1,8 @@
 import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { planOperationReceiptDirectory } from "@runwield/plans/operation-receipts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -12,10 +12,10 @@ import {
 import { test } from "node:test";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals, assertExists, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
 import { projects } from "@runwield/projects";
 import { listPlanReviewInputBundles } from "@runwield/plans/testing/retained-review";
-import { sequenceReviewFixture } from "../../../src/shared/testing/sequence-review-fixture.ts";
+import { sequenceReviewFixture } from "./testing/sequence-review-fixture.ts";
 
 for (const [kind, answer] of [
     ["individual", "approve"],

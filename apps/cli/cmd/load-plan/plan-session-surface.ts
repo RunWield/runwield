@@ -9,7 +9,7 @@ import { executionRoles } from "@runwield/workflow/decisions";
  */
 
 import { agentRegistry } from "@runwield/agents";
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { setTerminalTitleForName } from "../../../tui/terminal-title.ts";
 import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";

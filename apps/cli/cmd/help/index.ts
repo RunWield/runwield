@@ -4,8 +4,8 @@ import process from "node:process";
  * Global and command-specific help command.
  */
 
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { getCliCommandDefinitions, getCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
 
 interface HelpCommandUi {

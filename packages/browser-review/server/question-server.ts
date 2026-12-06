@@ -1,6 +1,6 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { loadAstroHandle, workspaceBuildUnavailable } from "./astro-renderer.ts";
 import { isPublicWorkspaceAsset } from "./public-workspace-assets.ts";
 import { hasWorkspaceToken, rebuildRequestWithHeaders, WORKSPACE_CWD_HEADER, PLAN_UI_TOKEN_QUERY } from "./request.ts";

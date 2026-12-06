@@ -98,8 +98,8 @@ per-task argument contracts and explicit runtime-specific exceptions.
 
 ```bash
 bun run compile --output "bin/my wld" --target x86_64-unknown-linux-gnu
-bun run test:suite src/shared/example.test.ts --filter "test name"
-bun run test:suite src/shared/example.test.ts --filter '/^test name$/'
+bun run test:suite test-support/integration/example.test.ts --filter "test name"
+bun run test:suite test-support/integration/example.test.ts --filter '/^test name$/'
 ```
 
 `compile --reload` has no frozen-install equivalent and fails explicitly; install locked dependencies before compiling.
@@ -156,12 +156,12 @@ Use this as an orientation map, not a directory inventory:
   `packages/workflow-presentation/` supplies the workflow summary and validation labels used by TUI and Workspace.
 - `apps/cli/metrics-export/` owns exporter grants, scheduling, and the isolated exporter process.
   `test-support/integration/workflow/` contains workflow qualification that exercises multiple hosts.
-- `src/shared/` also contains cross-cutting project state, settings, model/resource handling, collaboration, worktrees,
-  work records, and runtime preflight helpers.
-- `packages/agents/definitions/`, `src/prompt-templates/`, and `src/skills/` are the bundled agent, slash-prompt, and skill
+- `packages/resources/` owns portable process and filesystem primitives. `packages/projects/` and
+  `packages/project-runtime/` own project identity and worktrees. `packages/plans/` owns collaboration and Work Records.
+- `packages/agents/definitions/`, `packages/bundled-assets/prompt-templates/`, and `packages/bundled-assets/skills/` are the bundled agent, slash-prompt, and skill
   layers. Project `.wld/` overrides home `~/.wld/`, which overrides these bundled defaults.
 - `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
-- `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
+- `packages/tools/` owns RunWield tool contracts. `packages/session-runtime/` binds tools that require a live Session.
 - `apps/plan-server/` owns self-hosted Plan sharing, including the HTTP API, database, and encrypted review page.
   Build the deployable bundle with `./scripts/with-bun.sh run workspace:remote:build`.
 - `apps/tui/` is the terminal adapter. `apps/workspace/` owns the personal browser Workspace and Astro build.
@@ -257,10 +257,10 @@ code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session s
   shared-type modules.
 - Keep the CLI dispatcher thin. Put terminal presentation and interactive startup in `apps/tui/`, shared CLI commands
   in `apps/cli/cmd/`, and domain behavior in its owning package.
-- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `src/constants.ts` in `src/`. Do not read
-  `Deno.env.get("HOME")` or `Deno.cwd()` directly in source, and do not cache process-global state at module scope.
+- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `@runwield/resources/home`. Read their values at
+  the point of use so they reflect the active process context.
 - Wrap tests that mutate `HOME` or the working directory in `withProcessGlobalTestLock` from
-  `src/testing/process-global-lock.ts`.
+  `test-support/process-global-lock.ts`.
 - Preserve the layered customization model: project `.wld/` overrides home `~/.wld/`, which overrides bundled defaults.
 - Keep docs, plans, ADRs, PRDs, and Work Records as Markdown.
 

@@ -1,13 +1,13 @@
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { holdPlanFixtureLock } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { makeReadOnlyDirectoryFixture } from "../../../src/testing/read-only-directory-fixture.ts";
-import { collectProcessOutput } from "../../../src/testing/subprocess-output.ts";
+import { holdPlanFixtureLock } from "../plans/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { makeReadOnlyDirectoryFixture } from "../../read-only-directory-fixture.ts";
+import { collectProcessOutput } from "../../subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,10 +24,10 @@ import { updatePlanCollaborationMetadata } from "@runwield/plans/testing/checkou
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
-import { getCwd } from "../../../src/constants.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { getCwd } from "@runwield/resources/home";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { runPlansArchiveCommand } from "../../../apps/cli/cmd/plans/archive.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n" });

@@ -2,9 +2,9 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
-import { planFixtureDocumentRoot } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { planFixtureDocumentRoot } from "../plans/testing/plan-state-fixture.ts";
+import { seedPlanController } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     chmod as fsChmod,
     mkdir as fsMkdir,
@@ -19,12 +19,12 @@ import { tmpdir } from "node:os";
 import { execPath } from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../assertions.ts";
 import { dirname, join } from "node:path";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { inspectPlanFixtureView } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { inspectPlanFixtureView } from "../plans/testing/plan-state-fixture.ts";
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";

@@ -1,5 +1,5 @@
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -12,13 +12,13 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { agentRegistry } from "@runwield/agents";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
@@ -28,7 +28,7 @@ import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli
 import { readLatestTaskCompletedOutcome } from "@runwield/session-runtime/host/workflow-results";
 import { readLatestTriageOutcome } from "@runwield/session-runtime/host/workflow-results";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost } from "../../../src/shared/mcp/integration-fixture.ts";
+import { mcpFixtureHost } from "../pi-ai/mcp/integration-fixture.ts";
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
@@ -261,7 +261,7 @@ test("Claude CLI roots discover initially empty MCP tools and refresh them betwe
         const externalLogPath = join(cwd, "external-mcp.jsonl");
         const toolsPath = join(cwd, "external-mcp-tools.txt");
         await fsWriteFile(toolsPath, "");
-        const fixtureServer = fileURLToPath(new URL("../../../src/shared/mcp/fixture-server.ts", import.meta.url));
+        const fixtureServer = fileURLToPath(new URL("../pi-ai/mcp/fixture-server.ts", import.meta.url));
         const poolResult = await startMcpIntegration({
             ...mcpFixtureHost(cwd),
             servers: [

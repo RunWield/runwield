@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Terminal, spawn as spawnPty } from "bun";
 import { projects } from "@runwield/projects";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { RunWieldTui, initTUIWithPair, stopTUI } from "../../../tui/tui.ts";
 import { VirtualTerminal } from "../../../tui/testing/virtual-terminal.ts";
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
@@ -14,9 +14,9 @@ import {
     inspectPlanFixtureController,
     planFixtureJournalDirectory,
     planFixtureJournalPath,
-} from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan, seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { join, relative } from "node:path";
 import {
     mkdir as fsMkdir,
@@ -27,14 +27,14 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { archivePlan, observeBulkArchiveSelection } from "@runwield/plans/testing/checkout-archive";
 import {
     listFixturePlanHistory,
     readFixtureMilestone,
     restoreFixtureMilestone,
-} from "../../../../src/shared/testing/plan-query-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-query-fixture.ts";
 
 import { runPlansArchiveCommand } from "./archive.ts";
 import { type PlanCommandFixture, withPlanCommandFixture } from "./plans-command-test-fixture.ts";
@@ -634,7 +634,7 @@ archiveTest(
 archiveTest(
     "renamed Epics retain readable archived versions and keep their new name after content restore",
     async ({ projectRoot }) => {
-        const { recordPlanEvent } = await import("../../../../src/shared/testing/plan-state-fixture.ts");
+        const { recordPlanEvent } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
         await authorCheckoutPlan(projectRoot, {
             planName: "original",
             contextMarkdown: "# Epic\n",

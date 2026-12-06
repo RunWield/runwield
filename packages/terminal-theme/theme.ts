@@ -12,7 +12,7 @@ import {
     getMarkdownTheme as upstreamGetMarkdownTheme,
     getSelectListTheme as upstreamGetSelectListTheme,
 } from "@earendil-works/pi-coding-agent";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import defaultThemeJson from "./catppuccin-mocha.json" with { type: "json" };
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { loadExternalThemeJsons } from "./theme-discovery.ts";

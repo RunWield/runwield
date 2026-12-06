@@ -1,9 +1,9 @@
-import { recorderSubmitting } from "../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import process from "node:process";
 import { runWorkRecordsCommand } from "../../../apps/cli/cmd/wr/index.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
-import { getCwd } from "../../../src/constants.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
+import { getCwd } from "@runwield/resources/home";
 import { applyWorkRecordSupersession } from "@runwield/plans/work-record-supersession";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
@@ -13,23 +13,23 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { recordPlanEvent, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { recordPlanEvent, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { listFixturePlanHistory, readFixtureMilestone } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { packageFixture, create, read } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, create, read } from "../plans/testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { coverage } from "./testing/validation-host-fixture.ts";
 import { ValidationHostShutdown, type ValidationHostResume } from "@runwield/workflow/host-contract";

@@ -25,9 +25,9 @@ import {
     seedPlanState,
     seedPlanController,
     inspectPlanFixtureController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 
-import { listFixturePlanHistory, readFixtureMilestone } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
     archivePlanPackage,
@@ -52,7 +52,7 @@ import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { test } from "node:test";
 import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -65,7 +65,7 @@ import {
     packageFixture,
     startDriver,
     tree,
-} from "../../../src/shared/testing/plan-package-fixture.ts";
+} from "../plans/testing/plan-package-fixture.ts";
 
 test("retained in-place handoffs persist and reopen the exact attempt or acceptance receipt", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "runwield-retained-in-place-"));

@@ -1,4 +1,4 @@
-import { recoverWindowsRename } from "../../src/shared/native-file-replace-windows.ts";
+import { recoverWindowsRename } from "@runwield/resources/fs";
 import { renameSync as fsRenameSync } from "node:fs";
 import { chmodSync as fsChmodSync } from "node:fs";
 import { writeFileSync as fsWriteFileSync } from "node:fs";

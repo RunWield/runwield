@@ -6,12 +6,12 @@ import { renderSessionExportHtml } from "@runwield/design-system/session-export-
 import { strict as assert } from "node:assert";
 import { writeFileSync, statSync, existsSync } from "node:fs";
 import { rm as fsRm } from "node:fs/promises";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { listManifests, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";

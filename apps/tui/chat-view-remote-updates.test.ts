@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import { rm } from "node:fs/promises";
-import { getUpdateCheckCachePath, SYSTEM_UPDATE_CHECK_PORTS } from "../../src/shared/update-check.ts";
+import { getUpdateCheckCachePath, SYSTEM_UPDATE_CHECK_PORTS } from "@runwield/resources/update-check";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { join } from "node:path";
-import { getHomeDir } from "../../src/constants.ts";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { configureRemotePersonalResources } from "../cli/cmd/remote/personal-resources.ts";
 import { createChatView } from "./chat-view.ts";
 import { initTUIWithPair, stopTUI } from "./tui.ts";

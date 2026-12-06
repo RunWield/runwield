@@ -1,4 +1,4 @@
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { type PlanExecutionPolicy, parsePlanFrontMatter, resolvePlanExecutionPolicy } from "@runwield/plans/format";

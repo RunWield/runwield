@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 
 const pages = [{ path: "./pages/projects/[projectId]/settings.astro", helper: "rwSettingsOwnerFetch" }];
 

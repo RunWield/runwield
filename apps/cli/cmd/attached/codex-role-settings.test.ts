@@ -4,14 +4,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import schema from "../../../../config.schema.json" with { type: "json" };
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     __resetSettingsForTests,
     setCustomSetting,
     getCustomSetting,
     getSettingsManager,
 } from "@runwield/pi-ai/settings";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { resolveCodexRoleSettings } from "@runwield/connect/codex-role-settings";
 import {
     ATTACHED_HOST_ROLES,

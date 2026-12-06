@@ -7,6 +7,7 @@ import { argv, versions } from "node:process";
 import { fileURLToPath } from "node:url";
 import { requireSupportedBun } from "./check-bun-runtime.ts";
 import {
+    BUILD_IDENTITY_PATH,
     BUILD_METADATA_SCHEMA,
     BUILD_VERSION_PATH,
     computeBuildIdentity,
@@ -66,11 +67,11 @@ export const PASSIVE_PATHS = [
     "packages/design-system/panel-icon.ts",
     "brand/logo.svg",
     "packages/agents/definitions",
-    "src/prompt-templates",
+    "packages/bundled-assets/prompt-templates",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
     "apps/cli/cmd/sleep/prompt.md",
-    "src/skills",
-    "src/snip-filters",
+    "packages/bundled-assets/skills",
+    "packages/bundled-assets/snip-filters",
     "packages/terminal-theme/catppuccin-mocha.json",
 ];
 
@@ -142,10 +143,10 @@ export async function compileBun(
     });
     await writeVersionFile(join(ROOT, BUILD_VERSION_PATH), version);
     try {
-        await stat(join(ROOT, "src/shared/build-identity.js"));
+        await stat(join(ROOT, BUILD_IDENTITY_PATH));
     } catch (error) {
         if (!(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT") throw error;
-        await writeBuildIdentityFile(join(ROOT, "src/shared/build-identity.js"), "0".repeat(64));
+        await writeBuildIdentityFile(join(ROOT, BUILD_IDENTITY_PATH), "0".repeat(64));
     }
     async function build(options: BuildOptions) {
         const result = await bun.build(options);
@@ -157,6 +158,7 @@ export async function compileBun(
             await mkdir(dirname(join(staging, path)), { recursive: true });
             await cp(join(ROOT, path), join(staging, path), { recursive: true, errorOnExist: true, force: false });
         }
+        const imageResizeWorker = "packages/pi-ai/image-resize-worker.ts";
         const codemodeWorker = "packages/session-runtime/native-pi-hooks/codemode-worker.ts";
         const plugins: BuildPlugin[] = [
             {
@@ -170,11 +172,11 @@ export async function compileBun(
                             loader: "js",
                         }),
                     );
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]version\.js$/ }, () => ({
+                    api.onLoad({ filter: /[\\/]packages[\\/]resources[\\/]version\.ts$/ }, () => ({
                         contents: `export const VERSION = ${JSON.stringify(version)};`,
                         loader: "js",
                     }));
-                    api.onLoad({ filter: /[\\/]src[\\/]shared[\\/]build-identity\.js$/ }, () => ({
+                    api.onLoad({ filter: /[\\/]packages[\\/]resources[\\/]build-identity\.ts$/ }, () => ({
                         contents: `export const BUILD_ID = ${JSON.stringify(
                             buildId,
                         )}; export const REMOTE_PROTOCOL_VERSION = ${REMOTE_PROTOCOL_VERSION};`,
@@ -198,6 +200,20 @@ export async function compileBun(
                             loader: "js",
                         };
                     });
+                    api.onLoad(
+                        { filter: /pi-coding-agent[\\/]dist[\\/]utils[\\/]image-resize\.js$/ },
+                        async ({ path }) => {
+                            const source = await readFile(path, "utf8");
+                            const bundledWorker = '"./src/utils/image-resize-worker.ts"';
+                            if (!source.includes(bundledWorker)) {
+                                throw new Error("Pi 1.6.0 image resize worker contract changed; requalify packaging.");
+                            }
+                            return {
+                                contents: source.replace(bundledWorker, `"./${imageResizeWorker}"`),
+                                loader: "js",
+                            };
+                        },
+                    );
                     api.onLoad({ filter: /photon_rs\.js$/ }, async ({ path }) => {
                         const source = await readFile(path, "utf8");
                         const original = "require('path').join(__dirname, 'photon_rs_bg.wasm')";
@@ -248,7 +264,7 @@ export async function compileBun(
         await build({
             entrypoints: [
                 entry,
-                join(ROOT, "src/utils/image-resize-worker.ts"),
+                join(ROOT, imageResizeWorker),
                 join(ROOT, codemodeWorker),
                 join(ROOT, "packages/session-runtime/remote/session-save-worker.ts"),
                 join(ROOT, "apps/cli/metrics-export/metrics-exporter-worker.ts"),
@@ -264,7 +280,6 @@ export async function compileBun(
                 ...(runtime ? { executablePath: resolve(runtime) } : {}),
                 assets: [
                     join(staging, "apps"),
-                    join(staging, "src"),
                     join(staging, "packages"),
                     join(staging, "brand"),
                     join(staging, "dist"),

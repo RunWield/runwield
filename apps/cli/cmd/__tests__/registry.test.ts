@@ -1,6 +1,6 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, writeFile as fsWriteFile } from "node:fs/promises";

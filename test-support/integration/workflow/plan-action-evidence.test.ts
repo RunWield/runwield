@@ -1,11 +1,11 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan, seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 import {
     enterProjectRuntime,
     inspectProjectRuntimeReadAccess,
     ProjectRuntimeReadPendingError,
 } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../assertions.ts";
 import { deepEqual, notEqual, rejects } from "node:assert/strict";
 import {
@@ -21,7 +21,7 @@ import { dirname } from "node:path";
 
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 import { PlanFrontMatterParseError } from "@runwield/plans/format";
@@ -31,7 +31,7 @@ import {
     RetainedPlanSearchUnavailableError,
     TargetBranchSnapshotUnavailableError,
 } from "@runwield/plans/store-errors";
-import { create, packageFixture, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, tree } from "../plans/testing/plan-package-fixture.ts";
 
 const fixture = defineCommittedGitFixture();
 

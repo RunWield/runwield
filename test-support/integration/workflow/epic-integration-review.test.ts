@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -8,7 +8,7 @@ import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
 import {

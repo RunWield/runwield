@@ -1,20 +1,20 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan, seedPlanController } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanController } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 // @ts-nocheck: Owner-service result records have implicit types.
-import { collectProcessOutput } from "../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { readReviewPagePayload } from "../../test-support/browser-review/scripted-review-browser.ts";
@@ -186,7 +186,7 @@ test("Workspace rejects a stale tab and approves its refreshed Plan for a live T
 });
 
 test("ordinary Core browser review rejects a concurrent package edit and reloads the admitted input", async () => {
-    const { packageFixture, create, read } = await import("../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, read } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { submitPlanForReview } = await import("@runwield/browser-review/plan-review");
     const { equal } = await import("node:assert/strict");

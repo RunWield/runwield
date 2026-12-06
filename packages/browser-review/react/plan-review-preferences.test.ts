@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { getPlanReviewPreferences } from "./plan-review-preferences.ts";
 import { saveUIPreferences } from "../../../third_party/plannotator/packages/ui/utils/uiPreferences.ts";
 

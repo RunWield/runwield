@@ -1,10 +1,10 @@
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { runCodeReview } from "./code-review.ts";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
 
 test("runCodeReview serves the real review surface and loads submitted image bytes", async () => {

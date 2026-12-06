@@ -1,6 +1,6 @@
 import { captureScriptProcess } from "./script-process.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
-import { getCwd } from "../src/constants.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import process from "node:process";
-import { assertEquals, assertThrows } from "../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { parseRunnerArguments, selectTestShard } from "./run-tests.ts";
 import { mergeTestTimings, orderTestsByTiming, readTestTimings, writeTestTimings } from "./test-timings.ts";

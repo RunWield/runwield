@@ -32,19 +32,19 @@ import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { deepEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { test } from "node:test";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { create, packageFixture, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
+import { create, packageFixture, tree } from "./testing/plan-package-fixture.ts";
 import {
     holdPlanFixtureLock,
     inspectPlanFixtureController,
     legacyPlanFixturePath,
     recordPlanEvent,
     seedPlan,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { archiveSavedPlan, restoreSavedPlan } from "@runwield/plans/testing/checkout-archive";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 async function waitForLockBoundary<Result>(event: Promise<void>, operation: Promise<Result>, description: string) {
     await Promise.race([

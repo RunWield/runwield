@@ -5,7 +5,7 @@ import { writeFileSync as fsWriteFileSync } from "node:fs";
  * Protocol-checked Plan Review and Runtime interaction fixtures.
  */
 
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 
 export interface ScriptedReviewDecision {
     approved: boolean;

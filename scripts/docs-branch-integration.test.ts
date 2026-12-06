@@ -12,7 +12,7 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { PUBLIC_DOCS } from "./public-docs.ts";

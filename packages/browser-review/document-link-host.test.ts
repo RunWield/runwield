@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { startReviewWorkspaceServer } from "./server/review-server.ts";
 import { DocumentLinkHost } from "./document-link-host.ts";

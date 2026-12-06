@@ -6,16 +6,16 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { McpClient } from "@earendil-works/pi-mcp";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost } from "../../../../src/shared/mcp/integration-fixture.ts";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { mcpFixtureHost } from "../../../../test-support/integration/pi-ai/mcp/integration-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { configureRemoteMcpConnection, LaptopMcpBridge, resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
 
-const fixtureServer = fileURLToPath(new URL("../../../../src/shared/mcp/fixture-server.ts", import.meta.url));
+const fixtureServer = fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url));
 const identity = { buildId: "a".repeat(64), protocol: 1 };
 
 async function withBridge(run: (f: BridgeFixture) => Promise<void>, env: Record<string, string> = {}) {

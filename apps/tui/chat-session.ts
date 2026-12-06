@@ -17,7 +17,7 @@ import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import { initTUI } from "./tui.ts";
 import { setTerminalTitleForName } from "./terminal-title.ts";
-import { SYSTEM_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { notifyRunWieldEventQuietly } from "./system-notifications.ts";
 import { createManagedSessionSyncController, SYSTEM_MANAGED_SESSION_TIMER } from "./managed-session-sync.ts";
@@ -30,13 +30,13 @@ import {
     getSlashCommandDefinitions,
 } from "../cli/cmd/registry.ts";
 import { agentRegistry } from "@runwield/agents";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     EMPTY_PROJECT_DIRECTORY_HEADER,
     EMPTY_PROJECT_DIRECTORY_PROMPT_NOTE,
     EMPTY_PROJECT_DIRECTORY_WELCOME_BODY,
     isEmptyProjectDirectory,
-} from "../../src/shared/project-state.ts";
+} from "@runwield/project-runtime/empty-project";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
     setCustomSetting,
@@ -68,7 +68,7 @@ import {
     ONBOARDING_TUTORIAL_REQUEST,
     ONBOARDING_WARNING,
 } from "./onboarding-content.ts";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
 

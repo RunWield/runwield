@@ -1,13 +1,13 @@
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
 import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
-import { makeToolProjectFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { makeToolProjectFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { workflowEvents, WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import {

@@ -26,7 +26,7 @@ structural contract so a copied installation can load independently of the host 
   package version, and approval time. Core checks that identity when resolving the installed entry and again before
   dispatch. Removing a package removes its saved code approvals. Approval identifies an installation by those fields
   and grants executable trust. The worker isolates call failures and has access to the host process's capabilities.
-  [Installer](../../../apps/cli/cmd/install/index.ts) · [Inventory and approval](../../../src/shared/extensions/metrics-exporter.ts)
+  [Installer](../../../apps/cli/cmd/install/index.ts) · [Inventory and approval](../../../packages/workflow/metrics-exporters.ts)
 - Core owns destination consent. A grant identifies the approved installation, destination, endpoint, external project,
   loopback exception, and explicit local Projects. Each Project has a journal epoch and starting offset captured at
   consent. A new endpoint, external project, or exporter identity starts a new grant boundary. Editing Projects keeps
@@ -193,5 +193,5 @@ that its loaded extensions and loader diagnostics exclude the approved exporter.
 shared fixture. [Wire fixture](../../../test-support/langfuse-exporter-fixture.ts) ·
 [Installer test](../../../apps/cli/cmd/install/langfuse-exporter.integration.test.ts) ·
 [Journal test](../../../test-support/integration/workflow/metrics-export-record-langfuse.integration.test.ts) ·
-[Claude test](../../../src/shared/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
+[Claude test](../../../test-support/integration/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
 [Workspace test](../../../apps/workspace/usage-export-journey.integration.test.ts)

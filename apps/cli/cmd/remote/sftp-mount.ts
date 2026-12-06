@@ -4,7 +4,7 @@ import { env, platform } from "node:process";
 import { delimiter, posix } from "node:path";
 import type { Socket } from "node:net";
 import { Readable, Writable } from "node:stream";
-import { listenSocket, readStreamInto } from "../../../../src/shared/socket-listener.ts";
+import { listenSocket, readStreamInto } from "@runwield/resources/socket-listener";
 import { type NativeProcess, spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import {
     chmod as fsChmod,
@@ -20,7 +20,7 @@ import {
 import { join } from "node:path";
 import { parse as parseJsonc } from "@runwield/parsing/jsonc";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { assertRemoteMountPrerequisites, parseOsRelease, REMOTE_PYTHON_REQUIRED } from "./host-prerequisites.ts";
 
 export interface LaptopPackageRoot {

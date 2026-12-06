@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { inspectPlanFixtureController } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { inspectPlanFixtureController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import process from "node:process";
 import {
     mkdir as fsMkdir,
@@ -12,11 +12,11 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -26,7 +26,7 @@ import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
-import { executeWorkflowTestTools } from "../../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "../../../../test-support/integration/workflow/testing/workflow-agent-tools.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 

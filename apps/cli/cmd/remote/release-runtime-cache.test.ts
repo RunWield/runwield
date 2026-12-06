@@ -6,9 +6,9 @@ import process from "node:process";
 import { test } from "node:test";
 import { sha256Bytes } from "../../../../scripts/build-metadata.ts";
 import type { ArtifactMetadata } from "../../../../scripts/build-metadata.ts";
-import { getHomeDir } from "../../../../src/constants.ts";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import {
     type LauncherIdentity,

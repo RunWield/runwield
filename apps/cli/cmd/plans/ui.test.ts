@@ -1,13 +1,13 @@
 import process from "node:process";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { type BrowserPort, NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { type BrowserPort, NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { runPlansUiCommand } from "./ui.ts";
 
 interface CapturedConsole {

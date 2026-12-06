@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { Window, type CustomEvent, type HTMLButtonElement, type HTMLElement } from "happy-dom";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
 interface NavigationDetail {
     href: string;

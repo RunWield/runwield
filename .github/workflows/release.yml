@@ -199,7 +199,10 @@ jobs:
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   mkdir -p "$HOME/.config/snip/filters"
-                  cp src/snip-filters/*.yaml "$HOME/.config/snip/filters/"
+                  snip_filters=packages/bundled-assets/snip-filters
+                  # Older immutable releases stored the same filters under src.
+                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
+                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Install latest Mnemoteca for Work Record integration tests
@@ -310,7 +313,10 @@ jobs:
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   mkdir -p "$HOME/.config/snip/filters"
-                  cp src/snip-filters/*.yaml "$HOME/.config/snip/filters/"
+                  snip_filters=packages/bundled-assets/snip-filters
+                  # Older immutable releases stored the same filters under src.
+                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
+                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Run Golden TUI release gate

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
     fauxAssistantMessage,

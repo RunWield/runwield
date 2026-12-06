@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { devPlanCatalog } from "./server/dev-owner-fixtures.ts";
@@ -11,7 +11,7 @@ import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { resolveSiblingChildPlanDependencyStates } from "@runwield/plans/format";
 
 import {
@@ -562,7 +562,7 @@ test("Board refresh variants remove corrected or deleted diagnostics and preserv
 });
 
 test("admitted package Board keeps healthy Plans beside diagnostics and ignores repository delivery copies", async () => {
-    const { packageFixture, create, tree } = await import("../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, tree } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { loadBoard } = await import("./server/plan-adapter.ts");
     const { mkdir, writeFile } = await import("node:fs/promises");

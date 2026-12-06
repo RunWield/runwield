@@ -31,8 +31,8 @@ for (const scenarioCase of cases)
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { getCwd } from ${JSON.stringify(new URL("../../../src/constants.ts", import.meta.url).href)};
-import { git } from ${JSON.stringify(new URL("../../../src/shared/git-test-fixture.ts", import.meta.url).href)};
+import { getCwd } from ${JSON.stringify(new URL("../../../packages/resources/home.ts", import.meta.url).href)};
+import { git } from ${JSON.stringify(new URL("../../../test-support/git-test-fixture.ts", import.meta.url).href)};
 import { enterProjectRuntime } from ${JSON.stringify(import.meta.resolve("@runwield/project-runtime/layout"))};
 const root = await fs.realpath(getCwd());
 const linked = root + "-linked";

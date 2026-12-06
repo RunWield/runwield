@@ -1,6 +1,6 @@
 import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { assertEquals } from "../../assertions.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";

@@ -1,6 +1,6 @@
 /** CLI presentation and confirmation for the Project owner's unshare operation. */
-import { CLI_BIN } from "../../../../src/constants.ts";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { parseArgs } from "../../args.ts";
 import {
     unsharePlan as unshareOwnedPlan,
     type UnsharePlanOptions,

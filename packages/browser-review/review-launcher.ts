@@ -17,7 +17,7 @@ import type {
     ReviewServerOutput,
 } from "@runwield/session-runtime/interactions";
 import { attachPlanReviewSurface } from "@runwield/session-runtime/plan-review";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
 import type { ReviewDecisionSink } from "./routes/api/review-handlers.ts";
 

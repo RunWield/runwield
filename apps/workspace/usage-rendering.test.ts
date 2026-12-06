@@ -2,12 +2,12 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { test } from "node:test";
 
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { loadOwnerUsage } from "./server/owner-usage.ts";

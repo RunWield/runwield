@@ -2,13 +2,13 @@ import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { SessionManager, type SessionCompactEvent } from "@earendil-works/pi-coding-agent";
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
 import {
@@ -16,14 +16,14 @@ import {
     type NativePiExtensionOptions,
 } from "@runwield/session-runtime/host/native-pi-hooks";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import type { ReviewLedger } from "@runwield/plans/controller-state";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { approvePlanForExecution } from "../../../src/shared/testing/ready-plan-fixture.ts";
+import { approvePlanForExecution } from "../plans/testing/ready-plan-fixture.ts";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 interface ContextResult {

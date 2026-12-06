@@ -30,9 +30,10 @@ import {
  * previous chat session.
  */
 
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { parseArgs } from "../../args.ts";
 import { agentRegistry } from "@runwield/agents";
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { onboardExternalPlan } from "@runwield/plans/checkout-plan-editing";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
@@ -72,7 +73,7 @@ import { getPlanContentStatus } from "@runwield/workflow/validation-engine";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
-import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { discoverPlanDocumentRoot, resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { resumePlanPublicationCleanup } from "@runwield/workflow/checkout-publication-cleanup";
 import type { CommandContext } from "../registry.ts";

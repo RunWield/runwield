@@ -4,12 +4,12 @@ import { deepEqual, equal, notEqual, ok, rejects } from "node:assert/strict";
 import { mkdir, stat, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { packageFixture } from "./testing/plan-package-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { workRecordFiles, withWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { workRecords } from "@runwield/plans/work-records";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { recordAttrs, recordBody } from "../../../src/shared/work-records/test-fixtures/package-records.ts";
+import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
 import { openProjectPlanStore } from "@runwield/plans/store";
 
 test("project Work Record reads stay passive and resolve the same record ID within each owner", async () => {

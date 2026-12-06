@@ -9,8 +9,8 @@ import { operationHash } from "@runwield/plans/operation-receipts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { planFixtureJournalPath, seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { planFixtureJournalPath, seedPlanController } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { planDoctor } from "@runwield/plans/maintenance";
 import {
     createPlanReviewSubmission,
@@ -29,12 +29,12 @@ import { fileURLToPath } from "node:url";
 import type {
     RetainedSequenceFaultObservation,
     RetainedSequenceFaultRequest,
-} from "../../../src/shared/testing/retained-sequence-process-driver.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+} from "./testing/retained-sequence-process-driver.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { projects } from "@runwield/projects";
-import { getHomeDir } from "../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { prepareSequenceReview } from "@runwield/plans/testing/retained-review";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -43,7 +43,7 @@ import {
     setupSequenceReview,
     runSequencePlanWritten,
     type SequenceToolOutcome,
-} from "../../../src/shared/testing/sequence-review-fixture.ts";
+} from "./testing/sequence-review-fixture.ts";
 
 interface SequenceJournalState {
     state: string;
@@ -235,7 +235,7 @@ for (const [failurePoint, retained] of [
 }
 
 function driveRetainedSequenceFault(request: RetainedSequenceFaultRequest) {
-    const driver = new URL("../../../src/shared/testing/retained-sequence-process-driver.ts", import.meta.url);
+    const driver = new URL("./testing/retained-sequence-process-driver.ts", import.meta.url);
     return spawnSync(process.execPath, [fileURLToPath(driver), JSON.stringify(request)], {
         encoding: "utf8",
         timeout: 30_000,

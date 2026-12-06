@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { execPath } from "node:process";
 import { type CapturedProcessOutput, captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, rm as fsRm } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 
 const decoder = new TextDecoder();

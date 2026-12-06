@@ -14,7 +14,7 @@ import { getModelRegistry } from "@runwield/pi-ai";
 import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { setTerminalTitleForName } from "../../../tui/terminal-title.ts";
 
 const DEFAULT_COMPACT_ON_RESUME_PCT = 50;

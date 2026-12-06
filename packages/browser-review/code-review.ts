@@ -13,7 +13,7 @@ import type {
 } from "@runwield/session-runtime/interactions";
 import { mimeTypeForImagePath } from "@runwield/resources/image-formats";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 
 const MAX_CODE_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
 

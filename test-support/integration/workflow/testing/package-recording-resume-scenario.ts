@@ -2,11 +2,11 @@ import { equal } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { recordingFixture } from "./package-recording-fixture.ts";
-import { read } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { read } from "../../plans/testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../git-test-fixture.ts";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 
 export async function assertRecordingResumes(boundary: string) {

@@ -3,15 +3,15 @@ import {
     inspectPlanFixtureController,
     planFixtureControllerPath,
     seedPlanController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { openNativeFileLock } from "@runwield/resources/fs";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import lockfile from "proper-lockfile";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { openWorkflow } from "@runwield/workflow/legacy-checkout";
-import { getCwd } from "../../../src/constants.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
@@ -26,14 +26,14 @@ import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";
 
 import { UsageReporter } from "@runwield/workflow/usage-reporting";
 import { openPublication, type PublicationCleanupResult } from "@runwield/workflow/publication-runtime";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 interface CleanupProcessResult {
     complete: boolean;

@@ -1,4 +1,4 @@
-import { systemClipboard, type ClipboardImage, type ClipboardReader } from "../../src/shared/clipboard.ts";
+import { systemClipboard, type ClipboardImage, type ClipboardReader } from "@runwield/resources/clipboard";
 import { createRemoteClipboardReader, type RemoteClipboardConnection } from "../cli/cmd/remote/clipboard-bridge.ts";
 
 let selectedClipboard: ClipboardReader = systemClipboard;

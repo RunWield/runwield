@@ -3,9 +3,9 @@ import { mkdtemp, mkdir, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { getCwd } from "../../../../src/constants.ts";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { getCwd } from "@runwield/resources/home";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     getCwdInitState,
     isInitDone,

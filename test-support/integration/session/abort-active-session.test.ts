@@ -1,5 +1,5 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
-import { getCwd } from "../../../src/constants.ts";
+import { assertEquals } from "../../assertions.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 /**
  * Regression tests for HostedSession-scoped abort behavior. The root

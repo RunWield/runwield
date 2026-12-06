@@ -15,12 +15,12 @@ import process from "node:process";
  * triage_report decision to humanJudgement.
  */
 
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { Type, type TObject, type TString } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
-import { getCwd, getHomeDir } from "../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { readLatestTriageOutcome as readLatestTriageOutcomeFn } from "@runwield/session-runtime/host/workflow-results";
 import {

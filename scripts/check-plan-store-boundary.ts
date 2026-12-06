@@ -54,11 +54,11 @@ const checkoutPlanStoreHosts = new Set([
     "test-support/integration/plans/sequence-review-handoff.test.ts",
     "test-support/integration/plans/sequence-review-start.test.ts",
     "test-support/integration/plans/sequence-review.test.ts",
-    "src/shared/testing/plan-query-fixture.ts",
+    "test-support/integration/plans/testing/plan-query-fixture.ts",
     "test-support/integration/workflow/package-generated-artifact.test.ts",
     "test-support/integration/workflow/plan-executor.integration.test.ts",
     "test-support/integration/workflow/validation-loop-delivery.test.ts",
-    "src/tools/artifact-written.test.ts",
+    "test-support/integration/tools/artifact-written.test.ts",
     "apps/workspace/session-artifact-route.integration.test.ts",
 ]);
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
@@ -134,7 +134,7 @@ const workRecordStore = "packages/plans/work-record-store.ts";
 const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
 const preparedWorkRecordImports: Readonly<Record<string, readonly string[]>> = {
     [retentionOperations]: ["unfinishedRecordingPins"],
-    "src/shared/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
+    "test-support/integration/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
 };
 const workRecordSupersession = "packages/plans/work-record-supersession.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
@@ -269,7 +269,7 @@ const checkoutWorkflowHostImports: Readonly<Record<string, readonly string[]>> =
 };
 const projectWorkflowAccess = "packages/plans/project-workflow-access.ts";
 const retainedPlanLocation = "packages/plans/retained-plan-location.ts";
-const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
+const workRecordProcessFixture = "test-support/integration/work-records/test-fixtures/package-record-process.ts";
 const workflowScopeMembers = [
     "currentPackageProject",
     "currentPackageSelection",
@@ -334,12 +334,12 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     ],
     [retentionDirectory + "effects.ts"]: ["workRecordOwnerLayout"],
     [retentionOperations]: ["withWorkRecordMutation"],
-    "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     [recordGeneration]: ["currentWorkRecordOwner", "requireOwnedWorkRecordFiles", "workRecordFiles"],
     [workRecordImport]: ["currentWorkRecordOwner", "withWorkRecordMutation", "withWorkRecordOwner"],
     [workRecordIndexStorage]: ["workRecordOwnerLayout"],
-    "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
-    "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
+    "test-support/integration/work-records/package-index.test.ts": ["withWorkRecordOwner"],
     [preparedWorkRecord]: [
         "currentWorkRecordOwner",
         "requireOwnedWorkRecordFiles",
@@ -347,7 +347,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordFiles",
     ],
     [packageRecording]: ["requireOwnedWorkRecordFiles", "withWorkRecordMutation"],
-    "src/shared/work-records/package-store.test.ts": [
+    "test-support/integration/work-records/package-store.test.ts": [
         "withWorkRecordMutation",
         "withWorkRecordOwner",
         "workRecordFiles",
@@ -360,7 +360,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordFiles",
     ],
     [workRecordSupersession]: ["currentWorkRecordOwner", "withWorkRecordMutation"],
-    "src/shared/work-records/work-records.test.ts": ["workRecordFiles"],
+    "test-support/integration/work-records/work-records.test.ts": ["workRecordFiles"],
     "test-support/integration/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
     "test-support/integration/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
     "test-support/integration/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
@@ -437,7 +437,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writePlanMarkdownWithRevisionLocked",
         ],
         "test-support/integration/plans/plan-store-archive-preparation.test.ts": ["updateArchivedPlanFrontMatter"],
-        "src/shared/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
+        "test-support/integration/plans/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
         "test-support/integration/plans/plan-store-locks.test.ts": ["saveRestoredPlan"],
         "test-support/integration/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
         "test-support/integration/workflow/state-transition.test.ts": ["saveRestoredPlan"],
@@ -465,7 +465,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [planningSiblingScopes]: ["saveRetainedCheckoutPlan", "updatePlanFrontMatter"],
         "packages/plans/checkout-transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
-        "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
+        "test-support/integration/plans/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
     },
     [checkoutMarkdown]: {
         [checkoutEpicDecomposition]: ["readExactRetainedPlanMarkdown", "writeExactRetainedPlanMarkdown"],
@@ -584,7 +584,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "packages/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
         "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
         "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
-        "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
+        "test-support/integration/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
         "packages/session-runtime/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
     [projectWorkflowAccess]: {
@@ -595,7 +595,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "test-support/integration/plans/operations.test.ts": ["withPackageWorkflow"],
         "test-support/integration/plans/testing/review-contention.ts": ["withPackageWorkflow"],
         "apps/cli/cmd/attached/document-host-fixture.ts": ["withPackageWorkflow"],
-        "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
+        "test-support/integration/plans/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
@@ -705,7 +705,7 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "apps/cli/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
     "apps/cli/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
     "apps/cli/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
-    "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
+    "test-support/integration/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
     "test-support/integration/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
     "test-support/integration/workflow/state-transition.test.ts": [
         "runExecutionPreparationTransition",
@@ -846,11 +846,11 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "apps/cli/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
     "apps/cli/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
     "test-support/integration/plans/operations.test.ts": ["authorCheckoutPlan"],
-    "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/plans/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
     "test-support/integration/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
     "test-support/integration/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
-    "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
-    "src/tools/plan-written.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/tools/contracts/multi-file-edit.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/tools/plan-written.test.ts": ["authorCheckoutPlan"],
     "apps/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
     "apps/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
@@ -881,7 +881,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
         "withLocalProjectAction",
         "readLocalHomeStore",
     ],
-    "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
+    "test-support/integration/plans/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkRecords]: ["withLocalProjectAction"],
     [workRecordBackfill]: ["inspectLocalHomeStore", "readLocalHomeStore"],
@@ -965,7 +965,7 @@ const movedCheckoutPlanEntries: Readonly<Record<string, readonly string[]>> = {
         "UnsharePlanOptions",
         "UnsharedPlan",
     ],
-    "packages/plans/collaboration/settings.ts": ["getDefaultPlanServerUrl"],
+    "packages/plans/collaboration/settings.ts": ["getDefaultPlanServerUrl", "setDefaultPlanServerUrl"],
 };
 const workflowPlanActions = "packages/workflow/plan-actions.ts";
 const workflowPlanActionEntry = "@runwield/workflow/plan-actions";
@@ -1090,8 +1090,8 @@ const retainedReviewTestImports: Record<string, string[]> = {
     ],
 };
 const retainedReviewRestoreFixtures = new Set([
-    "src/shared/testing/plan-package-process-driver.ts",
-    "src/shared/testing/retained-sequence-process-driver.ts",
+    "test-support/integration/plans/testing/plan-package-process-driver.ts",
+    "test-support/integration/plans/testing/retained-sequence-process-driver.ts",
 ]);
 
 const reviewDisplayOperations = [

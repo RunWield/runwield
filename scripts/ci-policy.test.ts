@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
 interface PackageConfig {

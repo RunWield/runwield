@@ -1,10 +1,10 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
@@ -19,7 +19,7 @@ import { agentRegistry } from "@runwield/agents";
 import { getCustomSetting, setCustomSetting } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 test("two project roots keep local catalogs settings and Plans isolated", async () => {
     const alpha = await fsMkdtemp(join(tmpdir(), "runwield-project-alpha-"));

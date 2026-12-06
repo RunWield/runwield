@@ -1,12 +1,12 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { recorderSubmitting } from "../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
-import { recordPlanEvent } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent } from "../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
@@ -14,7 +14,7 @@ import { realpath, writeFile, readFile, stat, lstat, rm, rename } from "node:fs/
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
@@ -25,7 +25,7 @@ import type { HostTurnValidationResult, ValidationHostResume } from "@runwield/w
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Recording composition\n" });
 const driver = new URL("./testing/composed-validation-process.ts", import.meta.url).pathname;

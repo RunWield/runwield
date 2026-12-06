@@ -1,12 +1,12 @@
 import { projects } from "@runwield/projects";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { read as readPlanPackage, readReservedContext } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { read as readPlanPackage, readReservedContext } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { readFile, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import {
     assertRemoteStorageAbsent,

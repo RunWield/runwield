@@ -1,12 +1,12 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 /**
  * @module cmd/sleep
  * Sleep command: back up and conservatively optimize project memory.
  */
 
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { parseArgs } from "../../args.ts";
 import { dirname, join, resolve } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { RUNWIELD_ROOT } from "../../../../runtime-root.ts";

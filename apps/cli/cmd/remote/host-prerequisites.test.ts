@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../../../test-support/assertions.ts";
 import { assertRemoteHostReady, assertRemoteMountPrerequisites, parseOsRelease } from "./host-prerequisites.ts";
 import { linuxTarget } from "./runtime.ts";
 

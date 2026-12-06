@@ -3,7 +3,7 @@
  * Command to start a new session.
  */
 
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { setTerminalTitleForName } from "../../../tui/terminal-title.ts";
 

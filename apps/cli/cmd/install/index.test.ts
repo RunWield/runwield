@@ -1,10 +1,10 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { readFileSync, chmodSync } from "node:fs";
 import { stat as fsStat, chmod as fsChmod, readFile as fsReadFile, rename as fsRename } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -14,13 +14,13 @@ import {
 } from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join, relative } from "node:path";
 import { DefaultResourceLoader, type PackageSource } from "@earendil-works/pi-coding-agent";
 import {
     listInstalledMetricsExporters,
     resolveApprovedMetricsExporters,
-} from "../../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runRemoveCommand } from "../remove/index.ts";
@@ -30,7 +30,7 @@ import {
     resolveInstalledPackagePromptResources,
 } from "@runwield/pi-ai/package-resources";
 import { __resetSettingsForTests, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { discoverAndRegisterThemes, getAvailableThemes, initRunWieldTheme } from "@runwield/terminal-theme";
 import { runInstallCommand } from "./index.ts";
 

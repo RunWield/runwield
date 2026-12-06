@@ -1,8 +1,8 @@
-import { recorderSubmitting } from "../../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { type PackageWorkflowSelection } from "@runwield/plans/project-workflow-scope";
-import { holdPlanFixtureLock } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { holdPlanFixtureLock } from "../../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../plans/testing/retained-plan-fixture.ts";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { advancePublicationAttempt } from "@runwield/workflow/publication";
@@ -50,7 +50,7 @@ const config = JSON.parse(await fsReadFile(configPath, "utf8")) as DriverConfig;
 const run = async () => {
     if (config.operation === "retry-record") {
         const { createWorkRecordMnemotecaFixture } =
-            await import("../../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+            await import("../../work-records/test-fixtures/mnemoteca-port.ts");
         let recorderCalls = 0;
         const result = await openWorkRecordRecording(config.projectRoot, {
             localIndexProcess: createWorkRecordMnemotecaFixture(),

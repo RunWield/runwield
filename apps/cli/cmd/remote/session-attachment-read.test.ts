@@ -1,14 +1,14 @@
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { open as fsOpen } from "node:fs/promises";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, stat as fsStat, truncate as fsTruncate } from "node:fs/promises";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { readdirSync } from "node:fs";
 import { serveHttp } from "@runwield/resources/http-server";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { makeControlFixture, makeSessionFixture, within } from "./testing/session-save-test-fixture.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";

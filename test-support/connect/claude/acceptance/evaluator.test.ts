@@ -1,15 +1,15 @@
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
 import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
 import { test } from "node:test";
 import { mkdtemp, mkdir, rename, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defineCommittedGitFixture } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../../git-test-fixture.ts";
 import { collectEvidence } from "./collector.ts";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../assertions.ts";
 import { evaluateEvidence } from "./evaluator.ts";
 import {
     PHASES,
@@ -23,10 +23,10 @@ import {
 import { attachedValidationFixture } from "../../../../apps/cli/cmd/attached/validation-test-fixture.ts";
 import { toDelivery } from "../../../../apps/cli/cmd/attached/delivery-test-fixture.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../../apps/cli/cmd/attached/review-host.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { pendingChat, sendChat, reviewApi } from "../../../../apps/cli/cmd/attached/review-chat-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../process-global-lock.ts";
 import {
     completeEvidence,
     coreProvenanceEvidence,

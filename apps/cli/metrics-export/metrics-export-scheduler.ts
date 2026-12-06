@@ -12,9 +12,9 @@ import {
     type InstalledMetricsExporter,
     metricsExporterStillApproved,
     resolveApprovedMetricsExporters,
-} from "../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { remotePersonalResourcesActive } from "../cmd/remote/personal-resources.ts";
-import { isStandaloneExecutable } from "../../../src/shared/runtime-identity.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
 import {
     grantMatchesExporter,
     measurementProjectForExport,

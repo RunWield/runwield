@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { makeControlFixture } from "./testing/session-save-test-fixture.ts";
 import { verificationClient } from "./testing/session-save-verification-fixture.ts";
 

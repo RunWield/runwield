@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { formatArchiveRetentionNudge } from "../../../../src/shared/plan-archive-retention.ts";
+import { formatArchiveRetentionNudge } from "../plans/archive-retention-nudge.ts";
 import type { UiAPI } from "../../../tui/api.ts";
 
 const pendingArchives = new Set<string>();

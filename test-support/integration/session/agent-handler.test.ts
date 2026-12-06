@@ -1,16 +1,16 @@
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan as savePlan, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan as savePlan, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { join } from "node:path";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { approvePlanForExecution } from "../../../src/shared/testing/ready-plan-fixture.ts";
+import { approvePlanForExecution } from "../plans/testing/ready-plan-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { assertEquals, assertExists, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -30,7 +30,7 @@ import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.t
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { hostFixture } from "../workflow/testing/validation-host-fixture.ts";
 
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;

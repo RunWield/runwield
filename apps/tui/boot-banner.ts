@@ -1,7 +1,7 @@
 import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** Boot summary printed at the top of an interactive session. */
 
-import { getCwd, getHomeDir } from "../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../cli/cmd/init/init-state.ts";
 import { hasSnipBinary } from "@runwield/resources/runtime-binaries";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";

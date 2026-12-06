@@ -7,8 +7,9 @@ import { confirmMissingManagedProjectDirectory, confirmProjectDirectory } from "
  * Report and safely repair Plan/worktree lifecycle drift.
  */
 
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
 import { inspectProjectRuntimeLayout, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { doctorCheckMessage, doctorCleanMessage, doctorNeedsHelpMessage } from "./doctor-messages.ts";
 

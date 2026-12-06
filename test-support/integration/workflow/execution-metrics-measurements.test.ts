@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 test("saved latency, retry, compaction, and multibyte result measurements keep their sources", async () => {

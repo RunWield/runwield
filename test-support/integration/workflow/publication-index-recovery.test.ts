@@ -9,8 +9,8 @@ import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { readPublishedRecordMarkdown } from "@runwield/plans/published-sources";
 
 import { workRecords } from "@runwield/plans/work-records";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -25,10 +25,10 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../asserti
 import { join } from "node:path";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { updatePublication } from "@runwield/project-runtime/test-fixtures";
 

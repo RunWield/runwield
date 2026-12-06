@@ -1,8 +1,8 @@
 import { assertEquals } from "../../assertions.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
-import { makeTempFile } from "../../../src/testing/temp-file.ts";
+import { getCwd } from "@runwield/resources/home";
+import { makeTempFile } from "../../temp-file.ts";
 import { tmpdir } from "node:os";
 import {
     mkdtemp as fsMkdtemp,
@@ -16,7 +16,7 @@ import { ok as assert } from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
-import { createTestWorktreeAttempt, git, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 const DRIVER = join(dirname(fromFileUrl(import.meta.url)), "testing/publication-process-driver.ts");

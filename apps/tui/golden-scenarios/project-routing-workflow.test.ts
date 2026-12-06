@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { test } from "node:test";
 import { projectRoutingWorkflowScenarios, routerArchitectSlicerScenario } from "./project-routing-workflow.ts";
 

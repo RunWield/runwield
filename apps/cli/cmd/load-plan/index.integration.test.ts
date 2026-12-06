@@ -4,13 +4,13 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import {
     create as createPlanPackageFixture,
     packageFixture,
-} from "../../../../src/shared/testing/plan-package-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import {
     recordPlanEvent,
     seedPlanState,
     seedPlan,
     seedPlanController,
-} from "../../../../src/shared/testing/plan-state-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
 import { reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
@@ -21,7 +21,7 @@ import {
     scriptedReviewer,
     type ReviewerCall,
 } from "../../../../test-support/integration/workflow/epic-integration-test-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
@@ -39,7 +39,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import {
     fauxAssistantMessage,
@@ -69,9 +69,9 @@ import { importPlans } from "@runwield/plans/plan-import";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 
-import { defineCommittedGitFixture } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../../../test-support/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { createTestWorktreeAttempt } from "../../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt } from "../../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { putPlanOnHold } from "./plan-hold.ts";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";

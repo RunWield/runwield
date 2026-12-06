@@ -1,7 +1,7 @@
 // Compiled Workspace injects its bundled adapter. Astro dev can fall back to a native dynamic import
 import { stat } from "node:fs/promises";
 import { StalePlanBodyError } from "@runwield/plans/store";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 // so both surfaces use the canonical adapter without reimplementing it.
 
 import { isAstroDevelopmentMode } from "@runwield/browser-review/server/astro-dev-mode";

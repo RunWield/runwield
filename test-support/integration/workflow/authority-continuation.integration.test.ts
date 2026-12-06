@@ -1,9 +1,9 @@
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { makeReadOnlyDirectoryFixture } from "../../../src/testing/read-only-directory-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { makeReadOnlyDirectoryFixture } from "../../read-only-directory-fixture.ts";
 import { test } from "node:test";
 import {
     mkdtemp as fsMkdtemp,
@@ -22,7 +22,7 @@ import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 

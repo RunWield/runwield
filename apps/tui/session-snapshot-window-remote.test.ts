@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { notStrictEqual as assertNotStrictEquals } from "node:assert/strict";
 import { join } from "node:path";
-import { getHomeDir } from "../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { configureRemotePersonalResources } from "../cli/cmd/remote/personal-resources.ts";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";

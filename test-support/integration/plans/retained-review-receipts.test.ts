@@ -11,10 +11,10 @@ import {
     runReceiptedOperation,
 } from "@runwield/plans/operation-receipts";
 import { getPlanRevisionForText, injectFrontMatter, planDocumentMarkdown } from "@runwield/plans/format";
-import { packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture } from "./testing/plan-package-fixture.ts";
 
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 
 for (const change of [

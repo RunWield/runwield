@@ -1,4 +1,4 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";

@@ -1,9 +1,9 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
-import { seedPlan as seedStoredPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { seedPlan as seedStoredPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { getCwd } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import {
@@ -20,7 +20,7 @@ import {
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { hashPlanBody, injectFrontMatter } from "@runwield/plans/format";
 import { projects } from "@runwield/projects";
@@ -35,9 +35,9 @@ import { updatePlanCollaborationMetadata } from "@runwield/plans/testing/checkou
 import { plans, type PlanId } from "@runwield/plans";
 import type { PlanSharing, SharedPlan, UnsharePlanConfirmation } from "@runwield/plans/sharing";
 
-import { create, packageFixture, read } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, read } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import {
@@ -65,7 +65,7 @@ import {
 } from "@runwield/plans/testing/collaboration-secrets";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
-import { setDefaultPlanServerUrl } from "../../../../src/shared/settings.ts";
+import { setDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
 import { setCustomSetting, PLAN_SERVER_URL_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
@@ -303,7 +303,7 @@ test("plans pull uses the maintainer link and then the saved Plan Server after t
 
 test("the Project sharing opener selects the server on publication and keeps the saved share", async () => {
     await withRuntimeCommandFixture("collaboration-opener-default-", async () => {
-        const { packageFixture, create, read } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+        const { packageFixture, create, read } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
         const fixture = await packageFixture();
         const foreign = await packageFixture();
         try {
@@ -447,7 +447,7 @@ test("the Project sharing opener selects the server on publication and keeps the
 
 test("Project push appends the exact Plan using its saved server and maintainer credentials", async () => {
     await withRuntimeCommandFixture("collaboration-push-project-", async ({ alternateRoot }) => {
-        const { packageFixture, create, read } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+        const { packageFixture, create, read } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
         const fixture = await packageFixture();
         const foreign = await packageFixture();
         try {
@@ -591,7 +591,7 @@ test("Project push appends the exact Plan using its saved server and maintainer 
 });
 
 test("the Project sharing opener pulls and refreshes a maintainer link by the remote Plan ID", async () => {
-    const { packageFixture, create, read } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, read } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const source = await packageFixture();
     const destination = await packageFixture();
     const foreign = await packageFixture();
@@ -2272,7 +2272,7 @@ test("unstarted shared child refuses push and unshare before changing remote rev
 });
 
 test("admitted package sharing keeps remote revisions and refuses independent local edits", async () => {
-    const { packageFixture, create, read } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, read } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const f = await packageFixture();
     try {

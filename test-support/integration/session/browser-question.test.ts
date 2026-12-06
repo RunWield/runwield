@@ -1,9 +1,9 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import process from "node:process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 
 for (const mode of ["answer", "cancel", "bounded-drain"]) {
     test(`browser question shutdown preserves response and terminates: ${mode}`, async () => {

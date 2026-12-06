@@ -1,18 +1,18 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../src/shared/worktree-test-helpers.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { createTestWorktreeAttempt } from "../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";

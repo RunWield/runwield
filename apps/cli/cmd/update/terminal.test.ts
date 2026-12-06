@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 
 interface ConfirmationCase {
     name: string;

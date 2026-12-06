@@ -1,9 +1,9 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
 import process from "node:process";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
@@ -17,13 +17,13 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { queryUsageReport } from "@runwield/workflow/usage-reporting";
-import { defineCommittedGitFixture } from "../../src/shared/git-test-fixture.ts";
-import { withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
 

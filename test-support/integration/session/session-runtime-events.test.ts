@@ -1,8 +1,8 @@
 import { normalizeToolResult } from "@runwield/pi-ai/turn";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import type { RuntimeAgentChangedEvent } from "@runwield/session-runtime/events";
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { HostedSession, emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import { createSessionRuntimeEvent, type RuntimeEventDraft, RuntimeEventTypes } from "@runwield/session-runtime/events";
 

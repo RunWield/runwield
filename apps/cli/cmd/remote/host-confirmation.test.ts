@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { ensureRemoteProject, listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { confirmRemoteHost } from "./host-confirmation.ts";

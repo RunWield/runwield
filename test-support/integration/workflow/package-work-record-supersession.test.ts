@@ -1,4 +1,4 @@
-import { recorderSubmitting } from "../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
@@ -6,11 +6,11 @@ import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { filterWorkRecordsForList } from "../../../src/shared/work-records/list.ts";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { git } from "../../git-test-fixture.ts";
+import { filterWorkRecordsForList } from "../../../apps/cli/cmd/wr/list.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { restoreWorkRecordDocument, findWorkRecordById } from "@runwield/plans/work-record-store";
-import { recordAttrs, recordBody } from "../../../src/shared/work-records/test-fixtures/package-records.ts";
+import { recordAttrs, recordBody } from "../work-records/test-fixtures/package-records.ts";
 import { readWorkRecordLocations } from "@runwield/plans/work-record-store";
 
 for (const boundary of ["locations", "supersession", "before_approval", "approval"]) {
@@ -82,7 +82,7 @@ test("interrupted declared supersession preserves a later explicit relationship 
         await f.scope(async () => {
             const { restoreWorkRecordDocument } = await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } =
-                await import("../../../src/shared/work-records/test-fixtures/package-records.ts");
+                await import("../work-records/test-fixtures/package-records.ts");
             await restoreWorkRecordDocument(f.root, recordAttrs({ recordId: predecessorId }), recordBody);
         });
         const stopped = await f.validate({ boundary: "supersession" });
@@ -92,7 +92,7 @@ test("interrupted declared supersession preserves a later explicit relationship 
             const { restoreWorkRecordDocument, replaceWorkRecord, findWorkRecordById } =
                 await import("@runwield/plans/work-record-store");
             const { recordAttrs, recordBody } =
-                await import("../../../src/shared/work-records/test-fixtures/package-records.ts");
+                await import("../work-records/test-fixtures/package-records.ts");
             const later = await restoreWorkRecordDocument(f.root, recordAttrs(), recordBody);
             const predecessor = await findWorkRecordById(f.root, predecessorId);
             ok(predecessor);
@@ -106,7 +106,7 @@ test("interrupted declared supersession preserves a later explicit relationship 
             );
 
             const { createWorkRecordMnemotecaFixture } =
-                await import("../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+                await import("../work-records/test-fixtures/mnemoteca-port.ts");
             const result = await openWorkRecordRecording(f.root, {
                 localIndexProcess: createWorkRecordMnemotecaFixture(),
                 runRecorder: recorderSubmitting(() =>

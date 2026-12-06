@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { getCliCommandDefinitions, requiresProjectDirectoryConsent } from "../registry.ts";
 

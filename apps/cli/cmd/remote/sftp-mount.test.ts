@@ -1,9 +1,9 @@
 import { Buffer } from "node:buffer";
 import { connect, type Socket } from "node:net";
 import { rmdir } from "node:fs/promises";
-import { readStreamInto } from "../../../../src/shared/socket-listener.ts";
+import { readStreamInto } from "@runwield/resources/socket-listener";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import {
     mkdir as fsMkdir,
@@ -18,10 +18,10 @@ import { test } from "node:test";
 import { install } from "@sinonjs/fake-timers";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { installedLaptopPackageRoots, mountLaptopHome, startLaptopSftp, validateMountHeader } from "./sftp-mount.ts";
 
 async function connectPeer(port: number): Promise<Socket> {

@@ -7,12 +7,12 @@ import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-documen
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { makeTempDirectory } from "../../../src/testing/temp-file.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { makeTempDirectory } from "../../temp-file.ts";
 import { hostname } from "node:os";
-import { testWithFsPermissions } from "../../../src/testing/file-test.ts";
+import { testWithFsPermissions } from "../../file-test.ts";
 import { realpathSync as fsRealpathSync } from "node:fs";
 import {
     open as fsOpen,
@@ -27,7 +27,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
@@ -59,7 +59,7 @@ import {
     updatePlanCollaborationMetadata,
 } from "@runwield/plans/testing/checkout-plan-mutations";
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
-import { archivePlansByStatus } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { archivePlansByStatus } from "./testing/plan-query-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 
 type PlanOrderingFixture = [string, PlanFrontMatter["classification"], PlanFrontMatter["status"]];

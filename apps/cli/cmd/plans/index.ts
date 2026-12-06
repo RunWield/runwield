@@ -11,8 +11,8 @@ import { runPlansImportCommand } from "./import.ts";
 
 import { DirectoryStartupCanceled } from "../../../tui/directory-warning.ts";
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { getCwd } from "@runwield/resources/home";
 import { countChildPlanProgress, groupPlanHierarchy } from "@runwield/plans/format";
 
 import { printCommandHelp } from "../help/index.ts";
@@ -25,7 +25,7 @@ import { runPlansReadCommand } from "./read.ts";
 import { runPlansShareCommand } from "./share.ts";
 import { runPlansUiCommand } from "./ui.ts";
 import { runPlansUnshareCommand } from "./unshare.ts";
-import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { enter } from "@runwield/project-runtime";
 
 function isHelp(argv: string[]): boolean {

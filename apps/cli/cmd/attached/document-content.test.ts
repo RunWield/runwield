@@ -6,11 +6,11 @@ import { createHash } from "node:crypto";
 import { mkdir as makeDirectory, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { packageFixture, create, read, tree } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, create, read, tree } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { recordAttrs, recordBody } from "../../../../src/shared/work-records/test-fixtures/package-records.ts";
+import { recordAttrs, recordBody } from "../../../../test-support/integration/work-records/test-fixtures/package-records.ts";
 import { EVIDENCE, reachPlanning, planWrittenInput, runOperation, readRecordBytes } from "./attached-test-fixture.ts";
 import type { AttachedJsonObject, AttachedReadOperationName } from "@runwield/workflow/attached-operations";
 

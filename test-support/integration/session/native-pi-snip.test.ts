@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bashFixtureExecutable, bashFixturePath } from "../../../scripts/bash-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdir, mkdtemp, readdir, writeFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { deepStrictEqual as assertEquals, ok } from "node:assert/strict";

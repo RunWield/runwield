@@ -1,16 +1,16 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import {
     importCanonicalPlanFixture,
     withRetainedPlanFixture,
-} from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../plans/testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, realpath, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../../../src/shared/testing/legacy-worktree.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../project-runtime/testing/legacy-worktree.ts";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";

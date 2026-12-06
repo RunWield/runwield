@@ -13,12 +13,12 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";
 import { checkedProjectRuntimeLayout, enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { recordPlanEvent, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import process from "node:process";
 import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { workRecords, type WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
@@ -28,8 +28,8 @@ import {
     replaceWorkRecord,
     restoreWorkRecordDocument,
 } from "@runwield/plans/work-record-store";
-import { createWorkRecordMnemotecaFixture } from "../../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { tree } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { createWorkRecordMnemotecaFixture } from "../../../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
+import { tree } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runWorkRecordsCommand, type WorkRecordCommandOptions } from "./index.ts";
 
@@ -385,10 +385,10 @@ for (const sourceKind of ["active", "archived"] as const) {
             const replacement = original.replace("# Original", "# Replacement");
             await mkdir(catalog, { recursive: true });
             await fsWriteFile(path, original);
-            const fixture = new URL("../../../../src/shared/testing/retained-plan-fixture.ts", import.meta.url).href;
+            const fixture = new URL("../../../../test-support/integration/plans/testing/retained-plan-fixture.ts", import.meta.url).href;
             const entry = new URL("./index.ts", import.meta.url).href;
             const recorderPort = new URL(
-                "../../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts",
+                "../../../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts",
                 import.meta.url,
             ).href;
             const child = `
@@ -729,7 +729,7 @@ test("listing, preview and decline preserve an imported record and its committed
         process.chdir(projectRoot);
         const { join } = await import("node:path");
         const fs = await import("node:fs/promises");
-        const { git } = await import("../../../../src/shared/git-test-fixture.ts");
+        const { git } = await import("../../../../test-support/git-test-fixture.ts");
         const { setCustomSetting } = await import("@runwield/pi-ai/settings");
         await git(projectRoot, ["init", "-q"]);
         await projects.checkout.admit(projectRoot);

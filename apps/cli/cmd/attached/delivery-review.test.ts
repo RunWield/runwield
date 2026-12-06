@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { startReviewWorkspaceServer } from "@runwield/browser-review/server/review-server";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";

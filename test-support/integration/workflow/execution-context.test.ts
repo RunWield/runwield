@@ -3,10 +3,10 @@ import { checkoutExecutionBindings } from "@runwield/plans/checkout-execution";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openHostCheckoutWorktrees, requireWorktreePlanId } from "@runwield/project-runtime/retained-worktrees";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { create, packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { create, packageFixture } from "../plans/testing/plan-package-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -24,7 +24,7 @@ import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { addEntry, findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 
 // One base repository for the module, copied per test. Building it per test cost
 // more than every Git query these tests run against it.

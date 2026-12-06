@@ -9,7 +9,7 @@ import {
     getCurrentSystemPrompt,
     type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 

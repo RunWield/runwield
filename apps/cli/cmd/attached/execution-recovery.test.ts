@@ -1,19 +1,19 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { recordPlanEvent, seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { readAttachedAction } from "@runwield/connect";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../../../../src/shared/testing/legacy-worktree.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../../../../test-support/integration/project-runtime/testing/legacy-worktree.ts";
 import { findById, listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     EVIDENCE,

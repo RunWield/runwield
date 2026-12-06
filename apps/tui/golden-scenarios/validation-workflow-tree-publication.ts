@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { ok as assert } from "node:assert/strict";
 import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";

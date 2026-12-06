@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { join } from "node:path";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { RUNWIELD_ROOT } from "../../runtime-root.ts";
 import { createReviewWorkspaceApp } from "@runwield/browser-review/server/review-server";
 

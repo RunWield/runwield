@@ -1,11 +1,11 @@
 import { compactStatus } from "./presentation.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { test } from "node:test";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";

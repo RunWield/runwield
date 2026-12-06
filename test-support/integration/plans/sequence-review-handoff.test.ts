@@ -21,7 +21,7 @@ import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "no
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { projects } from "@runwield/projects";
@@ -44,7 +44,7 @@ import {
     withDamagedSequenceRecord,
     type SequenceHostedManager,
     type SequenceToolOutcome,
-} from "../../../src/shared/testing/sequence-review-fixture.ts";
+} from "./testing/sequence-review-fixture.ts";
 
 test("Sequence live consumer sees committed approval before receiving the child handoff", async () => {
     const { cwd, hostedSession } = await setupSequenceReview();

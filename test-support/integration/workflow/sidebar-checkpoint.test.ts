@@ -3,7 +3,7 @@ import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../assertions.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";

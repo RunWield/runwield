@@ -1,13 +1,13 @@
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import { recordPlanEvent } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { listFixturePlanHistory, readFixtureMilestone } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { recordPlanEvent } from "../plans/testing/plan-state-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./testing/package-publication-fixture.ts";
-import { read } from "../../../src/shared/testing/plan-package-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { read } from "../plans/testing/plan-package-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
 import { openPublication } from "@runwield/workflow/publication-runtime";

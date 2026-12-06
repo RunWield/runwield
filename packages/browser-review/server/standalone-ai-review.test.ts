@@ -3,12 +3,12 @@ import { test } from "node:test";
 import process from "node:process";
 import { delimiter, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import {
     type WorkflowMetricsFixture,
     withWorkflowMetricsFixture,
-} from "../../../src/testing/workflow-metrics-fixture.ts";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
+} from "../../../test-support/workflow-metrics-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../test-support/runtime-executable-fixture.ts";
 import { encodeGuidedReviewMetadata, encodeGuidedReviewUsageEvent } from "../guided-review-protocol.ts";
 import { createReviewWorkspaceApp } from "./review-server.ts";
 import {

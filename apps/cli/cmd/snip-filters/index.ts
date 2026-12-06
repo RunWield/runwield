@@ -8,7 +8,7 @@ import {
     cleanupRunWieldSnipFiltersForUser,
     getRunWieldSnipFilterInstallStatus,
     installRunWieldSnipFiltersForUser,
-} from "../../../../src/shared/snip-filters.ts";
+} from "./filters.ts";
 
 interface SkippedFilter {
     path: string;

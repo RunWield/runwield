@@ -1,5 +1,5 @@
 import process from "node:process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     generateInMemoryGuide,

@@ -1,7 +1,7 @@
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
-import { makeTempFile } from "../../../src/testing/temp-file.ts";
+import { getCwd } from "@runwield/resources/home";
+import { makeTempFile } from "../../temp-file.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import {
@@ -30,7 +30,7 @@ import {
     findById,
     updatePublication,
 } from "@runwield/project-runtime/test-fixtures";
-import { git, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { git, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createPublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 

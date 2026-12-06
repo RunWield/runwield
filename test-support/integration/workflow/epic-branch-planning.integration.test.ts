@@ -4,8 +4,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
-import { recordPlanEvent } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { recordPlanEvent } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -31,7 +31,7 @@ import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-re
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";

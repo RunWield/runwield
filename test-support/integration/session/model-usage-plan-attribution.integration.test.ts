@@ -10,7 +10,7 @@ import { sessionExecutionRecording } from "@runwield/session-runtime/execution-r
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,

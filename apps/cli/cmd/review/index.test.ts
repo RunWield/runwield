@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { COMMAND_NAMES, commandRegistry, hasCommandSurface } from "../registry.ts";
 import { runReviewCommand } from "./index.ts";
 test("review is CLI only and help lists all three source forms", () => {

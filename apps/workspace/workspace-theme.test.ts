@@ -1,12 +1,12 @@
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
-import { createWorkRecordMnemotecaFixture } from "../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
 import { resolveSelectedThemeJson } from "@runwield/terminal-theme";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
 import { createWorkspaceApp } from "./server.ts";

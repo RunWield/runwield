@@ -1,7 +1,7 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readdir as fsReaddir, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
@@ -13,7 +13,7 @@ import {
     InMemoryCredentialStore,
     type ProviderStreams,
 } from "@earendil-works/pi-ai";
-import { withWorkflowMetricsFixture } from "../../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../../../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import { createBoundedRemoteModelSession } from "./bounded-model-session.ts";
 import { UsageReporter } from "@runwield/workflow/usage-reporting";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";

@@ -1,9 +1,9 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { join } from "node:path";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -15,18 +15,18 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
-import { inspectPlanFixtureView } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { inspectPlanFixtureView } from "../plans/testing/plan-state-fixture.ts";
 
 const repo = defineCommittedGitFixture();
 

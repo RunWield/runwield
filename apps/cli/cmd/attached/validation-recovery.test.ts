@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { runAttachedOperation } from "@runwield/connect";
 import { readRecordBytes } from "./attached-test-fixture.ts";
@@ -146,7 +146,7 @@ test("a rejected validation decision remains recoverable and a later text answer
 test("a Core round-limit pause keeps findings and resumes the same user decision", async () => {
     const fixture = await attachedValidationFixture();
     try {
-        const { seedPlanState } = await import("../../../../src/shared/testing/plan-state-fixture.ts");
+        const { seedPlanState } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
         const { makeValidationCheckpoint, createLedger, applyRoundFindings } = await import("@runwield/workflow/state");
         const { SEMANTIC_REVIEW_CYCLES } = await import("@runwield/workflow/decisions");
         const { captureWorktreeTree } = await import("@runwield/project-runtime/git-snapshot");

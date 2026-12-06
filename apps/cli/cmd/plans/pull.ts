@@ -1,6 +1,7 @@
 /** Pull a shared Plan and launch its planning Agent. */
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
+import { parseArgs } from "../../args.ts";
 import { pullPlanForRevision } from "@runwield/plans/checkout-plan-sharing";
 import { redactCollaborationUrl } from "@runwield/plans/plan-server";
 import type { OwnedPlanPullResult } from "@runwield/plans/checkout-plan-sharing";
@@ -77,7 +78,7 @@ async function launchPlanningAgent(pulled: OwnedPlanPullResult, options: RunPlan
     if (!sessionRuntime || !sessionId) {
         const { startInteractiveSession } = await import("../../../tui/chat-session.ts");
         await startInteractiveSession(null, {
-            browser: (await import("../../../../src/shared/browser-port.ts")).SYSTEM_BROWSER_PORT,
+            browser: (await import("@runwield/resources/browser")).SYSTEM_BROWSER_PORT,
             onSessionReady: (nextSessionId: string, nextRuntime: SessionRuntime) => {
                 sessionId = nextSessionId;
                 sessionRuntime = nextRuntime;

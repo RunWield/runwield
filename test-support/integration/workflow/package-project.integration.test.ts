@@ -5,7 +5,7 @@ import {
 } from "@runwield/plans/project-workflow-scope";
 import { test } from "node:test";
 import { equal, deepEqual, rejects } from "node:assert/strict";
-import { create, packageFixture, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, tree } from "../plans/testing/plan-package-fixture.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
 import { currentWorkRecordOwner } from "@runwield/plans/work-record-files";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";

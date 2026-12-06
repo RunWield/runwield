@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import type { FixtureOracle } from "./fixtures.ts";
 import { checkoutRoot } from "./configuration.ts";
 import { loadFixture } from "./fixtures.ts";

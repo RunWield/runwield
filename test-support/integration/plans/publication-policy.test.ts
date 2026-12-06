@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { equal, ok, rejects, deepEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
-import { recordPlanEvent } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent } from "./testing/plan-state-fixture.ts";
 import { join } from "node:path";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
@@ -15,7 +15,7 @@ import {
     retainPlanPackagePublication,
 } from "@runwield/plans/package-storage";
 import { publicationFixture } from "../workflow/testing/package-publication-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { recordingFixture } from "../workflow/testing/package-recording-fixture.ts";
 
 for (const plans of [false, true]) {
@@ -99,7 +99,7 @@ for (const stage of ["recording", "publication"] as const) {
                 projects.home.withOwner(owner, () =>
                     checkoutPlanAccess.withWorkflow(projects.home.storeLocation(owner), "one", run),
                 );
-            const { read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+            const { read } = await import("./testing/plan-package-fixture.ts");
             const readManifest = (reference: typeof original) => readPlanPackagePublication(owner, reference);
             const before = await read(owner);
             equal(Object.hasOwn(before.metadata.workflow!, "publicationPolicy"), false);
@@ -174,7 +174,7 @@ for (const prepared of [false, true]) {
             const candidate = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
             const originalPolicy = { plans: true, workRecords: false, autoGenerateRecords: false };
             const changed = { plans: false, workRecords: true, autoGenerateRecords: true };
-            const { read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+            const { read } = await import("./testing/plan-package-fixture.ts");
             const preparation = prepared
                 ? await fixture.scope(() =>
                       checkoutPlanPublication.seal("one", attemptId, candidate, "main", true, originalPolicy),
@@ -277,7 +277,7 @@ for (const stage of ["recording", "final", "both"] as const) {
     test(`The checkout advances a reviewed candidate from historical ${stage} saved before acknowledgement`, async () => {
         const fixture = await publicationFixture(true);
         try {
-            const { read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+            const { read } = await import("./testing/plan-package-fixture.ts");
             const attemptId = fixture.workflow.worktreeId!;
             const firstCommit = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
             const before = await read(fixture.identity);
@@ -436,7 +436,7 @@ test("recording on an active reviewed candidate advances the prior final rather 
 test("conflicting retained candidates leave the owner's Plan and immutable files unchanged", async () => {
     const fixture = await publicationFixture(true);
     try {
-        const { read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+        const { read } = await import("./testing/plan-package-fixture.ts");
         const attemptId = fixture.workflow.worktreeId!;
         const firstCommit = await git(fixture.workflow.executionCwd!, ["rev-parse", "HEAD"]);
         const original = await fixture.scope(() =>
@@ -473,7 +473,7 @@ test("conflicting retained candidates leave the owner's Plan and immutable files
 test("Candidate advancement preserves the finished Recorder outcome and its single copy", async () => {
     const fixture = await recordingFixture({ plans: true, workRecords: true });
     try {
-        const { read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+        const { read } = await import("./testing/plan-package-fixture.ts");
         const stopped = await fixture.validate({ boundary: "manifest" });
         equal(stopped.code, 86, stopped.text);
         const recorderIds = await fixture.recorderIds();

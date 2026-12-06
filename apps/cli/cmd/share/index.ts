@@ -2,7 +2,7 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { renderSessionExportHtml } from "@runwield/design-system/session-export-html";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { rm as fsRm } from "node:fs/promises";
 /**

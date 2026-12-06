@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import type { ChildFeaturePlanDescriptor } from "@runwield/plans/authoring";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
-import { create, packageFixture, read } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, packageFixture, read } from "../plans/testing/plan-package-fixture.ts";
 import { recoverPlanPackages, type PlanPackageBatchWrite } from "@runwield/plans/package-storage";
 
 const child = (title: string, dependencies: string[] = []): ChildFeaturePlanDescriptor => ({

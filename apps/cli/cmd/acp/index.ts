@@ -1,4 +1,4 @@
-import { readableStdin } from "../../../../src/shared/stdin-stream.ts";
+import { readableStdin } from "@runwield/resources/stdin-stream";
 import { Writable } from "node:stream";
 import process from "node:process";
 /**

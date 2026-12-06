@@ -5,7 +5,7 @@ import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { PlanFrontMatterInput } from "@runwield/plans";
@@ -201,7 +201,7 @@ export async function makeValidationProjectRoot(
 ) {
     const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
     const { ensurePlanIdentity } = await import("@runwield/plans/checkout-plan-identity");
-    const { seedPlanState } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+    const { seedPlanState } = await import("../plans/testing/plan-state-fixture.ts");
     const { pickControllerState } = await import("@runwield/plans/controller-state");
     await savePlan(root, planName, markdown, {
         classification: "PLANNED_CHANGE",
@@ -215,7 +215,7 @@ export async function makeValidationProjectRoot(
     if (attrs.classification !== "PROJECT") {
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
 
-        const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
         workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
         await checkoutPlanAccess.withWorkflow(root, planName, async () => {
             await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });

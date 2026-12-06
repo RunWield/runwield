@@ -52,14 +52,22 @@ tool implementation so importing Tools never loads Agents or starts a Session.
 
 ### Migration status
 
-**December 6, 2026 stack checkpoint.** The candidate has zero imports from packages into root `src/`
-and no dependency cycles across 18 package manifests, covering 17 Bun workspaces and the standalone Langfuse exporter.
-CI now follows source and test imports, including type references and dynamic imports, across the complete
-Session Runtime and Workflow packages. The applications still use root `src/`. Moving command handling,
-presentation, process startup, remaining tests and assets, and build and release entry points into their owning
-apps is the next pass.
-[Native workflow interface](runwield-package-architecture/session-workflow-invocations.md) ·
-[Workflow validation](runwield-package-architecture/workflow-validation.md) · [Boundary check](../../scripts/check-package-boundaries.ts)
+**December 6, 2026 app extraction.** The completed stack removes the root `src/` directory. At the start
+of this pass, `main` at `7b04b39ae` still tracked 1,453 files there, including 747 tests. The CLI,
+TUI, personal Workspace and self-hosted Plan Server now live in `apps/`. ACP remains a package with
+a stdio host in the CLI. The native desktop integration remains separate.
+
+Plans owns storage and collaboration. Workflow owns transitions. Connect's CLI and browser callers use
+one durable coordinator. Core ships the plugin sources in `plugins/` and the distribution repository packages
+them from a Core release. Session Runtime owns persistence. The CLI starts SSH sessions and mounts the Plan
+Store. Integration tests that span these owners live in `test-support/`. The isolated Bun inventory retains
+all 1,022 preexisting entries.
+
+The root-layout check rejects a reintroduced `src/`. The package boundary check enforces public package
+entries and follows imports for cycles. Release qualification selects tests and assets from the candidate
+checkout so historic release tags can still be built.
+[Root layout check](../../scripts/check-owned-runtime.ts) · [Package boundaries](../../scripts/check-package-boundaries.ts)
+· [Native workflow interface](runwield-package-architecture/session-workflow-invocations.md)
 
 The December 3, 2026 baseline at `87d56b109` had published interfaces for all eight domains. Git tracked no
 files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript test files. Workflow had 55
@@ -215,7 +223,7 @@ A consumer can import the registry and use a tool's input checks and result prep
 
 The host still authorizes delegation, opens files, runs commands, and persists workflow decisions. Workflow checks review findings against its ledger. TUI and Workspace share the list of tool calls to expand in Session history. That presentation list includes the historical `slicer_finalize` name so older transcripts keep their appearance.
 
-The package boundary check starts with Tools. It follows imports, re-exports and type references across workspace packages and reports the path when a dependency reaches root `src/` or forms a package cycle. Each later independence change adds its package to the same check. [Boundary check](../../scripts/check-package-boundaries.ts) · [Registry](../../packages/tools/registry.ts) · [Session history presentation](../../src/ui/workflow-tool-presentation.ts)
+The package boundary check starts with Tools. It follows imports, re-exports and type references across workspace packages and reports the path when a dependency reaches root `src/` or forms a package cycle. Each later independence change adds its package to the same check. [Boundary check](../../scripts/check-package-boundaries.ts) · [Registry](../../packages/tools/registry.ts) · [Session history presentation](../../packages/workflow-presentation/workflow-tools.ts)
 
 ## Agents registry
 
@@ -759,7 +767,7 @@ and names the failed path. Earlier imports remain committed and later files are 
 Each returned `WorkRecordImportResult` contains the saved `recordId`, canonical `path`, and an optional
 `indexWarning`. Plans skips pending-verification records when indexing. It saves the record and source location
 before indexing, so a warning can be retried by importing the same file again.
-[Import driver](../../packages/plans/work-records/import.ts) · [Import scenarios](../../src/shared/work-records/package-import.test.ts)
+[Import driver](../../packages/plans/work-records/import.ts) · [Import scenarios](../../test-support/integration/work-records/package-import.test.ts)
 
 #### Recorder generation and explicit retry
 
@@ -1425,7 +1433,7 @@ Package tests cover wire schemas, codecs, Session mapping, events, and interacti
 Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host
 fixtures. Keep ACP out of the transitive independence check until the Session Runtime dependencies close. The root
 and services types are reached through public Runtime entries that still reference local Session construction and
-storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../apps/cli/cmd/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
+storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../apps/cli/cmd/acp/server.test.ts) · [Frame helper](../../test-support/integration/acp/acp-schema.ts) ·
 [Runtime entry](../../packages/session-runtime/index.ts) · [Runtime services](../../packages/session-runtime/services.ts) ·
 [Runtime events](../../packages/session-runtime/events.ts) · [Runtime interactions](../../packages/session-runtime/interactions.ts)
 

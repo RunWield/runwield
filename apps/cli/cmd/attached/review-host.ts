@@ -2,7 +2,7 @@ import { planReviewDocumentRevision } from "@runwield/plans/retained-plan-review
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
-import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { type BrowserPort, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import type { ReviewSurface } from "@runwield/browser-review/review-launcher";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
 import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";

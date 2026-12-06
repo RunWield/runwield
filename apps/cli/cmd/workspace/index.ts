@@ -1,6 +1,6 @@
 /** @module cmd/workspace */
 
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { runWorkspacePairCommand } from "./pair.ts";
 import { runWorkspaceServeCommand } from "./serve.ts";
 

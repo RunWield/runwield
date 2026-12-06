@@ -1,12 +1,12 @@
-import { seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { writeFile as fsWriteFile, mkdtemp as fsMkdtemp, symlink as fsSymlink, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { git } from "../../git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";

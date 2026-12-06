@@ -1,13 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { compactStatus } from "./presentation.ts";
 import { readAttachedAction } from "@runwield/connect";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
 import { addEntry, findById, listEntries } from "@runwield/project-runtime/test-fixtures";

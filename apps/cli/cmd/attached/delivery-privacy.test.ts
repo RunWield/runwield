@@ -1,9 +1,9 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { writeFile, readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";

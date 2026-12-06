@@ -1,4 +1,4 @@
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { rmSync as fsRmSync } from "node:fs";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { createGoldenIsolatedEnvironment, type GoldenIsolatedEnvironment } from 
 import { GOLDEN_CHILD_READY_MARKER, runGoldenChild, type GoldenChildResult } from "./subprocess-runner.ts";
 import type { GoldenScenario, GoldenScenarioResult } from "./scenario-runner.ts";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import { releaseProcessGlobalTestLockSync } from "../../../src/testing/process-global-lock.ts";
+import { releaseProcessGlobalTestLockSync } from "../../../test-support/process-global-lock.ts";
 
 const CHILD_FLAG = "--golden-tui-child";
 

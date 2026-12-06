@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import { Window } from "happy-dom";
 import { readSessionDraft, saveSessionDraft } from "./browser/session-drafts.ts";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     activePlanProgressApiUrl,
     draftRecoveryDecision,

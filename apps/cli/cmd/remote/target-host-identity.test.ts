@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { resolveRemoteTarget } from "./target.ts";
 
 async function withSsh(test: (ssh: string, root: string) => Promise<void>): Promise<void> {

@@ -1,10 +1,10 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { strictEqual, ok } from "node:assert/strict";
 import { rm } from "node:fs/promises";
-import { defineCommittedGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Plan preparation\n" });
 

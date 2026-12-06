@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert, match as assertMatch } from "node:assert/strict";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import { openOwnerCoordinationDatabase } from "./database.ts";
 import type { OwnerCoordinationDatabase } from "./database.ts";
 import { hashSecret } from "./crypto.ts";

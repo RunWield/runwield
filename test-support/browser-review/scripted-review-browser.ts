@@ -1,4 +1,4 @@
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { PlanSequenceDocumentDecision, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
 export interface ReviewImageDecision {

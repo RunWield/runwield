@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { create, read, packageFixture, startDriver } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, read, packageFixture, startDriver } from "./testing/plan-package-fixture.ts";
 import { listPlanPackages } from "@runwield/plans/package-storage";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 for (const command of ["metadata", "document"] as const)
     test(`two processes using one ${command} revision have exactly one winner`, async () => {

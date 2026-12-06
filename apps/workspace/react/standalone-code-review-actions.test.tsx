@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { StandaloneCodeReviewActions } from "@runwield/browser-review/react/StandaloneCodeReviewActions";
 import type { StandaloneReviewPayload } from "@runwield/browser-review/review-launcher";
 function render(review?: StandaloneReviewPayload, destination = "forge") {

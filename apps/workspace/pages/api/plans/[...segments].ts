@@ -1,5 +1,5 @@
 import type { APIContext, APIRoute } from "astro";
-import { getCwd } from "../../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     applyCanonicalDevLifecycleAction,
     loadCanonicalWorkspaceDetail,

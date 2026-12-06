@@ -5,13 +5,13 @@
 
 import process, { exit, platform } from "node:process";
 import { Key, matchesKey, ProcessTerminal, type Terminal, type TUI, TuiAltScreen } from "@earendil-works/pi-tui";
-import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { type BrowserPort, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { SYSTEM_TUI_CRASH_EVENTS } from "./tui-crash-events.ts";
 import { createTuiCrashGuards } from "./tui-crash-guards.ts";
 import { createTuiManager } from "./tui-manager.ts";
-import { cleanupAgentBrowserSessionSync } from "../../src/shared/agent-browser-session.ts";
-import { copyToClipboard } from "../../src/shared/clipboard-text.ts";
-import { reportRuntimeTerminalState } from "../../src/shared/runtime-supervisor.ts";
+import { cleanupAgentBrowserSessionSync } from "@runwield/resources/agent-browser-session";
+import { copyToClipboard } from "@runwield/resources/clipboard-text";
+import { reportRuntimeTerminalState } from "@runwield/resources/runtime-supervisor";
 
 export interface TuiPair {
     terminal: Terminal;

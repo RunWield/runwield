@@ -147,7 +147,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `./scripts/w
 Add and run these focused behavior tests (new files, not an existing passing inventory):
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/project-runtime-entry.integration.test.ts src/shared/project-runtime-passive-access.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts test-support/integration/projects/project-identity.integration.test.ts test-support/integration/project-runtime/project-runtime-entry.integration.test.ts test-support/integration/project-runtime/project-runtime-passive-access.test.ts
 ```
 
 Use `defineGitFixture`, real stores/repositories, disposable homes, and child processes for concurrent admission.

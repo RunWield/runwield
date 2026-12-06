@@ -6,7 +6,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { SessionHost } from "@runwield/session-runtime/host";
 import {

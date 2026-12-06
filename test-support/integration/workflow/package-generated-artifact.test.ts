@@ -8,7 +8,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { plans } from "@runwield/plans";
 import { recoverGeneratedManualQaArtifact } from "@runwield/plans/artifact-files";
-import { assertPlanFixtureInput } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { assertPlanFixtureInput } from "../plans/testing/plan-state-fixture.ts";
 
 async function generatedChecklistFixture() {
     const root = await makeValidationProjectRoot("epic", { classification: "PROJECT", status: "draft" });

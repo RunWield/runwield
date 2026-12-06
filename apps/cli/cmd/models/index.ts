@@ -14,7 +14,7 @@ import {
     parseUserModelSelection,
 } from "@runwield/session-runtime/user-selection";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { COMMAND_NAMES } from "../registry.ts";
 import { formatCommandHelp, printCommandHelp } from "../help/index.ts";
 export { getModelCompletions } from "./getArgumentCompletions.ts";

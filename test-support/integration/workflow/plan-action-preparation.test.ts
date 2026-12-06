@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
-import { defineCommittedGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";

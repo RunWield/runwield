@@ -3,7 +3,7 @@
  * TUI singleton lifecycle.
  */
 
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { writeSync } from "node:fs";
 import { env } from "node:process";
 import type { TuiStopOptions } from "@earendil-works/pi-tui";

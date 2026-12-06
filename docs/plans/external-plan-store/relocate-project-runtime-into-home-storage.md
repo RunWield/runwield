@@ -117,7 +117,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/shared/work-records/index-adapter.ts` — home index location
 - `packages/plans/workflow-controller.ts` and existing Plan lock/transition callers — retain legacy authority
   semantics while their persistence leaves the checkout
-- `src/shared/testing/project-runtime-migration-process-driver.ts` and runtime/publication tests — fresh-process
+- `test-support/integration/project-runtime/testing/project-runtime-migration-process-driver.ts` and runtime/publication tests — fresh-process
   failure recovery, real lock contention, and usable relocated Git state
 - `docs/domain-language.md` — Project Runtime State and Internal Root definitions
 - `docs/prd/runwield-core-prd.md` — initialization and work protection
@@ -168,15 +168,15 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 ## Verification Plan
 
 Use the Bun version in the checkout’s root `.bun-version` and run `bun run install:locked` before checks. Add
-`src/shared/project-runtime-home.integration.test.ts` and
-`src/shared/project-runtime-home-recovery.test.ts` for the home-layout cases below; extend existing migration and
+`test-support/integration/project-runtime/project-runtime-home.integration.test.ts` and
+`test-support/integration/project-runtime/project-runtime-home-recovery.test.ts` for the home-layout cases below; extend existing migration and
 publication suites for their owning behavior. Register new files in the explicit test inventory where required.
 Run these focused commands through the isolated runner:
 
 ```sh
-bun scripts/run-tests.js src/shared/project-runtime-home.integration.test.ts src/shared/project-runtime-home-recovery.test.ts
-bun scripts/run-tests.js src/shared/project-runtime-layout.test.ts src/shared/project-runtime-entry.integration.test.ts src/shared/project-runtime-read-scope.test.ts src/shared/project-runtime-passive-access.test.ts src/shared/project-runtime-read-denial.test.ts src/shared/project-runtime-portable.test.ts
-bun scripts/run-tests.js packages/workflow/publication-machine.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-machine-local.e2e.test.ts src/shared/worktree-registry.test.ts src/shared/worktree-creation.test.ts src/shared/collaboration/secrets.test.ts src/shared/work-records/work-records.test.js
+bun scripts/run-tests.js test-support/integration/project-runtime/project-runtime-home.integration.test.ts test-support/integration/project-runtime/project-runtime-home-recovery.test.ts
+bun scripts/run-tests.js test-support/integration/project-runtime/project-runtime-layout.test.ts test-support/integration/project-runtime/project-runtime-entry.integration.test.ts test-support/integration/project-runtime/project-runtime-read-scope.test.ts test-support/integration/project-runtime/project-runtime-passive-access.test.ts test-support/integration/project-runtime/project-runtime-read-denial.test.ts test-support/integration/project-runtime/project-runtime-portable.test.ts
+bun scripts/run-tests.js packages/workflow/publication-machine.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-machine-local.e2e.test.ts test-support/integration/project-runtime/worktree-registry.test.ts test-support/integration/project-runtime/worktree-creation.test.ts test-support/integration/plans/collaboration/secrets.test.ts src/shared/work-records/work-records.test.js
 ```
 
 New coverage is proposed, not an existing passing inventory. Use `defineGitFixture`/`defineCommittedGitFixture`, real

@@ -4,7 +4,7 @@
  * Runs local browser review surfaces for adapter-neutral Runtime interactions.
  */
 
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { runCodeReview } from "@runwield/browser-review/code-review";

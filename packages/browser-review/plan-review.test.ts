@@ -1,30 +1,30 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { legacyPlanFixturePath } from "../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { legacyPlanFixturePath } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import { fileURLToPath } from "node:url";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { startReviewWorkspaceServer } from "./server/review-server.ts";
 import { join } from "node:path";
 
 import { parsePlanFrontMatter, type PlanFrontMatter } from "@runwield/plans/format";
 
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { submitPlanForReview } from "./plan-review.ts";
 import { createScriptedReviewBrowser, readReviewPagePayload, type ReviewDecisionBody } from "../../test-support/browser-review/scripted-review-browser.ts";
 import {
     addEntry as addRegistryEntry,
     findById as findRegistryEntryById,
 } from "@runwield/project-runtime/test-fixtures";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { prepareSequenceReviewPresentation } from "@runwield/plans/retained-plan-review";
 
 interface PlanReviewFixture {

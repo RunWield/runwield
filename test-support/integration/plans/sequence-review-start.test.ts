@@ -7,9 +7,9 @@ import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { driver as runPackageDriver, readReservedContext } from "../../../src/shared/testing/plan-package-fixture.ts";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { driver as runPackageDriver, readReservedContext } from "./testing/plan-package-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import {
     createPlanReviewSubmission,
     planReviewDocumentRevision,
@@ -21,9 +21,9 @@ import { readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { projects } from "@runwield/projects";
-import { applySequenceReviewDecision } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { applySequenceReviewDecision } from "./testing/plan-query-fixture.ts";
 import {
     prepareSequenceReview,
     withLegacySequenceApproval,
@@ -39,7 +39,7 @@ import {
     runSequencePlanWritten,
     approveFamilyForExecution,
     type SequenceToolOutcome,
-} from "../../../src/shared/testing/sequence-review-fixture.ts";
+} from "./testing/sequence-review-fixture.ts";
 
 for (const member of [true, false]) {
     test(`a separate ${member ? "sibling" : "non-member"} Git reservation before registry creation ${member ? "blocks" : "allows"} Sequence start`, async () => {

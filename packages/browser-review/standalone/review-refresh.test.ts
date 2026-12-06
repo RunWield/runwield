@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
+import { defineGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { makeForgeFixture } from "../../../test-support/browser-review/forge-fixture.ts";
 import { refreshPRTarget, resolveReviewTargetWithForge } from "./review-target.ts";
 import { ensureReviewWorktree } from "./review-worktree.ts";

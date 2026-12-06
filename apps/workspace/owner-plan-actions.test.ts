@@ -1,17 +1,17 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
-import { recordPlanEvent, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { type PlanActionRequest } from "@runwield/workflow/plan-actions";
-import { makeManagedSessionFixture, type ManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { makeManagedSessionFixture, type ManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { runOwnerPlanAction, type OwnerPlanActionServiceRequest } from "./server/owner-plan-actions.ts";
 
 async function makeAction(root: string): Promise<PlanActionRequest> {

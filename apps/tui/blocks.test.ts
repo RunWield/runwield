@@ -1,6 +1,6 @@
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import type { ValidationCheckResult } from "@runwield/workflow/state";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { test } from "node:test";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import chalk from "chalk";

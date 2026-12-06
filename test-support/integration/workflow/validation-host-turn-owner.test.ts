@@ -1,6 +1,6 @@
-import { seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { mkdir, mkdtemp, rm, writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";

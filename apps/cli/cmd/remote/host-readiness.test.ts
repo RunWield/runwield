@@ -4,10 +4,10 @@ import { mkdtemp, mkdir, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { writeRuntimeExecutableFixture } from "../../../../src/testing/runtime-executable-fixture.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { writeRuntimeExecutableFixture } from "../../../../test-support/runtime-executable-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 
 for (const host of [
     {
@@ -58,26 +58,17 @@ if (args[0] === "-G") {
                 `export const BUILD_ID = "${"a".repeat(64)}"; export const REMOTE_PROTOCOL_VERSION = 1;`,
             );
             await writeFile(version, 'export const VERSION = "v1.2.3";');
-            const replacements = {
-                [fileURLToPath(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-            };
             const preload = join(root, "release-boundary.ts");
             await writeFile(
                 preload,
                 `
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
-const replacements = ${JSON.stringify(replacements)};
 plugin({ name: "release-identity", setup(build) {
-    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/]version[.]ts$/ }, () => ({
-        contents: readFileSync(${JSON.stringify(version)}, "utf8"),
-        loader: "ts",
+    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/](?:build-identity|version)[.]ts$/ }, ({ path }) => ({
+        contents: readFileSync(path.endsWith("version.ts") ? ${JSON.stringify(version)} : ${JSON.stringify(identity)}, "utf8"),
+        loader: "js",
     }));
-    build.onResolve({ filter: /build-identity\\.js$/ }, ({ path, importer }) => {
-        const replacement = replacements[resolve(dirname(importer), path)];
-        if (replacement) return { path: replacement };
-    });
 }});
 `,
             );

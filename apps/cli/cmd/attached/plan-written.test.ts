@@ -1,15 +1,15 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { importUnfinishedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { importUnfinishedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { compactStatus } from "./presentation.ts";
 import { stat as fsStat, mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
@@ -293,7 +293,7 @@ test("concurrent Plan submissions change only the winning Plan", async () => {
 });
 
 test("Connect plan_written uses the explicitly admitted home Plan and preserves identity across fresh calls", async () => {
-    const { packageFixture, create } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const f = await packageFixture();
     try {

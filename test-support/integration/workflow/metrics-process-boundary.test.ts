@@ -4,14 +4,14 @@ import { Buffer } from "node:buffer";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
-import { collectProcessOutput } from "../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { collectProcessOutput } from "../../subprocess-output.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import process from "node:process";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 
 test("a producer lost after a flushed call start leaves no fabricated terminal row", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {

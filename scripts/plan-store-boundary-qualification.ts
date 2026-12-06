@@ -2,7 +2,7 @@
  * New private imports require a reviewed entry; consumer actions must use the public owner.
  */
 export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string; modules: readonly string[] }>> = {
-    "src/shared/collaboration/secrets.test.ts": {
+    "test-support/integration/plans/collaboration/secrets.test.ts": {
         reason: "Arrange or inspect the real saved Plan evidence used by this fixture.",
         modules: ["packages/plans/collaboration/secrets.ts"],
     },
@@ -42,7 +42,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Observe that a passive approval read creates no durable input or receipt evidence.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/shared/testing/retained-sequence-process-driver.ts": {
+    "test-support/integration/plans/testing/retained-sequence-process-driver.ts": {
         reason: "Interrupt real retained Sequence file and receipt writes in a subprocess.",
         modules: ["packages/plans/live-review.ts"],
     },
@@ -196,23 +196,23 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Inject an applying execution journal after a real consent/start operation to qualify lost-write reconciliation.",
         modules: ["packages/plans/project-workflow-scope.ts"],
     },
-    "src/shared/local-home-store.integration.test.ts": {
+    "test-support/integration/plans/local-home-store.integration.test.ts": {
         reason: "Only archived metadata helper is private; author/import/archive/restore journeys exercise public commands.",
         modules: ["packages/plans/collaboration/secrets.ts", "packages/plans/checkout-plan-mutations.ts"],
     },
-    "src/shared/project-runtime-read-denial.test.ts": {
+    "test-support/integration/project-runtime/project-runtime-read-denial.test.ts": {
         reason: "Select the retained checkout owner in subprocesses that qualify passive reads under write denial and lock contention.",
         modules: ["packages/plans/checkout-lock-access.ts", "packages/plans/retained-checkout.ts"],
     },
-    "src/shared/testing/plan-controller-fixture.ts": {
+    "test-support/integration/plans/testing/plan-controller-fixture.ts": {
         reason: "Arrange historical controller facts separately from prose for canonical versus retained fixture states.",
         modules: ["packages/plans/checkout-plan-import.ts"],
     },
-    "src/shared/testing/plan-package-fixture.ts": {
+    "test-support/integration/plans/testing/plan-package-fixture.ts": {
         reason: "Create and inspect real durable package fixture generations; no replacement store or injected writes.",
         modules: ["packages/plans/live-review.ts", "packages/plans/package-storage.ts"],
     },
-    "src/shared/testing/plan-package-process-driver.ts": {
+    "test-support/integration/plans/testing/plan-package-process-driver.ts": {
         reason: "Cross-process owner qualification for package contention, crash points, input capture and recovery.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
@@ -230,7 +230,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/sequence-review.ts",
         ],
     },
-    "src/shared/testing/plan-state-fixture.ts": {
+    "test-support/integration/plans/testing/plan-state-fixture.ts": {
         reason: "Arrange historical/interrupted states and observe controllers/journals for consumer tests; never production API.",
         modules: [
             "packages/plans/testing/checkout-plan-mutations.ts",
@@ -246,7 +246,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/project-workflow-scope.ts",
         ],
     },
-    "src/shared/testing/retained-plan-fixture.ts": {
+    "test-support/integration/plans/testing/retained-plan-fixture.ts": {
         reason: "Explicitly select an existing legacy owner for retained-source qualification; public cutover is tested separately.",
         modules: ["packages/plans/retained-checkout.ts"],
     },
@@ -388,7 +388,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Owner unit qualification proves each named semantic transition attributes journal writes to its operation.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
-    "src/testing/usage-export-journey-workflows.ts": {
+    "test-support/integration/workflow/testing/usage-export-journey-workflows.ts": {
         reason: "Golden usage fixture prepares a real lifecycle transition before the public workflow journey.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
@@ -413,8 +413,8 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
 /** Test-only targets include dependent fixtures, process and Golden qualification drivers. */
 export const PLAN_TEST_SUPPORT = new Set([
     "packages/plans/testing/work-record-index.ts",
-    "src/shared/testing/sequence-review-fixture.ts",
-    "src/shared/work-records/test-fixtures/package-record-process.ts",
+    "test-support/integration/plans/testing/sequence-review-fixture.ts",
+    "test-support/integration/work-records/test-fixtures/package-record-process.ts",
     "src/shared/remote/composed-replay-process.ts",
     "src/shared/remote/composed-store-fixture.ts",
     "src/shared/remote/composed-store-process.ts",
@@ -441,14 +441,14 @@ export const PLAN_TEST_SUPPORT = new Set([
     "scripts/verify-remote-reviews.ts",
     "scripts/verify-remote-workflows.ts",
     "apps/tui/testing/remote-submit-fixture.ts",
-    "src/shared/testing/plan-controller-fixture.ts",
-    "src/shared/testing/plan-package-fixture.ts",
-    "src/shared/testing/plan-package-process-driver.ts",
-    "src/shared/testing/retained-sequence-process-driver.ts",
-    "src/shared/testing/plan-query-fixture.ts",
-    "src/shared/testing/plan-state-fixture.ts",
-    "src/shared/testing/ready-plan-fixture.ts",
-    "src/shared/testing/retained-plan-fixture.ts",
+    "test-support/integration/plans/testing/plan-controller-fixture.ts",
+    "test-support/integration/plans/testing/plan-package-fixture.ts",
+    "test-support/integration/plans/testing/plan-package-process-driver.ts",
+    "test-support/integration/plans/testing/retained-sequence-process-driver.ts",
+    "test-support/integration/plans/testing/plan-query-fixture.ts",
+    "test-support/integration/plans/testing/plan-state-fixture.ts",
+    "test-support/integration/plans/testing/ready-plan-fixture.ts",
+    "test-support/integration/plans/testing/retained-plan-fixture.ts",
     "test-support/integration/workflow/epic-integration-test-fixture.ts",
     "test-support/integration/workflow/workflow-slicer-test-fixture.ts",
     "test-support/integration/workflow/testing/controller-process-reader.ts",
@@ -465,8 +465,8 @@ export const PLAN_TEST_SUPPORT = new Set([
     "test-support/integration/workflow/testing/publication-process-driver.ts",
     "test-support/integration/workflow/testing/validation-host-fixture.ts",
     "test-support/integration/workflow/validation-test-helpers.ts",
-    "src/testing/usage-export-journey-workflows.ts",
-    "src/testing/validation-session-script.ts",
+    "test-support/integration/workflow/testing/usage-export-journey-workflows.ts",
+    "test-support/integration/session-runtime/testing/validation-session-script.ts",
     "apps/tui/golden-scenarios/catalog.ts",
     "apps/tui/golden-scenarios/concurrent-workflow.ts",
     "apps/tui/golden-scenarios/initial-scenarios.ts",

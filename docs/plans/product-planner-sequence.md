@@ -15,7 +15,7 @@ affectedPaths:
     - "packages/browser-review/react/PlanReviewSurface.tsx"
     - "apps/workspace/routes/api/"
     - "src/agent-definitions/"
-    - "src/skills/prototype/"
+    - "packages/bundled-assets/skills/prototype/"
     - ".gitmodules"
     - "third_party/plannotator"
     - "third_party/plannotator-revision.txt"
@@ -252,7 +252,7 @@ the user, not to the file list.
   `src/tools/plan-written.ts` — route by product phase; separate product outcomes; explicit technical submission.
 - `packages/agents/` (role IDs, registry, definitions, delegated roles) — selectable Product Planner, feasibility role,
   and Ideator/Planner/Architect handoff guidance. Router is unchanged.
-- `src/skills/prototype/` and document formats — distinguish retained Plan Prototypes from disposable scratch experiments
+- `packages/bundled-assets/skills/prototype/` and document formats — distinguish retained Plan Prototypes from disposable scratch experiments
   and product drafts from execution-ready technical Plans.
 - `docs/domain-language.md`, owning Core/Workspace capabilities, and affected ADRs — document delivered changes with
   their child, without promoting shared prototype review or a hosted store driver.

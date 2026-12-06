@@ -3,12 +3,12 @@ import {
     writeRemoteHelperArtifacts,
     writeFixtureHelperModule,
     seedRemoteHelpers,
-} from "../../../../src/testing/remote-helper-fixture.ts";
+} from "../../../../test-support/remote-helper-fixture.ts";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import {
     chmod as fsChmod,
@@ -23,12 +23,12 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 
-import { BUILD_ID, REMOTE_PROTOCOL_VERSION } from "../../../../src/shared/build-identity.js";
+import { BUILD_ID, REMOTE_PROTOCOL_VERSION } from "@runwield/resources/build-identity";
 import { startRemoteControlService } from "./control.ts";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { startLaptopSftp } from "./sftp-mount.ts";
 
 // The compiled test entry exercises the production supervisor with a disposable

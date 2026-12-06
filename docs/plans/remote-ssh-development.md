@@ -5,7 +5,7 @@ complexity: "HIGH"
 affectedPaths:
     - "src/cli.ts"
     - "src/cmd/registry.js"
-    - "src/shared/settings.ts"
+    - "packages/plans/collaboration/settings.ts"
     - "packages/pi-ai/model-registry.ts"
     - "src/shared/session/"
     - "src/extensions/"
@@ -439,7 +439,7 @@ These are evidence-based boundaries, not an implementation checklist or an allow
 platform scope, trust, persistence ownership, or dependency strategy returns for review.
 
 - `src/cli.ts`, `src/cmd/registry.js` — remote entry, arguments, launch context, visible host/directory.
-- `src/shared/settings.ts`, `src/shared/session/agents.ts`, `agent-assets.js`, `named-invocation.ts`, and `session.js` —
+- `packages/plans/collaboration/settings.ts`, `src/shared/session/agents.ts`, `agent-assets.js`, `named-invocation.ts`, and `session.js` —
   local personal authority, remote project precedence, mounted resource paths, both skill loaders, child context.
 - `packages/pi-ai/model-registry.ts`, `src/shared/session/backends/` — local model runtime, remote catalog/stream
   contract, supported-backend checks, refresh and cancellation.
@@ -452,7 +452,7 @@ platform scope, trust, persistence ownership, or dependency strategy returns for
   integrations, connection-owned processes, cancellation outside blocked Agent execution.
 - `packages/workflow/` — preserve project-owned workflow truth, remote validation/publication, and evidence-based
   recovery while Session history is local.
-- `src/shared/browser-port.ts`, `packages/browser-review/`, TUI review integration, and `apps/workspace/server.ts` — automatic
+- `packages/resources/browser-port.ts`, `packages/browser-review/`, TUI review integration, and `apps/workspace/server.ts` — automatic
   local forwarding, local reopen URLs, remote review content and Guided Review. No visual redesign.
 - `scripts/compile.js`, release/helper packaging and runtime resource handling — matched Linux builds, verified private
   dependencies, compiled UI, licensing, and non-destructive bootstrap.

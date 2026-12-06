@@ -5,7 +5,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
  * Archive a terminal Epic with its child Plans.
  */
 
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import {
     compareChildPlansByOrder,
     isRecoverableWorktreeStatus,

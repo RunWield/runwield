@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { withMetricsExportFixture } from "../../src/testing/metrics-export-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { withMetricsExportFixture } from "../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { configureRemotePersonalResources } from "../cli/cmd/remote/personal-resources.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";

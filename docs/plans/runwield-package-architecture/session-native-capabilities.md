@@ -69,11 +69,11 @@ Memory entries stay out of the Workspace browser and managed SSH save worker gra
 [Memory host entry](../../../packages/session-runtime/native-memory.ts) ·
 [Tools registry](../../../packages/tools/registry.ts) ·
 [Project Memory collection](../../../packages/project-runtime/memory-collection.ts) ·
-[Laptop Memory host](../../../src/shared/remote/memory-service.ts) ·
+[Laptop Memory host](../../../apps/cli/cmd/remote/memory-service.ts) ·
 [Core Memory requirements](../../prd/runwield-core-prd.md#project-context-and-initialization)
 
 [Pi Memory tests](../../../packages/session-runtime/native-capabilities/mnemoteca/index.test.ts) ·
 [Pi Cymbal tests](../../../packages/session-runtime/native-capabilities/cymbal/index.test.ts) ·
-[Claude CLI capability tests](../../../src/shared/session/backends/claude-cli/capability-tools.test.ts) ·
-[Managed SSH Memory tests](../../../src/shared/remote/remote-memory.test.ts) ·
+[Claude CLI capability tests](../../../test-support/integration/session/backends/claude-cli/capability-tools.test.ts) ·
+[Managed SSH Memory tests](../../../apps/cli/cmd/remote/remote-memory.test.ts) ·
 [Package boundary tests](../../../scripts/check-package-boundaries.test.ts)

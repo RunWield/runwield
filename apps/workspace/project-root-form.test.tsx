@@ -1,13 +1,13 @@
 // @ts-nocheck: happy-dom supplies browser globals for the real React island.
-import { importTestBundle } from "../../src/testing/import-test-bundle.ts";
+import { importTestBundle } from "../../test-support/import-test-bundle.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { fileURLToPath } from "node:url";
 import { build, stop } from "esbuild";
 import { Window } from "happy-dom";
 import { act } from "react";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 const bundle = await build({
     entryPoints: [fileURLToPath(new URL("./islands/ProjectRootForm.tsx", import.meta.url))],
     bundle: true,

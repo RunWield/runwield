@@ -1,5 +1,5 @@
 import type { PRRuntime } from "@plannotator/shared/pr-types.ts";
-import { git } from "../../src/shared/git-test-fixture.ts";
+import { git } from "../git-test-fixture.ts";
 /** Fake only Forge subprocesses. Fetch refs from the real local Git repository. */
 export async function makeForgeFixture(cwd: string) {
     const base = await git(cwd, ["rev-parse", "main"]);

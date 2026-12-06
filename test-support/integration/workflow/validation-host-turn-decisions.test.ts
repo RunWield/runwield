@@ -1,5 +1,5 @@
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { seedPlan, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { writeFile as fsWriteFile, readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
@@ -13,7 +13,7 @@ import { candidateIdentity } from "@runwield/workflow/decisions";
 import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
 import { CI_REPAIR_CYCLES, SEMANTIC_REVIEW_CYCLES } from "@runwield/workflow/decisions";
 import { complete, coverage, type HostFixture, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
-import { sessionScript } from "../../../src/testing/validation-session-script.ts";
+import { sessionScript } from "../session-runtime/testing/validation-session-script.ts";
 
 function validationLogPath(prompt: string): string {
     const path = prompt.match(/Full validation output saved to (.+\.log)\./)?.[1];

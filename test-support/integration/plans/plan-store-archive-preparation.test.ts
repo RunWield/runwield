@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { inspectPlanFixtureController } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { inspectPlanFixtureController } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { strictEqual, ok } from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { updateArchivedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 import { restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
-import { defineCommittedGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 
 const planId = "archived-legacy-id";
 const createdAt = "2020-01-01T00:00:00.000Z";

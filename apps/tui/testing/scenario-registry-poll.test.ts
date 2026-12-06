@@ -6,9 +6,9 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { install } from "@sinonjs/fake-timers";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../test-support/runtime-executable-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
+import { defineCommittedGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { enterProjectRuntime, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 import { readScenarioRegistryForPoll } from "./scenario-registry-poll.ts";
 

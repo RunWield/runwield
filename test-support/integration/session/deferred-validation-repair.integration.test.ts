@@ -1,7 +1,7 @@
 import { scriptReviewAndRecord } from "../../../apps/cli/cmd/remote/testing/remote-runtime-workflows-fixture.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -11,13 +11,13 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
@@ -30,7 +30,7 @@ import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { getLockHostname } from "@runwield/resources/locks";
-import { seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";

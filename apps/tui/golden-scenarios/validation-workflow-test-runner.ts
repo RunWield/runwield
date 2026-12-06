@@ -1,4 +1,4 @@
-import { assertEquals, assertExists } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists } from "../../../test-support/assertions.ts";
 import { test } from "node:test";
 import process from "node:process";
 import { assertValidationEvidenceRejectsCounterfeits } from "../testing/validation-workflow-coverage.ts";

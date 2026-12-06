@@ -6,7 +6,7 @@ import { isPathInside, readContainedTextFile } from "@runwield/resources/fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/project-runtime/git-snapshot";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 
 export interface WorkspaceFile {
     /** Canonical absolute path. Keep this inside the host, never in browser payloads. */

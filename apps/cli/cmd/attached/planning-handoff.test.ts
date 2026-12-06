@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ok as assert, strictEqual as equal, deepStrictEqual, rejects } from "node:assert/strict";
 import { mkdir, writeFile, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { readAttachedAction } from "@runwield/connect";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { importPlans } from "@runwield/plans/plan-import";

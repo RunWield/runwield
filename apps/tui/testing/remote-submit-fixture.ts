@@ -1,8 +1,8 @@
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../test-support/runtime-source-args.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";

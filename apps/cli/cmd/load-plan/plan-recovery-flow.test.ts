@@ -7,9 +7,9 @@ import {
     seedPlan,
     inspectPlanFixtureController,
     seedPlanController,
-} from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import {
     rmdir as fsRmdir,
     mkdir as fsMkdir,
@@ -56,8 +56,8 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { seedPlanState as updatePlanFrontMatter } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { planFixtureJournalDirectory as getTransitionJournalDir } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState as updatePlanFrontMatter } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { planFixtureJournalDirectory as getTransitionJournalDir } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 const sessionRuntimes = new Map<string, ReturnType<typeof createSessionRuntime>>();
 

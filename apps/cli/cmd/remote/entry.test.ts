@@ -1,9 +1,9 @@
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { parseRemoteInteractiveConfig } from "../../../tui/remote-view-entry.ts";
 
 import process from "node:process";
@@ -45,7 +45,7 @@ test("remote preflight runs before ordinary CLI startup", async () => {
     } else {
         // Source checkouts have no generated build identity and must not
         // present themselves as a deployable remote artifact.
-        assertStringIncludes(result.stderr, "build-identity.js");
+        assertStringIncludes(result.stderr, "build-identity");
         assertEquals(result.stdout, "");
     }
     assertEquals(result.stderr.includes("Unknown option"), false);

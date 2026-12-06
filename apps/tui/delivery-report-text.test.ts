@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertStringIncludes } from "../../test-support/assertions.ts";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import { deliveryReportText } from "./delivery-report-text.ts";
 

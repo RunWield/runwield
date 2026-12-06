@@ -5,8 +5,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists } from "../../assertions.ts";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { git } from "../../../src/shared/git-test-fixture.ts";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 
 type SanitizedPathDetails = {

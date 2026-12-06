@@ -1,6 +1,6 @@
-import { stdinStream } from "../../../src/testing/stdin-stream.ts";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
-import { getCwd } from "../../../src/constants.ts";
+import { stdinStream } from "../../stdin-stream.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
+import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";

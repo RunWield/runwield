@@ -1,6 +1,6 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
-import { planFixtureControllerPath } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { planFixtureControllerPath } from "../../plans/testing/plan-state-fixture.ts";
 import type { spawn } from "bun";
 import fsPromises from "node:fs/promises";
 import { readFileSync } from "node:fs";

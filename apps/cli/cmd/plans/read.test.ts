@@ -1,8 +1,8 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
@@ -190,7 +190,7 @@ readTest("read command validates arguments and reports missing fixture Plans", a
 readTest(
     "named read selects registered Plan bytes and passes pending availability to the reader",
     async ({ projectRoot }) => {
-        const { defineGitFixture, git } = await import("../../../../src/shared/git-test-fixture.ts");
+        const { defineGitFixture, git } = await import("../../../../test-support/git-test-fixture.ts");
         const { cp, mkdir, writeFile } = await import("node:fs/promises");
         const { join } = await import("node:path");
         const { addEntry } = await import("@runwield/project-runtime/test-fixtures");

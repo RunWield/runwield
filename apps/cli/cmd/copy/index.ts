@@ -1,4 +1,4 @@
-import { copyToClipboard } from "../../../../src/shared/clipboard-text.ts";
+import { copyToClipboard } from "@runwield/resources/clipboard-text";
 /**
  * @module cmd/copy
  * Command to copy the last assistant message to the clipboard.

@@ -11,7 +11,7 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {

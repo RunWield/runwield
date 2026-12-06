@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { runAcceptance } from "../test-support/connect/codex/acceptance/driver.ts";
 import { runLiveAcceptance } from "../test-support/connect/codex/acceptance/live.ts";
 

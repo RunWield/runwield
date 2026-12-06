@@ -2,10 +2,10 @@ import { test } from "node:test";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { writeRuntimeExecutableFixture } from "../../src/testing/runtime-executable-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { writeRuntimeExecutableFixture } from "../../test-support/runtime-executable-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { createInteractiveTuiComposition, type InteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 

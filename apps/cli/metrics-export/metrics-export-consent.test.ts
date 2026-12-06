@@ -10,14 +10,14 @@ import {
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../../test-support/assertions.ts";
 import { basename, dirname, join } from "node:path";
-import { withMetricsExportFixture } from "../../../src/testing/metrics-export-fixture.ts";
+import { withMetricsExportFixture } from "../../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
     metricsExporterStillApproved,
     removeMetricsExporterApprovals,
-} from "../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import {
     grantMetricsExportDestination,
     readMetricsExportGrants,

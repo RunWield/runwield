@@ -4,7 +4,7 @@ import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/sess
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "@runwield/terminal-theme";
 import { agentRegistry } from "@runwield/agents";
-import { getCwd, getHomeDir } from "../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { createSessionSnapshotWindow } from "./session-snapshot-window.ts";

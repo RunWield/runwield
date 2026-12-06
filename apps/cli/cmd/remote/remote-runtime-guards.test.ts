@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { assertRemoteStorageAbsent, withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 
 for (const manager of ["unbridged root", "persisted"]) {

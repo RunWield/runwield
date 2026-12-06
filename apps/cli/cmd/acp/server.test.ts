@@ -12,11 +12,11 @@ import type {
 } from "@agentclientprotocol/sdk/unstable";
 import type { Message, ProviderStreams, TranscriptContext } from "@earendil-works/pi-ai";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { makeTempFile } from "../../../../src/testing/temp-file.ts";
+import { makeTempFile } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -32,7 +32,7 @@ import process from "node:process";
  */
 
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../../../test-support/assertions.ts";
 import {
     createAssistantMessageEventStream,
     fauxAssistantMessage,
@@ -50,7 +50,7 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { VERSION } from "@runwield/resources/version";
-import { assertAcpFrameSchema, assertAcpSchema } from "../../../../src/testing/acp-schema.ts";
+import { assertAcpFrameSchema, assertAcpSchema } from "../../../../test-support/integration/acp/acp-schema.ts";
 import { startRunWieldAcpServer } from "./server.ts";
 
 interface TestServerHandle {
@@ -142,7 +142,7 @@ function estimateFauxPromptTokens(context: TranscriptContext) {
 }
 
 const REPO_ROOT = fromFileUrl(new URL("../../../../", import.meta.url));
-const MCP_FIXTURE_SERVER = join(REPO_ROOT, "src/shared/mcp/fixture-server.ts");
+const MCP_FIXTURE_SERVER = join(REPO_ROOT, "test-support/integration/pi-ai/mcp/fixture-server.ts");
 type AcpRequestId = string | number;
 
 type AcpTestWireValue = string | number | boolean | null | undefined | AcpTestWireValue[] | AcpTestWireRecord;
@@ -3343,7 +3343,7 @@ for (const mapped of [false, true]) {
             if (process.platform === "win32") return;
             const { createServer } = await import("node:http");
             const { createHash } = await import("node:crypto");
-            const { getHomeDir } = await import("../../../../src/constants.ts");
+            const { getHomeDir } = await import("@runwield/resources/home");
             await withRuntimeCommandFixture("runwield-acp-delete-remote-", async (fixture) => {
                 const handle = startTestServer();
                 const store = openFileSessionStore();

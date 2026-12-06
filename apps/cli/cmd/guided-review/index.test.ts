@@ -10,7 +10,7 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import {

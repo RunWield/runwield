@@ -525,9 +525,9 @@ export interface GoldenProviderOptions {
     models?: GoldenScenario["models"];
     tokensPerSecond?: number;
 }
-import { inspectPlanFixtureController, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { inspectPlanFixtureController, seedPlan } from "../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { captureGoldenDeliveryEvidence, readGoldenPublishedPlan } from "./published-plan-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
 import {
@@ -553,13 +553,13 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { ok as assert } from "node:assert/strict";
-import { extractYaml } from "../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import { PLAN_RUNTIME_FIELDS, pickControllerState } from "@runwield/plans/controller-state";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
 import { createScriptedReviewBrowser } from "../../../test-support/browser-review/scripted-review-browser.ts";
 import { createFauxMessageForTurn, GoldenPlanIdentity, GoldenScenarioActor } from "./scenario-actor.ts";
@@ -576,8 +576,8 @@ import {
     ScriptedReviewSurface,
 } from "./scripted-review-surface.ts";
 import { normalizeScreenText, VirtualTerminal } from "./virtual-terminal.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
-import { getCwd, getHomeDir } from "../../../src/constants.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import {
     getRunWieldRuntimeDir,
     PROJECT_INTERNAL_RUNTIME_DIR_NAME,
@@ -1367,7 +1367,7 @@ async function runComposedTuiScenarioInScope(
             const attrs = parsePlanFrontMatter(fixture.text).attrs;
             await seedPlan(getCwd(), fixture.planName, fixture.text, { ...attrs, status: "draft" });
             if (attrs.status === "ready_for_work") {
-                const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+                const { recordPlanEvent } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                 await recordPlanEvent({
                     cwd: getCwd(),
                     planName: fixture.planName,
@@ -2725,9 +2725,9 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
-                    const { createTestWorktreeAttempt } = await import("../../../src/shared/worktree-test-helpers.ts");
+                    const { createTestWorktreeAttempt } = await import("../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts");
                     const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
-                    const { seedPlanState } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: getCwd(),
                         planName,
@@ -2849,7 +2849,7 @@ async function runComposedTuiScenarioInScope(
                         throw new Error(`Cannot set invalid primary Plan status: ${status}`);
                     const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot update missing primary Plan ${planName}`);
-                    const { seedPlanState } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                     const clearWorktreeEvidence = typed.clearWorktreeEvidence === true;
                     const clearPrimaryWorktreeEvidence =
                         clearWorktreeEvidence || typed.clearPrimaryWorktreeEvidence === true;

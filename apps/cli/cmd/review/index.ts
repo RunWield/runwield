@@ -1,6 +1,6 @@
 import process from "node:process";
-import { getCwd } from "../../../../src/constants.ts";
-import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { getCwd } from "@runwield/resources/home";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import {
     resolveReviewTarget,
     ReviewTargetError,

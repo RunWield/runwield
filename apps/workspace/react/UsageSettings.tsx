@@ -5,7 +5,7 @@ import {
     RunWieldTabs,
 } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { RunWieldDialog } from "@runwield/design-system/components/react/RunWieldDialog";
-import type { MetricsExporterCredentialField } from "../../../src/shared/extensions/metrics-exporter.ts";
+import type { MetricsExporterCredentialField } from "@runwield/workflow/metrics-exporters";
 import type {
     UsageDestination,
     UsageRecordingProject,

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { env, execPath } from "node:process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
-import { makeTempDirectory } from "../../../../src/testing/temp-file.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
+import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 
 const fixture = defineCommittedGitFixture();
 

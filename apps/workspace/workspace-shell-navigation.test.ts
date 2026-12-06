@@ -1,16 +1,16 @@
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 // @ts-nocheck: Deno test imports browser-shell helpers with a small fake DOM.
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { defineGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { devOwnerSidebar } from "./server/dev-owner-fixtures.ts";
 import { test } from "node:test";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     applyActiveRoute,
     applySessionName,

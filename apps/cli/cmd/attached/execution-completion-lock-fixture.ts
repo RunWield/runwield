@@ -1,7 +1,7 @@
 import { mock } from "bun:test";
 import { realpathSync } from "node:fs";
 import process from "node:process";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 
 const open = openNativeFileLock;
 const target = realpathSync(process.argv[2]);

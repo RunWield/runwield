@@ -9,10 +9,10 @@ import { test } from "node:test";
 import { notDeepStrictEqual as assertNotEquals, partialDeepStrictEqual as assertObjectMatch } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 
-import { getHomeDir } from "../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools, type WorkflowTestToolCall } from "./testing/workflow-agent-tools.ts";
 import { captureWorktreeTree, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     parseDiffFiles,
@@ -106,11 +106,11 @@ async function makeValidatedCiRun(
     baselineFiles: Record<string, string> = {},
     implementationFiles: Record<string, string> = { "workflow.js": "export const scopedWorkflowChange = true;\n" },
 ) {
-    const { makeRepo } = await import("../../../src/shared/worktree-test-helpers.ts");
+    const { makeRepo } = await import("../project-runtime/testing/worktree-test-helpers.ts");
     const { seedPlan: savePlan, seedPlanState: updatePlanFrontMatter } =
-        await import("../../../src/shared/testing/plan-state-fixture.ts");
+        await import("../plans/testing/plan-state-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+    const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
     const root = await makeRepo();
     await savePlan(root, "p", "# p\n\nvalidation fixture\n", {
@@ -1727,9 +1727,9 @@ test("Stop at the review round limit keeps the passing tests and the open findin
 });
 
 test("a retained QUICK_FIX with an empty proposed patch still skips semantic review", async () => {
-    const { withRetainedPlanFixture } = await import("../../../src/shared/testing/retained-plan-fixture.ts");
-    const { makeRepo, createTestWorktreeAttempt } = await import("../../../src/shared/worktree-test-helpers.ts");
-    const { seedPlan: savePlan } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+    const { withRetainedPlanFixture } = await import("../plans/testing/retained-plan-fixture.ts");
+    const { makeRepo, createTestWorktreeAttempt } = await import("../project-runtime/testing/worktree-test-helpers.ts");
+    const { seedPlan: savePlan } = await import("../plans/testing/plan-state-fixture.ts");
     const root = await makeRepo();
     await withRetainedPlanFixture(root, async () => {
         await savePlan(root, "p", "# Retained quick fix\n", { classification: "QUICK_FIX", status: "validated_ci" });

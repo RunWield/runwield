@@ -1,6 +1,6 @@
 import { env as processEnv, execPath } from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { type NativeSpawnOptions, spawnNativeProcess } from "@runwield/resources/process";
 /**
  * @module apps/tui/testing/subprocess-runner

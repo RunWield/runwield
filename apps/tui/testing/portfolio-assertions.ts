@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 /**
  * @module apps/tui/testing/portfolio-assertions
  * Reusable semantic assertions for Golden TUI portfolio scenarios.

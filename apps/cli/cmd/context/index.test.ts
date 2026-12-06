@@ -1,10 +1,10 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import stripAnsi from "strip-ansi";
 import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import type { SessionContextReport } from "@runwield/session-runtime/transcript";
 import { formatContextReport, runContextCommand } from "./index.ts";
 

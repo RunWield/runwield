@@ -1,5 +1,5 @@
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { EVIDENCE, runOperation } from "./attached-test-fixture.ts";
 import type { AttachedJsonObject, AttachedWorkflowView } from "@runwield/workflow/attached-operations";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";

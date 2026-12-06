@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openPlanFixturePackageLocks } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { openPlanFixturePackageLocks } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { writeFile as fsWriteFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { ok as assert } from "node:assert/strict";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { findById } from "@runwield/project-runtime/test-fixtures";
 import { withProject } from "./attached-test-fixture.ts";

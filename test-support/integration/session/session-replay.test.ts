@@ -1,7 +1,7 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { makeLongReplayFixture, readTranscriptEvidence } from "../../../src/testing/managed-session-fixture.ts";
+import { makeLongReplayFixture, readTranscriptEvidence } from "../session-runtime/testing/managed-session-fixture.ts";
 
 test("managed replay includes every page exactly once in saved order without changing the transcript", async () => {
     await withRuntimeCommandFixture("complete-replay-", async ({ homeDir, projectRoot }) => {

@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import { openOwnerCoordinationDatabase } from "./database.ts";
 import { openOwnerCoordinationStore } from "./index.ts";
 import { DirectoryConfirmationRequired, parseProjectId, projects, type ProjectLaunchContext } from "@runwield/projects";

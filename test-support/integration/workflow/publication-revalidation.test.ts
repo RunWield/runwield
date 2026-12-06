@@ -1,10 +1,10 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     chmod as fsChmod,
@@ -23,8 +23,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { basename, dirname, join } from "node:path";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import {
     checkpointExecutionWorktree,
     findById,
@@ -517,7 +517,7 @@ for (const boundary of ["intent", "preserved_checkout", "plan_reset"]) {
                         "eval",
                         `import { openPublication } from ${JSON.stringify(
                             moduleUrl,
-                        )}; import { withRetainedPlanFixture } from ${JSON.stringify(new URL("../../../src/shared/testing/retained-plan-fixture.ts", import.meta.url).href)}; const [root, name] = (await import("node:process")).argv.slice(2); await withRetainedPlanFixture(root, () => openPublication(root).revalidate(name));`,
+                        )}; import { withRetainedPlanFixture } from ${JSON.stringify(new URL("../plans/testing/retained-plan-fixture.ts", import.meta.url).href)}; const [root, name] = (await import("node:process")).argv.slice(2); await withRetainedPlanFixture(root, () => openPublication(root).revalidate(name));`,
                         f.projectRoot,
                         f.entry.planName,
                     ]),

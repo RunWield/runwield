@@ -7,8 +7,8 @@ import process from "node:process";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assertEquals } from "../../assertions.ts";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 

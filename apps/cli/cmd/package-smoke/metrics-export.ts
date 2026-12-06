@@ -10,7 +10,7 @@ import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/setti
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
-} from "../../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { grantMetricsExportDestination } from "../../metrics-export/metrics-export-grants.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readMetricsExportStatus, runMetricsExportCycle } from "../../metrics-export/metrics-export-scheduler.ts";

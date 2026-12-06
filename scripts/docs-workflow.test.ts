@@ -10,10 +10,10 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
-import { git } from "../src/shared/git-test-fixture.ts";
+import { git } from "../test-support/git-test-fixture.ts";
 import {
     decoder,
     docsFixture,
@@ -729,11 +729,12 @@ for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
 }
 
 for (const [runnerExtension, loadPlan, ownerDatabase] of [
+    ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.js"],
     ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
     ["ts", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
     ["ts", "apps/cli/cmd/load-plan", "packages/owner-coordination/database.test.ts"],
 ]) {
-    test(`Windows release qualifies the ${loadPlan} tests with the ${runnerExtension} runner`, async () => {
+    test(`Windows release qualifies the ${loadPlan} and ${ownerDatabase} with the ${runnerExtension} runner`, async () => {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-windows-release-compat-"));
         try {
             const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-windows.yml"), "utf8");

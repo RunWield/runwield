@@ -241,7 +241,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 inventory. The following package suites are implementation deliverables, not tests claimed to exist or pass now:
 
 ```sh
-bun scripts/run-tests.js test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts src/shared/work-records/package-published-source.test.ts
+bun scripts/run-tests.js test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts test-support/integration/work-records/package-published-source.test.ts
 ```
 
 - **`package-publication.integration.test.ts`** — prepare a real package through shared review/readiness/execution
@@ -284,7 +284,7 @@ bun scripts/run-tests.js test-support/integration/workflow/package-publication.i
 Focused preservation suites (existing files):
 
 ```sh
-bun scripts/run-tests.js test-support/integration/workflow/package-execution.integration.test.ts test-support/integration/workflow/package-lifecycle-recovery.test.ts src/plan-package-snapshots.test.ts packages/workflow/publication-attempt.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-revalidation.test.ts test-support/integration/workflow/publication-index-recovery.test.ts test-support/integration/workflow/validation-publication.test.ts src/shared/work-records/published-delivery-source.test.ts apps/cli/cmd/attached/delivery-recorder-input-recovery.test.ts src/shared/isolated-publication.test.ts src/shared/publication-lifecycle.test.ts
+bun scripts/run-tests.js test-support/integration/workflow/package-execution.integration.test.ts test-support/integration/workflow/package-lifecycle-recovery.test.ts src/plan-package-snapshots.test.ts packages/workflow/publication-attempt.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-revalidation.test.ts test-support/integration/workflow/publication-index-recovery.test.ts test-support/integration/workflow/validation-publication.test.ts test-support/integration/work-records/published-delivery-source.test.ts apps/cli/cmd/attached/delivery-recorder-input-recovery.test.ts test-support/integration/workflow/isolated-publication.test.ts test-support/integration/workflow/publication-lifecycle.test.ts
 bun run seams:check
 ```
 

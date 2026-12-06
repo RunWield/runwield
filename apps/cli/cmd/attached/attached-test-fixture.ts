@@ -1,11 +1,11 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
-import { defineCommittedGitFixture } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../../../test-support/git-test-fixture.ts";
 
 import { type AttachedReadResult, type AttachedCarrierResult, runAttachedOperation } from "@runwield/connect";
 import {

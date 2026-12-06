@@ -237,7 +237,7 @@ jobs:
                     "$load_plan/primary-plan-recovery.test.ts" "$load_plan/plan-authority.integration.test.ts" "$load_plan/legacy-validation.integration.test.ts" \
                     scripts/install-platforms.test.ts scripts/install-integrity.test.ts scripts/install-interaction.test.ts \
                     scripts/pre-commit-hook.test.ts scripts/docs-workflow.test.ts scripts/public-docs.test.ts \
-                    "$(test_path packages/owner-coordination/database.test.ts src/shared/owner-coordination/database.test.ts)" \
+                    "$(test_path packages/owner-coordination/database.test.ts "$(test_path src/shared/owner-coordination/database.test.ts src/shared/owner-coordination/database.test.js)")" \
                     "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)" \
                     "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)" \
                     "$(test_path test-support/workflow-binary-fixtures.test.ts src/testing/workflow-binary-fixtures.test.ts)" \

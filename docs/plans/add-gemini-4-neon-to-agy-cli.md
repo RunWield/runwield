@@ -119,8 +119,8 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/shared/models/agy-cli-catalog.ts` — add Neon ID and display name; own the xhigh-capable family set.
 - `src/shared/session/backends/agy-cli/model-options.ts` — read the xhigh set from the catalog instead of the Hydrogen literal.
 - `src/cmd/models/index.test.ts` and other tests with the literal supported-model error text — the error list now includes Neon.
-- `src/shared/models/agy-cli-models.test.ts`, `src/shared/session/agy-cli-execution.test.ts`, `src/shared/session/agy-cli-model-selection.test.ts`, `src/shared/session/session-transcript-projection.test.ts`, `src/tools/create-image.test.ts`, `src/shared/models/model-price-catalog.test.ts` — Neon coverage beside the existing Hydrogen cases.
-- `src/model-presets/agy.json` and `src/shared/model-presets.test.ts` — new preset assignments.
+- `src/shared/models/agy-cli-models.test.ts`, `src/shared/session/agy-cli-execution.test.ts`, `src/shared/session/agy-cli-model-selection.test.ts`, `src/shared/session/session-transcript-projection.test.ts`, `test-support/integration/tools/create-image.test.ts`, `src/shared/models/model-price-catalog.test.ts` — Neon coverage beside the existing Hydrogen cases.
+- `src/model-presets/agy.json` and `test-support/integration/pi-ai/model-presets.test.ts` — new preset assignments.
 - `docs/prd/runwield-core-prd.md`, `docs/user-documentation/providers.md`, `docs/user-documentation/settings.md` if it describes the preset, and the mirrored `docs-site/src/content/docs/` copies — six families, Neon access note.
 
 No new domain term. No glossary change. No change to the `agy-cli` provider, sign-in, or tool permissions.
@@ -137,7 +137,7 @@ No new domain term. No glossary change. No change to the `agy-cli` provider, sig
 2. `agy-cli-catalog.ts` exports the set of families that support xhigh, containing exactly Neon and Hydrogen. `thinkingLevelToEffort` in `model-options.ts` uses that set and contains no family-name literal for xhigh. Mapping results for Argon, Carbon, Flash, Pro, and Hydrogen do not change.
 3. Selecting `agy-cli/gemini-4-neon` through `wld models`, Agent settings, and Session model change succeeds. The chat command sends `--model gemini-4-neon --effort <mapped>`. Image generation sends `gemini-4-neon-<effort>` plus `--effort`. A returned concrete model of another family or another effort fails selection verification.
 4. Transcript projection accepts verified Neon facts for all four efforts, including xhigh, and rejects inconsistent Neon facts. No historical transcript changes.
-5. `src/model-presets/agy.json` assigns `agy-cli/gemini-4-argon` to planner, ideator, architect, reviewer; `agy-cli/gemini-4-hydrogen` to operator; `agy-cli/gemini-4-neon` to router, slicer, guide, engineer, frontend-engineer, init. Every `thinkingLevel` is unchanged. The preset `description` names this split. `src/shared/model-presets.test.ts` asserts each Agent's resolved model and thinking level.
+5. `src/model-presets/agy.json` assigns `agy-cli/gemini-4-argon` to planner, ideator, architect, reviewer; `agy-cli/gemini-4-hydrogen` to operator; `agy-cli/gemini-4-neon` to router, slicer, guide, engineer, frontend-engineer, init. Every `thinkingLevel` is unchanged. The preset `description` names this split. `test-support/integration/pi-ai/model-presets.test.ts` asserts each Agent's resolved model and thinking level.
 6. The Core PRD **Flexible model configuration** requirement lists six families, and **Curated model presets** describes the new `agy` preset split (replacing the current Argon/Flash text). Add an acceptance scenario: a user selects Neon at xhigh and the CLI request uses `gemini-4-neon` with `--effort xhigh`. State that Neon needs Google AI Ultra, paid Google AI Pro, Gemini Enterprise, or `GEMINI_API_KEY` sign-in, and is not on Free or Plus plans. `providers.md` and its docs-site copy list Neon.
 
 ## Approval Confirmation
@@ -150,7 +150,7 @@ Run `bun run install:locked` first. Focused tests:
 
 - `bun scripts/run-tests.ts src/shared/models/agy-cli-models.test.ts src/shared/models/model-price-catalog.test.ts src/cmd/models/index.test.ts`
 - `bun scripts/run-tests.ts src/shared/session/agy-cli-model-selection.test.ts src/shared/session/agy-cli-execution.test.ts src/shared/session/backends/agy-cli/agy-cli-backend.test.ts src/shared/session/session-transcript-projection.test.ts`
-- `bun scripts/run-tests.ts src/tools/create-image.test.ts src/shared/model-presets.test.ts`
+- `bun scripts/run-tests.ts test-support/integration/tools/create-image.test.ts test-support/integration/pi-ai/model-presets.test.ts`
 
 Required checks:
 

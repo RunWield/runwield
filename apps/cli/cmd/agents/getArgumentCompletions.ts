@@ -1,4 +1,4 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { agentRegistry } from "@runwield/agents";
 import type { CommandCompletionItem } from "../registry.ts";
 

@@ -21,7 +21,7 @@ const TEST_MODULE_PATTERN = /(^|[/\\])(test|.+[._]test)\.(js|mjs|jsx|ts|tsx|mts)
 
 /**
  * Whether a path is a module `deno test` would collect. Exported so the guard's
- * coverage is assertable — see src/constants.test.js.
+ * coverage is assertable — see test-support/integration/resources/home.test.ts.
  */
 export function isTestModulePath(path: string) {
     return TEST_MODULE_PATTERN.test(path);

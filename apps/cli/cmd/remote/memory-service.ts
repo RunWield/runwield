@@ -1,4 +1,4 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { executeLaptopMemory } from "@runwield/session-runtime/host/memory";
 import type { MemoryReceipt, MemoryRequest } from "@runwield/session-runtime/remote/memory";
 

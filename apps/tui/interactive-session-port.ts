@@ -3,7 +3,7 @@ import { DirectoryStartupCanceled } from "./directory-warning.ts";
 
 import { startInteractiveSession } from "./chat-session.ts";
 import type { UiAPI } from "./api.ts";
-import { SYSTEM_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 
 export interface InteractiveSessionOptions {
     initialAgentName?: string;

@@ -1,6 +1,6 @@
 import { isEpicPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { redactSecrets } from "@runwield/plans/plan-server";
 
 import type { PlanFrontMatter } from "@runwield/plans";

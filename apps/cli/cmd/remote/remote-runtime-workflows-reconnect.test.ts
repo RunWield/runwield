@@ -10,10 +10,10 @@ import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { kill } from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
-import { recordPlanEvent, seedPlanController } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { recordPlanEvent, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../../../../test-support/integration/workflow/validation-test-helpers.ts";
 import {

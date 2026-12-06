@@ -1,13 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
 import process from "node:process";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile, stat } from "node:fs/promises";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
@@ -15,7 +15,7 @@ import { inspectSemantic, prepareIndexRuntime, toDelivery } from "./delivery-tes
 import { DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import type { AttachedJsonObject, AttachedOperationName } from "@runwield/workflow/attached-operations";
 
 type Fixture = Awaited<ReturnType<typeof attachedValidationFixture>>;

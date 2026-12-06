@@ -1,8 +1,8 @@
 import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
-import { getCwd } from "../../../src/constants.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import {
     mkdir as fsMkdir,
@@ -21,12 +21,12 @@ import { basename, dirname, join } from "node:path";
 import {
     withCollidingMetricProjects,
     withWorkflowMetricsFixture,
-} from "../../../src/testing/workflow-metrics-fixture.ts";
+} from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { UsageReporter, usageProjectIdentityForRoot } from "@runwield/workflow/usage-reporting";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { defineCommittedGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 
 interface FixtureRow {
     v: number;

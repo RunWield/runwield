@@ -1,7 +1,7 @@
 // @ts-nocheck: Browser tests install happy-dom globals around the real review surface.
 import { test } from "node:test";
 import { act } from "react";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { withReview } from "../../../test-support/browser-review/plan-review-dom.tsx";
 
 const plan =
