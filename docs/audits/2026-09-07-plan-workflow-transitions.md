@@ -103,8 +103,8 @@ a task-completion ID, the supervisor treats every `awaiting_repair` checkpoint a
 Review Issues, it returns `validation_repair_evidence_missing` and runs CI zero times.
 
 - Writer: [prepareRepairInvocation](../../src/shared/workflow/validation-session-adapter.ts#L374).
-- Branch: [continueValidationAttempt](../../src/shared/workflow/validation-supervisor.ts#L416).
-- Rejection: [rebuildSemanticRepairHandoff](../../src/shared/workflow/validation-supervisor.ts#L246).
+- Branch: [continueValidationAttempt](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L416).
+- Rejection: [rebuildSemanticRepairHandoff](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L246).
 - Probe: [ci-repair-resume.probe.ts](probes/ci-repair-resume.probe.ts). The real adapter writes the checkpoint; the
   external repair turn is held open while a fresh Session attempts resume. The probe does not fabricate controller state
   or fake Plan writes, lifecycle operations, or locks. It releases the suspended turn during cleanup.
@@ -142,7 +142,7 @@ together. Inject failures at actual external persistence/process boundaries and 
 **Source-confirmed; contract concern.** [review_diff](../../packages/session-runtime/review-diff-tool.ts) emits an event
 for `list`, including the empty-diff result with `hasDiff:false`. The
 [adapter](../../src/shared/workflow/validation-session-adapter.ts#L279) records only `Boolean(diffEvent)`, and the
-[review consumer](../../src/shared/workflow/validation-semantic.ts#L522) accepts that or `trustedClaudeMcpReview`. The
+[review consumer](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-semantic.ts#L522) accepts that or `trustedClaudeMcpReview`. The
 gate does not require `show`, track inspected paths/ranges, or consume `hasDiff`. Claude's owning-session kind can
 satisfy the trust exception without that event.
 
@@ -152,9 +152,9 @@ the same intended standard. Test list-only, empty list, incomplete paths, and th
 
 ### A6 — Publication repair can change code without fresh CI or review
 
-**Source-confirmed.** [Publication correction](../../src/shared/workflow/validation-publication.ts#L370) calls
+**Source-confirmed.** [Publication correction](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L370) calls
 `dispatchMergeRepair` and returns directly to the publication loop on success.
-[finalizeMergeRepair](../../src/shared/workflow/validation-merge-repair.ts#L68) checks unresolved paths, finishes a
+[finalizeMergeRepair](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-merge-repair.ts#L68) checks unresolved paths, finishes a
 pending merge, requires merge ancestry, stages with `git add -A`, and may commit further repair changes. It does not run
 the ordinary mechanical, semantic, or human-review phases on the resulting integration.
 
@@ -168,10 +168,10 @@ to the actual publication candidate. Test a clean Git resolution that breaks CI 
 ### A7 — Local publication conflict loses the repair checkout and recovery classification
 
 **Source-confirmed; full local conflict repair not reproduced.** The
-[local publisher](../../src/shared/isolated-publication.ts#L687) aborts the primary merge, rewrites
+[local publisher](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/isolated-publication.ts#L687) aborts the primary merge, rewrites
 `current_checkout_merge_conflict` to `local_publication_conflict`, and clears `repairCwd`/`mergeWorktreePath`. The
-[publication classifier](../../src/shared/workflow/validation-publication.ts#L87) treats that as correctable content
-conflict, but [dispatchMergeRepair](../../src/shared/workflow/validation-merge-repair.ts#L217) falls back to the
+[publication classifier](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L87) treats that as correctable content
+conflict, but [dispatchMergeRepair](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-merge-repair.ts#L217) falls back to the
 execution checkout. That is not the aborted target integration. `publicationFailureNeedsUserAction` and
 `describeMergePause` also omit the rewritten failure kind from their conflict branches.
 
@@ -182,10 +182,10 @@ consistently through automatic correction, explanation, user retry, and restart.
 ### A8 — “Advisory QA” has different failure behavior for Epic child artifacts
 
 **Source-confirmed; contract concern.**
-[prepareEpicChildManualQaArtifact](../../src/shared/workflow/validation-publication.ts#L130) warns and continues for
+[prepareEpicChildManualQaArtifact](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L130) warns and continues for
 missing/rejected checklist completion. A classified provider operational failure instead gets bounded retries, then can
 block publication. Standalone QA and Recorder generation in
-[post-verification handoffs](../../src/shared/workflow/validation-publication.ts#L677) are best effort.
+[post-verification handoffs](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L677) are best effort.
 
 These handoffs run during artifact preparation, before Git target publication, despite the function name. The first
 candidate is already sealed; their artifacts are committed at the next publication boundary. A crash before
@@ -213,7 +213,7 @@ later, and execution without the retired metadata.
 ### A11 — `validated` is used as terminal status before publication completes
 
 **Source-confirmed; consumer contract concern.** Publication stages
-[validation_passed](../../src/shared/workflow/validation-publication.ts#L542) before target integration. Meanwhile,
+[validation_passed](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L542) before target integration. Meanwhile,
 [terminal/verified helpers](../../packages/plans/lifecycle.ts) include `validated`, as does
 [Epic child selection](../../src/shared/workflow/epic-continuation.ts#L29). The ordinary successful continuation is
 attached to the post-publication result, but status-only readers do not independently consult publication evidence.

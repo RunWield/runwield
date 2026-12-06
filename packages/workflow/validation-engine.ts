@@ -4,7 +4,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
- * @module shared/workflow/validation-engine
+ * @module workflow/validation-engine
  * The session-independent Workflow Validation engine: the phase loop, the
  * phase-selection gates, and the canonical Plan loader.
  *
@@ -20,23 +20,23 @@ import { canonicalPlanStatus, getDeclaredPlanStatus, PlanFrontMatterParseError }
 
 import { VALIDATION_PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { getProjectRoot, resolvePhaseContext } from "./validation-context.ts";
-import { emitStatus } from "@runwield/workflow/validation-feedback";
-import { validationPhaseForStatus } from "@runwield/workflow/state";
-import { validationPhasePauseMessage, validationUserMessage } from "@runwield/workflow/decisions";
+import { emitStatus } from "./validation-feedback.ts";
+import { validationPhaseForStatus } from "./state.ts";
+import { validationPhasePauseMessage, validationUserMessage } from "./decisions.ts";
 import { runMechanicalValidationPhase } from "./validation-mechanical.ts";
 import { runSemanticReviewPhase, runValidatedReviewerPhase } from "./validation-semantic.ts";
-import type { ValidationPhaseName } from "@runwield/workflow/state";
-import { validationRecovery, type ValidationOperationalErrorSource } from "@runwield/workflow/validation-recovery";
+import type { ValidationPhaseName } from "./state.ts";
+import { validationRecovery, type ValidationOperationalErrorSource } from "./validation-recovery.ts";
 import type { ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
-import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
-import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "@runwield/workflow/decisions";
+import type { WorkflowValidationResult } from "./host-contract.ts";
+import { MAX_PHASES_PER_CALL, PHASE_STATUS, VALIDATION_STATUS_ORDER } from "./decisions.ts";
 import {
     openPublication,
     PUBLICATION_REVALIDATION_MESSAGE,
     CANDIDATE_REVALIDATION_MESSAGE,
-} from "@runwield/workflow/publication-runtime";
+} from "./publication-runtime.ts";
 
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 
 type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;

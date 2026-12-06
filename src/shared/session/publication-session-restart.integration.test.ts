@@ -21,7 +21,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { configureFixtureIdentity, defineGitFixture, git } from "../git-test-fixture.ts";
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { projects } from "@runwield/projects";

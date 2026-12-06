@@ -16,7 +16,7 @@ import {
     supportsHostedSessionInteraction,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import { syncEpicChildPlanDeviations } from "../plan-store/index.ts";
+import { syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
 import { formatPlanDeviationForPrompt, type PlanDeviation } from "@runwield/plans/format";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 

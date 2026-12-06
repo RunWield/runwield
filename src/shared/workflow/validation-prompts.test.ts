@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
-import { buildSemanticReviewAttempt } from "./validation-semantic.ts";
+import { buildSemanticReviewAttempt } from "@runwield/workflow/validation-semantic";
 
 test("Semantic review prompt includes the canonical effective Plan projection", () => {
     const config = buildSemanticReviewAttempt(

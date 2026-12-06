@@ -19,13 +19,6 @@ export {
 } from "../plan-store.ts";
 
 export {
-    loadEpicReviewContext,
-    syncEpicChildPlanDeviations,
-    recordIntegrationNotes,
-    type EpicReviewContext,
-} from "./epic-context.ts";
-
-export {
     resolvePlanWithPrimaryRecovery,
     discoverPlanDocumentRoot,
     resumePlanPublicationCleanup,

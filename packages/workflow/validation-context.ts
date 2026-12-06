@@ -1,10 +1,10 @@
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { BasicPlanEvent, PlanHumanReviewMetadata, PlanStatus } from "@runwield/plans/lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
- * @module shared/workflow/validation-context
+ * @module workflow/validation-context
  * Phase-context resolution and shared lifecycle helpers for the
  * session-independent engine.
  *
@@ -13,19 +13,19 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  * read/write surface onto the durable Plan.
  */
 
-import { extractYaml } from "../front-matter.ts";
-import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
-import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
+import { extractYaml } from "@runwield/parsing/front-matter";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
+import { workflowValidationContext } from "./validation-execution-context.ts";
 import {
     normalizeLedger,
     readValidationReviewState,
     type SemanticRoundState,
     type ValidationPhaseName,
     type ValidationWorkflowState,
-} from "@runwield/workflow/state";
+} from "./state.ts";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
-import { emitHalted } from "@runwield/workflow/validation-feedback";
-import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
+import { emitHalted } from "./validation-feedback.ts";
+import { buildValidationUserMessage, executionRoles } from "./decisions.ts";
 
 export async function resolvePhaseContext(
     args: ValidationLoopArgs,

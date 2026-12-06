@@ -9,15 +9,15 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  * Workflow Validation public entry point.
  *
  * The validation sequencing, convergence policy and gate predicates live in the
- * session-independent engine (`validation-engine.ts` and the phase modules); this
+ * Workflow package engine and phase modules. This
  * file is the Core Session runtime's composition root. It builds the session port
  * over the real HostedSession machinery (`validation-session-adapter.ts`) and
  * delegates, keeping the pre-split argument shape so existing callers and tests
  * import unchanged.
  */
 
-import * as engine from "./validation-engine.ts";
-import { runValidationAttempt } from "./validation-supervisor.ts";
+import * as engine from "@runwield/workflow/validation-engine";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { emitPausedProgress } from "@runwield/workflow/validation-feedback";
@@ -31,15 +31,12 @@ import type { WorkflowValidationResult } from "@runwield/workflow/host-contract"
 import type {
     ValidationLoopArgs as EngineValidationLoopArgs,
     ValidationPhaseResult,
-    ValidationSessionPort,
-} from "./validation-types.ts";
+} from "@runwield/workflow/validation-types";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
 export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
 
 export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
-
-export type { ValidationPhaseResult } from "./validation-types.ts";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;
@@ -113,7 +110,7 @@ export async function runValidationLoop(args: ValidationLoopArgs): Promise<Workf
  * here at the composition root.
  */
 export function createEngineValidationArgs(args: ValidationLoopArgs): EngineValidationLoopArgs {
-    const session: ValidationSessionPort = createValidationSessionPort(args.hostedSession, {
+    const session = createValidationSessionPort(args.hostedSession, {
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
         workRecordMnemotecaPort: args.workRecordMnemotecaPort,
@@ -174,9 +171,12 @@ export async function continueWorkflowValidation(
     const result = await runValidationAttempt({
         projectRoot,
         planName: args.planName,
-        trigger: args.trigger,
         taskCompletionId: args.taskCompletionId,
-        runtime: { kind: "core", args },
+        runtime: {
+            kind: "core",
+            session: { assertLive: () => args.hostedSession.getManagedOperationCapability?.()?.assertLive() },
+            bindPorts: () => createEngineValidationArgs(args),
+        },
     });
     if (
         result.recovery?.code !== "validation_owner_active" &&

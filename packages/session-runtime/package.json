@@ -55,6 +55,7 @@
         "./transcript": "./transcript.ts",
         "./transcript/host": "./segment-rollover.ts",
         "./validation-feedback": "./validation-feedback.ts",
+        "./validation-position": "./validation-position.ts",
         "./work-record-recorder": "./work-record-recorder.ts",
         "./workflow-recovery": "./execution-workflow-recovery.ts"
     },

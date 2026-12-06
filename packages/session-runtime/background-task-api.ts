@@ -6,4 +6,7 @@ export type {
 } from "./background-tasks.ts";
 export type { BackgroundTaskState } from "./events.ts";
 export type { DelegatedAgentSessionOptions, RunDelegatedAgentSession } from "./delegated-agent.ts";
-export { disposeRemoteBackgroundTaskLogs, remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+export {
+    disposeRemoteBackgroundTaskLogs,
+    remoteBackgroundTaskLogDirectory,
+} from "@runwield/resources/remote-background-task-logs";

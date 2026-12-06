@@ -27,7 +27,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
 import { addEntry, checkpointExecutionWorktree, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { projects } from "@runwield/projects";
-import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "../../plan-store/index.ts";
+import { recordIntegrationNotes, syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
 import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
 import {
     type ReviewerCall,

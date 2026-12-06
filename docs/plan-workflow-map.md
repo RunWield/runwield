@@ -265,11 +265,11 @@ loop. Operational exceptions preserve state and, where requested, the pending co
 writes get bounded reload/retry; other exceptions produce a pause, not an inferred successful repair.
 
 Sources: [validation attempt ownership](../packages/workflow/validation-attempt.ts),
-[supervisor](../src/shared/workflow/validation-supervisor.ts),
-[engine](../src/shared/workflow/validation-engine.ts),
+[supervisor](../packages/workflow/validation-supervisor.ts),
+[engine](../packages/workflow/validation-engine.ts),
 [checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
 [checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
-[context resolution](../src/shared/workflow/validation-context.ts),
+[context resolution](../packages/workflow/validation-context.ts),
 [execution identity validation](../packages/workflow/validation-execution-context.ts),
 [validation scope and candidate identity](../packages/workflow/validation-scope.ts).
 
@@ -310,7 +310,7 @@ invocation/session, then aborts and waits for the producer after the accepted co
 returning a message with a tool name. Normal no-tool returns settle paused. Abrupt loss while the adapter has written
 `awaiting_repair` has the separate recovery defect in V0.
 
-Sources: [mechanical phase](../src/shared/workflow/validation-mechanical.ts),
+Sources: [mechanical phase](../packages/workflow/validation-mechanical.ts),
 [Workflow CI command](../packages/workflow/validation-command.ts),
 [Session CI host](../packages/session-runtime/mechanical-validation.ts),
 [validation composition](../src/shared/workflow/validation.ts),
@@ -370,7 +370,7 @@ rounds.
 The diff gate currently proves that a `review_diff` event occurred, not that the reviewer read all relevant code. `list`
 alone emits that event, and the Claude trust path can bypass it. See audit A5.
 
-Sources: [semantic phase and round runner](../src/shared/workflow/validation-semantic.ts),
+Sources: [semantic phase and round runner](../packages/workflow/validation-semantic.ts),
 [review_complete](../src/tools/review-complete.ts), [diff tool](../packages/session-runtime/review-diff-tool.ts),
 [review outcome](../packages/workflow/review-outcome.ts), [Review Issue ledger](../packages/workflow/review-ledger.ts),
 [managed repair continuation](../packages/session-runtime/runtime/workflows.ts),
@@ -416,9 +416,9 @@ review. Non-Git in-place turns have no patch identity and always use repair, as 
 changes require a confirmed [Plan Deviation](prd/runwield-core-prd.md#plan-deviations). The code does not impose an
 automatic count limit on human-requested repairs.
 
-Sources: [human review](../src/shared/workflow/validation-human-review.ts),
-[final decision predicate](../src/shared/workflow/validation-context.ts),
-[feedback repair](../src/shared/workflow/validation-semantic.ts).
+Sources: [human review](../packages/workflow/validation-human-review.ts),
+[final decision predicate](../packages/workflow/validation-context.ts),
+[feedback repair](../packages/workflow/validation-semantic.ts).
 
 ## D — Delivery artifacts, target integration, publication, and cleanup
 
@@ -531,11 +531,11 @@ The saved remote repair path integrates the latest target before leased push. A 
 proves which history the integration contains. Neither proves that conflict resolution preserved behavior. Cleanup uses
 ancestry: a legitimate later target commit does not invalidate confirmed publication.
 
-Sources: [publication loop](../src/shared/workflow/validation-publication.ts),
+Sources: [publication loop](../packages/workflow/validation-publication.ts),
 [phase model](../packages/workflow/publication-attempt.ts),
 [stored publication and reconciliation](../packages/workflow/publication-machine.ts),
-[remote/local Git publication](../src/shared/isolated-publication.ts),
-[repair dispatch/finalization](../src/shared/workflow/validation-merge-repair.ts),
+[remote/local Git publication](../packages/workflow/isolated-publication.ts),
+[repair dispatch/finalization](../packages/workflow/validation-merge-repair.ts),
 [Git worktree operations](../packages/project-runtime/worktrees.ts),
 [QA/Work Record handoffs](../src/shared/workflow/validation-helpers.ts),
 [Recorder event consumer](../packages/session-runtime/work-record-recorder.ts).

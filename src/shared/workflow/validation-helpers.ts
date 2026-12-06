@@ -26,7 +26,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
 import { createManualQaCompletedTool } from "../../tools/manual-qa-completed.ts";
-import { logValidationFailure } from "./validation-state-errors.ts";
+import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
 import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";

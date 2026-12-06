@@ -80,7 +80,7 @@ import { runWieldGitignoreNeedsUpdate } from "@runwield/project-runtime/owned-pa
 import { VERSION } from "../version.js";
 
 import { isAnsweredPlanReview } from "@runwield/session-runtime/plan-review-recovery";
-import { epicChildOrderProblem } from "../workflow/epic-child-order.ts";
+import { epicChildOrderProblem } from "@runwield/workflow/epic-child-order";
 
 import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
 import { type ReviewDecision } from "../../ui/workspace/routes/api/review-handlers.ts";

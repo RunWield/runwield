@@ -325,7 +325,7 @@ conform to the same application state model rather than create parallel lifecycl
   terminal Forge delivery evidence while keeping attempt state out of Markdown.
 - `src/shared/ticket-references.ts` — retain provider-neutral URL relations and safe display behavior; no issue schema
   or synchronized state enters this module.
-- `src/shared/workflow/validation-engine.ts`, `validation-publication.ts`, and related workflow modules — branch at
+- `packages/workflow/validation-engine.ts`, `validation-publication.ts`, and related workflow modules — branch at
   local readiness, coordinate candidate generations, feedback repair, merge proof, and finalization without changing
   Direct Delivery semantics.
 - `src/shared/workflow/publication-attempt.ts`, `publication-machine.ts`, and new Forge delivery modules under
@@ -346,7 +346,7 @@ conform to the same application state model rather than create parallel lifecycl
 
 ## Reuse Opportunities
 
-- `src/shared/workflow/validation-engine.ts` and validation checkpoints — reuse phase selection, resumable repair, and
+- `packages/workflow/validation-engine.ts` and validation checkpoints — reuse phase selection, resumable repair, and
   existing validation authorities.
 - `src/shared/workflow/validation-semantic.ts`, `validation-human-review.ts`, and repair-resume integration tests —
   reuse bounded repair and complete revalidation rather than add a Forge-controlled repair Agent.

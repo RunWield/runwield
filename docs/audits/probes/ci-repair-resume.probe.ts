@@ -4,10 +4,10 @@ import { test } from "node:test";
 // See ../2026-09-07-plan-workflow-transitions.md. This is a controlled interruption,
 // not an OS process-kill test: a fresh Session consumes a real saved adapter state.
 import { assertEquals, assertExists } from "../../../src/testing/assertions.ts";
-import { loadPlan } from "../../../src/plan-store.ts";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { SemanticReviewPort } from "../../../src/shared/workflow/validation-session-adapter.ts";
-import { continueWorkflowValidation } from "../../../src/shared/workflow/validation-supervisor.ts";
+import { continueWorkflowValidation } from "../../../src/shared/workflow/validation.ts";
 import { makeStubGitPort, makeValidationProjectRoot } from "../../../src/shared/workflow/validation-test-helpers.ts";
 
 type ValidationArgs = Parameters<typeof continueWorkflowValidation>[0];
@@ -73,7 +73,7 @@ test("AUDIT A3: actual CI repair checkpoint resumes at mechanical validation", a
         },
     );
     await entered;
-    const saved = await loadPlan(projectRoot, "p");
+    const saved = await checkoutPlanDocuments.open(projectRoot).load("p");
     assertExists(saved);
     assertEquals(saved.attrs.validationCheckpoint?.state, "awaiting_repair");
     assertEquals(saved.attrs.validationCheckpoint?.repairKind, "ci");

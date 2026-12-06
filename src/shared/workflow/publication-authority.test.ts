@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 
 import { defineGitFixture, git } from "../git-test-fixture.ts";
-import { publishExecutionWorktreeIsolated } from "../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 

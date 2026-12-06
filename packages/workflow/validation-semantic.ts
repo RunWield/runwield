@@ -1,17 +1,17 @@
-import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 /**
- * @module shared/workflow/validation-semantic
+ * @module workflow/validation-semantic
  * The Semantic Review phase: reviewer rounds with ledger convergence, repair
  * dispatch, and the round-limit decision when the automatic rounds are spent.
  */
 
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
+import { workflowMetrics } from "./metrics.ts";
+import { recordDeliveryEvidence } from "./delivery-evidence.ts";
 import { agentRegistry } from "@runwield/agents";
 import { captureWorktreeTree, getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
-import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "@runwield/workflow/review";
+import { buildDiffInspectionSection, requiredReviewDiffFiles, ReviewDiffParseError } from "./review.ts";
 import {
     ReviewInspection,
     applyRoundFindings,
@@ -23,8 +23,8 @@ import {
     makeValidationCheckpoint,
     type SemanticRoundState,
     type ValidationWorkflowState,
-} from "@runwield/workflow/state";
-import { loadEpicReviewContext, recordIntegrationNotes } from "../../plan-store/index.ts";
+} from "./state.ts";
+import { loadEpicReviewContext, recordIntegrationNotes } from "@runwield/plans/epic-review-context";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import {
     candidateIdentity,
@@ -36,13 +36,13 @@ import {
     SEMANTIC_REVIEW_CYCLES,
     semanticReviewMode,
     ValidationInteractionTypes,
-} from "@runwield/workflow/decisions";
+} from "./decisions.ts";
 import type {
     IsolatedAgentSessionOutcome,
     ReviewFeedbackRepairPacket,
     ValidationReviewData,
     ValidationReviewOutcome,
-} from "@runwield/workflow/host-contract";
+} from "./host-contract.ts";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import {
     hasFinalHumanReviewDecision,
@@ -50,22 +50,16 @@ import {
     readSemanticRoundState,
     resolvePhaseContext,
 } from "./validation-context.ts";
-import {
-    clampCycle,
-    emitHalted,
-    emitProgress,
-    emitStatus,
-    repairBlockedReason,
-} from "@runwield/workflow/validation-feedback";
-import { requestInteraction } from "@runwield/workflow/interactions";
+import { clampCycle, emitHalted, emitProgress, emitStatus, repairBlockedReason } from "./validation-feedback.ts";
+import { requestInteraction } from "./interactions.ts";
 import { persistHumanReviewMetadata, runHumanReviewPhase } from "./validation-human-review.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
-import { workflowPrompts } from "@runwield/workflow/prompts";
+import { workflowPrompts } from "./prompts.ts";
 import { type ValidationReviewState } from "@runwield/plans/controller-state";
-import { validationRecovery } from "@runwield/workflow/validation-recovery";
+import { validationRecovery } from "./validation-recovery.ts";
 
-import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { ValidationHostRejected, ValidationHostWait } from "./host-contract.ts";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 

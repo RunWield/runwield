@@ -9,7 +9,7 @@ import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { WORK_RECORDS_DIR_NAME } from "../../constants.ts";
-import { publishExecutionWorktreeIsolated } from "../../shared/isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 import { checkPackagedCodemode } from "./codemode.ts";
 import { checkPackagedImageResize } from "./image-resize.ts";

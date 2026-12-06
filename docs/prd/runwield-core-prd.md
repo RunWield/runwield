@@ -1188,6 +1188,8 @@ siblings active. Listings show held work separately from active and finished wor
 
 ### Execution, validation, and recovery
 
+The [shared validation workflow](../plans/runwield-package-architecture/workflow-validation.md#validation-execution) advances the recorded attempt for both live Sessions and saved host turns.
+
 **Local home-store continuity:** Selected actions revalidate Project, repository, personal owner, Plan ID and revision. An imported unfinished attempt continues its recorded execution owner and checkpoint. Only proven publication with completed cleanup or deliberate abandonment records settlement; later canonical work no longer depends on the old checkout document. Changed or missing evidence cannot start a replacement attempt.
 
 **Resuming a saved execution.** Workflow checks that a saved implementation report belongs to its original

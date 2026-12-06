@@ -1187,6 +1187,7 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
     const recovery = "packages/session-runtime/execution-workflow-recovery.ts";
     const helper = "packages/session-runtime/recovery-helper.ts";
     const checkout = "packages/workflow/checkout.ts";
+    const projectHost = "packages/workflow/project-host.ts";
     const browser = "src/ui/workspace/browser/workflow.ts";
     const restore = "@runwield/session-runtime/workflow-recovery";
     const open = "@runwield/workflow/checkout";
@@ -1201,7 +1202,8 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
         }),
         [recovery]: `import "./recovery-helper.ts"; import "${open}";`,
         [helper]: 'import "../../src/restore.ts";',
-        [checkout]: 'import "../../src/selection.ts";',
+        [checkout]: 'import "./project-host.ts";',
+        [projectHost]: 'import "../../src/selection.ts";',
         "src/restore.ts": "export {};",
         "src/selection.ts": "export {};",
         "src/native.ts": `import "${restore}";`,
@@ -1213,7 +1215,7 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
         [2, 3],
     );
     assert(diagnostics.some(({ message }) => message.includes(`${recovery} -> ${helper} -> src/restore.ts`)));
-    assert(diagnostics.some(({ message }) => message.includes(`${checkout} -> src/selection.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${checkout} -> ${projectHost} -> src/selection.ts`)));
 });
 
 test("native Workflow segment handoffs reject root host and Session Runtime dependencies", async (context) => {
@@ -1592,6 +1594,72 @@ test("Workflow metrics stay independent through private storage modules and out 
         [{ file: browser, line: 2, message: "Workflow metrics storage is available only to native hosts." }],
     );
     assert(diagnostics.some(({ message }) => message.includes(`${metrics} -> ${journal} -> src/settings.ts`)));
+});
+
+test("Workflow validation execution and its tests stay outside application and Session Runtime", async (context) => {
+    const hostTurn = "packages/workflow/host-turn.ts";
+    const supervisor = "packages/workflow/validation-supervisor.ts";
+    const phase = "packages/workflow/phase.ts";
+    const testFile = "packages/workflow/phase.test.ts";
+    const app = "src/workflow.ts";
+    const session = "packages/session-runtime/index.ts";
+    const browser = "src/ui/workspace/browser/validation.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./validation-supervisor": "./validation-supervisor.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: "./index.ts",
+        }),
+        [hostTurn]: 'import "./phase.ts";',
+        [supervisor]: "export {};",
+        [phase]: 'void import("../../src/workflow.ts"); import type { Session } from "@runwield/session-runtime";',
+        [testFile]: 'import "../../src/workflow.ts";',
+        [app]: "export {};",
+        [session]: "export type Session = string;",
+        [browser]: 'import "@runwield/workflow/validation-supervisor";',
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ message }) => message.includes(`${hostTurn} -> ${phase} -> ${app}`)));
+    assert(
+        diagnostics.some(({ message }) => message.includes(`Session Runtime: ${hostTurn} -> ${phase} -> ${session}`)),
+    );
+    assert(diagnostics.some(({ message }) => message.includes(`${testFile} -> ${app}`)));
+    assert(diagnostics.some(({ file, message }) => file === browser && message.includes("native hosts")));
+});
+
+test("Workflow checkout worker entries stay independent of Session Runtime errors", async (context) => {
+    const checkout = "packages/workflow/checkout.ts";
+    const projectHost = "packages/workflow/project-host.ts";
+    const legacyCheckout = "packages/workflow/legacy-checkout.ts";
+    const checkoutHelper = "packages/workflow/checkout-helper.ts";
+    const sessionErrors = "packages/session-runtime/errors.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./checkout": "./checkout.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./errors": "./errors.ts" },
+        }),
+        [checkout]: 'import "./project-host.ts"; import "./legacy-checkout.ts"; import "./checkout-helper.ts";',
+        [projectHost]: 'import "@runwield/session-runtime/errors";',
+        [legacyCheckout]: 'import "@runwield/session-runtime/errors";',
+        [checkoutHelper]: 'import "@runwield/session-runtime/errors";',
+        [sessionErrors]: "export class SessionError extends Error {}",
+    });
+    const diagnostics = lintRepository();
+    for (const entry of [projectHost, legacyCheckout]) {
+        assert(diagnostics.some(({ message }) => message.includes(`Session Runtime: ${entry} -> ${sessionErrors}`)));
+    }
+    assert(
+        diagnostics.some(({ message }) =>
+            message.includes(`Session Runtime: ${checkout} -> ${checkoutHelper} -> ${sessionErrors}`),
+        ),
+    );
 });
 
 test("Workflow validation execution resolution stays in native hosts and independent of the application and Session Runtime", async (context) => {

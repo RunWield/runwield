@@ -55,7 +55,7 @@ temporary root outside the remote account's `~/.wld`. Remote Workflow validation
 connection-owned root. Log files keep the raw bytes. Status counts stored bytes and lines across stdout and
 stderr, including an unterminated final line in either stream. Up to 8,192 bytes of UTF-8 output are shown inline
 with terminal controls removed. Larger results include the log paths and counts.
-[Remote log lifecycle](../../../packages/session-runtime/background-task-logs.ts)
+[Remote log lifecycle](../../../packages/resources/remote-background-task-logs.ts)
 
 Runtime emits `background_task_settled` with the task ID and state. During a turn it steers the root Agent and
 acknowledges delivery when the input leaves the steering queue and appears in the transcript. Pending results

@@ -238,7 +238,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/epic-review-context.test.ts": {
         reason: "Direct unit tests of private Integration Notes formatting; context reads and persistence use public operations.",
-        modules: ["src/plan-store/epic-context.ts"],
+        modules: ["packages/plans/epic-review-context.ts"],
     },
     "src/shared/workflow/package-authoring.integration.test.ts": {
         reason: "Interrupt owner authoring batches and inspect generation recovery and manifest completeness.",

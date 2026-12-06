@@ -1,3 +1,4 @@
+import { getCodeReviewMode, getGuidedReviewMode } from "@runwield/workflow/review-settings";
 import { projectRetention } from "@runwield/plans/retention";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
@@ -19,12 +20,7 @@ import { getCwd, getHomeDir } from "../constants.ts";
 import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import {
-    getCodeReviewMode,
-    getDefaultPlanServerUrl,
-    getGuidedReviewMode,
-    setDefaultPlanServerUrl,
-} from "./settings.ts";
+import { getDefaultPlanServerUrl, setDefaultPlanServerUrl } from "./settings.ts";
 import {
     getCustomSetting,
     getExactProjectCustomSetting,

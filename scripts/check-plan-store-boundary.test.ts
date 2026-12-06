@@ -1075,20 +1075,15 @@ test("CLI and validation import Plan Doctor directly from the Plans entry point"
         equal(inspectPlanStoreImports(file, `import { planDoctor } from "${privatePath}";`).length, 1);
         equal(inspectPlanStoreImports(file, `import { runPlansDoctor } from "${retiredPath}";`).length, 1);
     }
-    equal(
-        inspectPlanStoreImports(
-            "src/shared/workflow/validation-supervisor.ts",
-            'import { runPlansDoctorCommand } from "../../cmd/plans/doctor.ts";',
-        ).length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(
-            "packages/workflow/validation-attempt.ts",
-            'import { runPlansDoctorCommand } from "../../src/cmd/plans/doctor.ts";',
-        ).length,
-        1,
-    );
+    for (const owner of ["validation-supervisor", "validation-attempt"]) {
+        equal(
+            inspectPlanStoreImports(
+                `packages/workflow/${owner}.ts`,
+                'import { runPlansDoctorCommand } from "../../src/cmd/plans/doctor.ts";',
+            ).length,
+            1,
+        );
+    }
 });
 
 test("planning uses the grouped checkout target entry point", () => {

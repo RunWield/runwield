@@ -19,10 +19,28 @@ interactive host's `assertLive()` capability or the worker's abort signal.
 | `settleClaimedRepair(options, host, completion)` | Checks the outbox report's repair generation, records the receipt, and acknowledges the report. A failed write releases the report claim for retry. |
 
 Workflow checks process birth evidence before taking over a saved owner. Plans owns checkpoint persistence and compares
-the observed document and controller revisions. Workflow retries revision conflicts in admission, settlement, and receipt
-writes. The application supervisor still composes the phase loop, retries after a recoverable phase write conflict, and
-reports failures to the host log. The same ownership operations serve the live Session and the saved-request worker.
-[Attempt owner](../../../packages/workflow/validation-attempt.ts) · [Application supervisor](../../../src/shared/workflow/validation-supervisor.ts)
+the observed document and controller revisions. Workflow retries revision conflicts in admission, settlement and receipt
+writes. [Attempt owner](../../../packages/workflow/validation-attempt.ts)
+
+## Validation execution
+
+`runValidationAttempt` from `@runwield/workflow/validation-supervisor` admits the checkout, claims one live attempt,
+then runs or rebuilds its saved phase. The live Session binds a fresh `ValidationSessionPort`, Git and local CI
+ports, and the Work Record indexing process for each claim. Saved host turns supply a resume response and abort signal. Workflow
+composes the worker ports after the claim, including fresh in-memory state on a revision retry.
+
+The same phase engine reloads the canonical Plan, runs Mechanical Validation, Semantic Review, Code Review and
+publication, and stops when it needs a completion or a decision. The supervisor settles a typed host wait or a result
+with the matching receipt. It retries a stale Plan or controller write after releasing the claim and reloading saved
+state. Operational failures pause safely and append diagnostics to the existing local or remote validation log.
+[Supervisor](../../../packages/workflow/validation-supervisor.ts) · [Phase engine](../../../packages/workflow/validation-engine.ts)
+
+Workflow drives merge repairs and isolated publication, uses the existing delivery evidence and publication
+checkpoints, and resolves the next Epic child from completed Plan state. Project Runtime supplies Git and retained
+worktree operations. Plans maintains the Epic document's managed Integration Notes and Child Plan Deviations sections.
+The interactive host handles live Agent turns, Code Review surfaces, Session projections and the next child handoff.
+Saved host turns throughout validation use Workflow and the package owners of these operations.
+[Isolated publication](../../../packages/workflow/isolated-publication.ts) · [Epic continuation](../../../packages/workflow/epic-continuation.ts) · [Epic documents](../../../packages/plans/epic-review-context.ts)
 
 ## Validation execution context
 
@@ -147,7 +165,11 @@ The validation phases use `@runwield/workflow/validation-feedback` to send statu
 
 Isolated Agent results include review verdict and diff coverage flags, repair completion and report, or Manual QA artifact status and optional path or warning. Each variant can report a classified operational failure. Accepted review detail uses Tools' verdict and findings vocabulary. A semantic repair handoff carries the generation, round, ledger, baseline, diff and findings for a pending repair. A feedback repair packet carries its diff, findings, reason, optional images and working context. The host runs the Agents and translates their tool results into these outcomes.
 
-The interactive composition enriches requests with the live Code Review conversation, guided-review presentation and surface-ready callback. It supplies the Work Record indexing subprocess to the Session adapter. Workflow owns the shared phase inputs and composes the worker's Git, Work Record indexing, and in-memory validation state. The shared supervisor creates fresh worker state after each successful claim, including on a stale-write retry. The worker checks its abort signal before starting effects and resolves Agent display names through a separate registry cache. Epic continuation still uses application composition. [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts) · [Shared supervisor](../../../src/shared/workflow/validation-supervisor.ts)
+The interactive composition passes the live Code Review conversation, guided-review presentation and surface-ready
+callback through the Session port. It supplies the Work Record indexing subprocess. Session Runtime hosts the Agent
+operations and stores the displayed progress and position. The worker checks its abort signal before starting effects
+and resolves Agent display names through a separate registry cache.
+[Interactive composition](../../../src/shared/workflow/validation-session-adapter.ts) · [Session position](../../../packages/session-runtime/validation-position.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts)
 
 ## Validation result
 
@@ -162,7 +184,7 @@ marks a completed check, accepted tool call, or explicit user decision that lets
 specifies whether to plan the next child, prepare and execute it, execute it directly, or stop because continuation
 is blocked or there is no remaining action. It includes the completed Plan name and can carry the parent and next
 child names, the child's status, summary and Plan front matter, and the reason for the decision. The native host
-uses a supplied resolution or resolves the next action from the Project when it continues the Epic.
+uses Workflow’s supplied resolution or asks Workflow to resolve the next action from the Project.
 [Workflow host contract](../../../packages/workflow/host-contract.ts) ·
 [Session turn handler](session-turn-control.md#active-agent-handler) ·
 [Native Epic continuation](../../../src/shared/workflow/epic-continuation.ts)

@@ -1,7 +1,7 @@
 import { mkdir as fsMkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/resources/remote-background-task-logs";
 import { spawnForegroundShell } from "@runwield/resources/process";
 import { extractAssistantOutput } from "./session-agent-output.ts";
 import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";

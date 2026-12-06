@@ -14,6 +14,7 @@
         "./owner-database": "./owner-database/index.ts",
         "./personal": "./personal.ts",
         "./process": "./process.ts",
+        "./remote-background-task-logs": "./remote-background-task-logs.ts",
         "./runtime-binaries": "./runtime-binaries.ts",
         "./runtime-install": "./runtime-install.ts",
         "./runtime-recovery-files": "./runtime-recovery-files.ts",

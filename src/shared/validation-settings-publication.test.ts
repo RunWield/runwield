@@ -15,7 +15,7 @@ import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwie
 import { HostedSession } from "@runwield/session-runtime/host";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 
 const failingCommand = platform === "win32" ? "echo initial & exit /b 1" : "printf initial; exit 1";

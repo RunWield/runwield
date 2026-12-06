@@ -20,14 +20,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { mergeFrontMatterText } from "@runwield/plans/format";
-import { normalizePublicationFailure } from "./workflow/validation-merge-repair.ts";
+import { normalizePublicationFailure } from "@runwield/workflow/validation-merge-repair";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../testing/assertions.ts";
 import {
     IsolatedPublicationError,
     type IsolatedPublicationProgress,
     publishExecutionWorktreeIsolated,
-} from "./isolated-publication.ts";
+} from "@runwield/workflow/isolated-publication";
 import { createTestWorktreeAttempt, git, makeRepo } from "./worktree-test-helpers.ts";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";

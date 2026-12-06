@@ -27,7 +27,7 @@ import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { runValidationAttempt } from "./validation-supervisor.ts";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";

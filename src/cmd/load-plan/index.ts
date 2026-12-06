@@ -68,7 +68,7 @@ import { reopenPlanForReview } from "./plan-recovery-worktree.ts";
 import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
 import { isExecutablePlanStatus, isInValidation } from "@runwield/plans/lifecycle";
-import { getPlanContentStatus } from "../../shared/workflow/validation-engine.ts";
+import { getPlanContentStatus } from "@runwield/workflow/validation-engine";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
 import { startInteractiveSession } from "../../ui/tui/chat-session.ts";

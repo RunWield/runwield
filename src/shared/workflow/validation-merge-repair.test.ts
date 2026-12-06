@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { git } from "../git-test-fixture.ts";
-import { finalizeMergeRepair } from "./validation-merge-repair.ts";
+import { finalizeMergeRepair } from "@runwield/workflow/validation-merge-repair";
 
 async function makeRepairRepo(): Promise<string> {
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-merge-repair-"));

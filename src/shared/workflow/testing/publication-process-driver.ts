@@ -10,7 +10,7 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
-import { publishExecutionWorktreeIsolated } from "../../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 
 import { checkpointExecutionWorktree } from "@runwield/project-runtime/test-fixtures";
 import { findById, updatePublication } from "@runwield/project-runtime/test-fixtures";

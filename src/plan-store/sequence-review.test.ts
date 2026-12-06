@@ -456,7 +456,7 @@ test("Sequence continuation uses sibling IDs and stops at a held child", async (
                 documents: documents.map((doc) => ({ planId: doc.planId, plan: doc.plan })),
             },
         });
-        const { resolveEpicContinuation } = await import("../shared/workflow/epic-continuation.ts");
+        const { resolveEpicContinuation } = await import("@runwield/workflow/epic-continuation");
         const first = await checkoutPlanDocuments.open(cwd).load("sequence/index");
         await seedPlanState(
             cwd,

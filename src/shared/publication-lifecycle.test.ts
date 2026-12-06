@@ -31,7 +31,10 @@ import {
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { defineGitFixture, git } from "./git-test-fixture.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { finalizeLocalPublicationLifecycle, recoverLocalPublicationLifecycle } from "./publication-lifecycle.ts";
+import {
+    finalizeLocalPublicationLifecycle,
+    recoverLocalPublicationLifecycle,
+} from "@runwield/workflow/publication-lifecycle";
 import { enterProjectRuntime, inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";
 import { ownPublicationMetadataCheckout } from "@runwield/project-runtime/publication-git";
 

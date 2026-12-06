@@ -3,7 +3,7 @@ import { projects } from "@runwield/projects";
 import { planDoctor } from "@runwield/plans/maintenance";
 import { findById, reconcileEntryIdentity } from "@runwield/project-runtime/test-fixtures";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { runValidationAttempt } from "./validation-supervisor.ts";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import {
     planFixtureEvidenceDirectory,
     planFixtureReviewContinuityPath,

@@ -1,17 +1,17 @@
 /**
- * @module shared/workflow/validation-types
- * Application composition for validation, including execution context, Plan writes,
- * the interactive Code Review conversation, and publication continuation. */
+ * @module workflow/validation-types
+ * Inputs and results shared by the validation attempt and its phases. */
 
-import type { ResolvedValidationContext } from "@runwield/workflow/validation-execution-context";
+import type { ResolvedValidationContext } from "./validation-execution-context.ts";
 import type {
     ValidationInteractionRequestMetadata,
     ValidationPhaseInput,
-    ValidationSessionPort as WorkflowSessionPort,
+    ValidationSessionPort,
     WorkflowValidationResult,
-} from "@runwield/workflow/host-contract";
-import type { ValidationWorkflowState } from "@runwield/workflow/state";
-import type { RuntimeInteractionRequestMetadata } from "@runwield/session-runtime/interactions";
+} from "./host-contract.ts";
+import type { ValidationWorkflowState } from "./state.ts";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { GuidedReviewPolicy } from "./review.ts";
 
 export type ValidationPhaseResult = WorkflowValidationResult & {
     awaitingTaskCompletion?: true;
@@ -22,19 +22,20 @@ export type ValidationPhaseResult = WorkflowValidationResult & {
 export type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validated";
 
 /** The live Code Review surface enriches the workflow's decision request. */
-type LiveValidationInteractionMetadata = ValidationInteractionRequestMetadata &
-    Pick<
-        RuntimeInteractionRequestMetadata,
-        | "planTitle"
-        | "planAttrs"
-        | "executionCwd"
-        | "reviewConversation"
-        | "guidedReview"
-        | "agentLabel"
-        | "onSurfaceReady"
-    >;
+export interface LiveValidationInteractionMetadata extends ValidationInteractionRequestMetadata {
+    planTitle?: string;
+    planAttrs?: Partial<PlanFrontMatter>;
+    executionCwd?: string;
+    reviewConversation?: CodeReviewConversation;
+    guidedReview?: ValidationGuidedReview;
+    agentLabel?: string;
+    onSurfaceReady?(surface: { url: string }): void | Promise<void>;
+}
 
-export type ValidationSessionPort = WorkflowSessionPort<LiveValidationInteractionMetadata>;
+type ValidationGuidedReview = Omit<GuidedReviewPolicy, "manualAvailable" | "stats"> &
+    Partial<Pick<GuidedReviewPolicy, "manualAvailable">> & { stats: Partial<GuidedReviewPolicy["stats"]> };
+
+export type LiveValidationSessionPort = ValidationSessionPort<LiveValidationInteractionMetadata>;
 
 export interface CodeReviewConversationEvent {
     type: "assistant_text_delta";
@@ -71,6 +72,12 @@ export interface ValidationLoopArgs extends ValidationPhaseInput<LiveValidationI
     codeReviewConversation?: CodeReviewConversationState;
     finalAgentName?: string;
 }
+
+/** Operations supplied by the host after Workflow selects the canonical Plan. */
+export type ValidationLoopPorts = Omit<
+    ValidationLoopArgs,
+    "planName" | "planContent" | "triageMeta" | "continuationPhase" | "validationCheckpoint" | "hostTurn"
+>;
 
 /** The resolved execution facts a phase runs against. */
 export type PhaseContext = {

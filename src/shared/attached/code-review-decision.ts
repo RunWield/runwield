@@ -3,7 +3,7 @@ import { saveAttachedReviewChat, runValidationOperation } from "./coordinator.ts
 import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
 import { normalizeCodeReviewDecision } from "../../ui/review/code-review.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "./record-store.ts";
-import { buildHumanReviewFeedbackText } from "../workflow/validation-human-review.ts";
+import { buildHumanReviewFeedbackText } from "@runwield/workflow/validation-human-review";
 import type { ReviewDecision, ReviewDecisionReceipt } from "../../ui/workspace/routes/api/review-handlers.ts";
 
 export async function applyAttachedCodeReviewDecision(

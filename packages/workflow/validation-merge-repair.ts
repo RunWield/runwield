@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { MergeRepairError } from "@runwield/project-runtime/retained-worktree-git";
 /**
- * @module shared/workflow/validation-merge-repair
+ * @module workflow/validation-merge-repair
  * Merge failure classification and repair dispatch for the publication
  * dispatch for the publication phase.
  */
@@ -12,10 +12,10 @@ import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
-import type { UserActionPause } from "@runwield/workflow/decisions";
-import { emitStatus } from "@runwield/workflow/validation-feedback";
-import { buildValidationUserMessage, validationMergeRepairMessage } from "@runwield/workflow/decisions";
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import type { UserActionPause } from "./decisions.ts";
+import { emitStatus } from "./validation-feedback.ts";
+import { buildValidationUserMessage, validationMergeRepairMessage } from "./decisions.ts";
+import { validationHostEvidence } from "./validation-host-evidence.ts";
 import {
     assertNoRuntimePathsInNewHistory,
     assertNoTrackedOrIndexedRuntimePaths,

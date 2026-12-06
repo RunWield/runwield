@@ -16,7 +16,7 @@ import { projects } from "@runwield/projects";
 import { mergeFrontMatterText } from "@runwield/plans/format";
 import { workRecords } from "@runwield/plans/work-records";
 
-import { publishExecutionWorktreeIsolated } from "../../isolated-publication.ts";
+import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry, updatePublication } from "@runwield/project-runtime/test-fixtures";
 import { advancePublicationAttempt, type PublicationAttempt } from "@runwield/workflow/publication";
