@@ -8,7 +8,8 @@ import { createAssistantMessageEventStream, fauxAssistantMessage, fauxText, faux
 import { estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { buildAgentSession, runPrompt } from "./session.ts";
+import { buildAgentSession } from "./session.ts";
+import { runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
 
 const { primary } = agentRegistry.ids;
 

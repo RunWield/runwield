@@ -4,7 +4,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { runIsolatedAgentSession } from "../shared/session/session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { createDelegateAgentTool } from "./delegate-agent.ts";
 
 test("background read delegation returns before an isolated child model turn settles", async () => {

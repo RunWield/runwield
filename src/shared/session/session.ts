@@ -2,10 +2,8 @@ import {
     readNamedInvocationContextEntry,
     type NamedInvocationContextData,
     type NamedInvocationImageReference,
-    type SessionContextProjection,
     recordRootAgentSelection,
 } from "@runwield/session-runtime/transcript";
-import type { ImageAttachment, RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 /** Shared helpers for loading agent definitions and running agent invocations. */
 
 import {
@@ -21,7 +19,6 @@ import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy"
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { ManagedOperationCapability } from "@runwield/session-runtime/host";
-import type { ExecutionSession } from "./execution-backend.ts";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { UserMessage } from "@earendil-works/pi-ai";
@@ -60,7 +57,19 @@ import {
     getExecutionSteeringTarget,
     getRootExecutionMessages,
     isExecutionSession,
-} from "./execution-backend.ts";
+    buildAgentTransitionPrompt,
+    publishTransitionSteeringConsumption,
+    requireHostedSession,
+    runIsolatedAgentSession,
+    runPrompt,
+    type AgentTransitionSteeringEntry,
+    type BuildAgentSessionResult,
+    type BuildExecutionSessionResult,
+    type ExecutionSession,
+    type SessionImageInput,
+    type SessionModelContext,
+    type SessionPromptState,
+} from "@runwield/session-runtime/host/native-agent-turns";
 import {
     completeRequestDispatch,
     failRequestDispatch,
@@ -101,22 +110,7 @@ const triageReport = toolRegistry.get("triage_report");
 const setSessionName = toolRegistry.get("set_session_name");
 
 export type SessionRoot = AgentSession | ExecutionSession;
-type ResolvedSessionModel = ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
-interface SessionModelContext {
-    runWieldProjectRoot?: string;
-    runWieldModelRegistry?: ReturnType<typeof getNativeModelRegistry>;
-    modelRegistry?: ReturnType<typeof getNativeModelRegistry>;
-}
-interface LegacyTextBlock {
-    text?: string;
-}
-
 type SessionSubAgentDefinition = RootAgentRebuildOptions["subAgentDefinition"];
-interface SessionPromptState {
-    text: string;
-}
-type SessionImageInput = Pick<ImageAttachment, "base64" | "mimeType">;
-
 export interface BuildAgentSessionOptions {
     hostedSession?: HostedSession;
     agentName: string;
@@ -149,21 +143,6 @@ export interface BuildAgentSessionOptions {
     disableAutoCompaction?: boolean;
 }
 
-export interface BuildAgentSessionResult {
-    session: AgentSession;
-    agentDef: AgentDefinition;
-    promptState: SessionPromptState;
-    tools: string[];
-    finalCustomTools: ToolDefinition[];
-    effectiveToolDefinitions: PromptToolDefinition[];
-    resolvedModel: ResolvedSessionModel;
-    resolvedThinkingLevel: string | undefined;
-    resolvedTemperature: number | undefined;
-    contextProjection: SessionContextProjection;
-    imageMode?: string;
-    visionFallbackModelRef?: string;
-}
-
 interface ComposeCliBridgedToolsOptions {
     agentDef: AgentDefinition;
     inheritedBashAllowedCommands?: BashAllowedCommands;
@@ -179,32 +158,6 @@ interface ComposeCliBridgedToolsOptions {
 interface BuildExecutionSessionOptions {
     images?: { base64: string; mimeType: string }[];
     managedOperationCapability?: ManagedOperationCapability;
-}
-
-export interface BuildExecutionSessionResult extends Omit<BuildAgentSessionResult, "session"> {
-    executionSession: ExecutionSession;
-    session: ExecutionSession["session"];
-}
-
-interface RunPromptOptions {
-    session: AgentSession;
-    agentDef: AgentDefinition;
-    agentName: string;
-    userRequest: string;
-    /** Used only for debug log. */
-    finalSystemPrompt: string;
-    images?: SessionImageInput[];
-    nativeEvents: NativePiSessionEventSubscription;
-    resolvedModel?: RunWieldModel;
-    resolvedThinkingLevel?: string;
-    cwd?: string;
-    debugLogPath?: string;
-    signal?: AbortSignal;
-    disableAutoCompaction?: boolean;
-    hostedSession?: HostedSession;
-    transitionSteering?: AgentTransitionSteeringEntry[];
-    onTransitionSteeringConsumed?: () => void;
-    requestId?: string;
 }
 
 interface MarkRootAgentSwitchOptions {
@@ -259,78 +212,6 @@ interface RunNonInteractiveAgentPromptOptions {
     thinkingLevelOverride?: ThinkingLevel;
     debugLogPath?: string;
     projectStateContext?: string;
-}
-
-interface RunIsolatedAgentSessionOptions {
-    hostedSession?: HostedSession;
-    agentName: string;
-    /** Optional explicit tool override; defaults to agent frontmatter tools. */
-    toolNames?: string[];
-    inheritedBashAllowedCommands?: BashAllowedCommands;
-    customTools?: ToolDefinition[];
-    mcpRootTools?: ToolDefinition[];
-    mcpIntegration?: McpIntegration;
-    /** Optional explicit model override in provider/id format. */
-    modelOverride?: string;
-    thinkingLevelOverride?: ThinkingLevel;
-    temperatureOverride?: number;
-    /** The user-facing request/instruction to send to the agent */
-    userRequest: string;
-    images?: SessionImageInput[];
-    /** Optional triage metadata threaded into auto-wired plan_written. */
-    triageMeta?: TriageMeta;
-    /** Select a definition from RunWield's canonical hidden-subagent registry. */
-    subAgentDefinition?: SessionSubAgentDefinition;
-    /** Optional manager to carry
-context across successive isolated invocations (e.g. nudging a Reviewer that omitted its terminal tool call).
-Defaults to a fresh in-memory manager, which keeps the invocation isolated from the workflow transcript. */
-    sessionManager?: SessionManager;
-    /** Execution cwd for file tools and agent operations. */
-    cwd?: string;
-    /** Optional DEBUG log destination for this invocation. */
-    debugLogPath?: string;
-    /** Optional session-scoped project state note for the system prompt. */
-    projectStateContext?: string;
-    /** Legacy option name: whether to register the single-replacement edit tool. */
-    includeEditFallback?: boolean;
-    /** True when invocation policy must not borrow root /model state. */
-    ignoreManualModelOverride?: boolean;
-    /** False when thinking is temporary and must not update root footer state. */
-    updateHostedThinkingLevel?: boolean;
-    /** False for temporary Claude CLI turns that must not append a root model marker. */
-    persistModelChange?: boolean;
-    /** True when a temporary turn must fail instead of compacting root context. */
-    disableAutoCompaction?: boolean;
-    /** Optional cancellation signal for transient delegated sessions. */
-    signal?: AbortSignal;
-    /** Independent read-only child without foreground ownership. */
-    background?: boolean;
-    dispatchKind?: RequestDispatchKind;
-    /** Explicitly continue this isolated request's prior failed attempt. */
-    resumePreviousRequest?: boolean;
-    /** Request identity owned by a controller that runs several attempts as one unfinished unit of work. */
-    controllerRequestId?: string;
-    managedOperationCapability?: ManagedOperationCapability;
-    onExecutionSessionBuilt?: (built: BuildExecutionSessionResult) => void;
-    parentExecutionId?: string;
-    parentToolCallId?: string;
-    taskId?: string;
-}
-
-function requireHostedSession(hostedSession: HostedSession | string | null | undefined, caller: string): HostedSession {
-    if (!hostedSession || typeof hostedSession !== "object") {
-        throw new Error(`${caller}: hostedSession is required`);
-    }
-    const candidate = hostedSession;
-    if (
-        typeof candidate.getRootAgentSession !== "function" ||
-        typeof candidate.setRootAgentSession !== "function" ||
-        typeof candidate.getRootAgentName !== "function" ||
-        typeof candidate.setRootAgentName !== "function"
-    ) {
-        throw new Error(`${caller}: hostedSession must be a HostedSession`);
-    }
-    return candidate;
 }
 
 function namedInvocationImageMarker(image: NamedInvocationImageReference): string {
@@ -1134,235 +1015,6 @@ export async function buildExecutionSession(
     };
 }
 
-export interface AgentTransitionSteeringEntry {
-    text: string;
-    images: ImageAttachment[];
-    message?: RuntimeQueuedMessage;
-}
-
-function buildAgentTransitionPrompt(
-    userRequest: string,
-    images: ImageAttachment[],
-    steering: AgentTransitionSteeringEntry[],
-) {
-    const steeringText = steering
-        .map((entry) => entry.text.trim())
-        .filter(Boolean)
-        .join("\n\n");
-    return {
-        text: steeringText
-            ? `${userRequest}\n\nUser steering received during Agent handoff:\n${steeringText}`
-            : userRequest,
-        images: [...images, ...steering.flatMap((entry) => entry.images || [])],
-    };
-}
-
-function agentTransitionSteeringSignature(steering: AgentTransitionSteeringEntry[]) {
-    return JSON.stringify(
-        steering.map((entry) => ({
-            id: entry.message?.id,
-            text: entry.text,
-            images: entry.images,
-        })),
-    );
-}
-
-/**
- * Run a single prompt() on an already-constructed AgentSession with attached subscribers.
- * Handles debug logging, defensive stream cleanup, and per-turn state reset.
- */
-export async function runPrompt({
-    session,
-    agentDef,
-    agentName,
-    userRequest,
-    finalSystemPrompt,
-    images,
-    nativeEvents,
-    resolvedModel,
-    resolvedThinkingLevel,
-    cwd,
-    debugLogPath,
-    signal,
-    disableAutoCompaction = false,
-    hostedSession,
-    transitionSteering = [],
-    onTransitionSteeringConsumed,
-    requestId = `prompt:${crypto.randomUUID()}`,
-}: RunPromptOptions): Promise<AgentMessage[]> {
-    const projectRoot = cwd || (session as SessionModelContext).runWieldProjectRoot;
-    const baseImages = images || [];
-    let transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
-    let rawText = transitionPrompt.text;
-    let rawImages = transitionPrompt.images;
-    let fallback =
-        rawImages.length > 0 && !sessionImageAttachments.modelSupportsImages(session.model)
-            ? await sessionImageAttachments.resolveVisionFallback(
-                  (session as SessionModelContext).runWieldModelRegistry ||
-                      (session as SessionModelContext).modelRegistry ||
-                      getNativeModelRegistry(),
-                  projectRoot!,
-              )
-            : undefined;
-    let preparedImages = sessionImageAttachments.prepareForTurn({
-        text: rawText,
-        images: rawImages,
-        activeModel: session.model,
-        fallbackModelRef: fallback?.modelRef,
-    });
-    if (!preparedImages.ok) throw new Error(preparedImages.message);
-
-    const debugEnabled = shouldWriteDebugLog(debugLogPath);
-    if (debugEnabled) {
-        const startTitle =
-            agentName === primaryAgentIds.ROUTER
-                ? "ROUTER INVOCATION START"
-                : `AGENT INVOCATION START: ${agentDef.name} (${agentName})`;
-        const logEntry = [
-            `Event: ${startTitle}`,
-            `Timestamp: ${new Date().toISOString()}`,
-            `Agent: ${agentDef.displayName} (${agentName})`,
-            `Provider: ${resolvedModel?.provider || "(session default)"}`,
-            `Model: ${resolvedModel?.id || "(session default)"}`,
-            `Model Name: ${resolvedModel?.name || "(not available)"}`,
-            `Thinking Level: ${resolvedThinkingLevel || "(default)"}`,
-            `Execution CWD: ${cwd}`,
-            `System Prompt:`,
-            finalSystemPrompt,
-            `User Request:`,
-            preparedImages.text,
-            "",
-        ].join("\n");
-        appendDebugLog(debugLogPath, logEntry);
-    }
-
-    let promptError: Error | null = null;
-    const abortPrompt = () => {
-        try {
-            session.abort();
-        } catch (_e) {
-            // Cancellation is best effort; the active prompt still observes the AbortSignal check below.
-        }
-    };
-    const loopGuard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession });
-
-    nativeEvents.resetTurn(signal);
-    try {
-        signal?.throwIfAborted();
-        loopGuard.throwIfStopped();
-        signal?.addEventListener("abort", abortPrompt, { once: true });
-        while (true) {
-            loopGuard.throwIfStopped();
-            if (hostedSession) {
-                await hostedSession.waitForAgentSteeringPreparations();
-                signal?.throwIfAborted();
-                const availableSteering = hostedSession.listAgentTransitionSteering();
-                transitionSteering.splice(0, transitionSteering.length, ...availableSteering);
-                transitionPrompt = buildAgentTransitionPrompt(userRequest, baseImages, transitionSteering);
-                rawText = transitionPrompt.text;
-                rawImages = transitionPrompt.images;
-                if (rawImages.length > 0 && !sessionImageAttachments.modelSupportsImages(session.model) && !fallback) {
-                    fallback = await sessionImageAttachments.resolveVisionFallback(
-                        (session as SessionModelContext).runWieldModelRegistry ||
-                            (session as SessionModelContext).modelRegistry ||
-                            getNativeModelRegistry(),
-                        projectRoot!,
-                    );
-                }
-                preparedImages = sessionImageAttachments.prepareForTurn({
-                    text: rawText,
-                    images: rawImages,
-                    activeModel: session.model,
-                    fallbackModelRef: fallback?.modelRef,
-                });
-                if (!preparedImages.ok) throw new Error(preparedImages.message);
-            }
-
-            if (disableAutoCompaction) {
-                nativePiPromptCompaction.requirePromptFit({
-                    session,
-                    prompt: preparedImages,
-                    model: resolvedModel ?? session.model,
-                });
-            } else {
-                await nativePiPromptCompaction.preparePrompt({ session, prompt: preparedImages, agentName });
-            }
-            signal?.throwIfAborted();
-            if (!hostedSession) break;
-
-            await hostedSession.waitForAgentSteeringPreparations();
-            signal?.throwIfAborted();
-            if (hostedSession.hasAgentSteeringPreparations()) continue;
-            const latestSteering = hostedSession.listAgentTransitionSteering();
-            if (
-                agentTransitionSteeringSignature(latestSteering) !==
-                agentTransitionSteeringSignature(transitionSteering)
-            )
-                continue;
-            const consumedSteering = hostedSession.consumeAgentTransitionSteering();
-            transitionSteering.splice(0, transitionSteering.length, ...consumedSteering);
-            publishTransitionSteeringConsumption(hostedSession, consumedSteering);
-            onTransitionSteeringConsumed?.();
-            const transitionId = hostedSession.getAgentTransitionId?.();
-            if (transitionId) hostedSession.completeAgentTransition(transitionId);
-            break;
-        }
-        if (
-            hostedSession?.generatedTaskTurnId &&
-            !hostedSession.backgroundTasks.canDeliver(hostedSession.generatedTaskTurnId)
-        ) {
-            throw new Error("background_result_cancelled");
-        }
-        loopGuard.throwIfStopped();
-        await codingAgent.prompt(session, preparedImages);
-        loopGuard.throwIfStopped();
-        signal?.throwIfAborted();
-        await session.agent.waitForIdle();
-        loopGuard.throwIfStopped();
-    } catch (error) {
-        promptError = error instanceof Error ? error : new Error(String(error));
-        throw error;
-    } finally {
-        loopGuard.dispose();
-        signal?.removeEventListener("abort", abortPrompt);
-        // Defensive cleanup handles abort/error paths where thinking_end may never fire.
-        nativeEvents.endTurn();
-
-        if (debugEnabled) {
-            const messages = session.agent.state.messages;
-            const summary = extractAssistantSummary(messages);
-            const invokedToolNames = nativeEvents.drainInvokedToolNames();
-            const logEntry =
-                agentName === primaryAgentIds.ROUTER
-                    ? [
-                          `Event: ROUTER INVOCATION END`,
-                          `Timestamp: ${new Date().toISOString()}`,
-                          `Provider: ${resolvedModel?.provider || "(session default)"}`,
-                          `Model: ${resolvedModel?.id || "(session default)"}`,
-                          `Thinking Level: ${resolvedThinkingLevel || "(default)"}`,
-                          `Router Tools Used: ${invokedToolNames.join(", ") || "(none)"}`,
-                          promptError ? `Status: ERROR (${promptError.message})` : `Status: OK`,
-                          "",
-                      ].join("\n")
-                    : [
-                          `Event: AGENT INVOCATION END: ${agentDef.name} (${agentName})`,
-                          `Timestamp: ${new Date().toISOString()}`,
-                          `Provider: ${resolvedModel?.provider || "(session default)"}`,
-                          `Model: ${resolvedModel?.id || "(session default)"}`,
-                          `Thinking Level: ${resolvedThinkingLevel || "(default)"}`,
-                          `Tools Used: ${invokedToolNames.join(", ") || "(none)"}`,
-                          promptError ? `Status: ERROR (${promptError.message})` : `Status: OK`,
-                          `Summary:`,
-                          summary || "(empty)",
-                          "",
-                      ].join("\n");
-            appendDebugLog(debugLogPath, logEntry);
-        }
-    }
-
-    return session.agent.state.messages;
-}
-
 interface RootBackendState {
     agentDef: AgentDefinition;
     promptState: SessionPromptState;
@@ -1499,26 +1151,6 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
         resolvedModel && { provider: resolvedModel.provider, model: resolvedModel.id },
     );
     return rootSession;
-}
-
-function publishTransitionSteeringConsumption(
-    hostedSession: HostedSession,
-    transitionSteering: AgentTransitionSteeringEntry[],
-) {
-    for (const entry of transitionSteering) {
-        if (!entry.message) continue;
-        emitHostedSessionRuntimeEvent(hostedSession, {
-            type: RuntimeEventTypes.QUEUED_MESSAGE_CHANGED,
-            status: "consumed",
-            message: entry.message,
-        });
-        emitHostedSessionRuntimeEvent(hostedSession, {
-            type: RuntimeEventTypes.USER_MESSAGE,
-            messageId: entry.message.id,
-            text: entry.message.text,
-            images: entry.message.images.map((image) => ({ ...image })),
-        });
-    }
 }
 
 function publishTransitionSteeringCancellation(
@@ -1802,250 +1434,3 @@ export async function runNonInteractiveAgentPrompt({
  * Run a disposable isolated Agent invocation. Interactive root Agents must be
  * activated through switchActiveAgent/runActiveAgentTurn instead.
  */
-export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptions): Promise<AgentMessage[]> {
-    const { workflowEvents, WorkflowStepCompleted } = await import("@runwield/workflow/events");
-    const hostedSession = requireHostedSession(opts.hostedSession, "runIsolatedAgentSession");
-    const managedOperationCapability = opts.background
-        ? null
-        : opts.managedOperationCapability || hostedSession.getManagedOperationCapability?.() || null;
-    const projectStateContext = opts.projectStateContext ?? hostedSession.getProjectStateContext();
-
-    const built = await buildExecutionSession({
-        ...opts,
-        hostedSession,
-        cwd: opts.cwd || hostedSession.cwd,
-        projectStateContext,
-        mcpRootTools: [],
-        mcpIntegration: undefined,
-    });
-    const {
-        session,
-        agentDef,
-        promptState,
-        tools,
-        effectiveToolDefinitions,
-        contextProjection,
-        resolvedModel,
-        resolvedThinkingLevel,
-    } = built;
-    const executionSession = built.executionSession || null;
-    const executionRoot = executionSession || session;
-    const steeringTarget = executionSession ? getExecutionSteeringTarget(executionSession) : session;
-    let nativeEvents: NativePiSessionEventSubscription | undefined;
-    let unsubscribeMetrics = () => {};
-    let agentInfoId = "";
-    let steeringTargetId = "";
-    let registeredSubAgent = false;
-    const abortChild = () => {
-        try {
-            steeringTarget.abort();
-        } catch (_e) {
-            /* ignore */
-        }
-    };
-
-    try {
-        opts.signal?.throwIfAborted();
-        unsubscribeMetrics =
-            executionSession && executionSession.kind !== "pi"
-                ? () => {}
-                : sessionExecutionRecording.pi.attach(session as AgentSession, hostedSession, contextProjection);
-        nativeEvents =
-            executionSession && executionSession.kind !== "pi"
-                ? undefined
-                : nativePiSessionEvents.attach({
-                      session: session as AgentSession,
-                      agent: agentDef,
-                      debugLogPath: opts.debugLogPath,
-                      hostedSession: opts.background ? undefined : hostedSession,
-                  });
-        if (!opts.background) {
-            hostedSession.addSubAgentSession(steeringTarget, managedOperationCapability);
-            registeredSubAgent = true;
-            const finalModel = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
-            agentInfoId = hostedSession.pushAgentInfo(
-                agentDef.displayName,
-                finalModel,
-                resolvedModel?.provider || "",
-                opts.agentName,
-            );
-            steeringTargetId = hostedSession.pushSteeringTargetSession(steeringTarget);
-        }
-        opts.onExecutionSessionBuilt?.(built);
-        opts.signal?.addEventListener("abort", abortChild, { once: true });
-        opts.signal?.throwIfAborted();
-        const dispatch = prepareRequestDispatch(session.sessionManager, {
-            userRequest: opts.userRequest,
-            dispatchKind: opts.dispatchKind || "interactive",
-            resumePreviousRequest: opts.resumePreviousRequest === true,
-            ...(opts.controllerRequestId ? { controllerRequestId: opts.controllerRequestId } : {}),
-            ...(opts.taskId ? { taskId: opts.taskId } : {}),
-            backend: executionSession?.kind || "pi",
-        });
-        const beforeCount = getRootExecutionMessages(executionRoot).length;
-        const executionKind = opts.parentToolCallId || opts.taskId ? "delegated" : "isolated";
-        const mode = opts.background ? "background" : "foreground";
-        try {
-            let messages;
-            if (executionSession?.kind === "claude-cli") {
-                messages = await workflowEvents(hostedSession).withSource(steeringTarget, () =>
-                    executionSession.session.runTurn({
-                        userRequest: dispatch.userRequest,
-                        images: opts.images,
-                        requireContextFit: opts.disableAutoCompaction === true,
-                        signal: opts.signal,
-                        requestId: dispatch.requestId,
-                        attemptId: dispatch.attemptId,
-                        dispatchKind: opts.dispatchKind || "interactive",
-                        executionKind,
-                        mode,
-                        parentExecutionId: opts.parentExecutionId,
-                        parentToolCallId: opts.parentToolCallId,
-                        taskId: opts.taskId,
-                        sourceSurface: hostedSession.localInputSurface || hostedSession.notificationSurface || "cli",
-                    }),
-                );
-            } else {
-                if (!nativeEvents)
-                    throw new Error("runIsolatedAgent: native Pi Session is missing its event subscription");
-                const turnEvents = nativeEvents;
-                const recorder = sessionExecutionRecording.create({
-                    projectRoot: opts.cwd || hostedSession.cwd,
-                    sessionId: session.sessionManager?.getSessionId?.(),
-                    managedSessionId: hostedSession.getManagedMetadata()?.runwieldSessionId,
-                    requestId: dispatch.requestId,
-                    attemptId: dispatch.attemptId,
-                    commandId: hostedSession.activeCommandInvocationId || undefined,
-                    parentExecutionId: opts.parentExecutionId,
-                    parentToolCallId: opts.parentToolCallId,
-                    taskId: opts.taskId,
-                    agent: opts.agentName,
-                    provider: resolvedModel?.provider || session.model?.provider,
-                    model: resolvedModel?.id || session.model?.id,
-                    backend: "pi",
-                    dispatchKind: opts.dispatchKind || "interactive",
-                    executionKind,
-                    mode,
-                    sourceSurface: hostedSession.localInputSurface || hostedSession.notificationSurface || "cli",
-                });
-                const recording = await sessionExecutionRecording.pi.begin(
-                    session as AgentSession,
-                    recorder,
-                    tools,
-                    effectiveToolDefinitions,
-                    contextProjection,
-                );
-                let piOutcome: ExecutionOutcome = "succeeded";
-                let piReason = "completed";
-                try {
-                    messages = await workflowEvents(hostedSession).withSource(steeringTarget, () =>
-                        runPrompt({
-                            session: session as AgentSession,
-                            agentDef,
-                            agentName: opts.agentName,
-                            userRequest: dispatch.userRequest,
-                            finalSystemPrompt: promptState.text,
-                            images: opts.images,
-                            nativeEvents: turnEvents,
-                            resolvedModel,
-                            resolvedThinkingLevel,
-                            cwd: opts.cwd || hostedSession.cwd,
-                            debugLogPath: opts.debugLogPath,
-                            signal: opts.signal,
-                            disableAutoCompaction: opts.disableAutoCompaction === true,
-                            requestId: dispatch.requestId,
-                        }),
-                    );
-                } catch (err) {
-                    piOutcome =
-                        opts.signal?.reason instanceof WorkflowStepCompleted
-                            ? "succeeded"
-                            : opts.signal?.aborted
-                              ? "canceled"
-                              : "failed";
-                    piReason =
-                        err instanceof RunawayLoopGuardStoppedError
-                            ? "runaway_loop_guard"
-                            : piOutcome === "succeeded"
-                              ? "completed"
-                              : piOutcome;
-                    throw err;
-                } finally {
-                    await recording.finish(piOutcome, piReason);
-                    hostedSession?.forgetExecutionToolCalls(recorder.executionId);
-                }
-            }
-            completeRequestDispatch(session.sessionManager, dispatch);
-            return messages;
-        } catch (error) {
-            if (opts.signal?.reason instanceof WorkflowStepCompleted) {
-                completeRequestDispatch(session.sessionManager, dispatch);
-                return getRootExecutionMessages(executionRoot);
-            }
-            failRequestDispatch(
-                session.sessionManager,
-                dispatch,
-                getRootExecutionMessages(executionRoot).length > beforeCount,
-            );
-            throw error;
-        }
-    } finally {
-        opts.signal?.removeEventListener("abort", abortChild);
-        if (steeringTargetId) {
-            try {
-                hostedSession.popSteeringTargetSession(steeringTargetId);
-            } catch (_e) {
-                /* ignore */
-            }
-        }
-        if (agentInfoId) {
-            try {
-                hostedSession.popAgentInfo(agentInfoId);
-            } catch (_e) {
-                /* ignore */
-            }
-        }
-        if (registeredSubAgent) {
-            try {
-                hostedSession.removeSubAgentSession(steeringTarget);
-            } catch (_e) {
-                /* ignore */
-            }
-        }
-        try {
-            nativeEvents?.unsubscribe();
-            unsubscribeMetrics();
-        } catch (_e) {
-            /* ignore */
-        }
-        try {
-            if (isExecutionSession(executionRoot)) await disposeExecutionSession(executionRoot);
-            else session.dispose();
-        } catch (_e) {
-            /* ignore */
-        }
-    }
-}
-
-function extractAssistantSummary(messages: AgentMessage[]): string {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const message = messages[i];
-        if (!message || message.role !== "assistant" || !Array.isArray(message.content)) continue;
-
-        const text = message.content
-            .map((contentBlock) => {
-                if (!contentBlock || typeof contentBlock !== "object") return "";
-                const block = contentBlock as LegacyTextBlock;
-                return typeof block.text === "string" ? block.text : "";
-            })
-            .join(" ")
-            .replace(/\s+/g, " ")
-            .trim();
-
-        if (!text) continue;
-        if (text.length > 240) return `${text.slice(0, 237)}...`;
-        return text;
-    }
-
-    return "";
-}

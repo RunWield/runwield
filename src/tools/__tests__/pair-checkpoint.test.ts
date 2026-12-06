@@ -8,7 +8,8 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/session-runtime/pair-checkpoints";
 import { createPairCheckpointTool, type PairCheckpointDetails } from "@runwield/session-runtime/host/pair-checkpoint";
-import { buildAgentSession, runPrompt } from "../../shared/session/session.ts";
+import { buildAgentSession } from "../../shared/session/session.ts";
+import { runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";

@@ -371,7 +371,7 @@ export class BackgroundTasks {
                     finalState = "cancelled";
                     return;
                 }
-                const { runIsolatedAgentSession } = await import("./runtime/isolated-agent.ts");
+                const { runIsolatedAgentSession } = await import("@runwield/session-runtime/host/native-agent-turns");
                 const messages = await runIsolatedAgentSession({
                     ...options,
                     hostedSession: this.session,

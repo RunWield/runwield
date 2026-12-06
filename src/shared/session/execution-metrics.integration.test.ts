@@ -11,7 +11,8 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
+import { ensureRootAgentSession, runRootTurn } from "./session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 
 async function readMetrics(projectRoot: string) {
     await workflowMetrics.recording.drain();

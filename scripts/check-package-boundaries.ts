@@ -48,6 +48,7 @@ interface ModuleReference {
     reexport: boolean;
     typeOnly?: boolean;
     typeDirective?: ts.FileReference;
+    deferredImport?: boolean;
     browser?: boolean;
 }
 
@@ -399,6 +400,10 @@ function typescriptModuleReferences(file: string, piece: SourcePiece, astroBody?
                 specifier: specifier.text,
                 offset: piece.offset + specifier.getStart(tree),
                 typeOnly: isTypeOnlyReference(node),
+                deferredImport:
+                    ts.isCallExpression(node) &&
+                    node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+                    ts.findAncestor(node, ts.isFunctionDeclaration) !== undefined,
                 reexport:
                     ts.isExportDeclaration(node) ||
                     (ts.isImportEqualsDeclaration(node) &&
@@ -619,6 +624,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             "extensions/snip/leading-simple-command",
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
+    const nativeAgentTurnsEntry = "@runwield/session-runtime/host/native-agent-turns";
+    const nativeAgentBuilderSpecifier = "../../src/shared/session/session.ts";
+    const nativeAgentBuilderFile = join(rootSource, "shared", "session", "session.ts");
     const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
     const relocatedHostFiles = [
         {
@@ -724,6 +732,10 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         file === nativeFileShellEntryFile ||
         Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
     const userInterviewEntry = session && join(session.directory, "user-interview-tool.ts");
+    const nativeAgentTurnsFile = session && join(session.directory, "native-agent-turns.ts");
+    const nativeAgentTurnSupportFiles = new Set(
+        session && ["native-pi-prompt.ts", "execution-backend.ts"].map((file) => join(session.directory, file)),
+    );
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -864,8 +876,29 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         }
         const references = sourceModuleReferences(file, source);
         const diagnostics: PackageDiagnostic[] = [];
+        if (importer === nativeAgentTurnsFile) {
+            const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+            for (const statement of tree.statements) {
+                if (
+                    ts.isImportDeclaration(statement) ||
+                    ts.isExportDeclaration(statement) ||
+                    ts.isFunctionDeclaration(statement) ||
+                    ts.isInterfaceDeclaration(statement) ||
+                    ts.isTypeAliasDeclaration(statement)
+                )
+                    continue;
+                const { line } = tree.getLineAndCharacterOfPosition(statement.getStart(tree));
+                diagnostics.push({
+                    file,
+                    line: line + 1,
+                    message:
+                        "Native Agent turn entry allows only imports, re-exports, functions, and types at module scope.",
+                });
+            }
+        }
         const nativeImports: PackageDiagnostic[] = [];
         const edges = new Map<string, ModuleDependency>();
+        let sawNativeAgentBuilder = false;
         for (const reference of references.sort((left, right) => left.offset - right.offset)) {
             const { specifier, reexport, offset, typeOnly } = reference;
             const browser = !astro || reference.browser === true;
@@ -1058,6 +1091,31 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 destinations.push(direct);
             }
             if (actual) destinations.push(actual);
+            if (
+                nativeAgentTurnsFile &&
+                destinations.includes(nativeAgentTurnsFile) &&
+                specifier !== nativeAgentTurnsEntry
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${nativeAgentTurnsEntry}.` });
+            }
+            if (
+                importer === nativeAgentTurnsFile &&
+                destinations.some((destination) => contains(rootSource, destination))
+            ) {
+                const allowedBuilder =
+                    !sawNativeAgentBuilder &&
+                    specifier === nativeAgentBuilderSpecifier &&
+                    reference.deferredImport &&
+                    !reexport &&
+                    actual === nativeAgentBuilderFile;
+                if (allowedBuilder) sawNativeAgentBuilder = true;
+                else
+                    diagnostics.push({
+                        file,
+                        line,
+                        message: "Native Agent turns may use one dynamic import of the application Session builders.",
+                    });
+            }
             if (browser && !typeOnly) {
                 const path = specifier.split(/[?#]/)[0];
                 if (
@@ -1156,6 +1214,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         file,
                         line,
                         message: "File and Bash tool bindings are available only to native Session hosts.",
+                    });
+                }
+                if (
+                    path === nativeAgentTurnsEntry ||
+                    (nativeAgentTurnsFile && destinations.includes(nativeAgentTurnsFile))
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Native Agent turns are available only to native Session hosts.",
                     });
                 }
                 if (destinations.some((destination) => destination === userInterviewEntry)) {
@@ -1290,6 +1358,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !isNativeCapabilityFile(target) &&
                     !isNativePiHookFile(target) &&
                     !isNativeFileShellFile(target) &&
+                    target !== nativeAgentTurnsFile &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1360,6 +1429,15 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         ? [join(workflow.directory, "checkout.ts"), join(workflow.directory, "publication-runtime.ts")]
                         : []),
                 ]);
+                const nativeTurnDependencies = new Map(fileDependencies);
+                if (nativeAgentTurnsFile) {
+                    nativeTurnDependencies.set(
+                        nativeAgentTurnsFile,
+                        (fileDependencies.get(nativeAgentTurnsFile) ?? []).filter(
+                            (edge) => edge.target !== nativeAgentBuilderFile,
+                        ),
+                    );
+                }
                 const productionFiles = new Set(files.filter((file) => isPublicFile(boundary, file)));
                 for (const file of productionFiles) {
                     for (const { target } of fileDependencies.get(file) ?? []) {
@@ -1478,6 +1556,33 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => file === userInterviewEntry),
                         fileDependencies,
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === nativeAgentTurnsFile),
+                        nativeTurnDependencies,
+                        (target) => !nativeHostDependencies.has(target) && !nativeAgentTurnSupportFiles.has(target),
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => nativeAgentTurnSupportFiles.has(file)),
+                        fileDependencies,
+                        (target) => !nativeHostDependencies.has(target),
+                    ),
+                    ...(nativeAgentTurnsFile
+                        ? checkRootSourceDependencies(
+                              root,
+                              nativeAgentTurnsFile,
+                              boundary,
+                              leanSessionEntries,
+                              runtimeDependencies,
+                              () => true,
+                              "native Agent turns",
+                          )
+                        : []),
                     ...(userInterviewEntry
                         ? checkRootSourceDependencies(
                               root,

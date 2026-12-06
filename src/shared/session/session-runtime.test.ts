@@ -21,7 +21,7 @@ import type {
     RuntimeAttentionRequestedEvent,
 } from "@runwield/session-runtime/events";
 import type { RunWieldModel } from "@runwield/pi-ai/models";
-import type { ExecutionSession } from "./execution-backend.ts";
+import type { ExecutionSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession, SessionHost, type AgentHandler, type DisposableLike } from "@runwield/session-runtime/host";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 interface QueueFixtureEvent {

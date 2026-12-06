@@ -15,6 +15,7 @@
         "./host/image-attachments": "./image-attachments.ts",
         "./host/invocation-model": "./invocation-model-host.ts",
         "./host/memory": "./native-memory.ts",
+        "./host/native-agent-turns": "./native-agent-turns.ts",
         "./host/native-capability-tools": "./native-capability-tools.ts",
         "./host/native-file-shell-tools": "./native-file-shell-tools.ts",
         "./host/native-pi-hooks": "./native-pi-hooks.ts",

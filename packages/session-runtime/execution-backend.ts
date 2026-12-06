@@ -1,6 +1,12 @@
+import type { AgentDefinition } from "@runwield/agents";
+import type { withModelExecutionCompatibility } from "@runwield/pi-ai/coding-agent";
+import type { RunWieldModel } from "@runwield/pi-ai/models";
+import type { ImageAttachment } from "./events.ts";
+import type { PromptToolDefinition } from "./native-system-prompt.ts";
+import type { SessionContextProjection } from "./transcript.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { ClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
+import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ClaudeCliExecutionSession } from "./claude-cli/host.ts";
 
 export interface PiExecutionSession {
     kind: "pi";
@@ -48,4 +54,29 @@ export function disposeExecutionSession(rootSession: ExecutionSession): void | P
 
 export function isExecutionSession(rootSession: ExecutionSession | AgentSession): rootSession is ExecutionSession {
     return "kind" in rootSession && (rootSession.kind === "pi" || rootSession.kind === "claude-cli");
+}
+
+export interface SessionPromptState {
+    text: string;
+}
+export type SessionImageInput = Pick<ImageAttachment, "base64" | "mimeType">;
+
+export interface BuildAgentSessionResult {
+    session: AgentSession;
+    agentDef: AgentDefinition;
+    promptState: SessionPromptState;
+    tools: string[];
+    finalCustomTools: ToolDefinition[];
+    effectiveToolDefinitions: PromptToolDefinition[];
+    resolvedModel: ReturnType<typeof withModelExecutionCompatibility<RunWieldModel>>;
+    resolvedThinkingLevel: string | undefined;
+    resolvedTemperature: number | undefined;
+    contextProjection: SessionContextProjection;
+    imageMode?: string;
+    visionFallbackModelRef?: string;
+}
+
+export interface BuildExecutionSessionResult extends Omit<BuildAgentSessionResult, "session"> {
+    executionSession: ExecutionSession;
+    session: ExecutionSession["session"];
 }
