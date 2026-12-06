@@ -14,6 +14,8 @@
         "./owner-database": "./owner-database/index.ts",
         "./personal": "./personal.ts",
         "./process": "./process.ts",
+        "./runtime-binaries": "./runtime-binaries.ts",
+        "./runtime-install": "./runtime-install.ts",
         "./runtime-recovery-files": "./runtime-recovery-files.ts",
         "./sqlite": "./sqlite.ts",
         "./windows-bash": "./windows-bash.ts",

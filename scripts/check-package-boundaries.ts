@@ -637,6 +637,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             ownerPath: "packages/resources/windows-bash.ts",
         },
         {
+            paths: ["shared/package-install"],
+            entry: "@runwield/resources/runtime-install",
+            ownerPath: "packages/resources/runtime-install.ts",
+        },
+        {
+            paths: ["shared/runtime-preflight"],
+            entry: "@runwield/resources/runtime-binaries",
+            ownerPath: "packages/resources/runtime-binaries.ts",
+        },
+        {
             paths: ["shared/extensions/wld-extension-manifest"],
             entry: "@runwield/pi-ai/package-resources",
             ownerPath: "packages/pi-ai/package-resources.ts",
