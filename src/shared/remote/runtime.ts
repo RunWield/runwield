@@ -45,7 +45,7 @@ export async function verifyRemoteRuntimeArtifact(artifact: string, platform: Re
     ) {
         throw new Error(`Remote artifact does not match launcher build, protocol or ${target} target`);
     }
-    const { VERSION } = await import("../version.js");
+    const { VERSION } = await import("@runwield/resources/version");
     if (metadata.version !== VERSION) throw new Error("Remote artifact VERSION does not match launcher");
     // Cache layout and the fixed remote preparation protocol use GNU target names.
     return { ...metadata, target };

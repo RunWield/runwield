@@ -40,7 +40,7 @@ export async function runRemotePreflight(): Promise<void> {
     // claim to be a remote artifact.
     const [{ BUILD_ID, REMOTE_PROTOCOL_VERSION }, { VERSION }] = await Promise.all([
         import("../build-identity.js"),
-        import("../version.js"),
+        import("@runwield/resources/version"),
     ]);
     if (!/^[a-f0-9]{64}$/.test(BUILD_ID) || !Number.isInteger(REMOTE_PROTOCOL_VERSION)) {
         throw new Error("Invalid remote build identity");
