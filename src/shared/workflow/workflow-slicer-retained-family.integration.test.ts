@@ -813,13 +813,21 @@ test("Slicer refuses a foreign committed child at a proposed path before writing
             status: "draft",
         });
         const before = await readFile(contender, "utf8");
+        const mismatch = "Target child Plan epic-a/mine has a different or unverified Epic identity.";
+        await rejects(checkoutEpicDecomposition.observe(root, "epic-a"), { message: mismatch });
+        await rejects(checkoutEpicDecomposition.identify(root, "epic-a"), { message: mismatch });
+        const fixture = createSessionFixture(root);
+        try {
+            const startup = await runSlicerAgent({ planName: "epic-a", ...fixture });
+            assertEquals(startup, { ok: false, error: mismatch });
+            assertEquals(fixture.hostedSession.getRootAgentName(), "architect");
+        } finally {
+            fixture.hostedSession.dispose();
+        }
         const savedOnly = await executeFinalizeTool(createSlicerFinalizeTool({ cwd: root, planName: "epic-a" }), {
             confirmation: "Finalize saved drafts at the occupied path",
         });
-        assertStringIncludes(
-            savedOnly.details.error,
-            "Target child Plan epic-a/mine has a different or unverified Epic identity",
-        );
+        assertStringIncludes(savedOnly.details.error, mismatch);
         assertEquals((await documents.load("epic-a"))?.revision, epic.revision);
         assertEquals(await readFile(contender, "utf8"), before);
         assertEquals(await git(root, ["rev-parse", "feature-base"]), originalHead);

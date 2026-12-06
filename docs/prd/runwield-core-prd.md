@@ -982,6 +982,7 @@ reports the published name and leaves the older checkout unchanged. Opening the 
 unstarted planning worktree and carries compatible edits forward. Two committed names with the same child ID
 block finalization and integration until the conflict is resolved. Finalization requires an
 existing draft's saved family to match the selected Epic, including when its path matches a proposed child.
+Slicer also stops at startup if a saved child and the committed Plan at its path have different Plan IDs.
 The Epic's child list and integration gate show an active child's execution status and delivery evidence under
 its published name. Active execution keeps its own document authority. If a child has no Plan ID when its
 session starts, Core creates one during worktree preparation and saves it in the child's planning document.
@@ -1102,6 +1103,9 @@ siblings active. Listings show held work separately from active and finished wor
   Slicer available starts it with the original ready revision and review context without asking for another approval.
 - Given completed Slicer decomposition, resuming a draft child in the same Session opens its planning worktree with
   Planner active. The handoff does not reload or restore the Epic-scoped Slicer as a selectable Agent.
+- Given a target branch path occupied by a Plan outside the selected Epic, Slicer reports the Epic identity
+  mismatch when asked to save or finalize a child at that path. If a saved child at that path has a different Plan ID,
+  Slicer reports the mismatch at startup. The Epic, child drafts, and target branch stay unchanged.
 - Given a target-branch child without a Plan ID, starting its session creates a durable identity and planning worktree.
   Repeated or concurrent session preparation reuses both without changing the primary checkout or publishing to the Epic
   branch.

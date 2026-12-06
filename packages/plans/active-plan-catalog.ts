@@ -61,6 +61,7 @@ import {
     RegisteredPlanDocumentUnavailableError,
     RetainedPlanSearchUnavailableError,
     TargetBranchSnapshotUnavailableError,
+    targetEpicChildIdentityMismatchMessage,
 } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
 import type { ProjectPlanCatalog, ProjectPlanDocument } from "./store.ts";
@@ -235,7 +236,13 @@ export async function listRetainedEpicDecompositionFamily(
             if (!delivery) {
                 const committed = parsePlanFrontMatter(published).attrs;
                 if (child.attrs.planId && committed.planId && child.attrs.planId !== committed.planId) {
-                    throw new PlanAccessMismatchError(publishedEpicChildConflict(child.name));
+                    const sameEpic =
+                        committed.parentPlan === epicName && isPlannedChangeClassification(committed.classification);
+                    throw new PlanAccessMismatchError(
+                        sameEpic
+                            ? publishedEpicChildConflict(child.name)
+                            : targetEpicChildIdentityMismatchMessage(child.name),
+                    );
                 }
                 continue;
             }

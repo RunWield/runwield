@@ -39,7 +39,7 @@ import {
 import { inspectLocalHomeStore, withLocalProjectAction } from "./local-plan-owner.ts";
 import type { SavedChildFeaturePlan } from "./operation-receipts.ts";
 import { currentPackageProject } from "./project-workflow-scope.ts";
-import { StalePlanWriteError } from "./store-errors.ts";
+import { StalePlanWriteError, targetEpicChildIdentityMismatchMessage } from "./store-errors.ts";
 
 type DraftRevisions = Pick<ChildPlanWriteOptions, "expectedRevision" | "expectedRevisions">;
 
@@ -125,7 +125,7 @@ function assertTargetChildOwnership(
         ? target.planId === selected?.attrs.planId
         : selected?.markdown === targetMarkdown || selected?.path.endsWith(`:${PLANS_DIR_NAME}/${name}.md`);
     if (target.parentPlan !== parentName || !isPlannedChangeClassification(target.classification) || !sameDocument) {
-        throw new Error(`Target child Plan ${name} has a different or unverified Epic identity.`);
+        throw new Error(targetEpicChildIdentityMismatchMessage(name));
     }
 }
 
