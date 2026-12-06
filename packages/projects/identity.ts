@@ -309,8 +309,14 @@ function linkedCheckoutIds(common: string): string[] {
     }
     return entries.flatMap((entry) => {
         if (!entry.isDirectory()) return [];
-        const checkoutId = checkoutIdAt(join(directory, entry.name));
-        return checkoutId ? [checkoutId] : [];
+        try {
+            const checkoutId = checkoutIdAt(join(directory, entry.name));
+            return checkoutId ? [checkoutId] : [];
+        } catch (error) {
+            // Git can remove a sibling's ID after checkoutIdAt checks the file but before it reads it.
+            if (error instanceof Error && missing(error)) return [];
+            throw error;
+        }
     });
 }
 function registeredRepository(
