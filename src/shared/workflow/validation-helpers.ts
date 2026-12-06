@@ -12,7 +12,7 @@ import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
 
-import { runIsolatedAgentSession } from "../session/session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { verifyPostMergeCandidatePublished } from "./validation-merge-verification.ts";
 import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";

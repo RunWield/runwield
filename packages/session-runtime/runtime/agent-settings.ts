@@ -5,7 +5,7 @@ import { agentRegistry } from "@runwield/agents";
 import { drainSessionCompactionMetrics } from "../recording/pi.ts";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
 import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
-import { runIsolatedAgentSession } from "./isolated-agent.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";

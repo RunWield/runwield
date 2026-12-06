@@ -4,7 +4,7 @@ import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { runIsolatedAgentSession } from "../shared/session/session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { createDelegateAgentTool } from "./delegate-agent.ts";
 
 test("background delegates share shell slots and synchronous reader leases and release them on cancellation", async () => {

@@ -1917,3 +1917,100 @@ test("native interviews stay behind the Session host entry", async (context) => 
     assert(diagnostics.some(({ message }) => message.includes(`${normalize(entry)} -> ${normalize(rootTypes)}`)));
     assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(entry)}`)));
 });
+
+test("native Agent turn callers use the host entry and the builder import stays lazy", async (context) => {
+    const runtime = "packages/session-runtime";
+    const entry = `${runtime}/native-agent-turns.ts`;
+    const specifier = "@runwield/session-runtime/host/native-agent-turns";
+    const builder = "src/shared/session/session.ts";
+    const loader = 'function load() { return import("../../src/shared/session/session.ts"); }';
+    const invalidBuilder = "Native Agent turns may use one dynamic import of the application Session builders.";
+    const host = "src/native-caller.ts";
+    const internal = `${runtime}/internal.ts`;
+    const browser = "src/ui/workspace/browser/agent.ts";
+    const { lint, lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-agent-turns": "./native-agent-turns.ts" },
+        }),
+        [entry]: loader,
+        [builder]: "export {};",
+        [host]: `import "${specifier}";\nimport "../${entry}";`,
+        [internal]: `await import("${specifier}");\nawait import("./native-agent-turns.ts");`,
+        [browser]: `import "${specifier}";`,
+    });
+
+    assert.deepEqual(lintRepository(), [
+        { file: host, line: 2, message: `Import from ${specifier}.` },
+        { file: internal, line: 2, message: `Import from ${specifier}.` },
+        { file: browser, line: 1, message: "Native Agent turns are available only to native Session hosts." },
+    ]);
+
+    const invalidImports = [
+        'import "../../src/shared/session/session.ts";',
+        'void import("../../src/shared/session/session.ts");',
+        loader,
+        'function duplicate() { return import("../../src/shared/session/session.ts"); }',
+        'type App = typeof import("../../src/shared/session/session.ts");',
+        'require("../../src/shared/session/session.ts");',
+        'export * from "../../src/shared/session/session.ts";',
+    ].join("\n");
+    assert.deepEqual(
+        lint(invalidImports, entry).filter(({ message }) => message === invalidBuilder),
+        [1, 2, 4, 5, 6, 7].map((line) => ({ file: entry, line, message: invalidBuilder })),
+    );
+    assert.deepEqual(
+        lint('function load() { return import("../../src/shared/session/../session/session.ts"); }', entry),
+        [{ file: entry, line: 1, message: invalidBuilder }],
+    );
+    assert.deepEqual(
+        lint(`${loader}\nload();\nconst builders = load();`, entry),
+        [2, 3].map((line) => ({
+            file: entry,
+            line,
+            message: "Native Agent turn entry allows only imports, re-exports, functions, and types at module scope.",
+        })),
+    );
+});
+
+test("native prompt and backend module graphs cannot reach application code", async (context) => {
+    const runtime = "packages/session-runtime";
+    const entry = `${runtime}/native-agent-turns.ts`;
+    const prompt = `${runtime}/native-pi-prompt.ts`;
+    const backend = `${runtime}/execution-backend.ts`;
+    const helper = `${runtime}/backend-helper.ts`;
+    const app = "src/native-helper.ts";
+    const builder = "src/shared/session/session.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-agent-turns": "./native-agent-turns.ts" },
+        }),
+        [entry]:
+            'function load() { return import("../../src/shared/session/session.ts"); } export type Native = string;',
+        [prompt]: 'export type Prompt = import("../../src/native-helper.ts").Native;',
+        [backend]: 'export type { Backend } from "./backend-helper.ts";',
+        [helper]:
+            'export type Backend = import("../../src/native-helper.ts").Native; export type { Native } from "@runwield/session-runtime/host/native-agent-turns";',
+        [app]: "export type Native = string;",
+        [builder]: "export {};",
+    });
+
+    assert.deepEqual(lintRepository(), [
+        {
+            file: prompt,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${normalize(prompt)} -> ${normalize(app)}.`,
+        },
+        {
+            file: helper,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${normalize(backend)} -> ${normalize(helper)} -> ${normalize(app)}.`,
+        },
+        {
+            file: entry,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${normalize(backend)} -> ${normalize(helper)} -> ${normalize(entry)} -> ${normalize(builder)}.`,
+        },
+    ]);
+});

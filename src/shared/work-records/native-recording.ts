@@ -4,7 +4,7 @@ import { openWorkRecordRecording } from "@runwield/workflow/work-record-recordin
 
 const runRecorder = bindNativeWorkRecordRecorder({
     async runIsolatedAgentSession(options) {
-        const { runIsolatedAgentSession } = await import("../session/session.ts");
+        const { runIsolatedAgentSession } = await import("@runwield/session-runtime/host/native-agent-turns");
         return runIsolatedAgentSession(options);
     },
 });

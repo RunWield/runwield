@@ -6,7 +6,7 @@ export {
     rearmPlanReviewConversation,
     SessionRuntime as InteractiveSessionRuntime,
 } from "./session-runtime.ts";
-export { generateInMemoryGuide } from "./runtime/guided-review.ts";
+export { generateInMemoryGuide } from "@runwield/session-runtime/host/native-agent-turns";
 export type {
     DeferredPlanExecution,
     PlanningRequestIntent,

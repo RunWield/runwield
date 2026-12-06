@@ -44,11 +44,10 @@ legacy assistant and tool-result records. It reads the last usable assistant tex
 Each Hosted Session reserves a maximum of five active tasks before asynchronous setup. Up to three delegated
 readers share the lease with foreground read delegation. Failed lease acquisition releases the reserved task
 slot. Running tasks settle after their streams and logs close. The delegate releases its lease before
-publishing settlement. Cancellation aborts the owned shell process tree or isolated Agent turn. Native Agent
-construction and turn execution still run through the Session's temporary
-[isolated Agent bridge](../../../packages/session-runtime/runtime/isolated-agent.ts) to
-[the native Session host](../../../src/shared/session/session.ts). This is the remaining direct repository source
-edge from the extracted task execution path.
+publishing settlement. Cancellation aborts the owned shell process tree or isolated Agent turn. Session Runtime
+runs the isolated turn and settles its request and execution records. The same native turn entry asks the
+application to construct the selected backend and bind its tools.
+[Native Agent turns](session-turn-control.md#native-agent-turns)
 
 Local logs use `~/.wld/sessions/<project>/<session>/<task>.out.log` and `.err.log`. The project component is
 `local` for an unmanaged Session. Managed Sessions use their stable Session ID. Remote Sessions use a private

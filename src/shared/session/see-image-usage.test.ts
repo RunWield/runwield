@@ -18,7 +18,8 @@ import {
 import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-ai/compat";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { buildAgentSession, runIsolatedAgentSession } from "./session.ts";
+import { buildAgentSession } from "./session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { UsageReporter } from "../workflow/usage-reporting.ts";
 

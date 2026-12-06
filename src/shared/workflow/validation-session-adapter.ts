@@ -10,7 +10,7 @@ import {
     requestHostedSessionInteraction,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import { runIsolatedAgentSession } from "../session/session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import {

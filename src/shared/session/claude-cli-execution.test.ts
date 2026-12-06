@@ -22,7 +22,8 @@ import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts"
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir, openPersistedRootSession } from "@runwield/session-runtime/persistence/host";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { ensureRootAgentSession, runIsolatedAgentSession, runRootTurn } from "./session.ts";
+import { ensureRootAgentSession, runRootTurn } from "./session.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import { readLatestTaskCompletedOutcome } from "../workflow/workflow-results.ts";
 import { readLatestTriageOutcome } from "../workflow/orchestrator.ts";

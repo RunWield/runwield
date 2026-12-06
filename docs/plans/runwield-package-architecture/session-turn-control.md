@@ -86,6 +86,26 @@ Session event and metrics observers. In-flight work keeps its original backend. 
 TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
 [Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
 
+## Native Agent turns
+
+Native callers use `runIsolatedAgentSession` through `@runwield/session-runtime/host/native-agent-turns` with
+the owning `HostedSession`. Session Runtime registers a foreground invocation as a transient Agent, attaches its observers, binds the
+request attempt and recording, dispatches the selected Pi or Claude CLI backend, and releases the Agent and
+observers on settlement. Background invocations use the same execution path without taking foreground
+ownership. The package's native Pi prompt runner also serves the installed root. It prepares images and
+late handoff steering, checks prompt capacity, and settles the request guard and event subscription.
+
+The native turn entry loads the application builders when an isolated invocation or an in-memory Guide needs
+a backend. Those builders still select the backend and bind eligible application tools. The Guide keeps its
+existing entry through `@runwield/session-runtime/services`. The boundary check permits one deferred import of
+the application Session builders, restricts the turn entry to declared imports, re-exports, functions, and types,
+and checks the remaining dependency graph for access to application code. A cold subprocess test checks that
+loading the host entry alone leaves the application builders unloaded. The root's installation and Workflow handler
+stay in the application.
+[Native turn entry](../../../packages/session-runtime/native-agent-turns.ts) ·
+[Pi prompt runner](../../../packages/session-runtime/native-pi-prompt.ts) ·
+[Application builders](../../../src/shared/session/session.ts)
+
 ## Native Pi Session events
 
 Native hosts call `nativePiSessionEvents.attach(options: AttachNativePiSessionEventsOptions): NativePiSessionEventSubscription`

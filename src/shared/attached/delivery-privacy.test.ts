@@ -35,27 +35,48 @@ test("whole Attached delivery starts zero Core model sessions and excludes priva
     try {
         const marker = join(fixture.parent, "core-model-turns");
         const hosted = fileURLToPath(new URL("../../../packages/session-runtime/hosted-session.ts", import.meta.url));
-        const sessions = fileURLToPath(new URL("../session/session.ts", import.meta.url));
+        const nativeTurns = fileURLToPath(
+            new URL("../../../packages/session-runtime/native-agent-turns.ts", import.meta.url),
+        );
+        const nativeBuilders = fileURLToPath(new URL("../session/session.ts", import.meta.url));
+        const claudeBackend = fileURLToPath(
+            new URL("../../../packages/session-runtime/claude-cli/host.ts", import.meta.url),
+        );
         const monitor = join(fixture.parent, "monitor.ts");
+        await writeFile(marker, "");
         await writeFile(
             monitor,
             String.raw`
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 const signatures = new Map(${JSON.stringify([
-                [hosted, "constructor(options: HostedSessionOptions) {"],
+                [hosted, [["HostedSession", "constructor(options: HostedSessionOptions) {"]]],
                 [
-                    sessions,
-                    "export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptions): Promise<AgentMessage[]> {",
+                    nativeTurns,
+                    [
+                        [
+                            "isolated Agent",
+                            "export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptions): Promise<AgentMessage[]> {",
+                        ],
+                        ["in-memory Guide", "): Promise<InMemoryGuideResult> {"],
+                    ],
                 ],
+                [
+                    nativeBuilders,
+                    [["Pi Session admission", "}: BuildAgentSessionOptions): Promise<BuildAgentSessionResult> {"]],
+                ],
+                [claudeBackend, [["Claude CLI admission", "): Promise<ClaudeCliExecutionSession> {"]]],
             ])});
 plugin({ name: "count-core-model-sessions", setup(build) {
-    build.onLoad({ filter: /\/(hosted-session|session)\.ts$/ }, ({path}) => {
-        const signature = signatures.get(path);
-        if (!signature) return;
-        const source = readFileSync(path, "utf8");
-        if (!source.includes(signature)) throw new Error("Core turn monitor signature changed");
-        return { contents: 'import { appendFileSync as recordCoreTurn } from "node:fs";\n' + source.replace(signature, signature + ' recordCoreTurn(' + ${JSON.stringify(JSON.stringify(marker))} + ', "Core model session");'), loader: "ts" };
+    build.onLoad({ filter: /\/(?:packages\/session-runtime\/(?:hosted-session|native-agent-turns|claude-cli\/host)|src\/shared\/session\/session)\.ts$/ }, ({path}) => {
+        const probes = signatures.get(path);
+        let source = readFileSync(path, "utf8");
+        if (!probes) return { contents: source, loader: "ts" };
+        for (const [label, signature] of probes) {
+            if (!source.includes(signature)) throw new Error("Core turn monitor signature changed for " + label);
+            source = source.replace(signature, signature + ' recordCoreTurn(' + ${JSON.stringify(JSON.stringify(marker))} + ', ' + JSON.stringify(label + "\n") + ');');
+        }
+        return { contents: 'import { appendFileSync as recordCoreTurn } from "node:fs";\n' + source, loader: "ts" };
     });
 } });
 `,
@@ -253,7 +274,7 @@ plugin({ name: "count-core-model-sessions", setup(build) {
         assert(delivered.nextAction.kind === "delivered");
         assertEquals(result.workflow.nextAction.completionMode, delivered.nextAction.completionMode);
         assertEquals(result.workflow.nextAction.workRecord, delivered.nextAction.workRecord);
-        assertEquals(await readFile(marker, "utf8").catch(() => ""), "");
+        assertEquals(await readFile(marker, "utf8"), "");
         const records = await listWorkRecords(fixture.root);
         assertEquals(records.length, 1);
         const options = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };

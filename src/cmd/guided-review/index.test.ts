@@ -1,5 +1,7 @@
 import process from "node:process";
 import { test } from "node:test";
+import { realpath } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -7,6 +9,7 @@ import {
     type Message,
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { openFileSessionStore } from "../../shared/session/file-session-store.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -14,8 +17,9 @@ import {
     GUIDED_REVIEW_EVENT_PREFIX,
     parseGuidedReviewMetadataLine,
     parseGuidedReviewUsageEventLine,
+    type GuidedReviewUsage,
 } from "./protocol.ts";
-import { runGuidedReviewCommand } from "./index.ts";
+import { generateGuidedReview, runGuidedReviewCommand } from "./index.ts";
 
 interface DeferredSignal {
     promise: Promise<void>;
@@ -158,4 +162,98 @@ test("guided-review emits the exact runtime usage frame before completing and cl
             }
         },
     );
+});
+
+test("in-memory Guided Review resolves the native Guide and reports usage without opening a managed Session", async () => {
+    await withRuntimeCommandFixture("guided-review-in-memory-", async ({ projectRoot, setModelResponseFactory }) => {
+        const output = '{"title":"In-memory Guided Review"}';
+        const prompt = "Generate the fixture Guided Review.";
+        const observedPrompts: TranscriptContext["messages"][] = [];
+        setModelResponseFactory((context) => {
+            observedPrompts.push([...context.messages]);
+            return fauxAssistantMessage(fauxText(output));
+        });
+        const measuredOutputTokens: GuidedReviewUsage["outputTokens"][] = [];
+
+        const result = await generateGuidedReview(prompt, {
+            cwd: projectRoot,
+            inMemory: true,
+            onUsage: (usage) => {
+                measuredOutputTokens.push(usage.outputTokens);
+            },
+        });
+
+        assertEquals(observedPrompts.length, 1);
+        const messages = observedPrompts[0];
+        assertStringIncludes(
+            messages
+                .filter((message) => message.role === "user")
+                .map(messageToText)
+                .join("\n"),
+            prompt,
+        );
+        assertStringIncludes(
+            messages
+                .filter((message) => message.role === "system")
+                .map(messageToText)
+                .join("\n"),
+            "You are the Guide — the read-mostly answer and orientation specialist",
+        );
+        assertEquals(result.stdout, output);
+        assertEquals(result.provider, "runtime-command-fixture");
+        assertEquals(result.model, "fixture-model");
+        assertEquals(measuredOutputTokens, [estimateFauxTokens(output)]);
+        const store = openFileSessionStore();
+        try {
+            assertEquals(
+                store.listSessionProjects().some((project) => project.registeredRoot === projectRoot),
+                false,
+            );
+        } finally {
+            store.close();
+        }
+    });
+});
+
+test("the public native Agent turn entry leaves application Session builders unloaded", async () => {
+    const builderUrl = new URL("../../shared/session/session.ts", import.meta.url);
+    const builderPath = await realpath(builderUrl);
+    const cwd = fileURLToPath(new URL("../../../", import.meta.url));
+
+    const runProbe = (loadBuilder: boolean) =>
+        captureForegroundProcess(process.execPath, {
+            cwd,
+            args: [
+                "--no-env-file",
+                "--no-install",
+                "-e",
+                `import { plugin } from "bun";
+import { readFileSync, realpathSync, writeSync } from "node:fs";
+import process from "node:process";
+let loads = 0;
+plugin({
+    name: "count-application-session-loads",
+    setup(build) {
+        build.onLoad({ filter: /session[.]ts$/ }, ({ path }) => {
+            if (realpathSync(path) === ${JSON.stringify(builderPath)}) loads++;
+            return { contents: readFileSync(path, "utf8"), loader: "ts" };
+        });
+    },
+});
+process.on("exit", () => writeSync(1, String(loads)));
+const turns = await import("@runwield/session-runtime/host/native-agent-turns");
+if (typeof turns.runIsolatedAgentSession !== "function") throw new Error("Native turn host entry failed to load");
+if (${loadBuilder}) {
+    const builder = await import(${JSON.stringify(builderUrl.href)});
+    if (typeof builder.buildAgentSession !== "function") throw new Error("Application Session builder failed to load");
+}`,
+            ],
+        });
+
+    const [coldImport, positiveControl] = await Promise.all([runProbe(false), runProbe(true)]);
+    const decode = new TextDecoder();
+    assertEquals(coldImport.code, 0, decode.decode(coldImport.stderr));
+    assertEquals(decode.decode(coldImport.stdout), "0");
+    assertEquals(positiveControl.code, 0, decode.decode(positiveControl.stderr));
+    assertEquals(decode.decode(positiveControl.stdout), "1");
 });
