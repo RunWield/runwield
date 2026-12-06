@@ -287,6 +287,12 @@ test("branch preparation seeds missing Epic requirements even when no child draf
         await git(repo, ["commit", "-m", "existing child draft"]);
         await git(repo, ["switch", "main"]);
         await writePlan(repo, "epic", epicAttrs({ targetBranch: "epic/epic" }), "# Epic requirements\n");
+        await writePlan(
+            repo,
+            "epic/01-first",
+            childAttrs(1, { targetBranch: "epic/epic" }),
+            "# Same identified child\n",
+        );
         const result = await checkoutEpicBranches.prepare(repo, "epic");
         assert(result.kind === "ready");
         assertEquals(result.seededChildren, []);

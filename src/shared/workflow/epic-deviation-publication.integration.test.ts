@@ -1,6 +1,9 @@
+import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
+import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
+import { ok as assert } from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,6 +17,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { createEngineValidationArgs } from "./validation.ts";
+import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
 import { resolvePhaseContext } from "./validation-context.ts";
 import { runPublicationPhase } from "./validation-publication.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
@@ -132,3 +136,134 @@ test("publication repairs the Epic projection before each candidate checkpoint",
         }
     });
 });
+
+for (const [variant, branch] of [
+    ["remote spelling", "release"],
+    ["literal local branch", "origin/release"],
+] as const) {
+    test(`retained repair delivery uses the ${variant} of the Epic target and stores its QA`, async () => {
+        const projectRoot = await makeRepo();
+        const hostedSession = new HostedSession({ id: `retained-repair-${variant}`, cwd: projectRoot });
+        try {
+            await withRetainedPlanFixture(projectRoot, async () => {
+                const base = await git(projectRoot, ["rev-parse", "HEAD"]);
+                await git(projectRoot, ["branch", branch]);
+                if (branch === "origin/release") await git(projectRoot, ["branch", "release"]);
+                await seedPlan(projectRoot, "epic", "# Qualified Epic", {
+                    classification: "PROJECT",
+                    type: "epic",
+                    planId: "qualified-epic",
+                    status: "implemented",
+                    targetBranch: "origin/release",
+                });
+                const repair = await checkoutEpicDecomposition.writeRepairDraft(projectRoot, "epic", {
+                    branch,
+                    commit: base,
+                    reportPath: "QA.md",
+                    findingsMarkdown: "Correct the integration problem.",
+                    findingCount: 1,
+                    observedChildren: [],
+                });
+                assert(repair.attrs.planId);
+                assertEquals(repair.attrs.inheritEpicTargetBranch, undefined);
+                assertEquals(repair.attrs.targetBranch, branch);
+                assertEquals(repair.branch?.kind, "ready");
+                if (branch === "origin/release") {
+                    const [separate] = await checkoutEpicDecomposition.materializeDrafts(projectRoot, "epic", [
+                        {
+                            title: "Separate release",
+                            summary: "Deliver to a different target branch",
+                            affectedPaths: [],
+                            dependencies: [],
+                            content: "# Separate release",
+                            targetBranch: "release",
+                        },
+                    ]);
+                    assertEquals(separate.metadata.inheritEpicTargetBranch, false);
+                }
+                const planning = await checkoutPlanning.prepareSession({ projectRoot, planName: repair.name });
+                await recordPlanEvent({
+                    cwd: planning.documentRoot,
+                    planName: repair.name,
+                    event: "review_approved",
+                    currentStatus: "draft",
+                });
+                await recordPlanEvent({
+                    cwd: planning.documentRoot,
+                    planName: repair.name,
+                    event: "readiness_passed",
+                    currentStatus: "approved",
+                });
+                const workflow = await startActiveExecutionWorkflow({
+                    cwd: projectRoot,
+                    planName: repair.name,
+                    expectedPlanId: repair.attrs.planId,
+                    hostedSession,
+                    ports: createExecutionStartPorts(),
+                });
+                const executionCwd = workflow.executionCwd;
+                assert(executionCwd);
+                assertEquals(workflow.worktreeBaseBranch, branch);
+                const child = await checkoutPlanDocuments.open(executionCwd).load(repair.name);
+                assert(child);
+                assertEquals(child.attrs.planId, repair.attrs.planId);
+                await seedPlan(
+                    executionCwd,
+                    repair.name,
+                    child.body,
+                    { ...child.attrs, status: "reviewed" },
+                    {
+                        expectedRevision: child.revision,
+                    },
+                );
+                await writeFile(join(executionCwd, "repair.txt"), "Qualified delivery.\n");
+                let qaCalls = 0;
+                const args = createEngineValidationArgs({
+                    hostedSession,
+                    planName: repair.name,
+                    planContent: child.markdown,
+                    triageMeta: child.attrs,
+                    git: createGitPort(),
+                    localCI: { run: () => Promise.reject(new Error("Publication must not run CI")) },
+                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
+                    semanticReviewPort: {
+                        runIsolatedAgentSession: async (options) => {
+                            qaCalls++;
+                            await executeWorkflowTestTools(options, [
+                                {
+                                    name: "qa_checklist_generated",
+                                    arguments: {
+                                        checklistMarkdown: `Manual verification steps for ${repair.name}\n\n- [ ] Verify the qualified repair.`,
+                                    },
+                                },
+                            ]);
+                            return [];
+                        },
+                    },
+                });
+                const phase = await resolvePhaseContext(args);
+                assert(phase.kind === "ok");
+                const outcome = await runPublicationPhase(args, phase.context, {
+                    humanReviewMode: "none",
+                    humanReviewDecision: "not_required",
+                    humanReviewedAt: null,
+                });
+                assertEquals(outcome.result.kind, "verified", JSON.stringify(outcome));
+                assertEquals(qaCalls, 1);
+                assertStringIncludes(
+                    await git(projectRoot, ["show", `refs/heads/${branch}:docs/plans/epic/manual-qa.md`]),
+                    "Verify the qualified repair.",
+                );
+                assertStringIncludes(
+                    await git(projectRoot, ["show", `refs/heads/${branch}:repair.txt`]),
+                    "Qualified delivery.",
+                );
+                if (branch === "origin/release")
+                    assertEquals(await git(projectRoot, ["rev-parse", "refs/heads/release"]), base);
+            });
+        } finally {
+            hostedSession.dispose();
+            await rm(projectRoot, { recursive: true, force: true });
+        }
+    });
+}

@@ -1,6 +1,9 @@
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
+import { isNonterminalWorktreeStatus } from "@runwield/project-runtime/registry-inspection";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstream";
+import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { projects } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -10,13 +13,26 @@ import {
     canonicalizeStoredPlanName,
     isEpicArtifactPlanName,
     isHiddenPlanName,
+    isPlannedChangeClassification,
+    isProjectPlan,
     parsePlanFrontMatter,
+    parsePlanTextStrict,
     PlanFrontMatterParseError,
     PLANS_DIR_NAME,
 } from "./format.ts";
-import type { PlanDocumentDiagnostic } from "./project-plan-catalog.ts";
-import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
-import { listControllerDocumentWorktrees } from "./workflow-controller.ts";
+import type { LoadedPlan, PlanDocumentDiagnostic } from "./project-plan-catalog.ts";
+import { PlanAccessMismatchError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
+import { listControllerDocumentWorktrees, type ControllerDocumentWorktree } from "./workflow-controller.ts";
+
+/** A verified branch owns the member name while its active worktree owns the document. */
+export function registeredEpicMemberName(
+    entry: ControllerDocumentWorktree,
+    publishedNames: ReadonlyMap<string, string>,
+): string | undefined {
+    const published = entry.planId && publishedNames.get(entry.planId);
+    if (!published || published === entry.planName) return entry.planName;
+    if (entry.status !== "planning" && isNonterminalWorktreeStatus(entry.status)) return published;
+}
 
 async function readSelectedPlan(cwd: string, name: string) {
     return await loadPlan(cwd, `${PLANS_DIR_NAME}/${name}.md`);
@@ -77,11 +93,7 @@ async function cachedTargetRemote(projectRoot: string, branch: string): Promise<
 
 /** Read only locally available target evidence. */
 export async function resolveExistingTargetSnapshot(projectRoot: string, targetBranch: string) {
-    const target = targetBranch.trim();
-    if (!target || target === "HEAD" || target.startsWith("refs/")) {
-        throw new Error(`Invalid target branch name: ${targetBranch}`);
-    }
-    const branch = target.startsWith("origin/") ? target.slice("origin/".length) : target;
+    const branch = await resolveTargetBranchName(projectRoot, targetBranch);
     const remote = await cachedTargetRemote(projectRoot, branch);
     const remoteRef = remote ? `refs/remotes/${remote}/${branch}` : "";
     const baseRef =
@@ -95,9 +107,9 @@ export async function resolveExistingTargetSnapshot(projectRoot: string, targetB
     return { baseRef: commit, baseBranch: branch, targetRef: baseRef };
 }
 
-/** Only the primary checkout on the named target can supply unpublished family edits. */
-export async function isPrimaryTargetCheckout(projectRoot: string, targetBranch: string): Promise<boolean> {
-    const branch = targetBranch.trim().replace(/^origin\//, "");
+/** Whether this checkout is currently on the resolved target branch. */
+export async function isCheckoutOnTargetBranch(projectRoot: string, targetBranch: string): Promise<boolean> {
+    const branch = await resolveTargetBranchName(projectRoot, targetBranch);
     const current = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
@@ -105,6 +117,8 @@ export async function isPrimaryTargetCheckout(projectRoot: string, targetBranch:
     });
     return current.success && new TextDecoder().decode(current.stdout).trim() === `refs/heads/${branch}`;
 }
+
+export { isCheckoutOnTargetBranch as isPrimaryTargetCheckout };
 
 export async function readTargetPlanMarkdown(projectRoot: string, planName: string, baseRef: string) {
     const relativePath = `docs/plans/${planName}.md`;
@@ -123,6 +137,66 @@ export async function readTargetPlanMarkdown(projectRoot: string, planName: stri
         relativePath,
         markdown: new TextDecoder().decode(result.stdout),
     };
+}
+
+export interface RetainedEpicBranchSource {
+    documentRoot: string;
+    plan: Pick<LoadedPlan, "attrs" | "body" | "markdown">;
+    targetCommit?: string;
+}
+
+interface AuthoredEpicMetadata {
+    createdAt?: string | Date;
+}
+
+function authoredCreationTime(markdown: string): string | undefined {
+    const value = extractYaml<AuthoredEpicMetadata>(markdown).attrs?.createdAt;
+    if (value instanceof Date) return value.toISOString();
+    if (typeof value === "string" && value.trim()) return value;
+}
+
+/** A legacy anonymous branch Epic requires a matching committed authoring generation in its owning checkout. */
+export async function retainedEpicBranchOwnership(
+    source: RetainedEpicBranchSource,
+    name: string,
+    destinationMarkdown: string | undefined,
+    destinationCommit: string,
+): Promise<boolean> {
+    if (destinationMarkdown === undefined) return false;
+    try {
+        const published = await parsePlanTextStrict(destinationMarkdown, name);
+        if (published.kind !== "loaded" || !isProjectPlan(published.attrs)) return false;
+        const { plan, documentRoot } = source;
+        if (published.attrs.planId) return published.attrs.planId === plan.attrs.planId;
+
+        const sourceCommit = (await runGit(documentRoot, ["rev-parse", "HEAD^{commit}"])).trim();
+        const ancestry = await captureForegroundProcess("git", {
+            cwd: documentRoot,
+            env: { GIT_NO_LAZY_FETCH: "1" },
+            args: ["merge-base", "--all", sourceCommit, destinationCommit],
+        });
+        if (!ancestry.success) return false;
+        const bases = new TextDecoder().decode(ancestry.stdout).trim().split("\n");
+        if (bases.length !== 1) return false;
+        const committed = await readTargetPlanMarkdown(documentRoot, name, bases[0]);
+        if (!committed) return false;
+        const baseline = await parsePlanTextStrict(committed.markdown, committed.relativePath);
+        if (baseline.kind !== "loaded") return false;
+        if (!isProjectPlan(baseline.attrs)) return false;
+        const createdAt = authoredCreationTime(committed.markdown);
+        if (
+            !createdAt ||
+            authoredCreationTime(plan.markdown) !== createdAt ||
+            authoredCreationTime(destinationMarkdown) !== createdAt ||
+            !baseline.body.trim() ||
+            published.body !== baseline.body
+        )
+            return false;
+        return baseline.attrs.planId ? baseline.attrs.planId === plan.attrs.planId : baseline.body === plan.body;
+    } catch (error) {
+        if (error instanceof TargetBranchSnapshotUnavailableError) return false;
+        throw error;
+    }
 }
 
 /** Read the exact Plan paths and blobs listed by a local Git snapshot. */
@@ -200,13 +274,33 @@ export async function loadTargetPlan(projectRoot: string, planName: string, base
     return plan;
 }
 
+/** A retained child can use its own Plan on a target with no copy or the same stable identity. */
+export function assertIndependentTargetPlan(
+    name: string,
+    expectedPlanId: PlanFrontMatterWithCustomFields["planId"],
+    committed: Awaited<ReturnType<typeof loadTargetPlan>>,
+) {
+    if (committed && (!expectedPlanId || committed.attrs.planId !== expectedPlanId)) {
+        throw new Error(`Target Plan ${name} has a different or unverified Plan ID. Your files were not changed.`);
+    }
+}
+
+/** Validate a retained child's identity against the immutable code baseline of its selected target. */
+export async function resolveIndependentExecutionBase(
+    projectRoot: string,
+    name: string,
+    planId: string,
+    baseRef: string,
+): Promise<string> {
+    const commit = (await runGit(projectRoot, ["rev-parse", `${baseRef}^{commit}`])).trim();
+    assertIndependentTargetPlan(name, planId, await loadTargetPlan(projectRoot, name, commit));
+    return commit;
+}
+
 export async function findTargetBranchPlan(cwd: string, targetBranch: string, planName: string) {
     const projectRoot = projects.checkout.primaryRoot(cwd);
-    const branch = targetBranch.trim().replace(/^origin\//, "");
-    if (!branch || branch === "HEAD" || branch.startsWith("refs/")) {
-        throw new Error(`Invalid target branch name: ${targetBranch}`);
-    }
-    if (await isPrimaryTargetCheckout(projectRoot, targetBranch)) {
+    const branch = await resolveTargetBranchName(projectRoot, targetBranch);
+    if (await isCheckoutOnTargetBranch(projectRoot, branch)) {
         return await readSelectedPlan(projectRoot, canonicalizeStoredPlanName(planName).name);
     }
     // Lookup uses the known snapshot. Only session preparation fetches into project refs.
@@ -225,7 +319,7 @@ export async function inspectTargetBranchPlansByParent(cwd: string, targetBranch
     return await withProjectRuntimeReadScope(async () => {
         const projectRoot = projects.checkout.primaryRoot(cwd);
         const target = await resolveExistingTargetSnapshot(projectRoot, targetBranch);
-        return await readTargetChildren(projectRoot, target.baseRef, parentPlanName);
+        return await readTargetChildrenAtCommit(projectRoot, target.baseRef, parentPlanName);
     });
 }
 
@@ -235,14 +329,16 @@ function isActivePlanPath(path: string): boolean {
     return !isHiddenPlanName(name) && !isEpicArtifactPlanName(name);
 }
 
-async function readTargetChildren(projectRoot: string, ref: string, parentPlanName: string) {
+export async function readTargetChildrenAtCommit(projectRoot: string, ref: string, parentPlanName: string) {
     const parentName = canonicalizeStoredPlanName(parentPlanName).name;
     const children: Array<{ name: string; path: string; attrs: PlanFrontMatterWithCustomFields }> = [];
+    const names = new Map<string, string>();
     const sources = await readTargetPlanMarkdowns(projectRoot, ref);
     for (const [relativePath, markdown] of sources) {
         const planName = relativePath.slice("docs/plans/".length, -".md".length);
         const parsed = parsePlanFrontMatter(markdown);
         if (parsed.attrs.parentPlan !== parentName) continue;
+        recordPublishedChildName(names, planName, parsed.attrs);
         const path = `${ref}:${relativePath}`;
         const inspected = await inspectPlanTextStrict(
             markdown,
@@ -257,6 +353,53 @@ async function readTargetChildren(projectRoot: string, ref: string, parentPlanNa
 
 export async function findTargetBranchPlansByParent(cwd: string, targetBranch: string, parentPlanName: string) {
     return (await readTargetBranchPlansByParent(cwd, targetBranch, parentPlanName)).plans;
+}
+
+/** Observe the pinned target and the checked-out paths whose owner cannot be proved. */
+export async function readRetainedEpicTarget(
+    cwd: string,
+    targetBranch: string,
+    parentPlanName: string,
+    epic: RetainedEpicBranchSource,
+) {
+    return await readTargetBranchPlansByParent(cwd, targetBranch, parentPlanName, undefined, false, false, epic);
+}
+
+function publishedEpicChildNames(sources: Map<string, string>, parentName: string): Map<string, string> {
+    const names = new Map<string, string>();
+    for (const [path, markdown] of sources) {
+        const attrs = parsePlanFrontMatter(markdown).attrs;
+        if (attrs.parentPlan !== parentName) continue;
+        const name = path.slice(PLANS_DIR_NAME.length + 1, -".md".length);
+        recordPublishedChildName(names, name, attrs);
+    }
+    return names;
+}
+
+function recordPublishedChildName(
+    names: Map<string, string>,
+    name: string,
+    attrs: PlanFrontMatterWithCustomFields,
+): void {
+    if (!isPlannedChangeClassification(attrs.classification) || !attrs.planId) return;
+    const existing = names.get(attrs.planId);
+    if (existing)
+        throw new PlanAccessMismatchError(
+            `Published Epic children ${existing} and ${name} have the same Plan ID. Your files are unchanged.`,
+        );
+    names.set(attrs.planId, name);
+}
+
+/** Resolve published child names only after proving ownership of the pinned Epic document. */
+export async function readPublishedEpicChildNames(
+    projectRoot: string,
+    parentName: string,
+    committedRef: string,
+    epic: RetainedEpicBranchSource,
+): Promise<Map<string, string> | null> {
+    const parent = await readTargetPlanMarkdown(projectRoot, parentName, committedRef);
+    if (!(await retainedEpicBranchOwnership(epic, parentName, parent?.markdown, committedRef))) return null;
+    return publishedEpicChildNames(await readTargetPlanMarkdowns(projectRoot, committedRef), parentName);
 }
 
 export async function findTargetBranchPlansForAction(cwd: string, targetBranch: string, parentPlanName: string) {
@@ -275,35 +418,85 @@ export async function readTargetBranchPlansByParent(
     preparedTarget?: Awaited<ReturnType<typeof resolveExistingTargetSnapshot>>,
     display = false,
     forAction = false,
+    epic?: RetainedEpicBranchSource,
 ) {
     const projectRoot = projects.checkout.primaryRoot(cwd);
-    const localTarget = await isPrimaryTargetCheckout(projectRoot, targetBranch);
-    const target = localTarget
-        ? null
-        : preparedTarget || (await resolveExistingTargetSnapshot(projectRoot, targetBranch));
+    const selectedCheckout = epic?.documentRoot ?? projectRoot;
+    const localTarget = epic?.targetCommit
+        ? undefined
+        : (await isCheckoutOnTargetBranch(selectedCheckout, targetBranch))
+          ? selectedCheckout
+          : selectedCheckout !== projectRoot && (await isCheckoutOnTargetBranch(projectRoot, targetBranch))
+            ? projectRoot
+            : undefined;
+    const target =
+        localTarget || epic?.targetCommit
+            ? null
+            : preparedTarget || (await resolveExistingTargetSnapshot(projectRoot, targetBranch));
     const parentName = canonicalizeStoredPlanName(parentPlanName).name;
     const children = new Map<string, { name: string; path: string; attrs: PlanFrontMatterWithCustomFields }>();
     const diagnostics = new Map<string, PlanDocumentDiagnostic>();
-    const sources = new Map<string, string>();
+    let sources = new Map<string, string>();
+    let committedRef = epic?.targetCommit ?? target?.baseRef;
+    let targetOwned: boolean | undefined;
+    let committedTarget: string | undefined;
+    const unverifiedCheckoutNames = new Set<string>();
+    const exactCommittedChildren = new Set<string>();
+    let committedSources: Map<string, string> | undefined;
+    const occupiedTargetPlans = new Map<string, string>();
+    let publishedNamesById = new Map<string, string>();
+    if (epic) {
+        committedRef ??= (await runGit(localTarget ?? projectRoot, ["rev-parse", "HEAD^{commit}"])).trim();
+        committedTarget = committedRef;
+        const parent = await readTargetPlanMarkdown(projectRoot, parentName, committedRef);
+        const ownsTarget = await retainedEpicBranchOwnership(epic, parentName, parent?.markdown, committedRef);
+        targetOwned = ownsTarget;
+        committedSources = await readTargetPlanMarkdowns(projectRoot, committedRef, forAction);
+        for (const [path, markdown] of committedSources) {
+            const name = path.slice(PLANS_DIR_NAME.length + 1, -".md".length);
+            occupiedTargetPlans.set(name, markdown);
+            if (!ownsTarget && localTarget === cwd) unverifiedCheckoutNames.add(name);
+        }
+        if (ownsTarget) publishedNamesById = publishedEpicChildNames(committedSources, parentName);
+        if (!ownsTarget) {
+            return {
+                plans: [],
+                diagnostics: [],
+                unverifiedCheckoutNames,
+                exactCommittedChildren,
+                occupiedTargetPlans,
+                publishedNamesById,
+                targetOwned,
+                committedTarget,
+                targetEpicMissing: !parent,
+            };
+        }
+    }
     if (localTarget) {
-        const listed = await runGit(projectRoot, [
+        const listed = await runGit(localTarget, [
             "ls-files",
             "-z",
             "--cached",
             "--others",
             "--exclude-standard",
             "--",
-            "docs/plans",
+            PLANS_DIR_NAME,
         ]);
         for (const relativePath of new Set(listed.split("\0").filter(isActivePlanPath))) {
-            if (await pathExists(join(projectRoot, relativePath))) {
-                sources.set(relativePath, await fsReadFile(join(projectRoot, relativePath), "utf8"));
+            if (await pathExists(join(localTarget, relativePath))) {
+                sources.set(relativePath, await fsReadFile(join(localTarget, relativePath), "utf8"));
             }
         }
-    } else if (target) {
-        for (const [path, markdown] of await readTargetPlanMarkdowns(projectRoot, target.baseRef, forAction)) {
-            sources.set(path, markdown);
+        if (epic && committedRef) {
+            const parent = sources.get(`${PLANS_DIR_NAME}/${parentName}.md`);
+            if (!(await retainedEpicBranchOwnership(epic, parentName, parent, committedRef))) {
+                sources = committedSources ?? (await readTargetPlanMarkdowns(projectRoot, committedRef, forAction));
+            } else {
+                committedRef = undefined;
+            }
         }
+    } else if (committedRef) {
+        sources = committedSources ?? (await readTargetPlanMarkdowns(projectRoot, committedRef, forAction));
     }
     for (const [relativePath, markdown] of sources) {
         const planName = relativePath.slice("docs/plans/".length, -".md".length);
@@ -314,22 +507,25 @@ export async function readTargetBranchPlansByParent(
             if (!display) throw error;
             diagnostics.set(planName, {
                 name: planName,
-                path: target ? `${target.baseRef}:${relativePath}` : join(projectRoot, relativePath),
+                path: committedRef ? `${committedRef}:${relativePath}` : join(localTarget ?? projectRoot, relativePath),
                 kind: "malformed",
                 message: error instanceof Error ? error.message : String(error),
             });
             continue;
         }
         if (parsed.attrs.parentPlan !== parentName) continue;
+        if (committedSources?.get(relativePath) === markdown) exactCommittedChildren.add(planName);
         children.set(planName, {
             name: planName,
-            path: target ? `${target.baseRef}:${relativePath}` : join(projectRoot, relativePath),
+            path: committedRef ? `${committedRef}:${relativePath}` : join(localTarget ?? projectRoot, relativePath),
             attrs: parsed.attrs,
         });
     }
     for (const entry of await listControllerDocumentWorktrees(projectRoot)) {
         if (entry.documentUnavailable) continue;
-        const targetPlan = children.get(entry.planName);
+        const name = registeredEpicMemberName(entry, publishedNamesById);
+        if (!name) continue;
+        const targetPlan = children.get(name);
         let plan;
         try {
             plan = await readSelectedPlan(entry.path, entry.planName);
@@ -354,12 +550,24 @@ export async function readTargetBranchPlansByParent(
         // The branch owns membership and names; a saved planning checkout cannot restore a removed child.
         if (!targetPlan && entry.status === "planning") continue;
         if (targetPlan?.attrs.planId && entry.planId && targetPlan.attrs.planId !== entry.planId) {
-            throw new Error(`Registered Plan ${entry.planName} does not match the target Plan ID.`);
+            throw new PlanAccessMismatchError(`Registered Plan ${entry.planName} does not match the target Plan ID.`);
         }
         if (entry.planId && plan.attrs.planId && entry.planId !== plan.attrs.planId) {
-            throw new Error(`Registered Plan ${entry.planName} contains a different Plan ID.`);
+            throw new PlanAccessMismatchError(`Registered Plan ${entry.planName} contains a different Plan ID.`);
         }
-        children.set(entry.planName, { name: entry.planName, path: plan.path, attrs: plan.attrs });
+        if (name !== entry.planName && (!targetPlan || plan.attrs.planId !== entry.planId)) continue;
+        exactCommittedChildren.delete(name);
+        children.set(name, { name, path: plan.path, attrs: plan.attrs });
     }
-    return { plans: [...children.values()], diagnostics: [...diagnostics.values()] };
+    return {
+        plans: [...children.values()],
+        diagnostics: [...diagnostics.values()],
+        unverifiedCheckoutNames,
+        exactCommittedChildren,
+        occupiedTargetPlans,
+        publishedNamesById,
+        targetOwned,
+        committedTarget,
+        targetEpicMissing: false,
+    };
 }

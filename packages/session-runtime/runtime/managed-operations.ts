@@ -548,7 +548,12 @@ export class RuntimeManagedOperations {
                               ? `${persistedManual.provider}/${persistedManual.model}`
                               : persistedManual.model
                           : resolvePersistedResumeModel(manager));
-                const configuration = await resolvePersistedRootConfiguration(agentName, manager, session.cwd);
+                const configuration = await resolvePersistedRootConfiguration(
+                    agentName,
+                    manager,
+                    session.cwd,
+                    session.getManagedMetadata()?.projectId,
+                );
                 await this.settings.activateSessionAgent(session, {
                     ...configuration,
                     agentName,
@@ -836,6 +841,7 @@ export class RuntimeManagedOperations {
                     agentName,
                     sessionManager,
                     hostedSession.cwd,
+                    hostedSession.getManagedMetadata()?.projectId,
                 );
                 await this.settings.activateSessionAgent(hostedSession, {
                     ...persistedRootConfiguration,

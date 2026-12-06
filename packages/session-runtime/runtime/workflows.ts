@@ -1031,7 +1031,7 @@ ${outcome.feedback || ""}`,
             "runSlicerAgent",
             options,
             async () => {
-                const { runSlicerAgent } = await import("../../../src/shared/workflow/workflow-slicer.ts");
+                const { runSlicerAgent } = await import("../slicer.ts");
                 const manager = session.getRootSessionManager();
                 const result = await runSlicerAgent({
                     ...options,

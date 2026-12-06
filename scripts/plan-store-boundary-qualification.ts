@@ -420,6 +420,7 @@ export const PLAN_TEST_SUPPORT = new Set([
     "src/shared/testing/ready-plan-fixture.ts",
     "src/shared/testing/retained-plan-fixture.ts",
     "src/shared/workflow/epic-integration-test-fixture.ts",
+    "src/shared/workflow/workflow-slicer-test-fixture.ts",
     "src/shared/workflow/testing/controller-process-reader.ts",
     "src/shared/workflow/testing/package-publication-boundaries.ts",
     "src/shared/workflow/testing/package-publication-fixture.ts",

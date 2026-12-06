@@ -76,3 +76,8 @@ The `PlanExecutionReservation` request and `FrozenPlanExecutionDocuments` result
 carries the existing attempt binding. Transitions that still require evidence and conflicting ownership surface
 as errors. Passive Plan reads continue to use `checkoutPlanLocations.inspect` or the checkout document catalog.
 Preparing controller and publication facts leaves planning checkout creation to [checkout planning](checkout-planning.md).
+
+`prepareSelectedDependencies(projectRoot, parentPlan, dependencies)` resolves the supplied dependencies against
+the admitted family. It refreshes workflow and publication evidence only for matching Plans still awaiting
+verification, then returns the current dependency states in input order. Missing dependencies are reported without
+preparation. Conflicting family ownership stops the lookup.

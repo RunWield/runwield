@@ -136,6 +136,18 @@ const retainedPlanningFixtureTests = new Set([
     "src/shared/workflow/epic-branch-planning.integration.test.ts",
     "src/shared/workflow/planning-worktree.test.ts",
 ]);
+const checkoutEpicDecomposition = "packages/plans/checkout-epic-decomposition.ts";
+const decompositionChildren = "packages/plans/decomposition-children.ts";
+const retiredDecompositionMembers = new Set([
+    "authorPackageChildren",
+    "finalizePlanDecomposition",
+    "MaterializePlanChildrenOptions",
+    "materializePlanChildren",
+    "materializeSlicerDraft",
+    "resolveChildPlanNames",
+    "saveChildFeaturePlans",
+]);
+const retiredEpicDecomposition = new Set(["src/plan-store/children.ts", "src/plan-store/decomposition.ts"]);
 const checkoutPlanning = "packages/plans/checkout-planning.ts";
 const planningSiblingScopes = "packages/plans/planning-sibling-scopes.ts";
 const retiredSiblingScopeMembers = new Set([
@@ -384,17 +396,16 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
     },
     [checkoutPlanWrites]: {
+        [decompositionChildren]: ["inspectWritableCheckoutPlan", "planIssueMessage", "saveRetainedCheckoutPlan"],
         [recordingBacklink]: ["updateArchivedPlanFrontMatter", "updatePlanFrontMatter"],
         [checkoutArchiveOperations]: ["prepareControllerMetadata"],
         [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision", "PlanIdentityPrecondition"],
         [reviewDisplay]: ["PlanIdentityPrecondition"],
         [sequenceReviewDisplay]: ["PlanIdentityPrecondition"],
         "src/plan-store.ts": [
-            "inspectWritableCheckoutPlan",
             "saveRestoredPlan",
             "saveRetainedCheckoutPlan",
             "saveRetainedCheckoutBodyById",
-            "planIssueMessage",
             "prepareControllerMetadata",
             "prepareStoredPlan",
             "writePlanMarkdownWithRevision",
@@ -418,7 +429,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writePlanMarkdownWithRevisionLocked",
         ],
         [approvalReadiness]: ["updateRetainedPlanFrontMatter"],
-        "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
+        [checkoutEpicBranches]: ["updateRetainedPlanFrontMatter"],
+        [checkoutPlanning]: ["updateRetainedPlanFrontMatter"],
         [checkoutPlanUpdates]: ["assertDefinitionChanges", "savePlanProse", "updatePlanFrontMatter"],
         [checkoutPlanSubmission]: ["saveCheckoutSubmissionDefinition"],
         [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
@@ -433,6 +445,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
     },
     [checkoutMarkdown]: {
+        [checkoutEpicDecomposition]: ["readExactRetainedPlanMarkdown", "writeExactRetainedPlanMarkdown"],
         [workRecordBackfill]: ["readExactRetainedPlanMarkdown"],
         [checkoutArchiveOperations]: ["readExactRetainedPlanMarkdown"],
         [checkoutExecutionDocuments]: ["writeObservedCheckoutMarkdown"],
@@ -445,6 +458,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writeRetainedPlanMarkdown",
         ],
         [checkoutPlanRead]: ["readCheckoutMarkdown", "CheckoutReadIssue"],
+        [checkoutWorkflowPreparation]: ["readExactRetainedPlanMarkdown"],
         "packages/plans/checkout-rollback.ts": [
             "getRecordedPlanWriteRevision",
             "getRecordedPlanWriteFrontMatterRevision",
@@ -471,6 +485,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutDocumentCatalog]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
     },
     [projectPlanCatalog]: {
+        [decompositionChildren]: ["listPlans"],
         "packages/plans/planning-source.ts": ["isPrimaryTargetCheckout", "loadTargetPlan"],
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
         [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
@@ -479,8 +494,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [planningTarget]: ["isPrimaryTargetCheckout", "readTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
         [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
-        "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
-        "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
         "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
         "src/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
         "src/plan-store-display-catalog.test.ts": [
@@ -573,10 +586,22 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
     },
     [epicBranch]: {
+        [decompositionChildren]: ["defaultEpicBranchName", "sameEpicTarget"],
         [activePlanCatalog]: ["readLegacyEpicBranch"],
-        [retainedPlanLocation]: ["readLegacyEpicBranch"],
-        "src/cmd/load-plan/plan-epic-flow.ts": ["defaultEpicBranchName", "readLegacyEpicBranch"],
-        [checkoutEpicBranches]: ["defaultEpicBranchName", "epicTargetBranch", "isProjectEpic", "isSequenceEpic"],
+        [retainedPlanLocation]: [
+            "defaultEpicBranchName",
+            "epicTargetBranch",
+            "isProjectEpic",
+            "readLegacyEpicBranch",
+            "sameEpicTarget",
+        ],
+        [checkoutEpicBranches]: [
+            "defaultEpicBranchName",
+            "epicTargetBranch",
+            "isProjectEpic",
+            "isSequenceEpic",
+            "sameEpicTarget",
+        ],
         "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
@@ -649,7 +674,6 @@ const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
 };
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
-    "src/plan-store/decomposition.ts": ["runEpicDecompositionFinalizeTransition"],
     "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
     "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
@@ -666,7 +690,6 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
         "TransitionResult",
     ],
     "src/shared/workflow/workflow-transition-attribution.test.ts": [
-        "runEpicDecompositionFinalizeTransition",
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
     ],
@@ -679,6 +702,7 @@ const privateMembers = new Set([
     checkoutTransitionQualification,
     transitionJournalAccess,
     "packages/plans/checkout-transitions.ts",
+    checkoutEpicBranches,
     "packages/plans/checkout-completion-family.ts",
     "packages/plans/checkout-lifecycle-events.ts",
     "packages/plans/checkout-recovery.ts",
@@ -711,6 +735,8 @@ const privateMembers = new Set([
     checkoutPlanLocations,
     checkoutWorkflowPreparation,
     checkoutPlanning,
+    checkoutEpicDecomposition,
+    decompositionChildren,
     ...privatePlanningPreparation,
     checkoutPlanUpdates,
     planSessionArtifacts,
@@ -782,11 +808,11 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
     },
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
+    [decompositionChildren]: ["authoredPackageDefinition"],
     [checkoutPlanWrites]: ["saveLocalPlan"],
     [checkoutPlanStore]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
-    "src/plan-store/children.ts": ["authoredPackageDefinition"],
     "src/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
     "src/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
     "src/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
@@ -800,6 +826,7 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutEpicDecomposition]: ["inspectLocalHomeStore", "withLocalProjectAction"],
     [checkoutPublication]: ["readLocalHomeStore"],
     [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
@@ -814,9 +841,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
     [checkoutArchiveOperations]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     [workflowEpicArtifacts]: ["inspectLocalHomeStore"],
-    "src/plan-store/children.ts": ["withLocalProjectAction"],
     "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
     [planMaintenance]: ["withLocalProjectAction", "readLocalHomeStore"],
     "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
@@ -1738,6 +1763,22 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (
+            retiredEpicDecomposition.has(target) ||
+            ([publicSurface, "src/plan-store.ts", "src/shared/workflow/workflow.ts"].includes(target) &&
+                importsNamedMember(node, retiredDecompositionMembers)) ||
+            (target === decompositionChildren && file !== checkoutEpicDecomposition) ||
+            (target === checkoutEpicDecomposition &&
+                (specifier !== "@runwield/plans/checkout-epic-decomposition" ||
+                    !isAllowedNamedImport(node, ["checkoutEpicDecomposition", "EpicDecompositionIdentity"])))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Import Epic draft materialization and finalization directly from the Plans entry point.",
+            });
+            return;
+        }
+        if (
             target === checkoutPlanning ||
             privatePlanningPreparation.includes(target) ||
             retiredPlanningPreparation.has(target) ||
@@ -2081,6 +2122,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== publicSurface &&
             target !== projectStoreSurface &&
             !(target === workRecordIndex && specifier === "@runwield/plans/work-record-index") &&
+            target !== checkoutEpicDecomposition &&
+            !(
+                target === checkoutEpicBranches &&
+                specifier === "@runwield/plans/checkout-epic-branches" &&
+                isAllowedNamedImport(node, ["checkoutEpicBranches"])
+            ) &&
             target !== publicationCopiesSurface &&
             target !== workflowObservations &&
             target !== publishedSources &&

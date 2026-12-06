@@ -235,7 +235,7 @@ async function inspectCommitAncestry(
 async function inspectUpstreamCommit(
     checkout: string,
     upstream: PublicationUpstream,
-    commit: string,
+    commits: readonly string[],
 ): Promise<TargetCommitObservation> {
     const target = `refs/heads/${upstream.branch}`;
     const root = (await runGit(checkout, ["rev-parse", "--show-toplevel"], observationEnvironment)).replace(
@@ -262,10 +262,19 @@ async function inspectUpstreamCommit(
         );
         if (fetched.code !== 0)
             return { kind: "unavailable", reason: "Git could not fetch the configured remote publication target." };
-        return await inspectCommitAtRef(inspection, "FETCH_HEAD", commit);
+        const head = (await runGit(inspection, ["rev-parse", "FETCH_HEAD^{commit}"], observationEnvironment)).trim();
+        return await inspectCommitClaims(inspection, head, commits);
     } finally {
         await rm(inspection, { recursive: true, force: true }).catch(() => {});
     }
+}
+
+async function inspectCommitClaims(checkout: string, head: string, commits: readonly string[]) {
+    for (const commit of commits) {
+        const result = await inspectCommitAncestry(checkout, head, commit);
+        if (result.kind !== "contained") return result;
+    }
+    return { kind: "contained" } as const;
 }
 
 async function localTargetIsAbsent(checkout: string, target: string): Promise<boolean> {
@@ -298,15 +307,27 @@ export async function inspectTargetCommit(
     targetBranch: string,
     commit: string,
 ): Promise<TargetCommitObservation> {
-    if (!fullCommitId.test(commit))
+    return await inspectTargetCommits(checkout, targetBranch, [commit]);
+}
+
+/** Check every claimed commit against one observation of the configured target. */
+export async function inspectTargetCommits(
+    checkout: string,
+    targetBranch: string,
+    commits: readonly string[],
+): Promise<TargetCommitObservation> {
+    if (!commits.length || commits.some((commit) => !fullCommitId.test(commit)))
         return { kind: "unavailable", reason: "Publication inspection requires a full commit ID." };
     try {
         const target = `refs/heads/${targetBranch}`;
         await runGit(checkout, ["check-ref-format", target], observationEnvironment);
         const upstream = await resolvePublicationUpstream(checkout, targetBranch);
-        if (upstream) return await inspectUpstreamCommit(checkout, upstream, commit);
+        if (upstream) return await inspectUpstreamCommit(checkout, upstream, commits);
 
-        return await inspectCommitAtRef(checkout, target, commit);
+        const local = await inspectLocalBranch(checkout, targetBranch);
+        if (local.kind === "absent") return { kind: "not_contained" };
+        if (local.kind === "unavailable") return local;
+        return await inspectCommitClaims(checkout, local.commit, commits);
     } catch {
         return { kind: "unavailable", reason: "Git could not inspect the configured publication authority." };
     }

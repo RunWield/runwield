@@ -1,4 +1,5 @@
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
+import { runSlicerAgent } from "@runwield/session-runtime/slicer";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
@@ -52,7 +53,7 @@ import {
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { extractAssistantOutput } from "@runwield/session-runtime/transcript";
-import { executePlan, runPlanningAgent, runSlicerAgent } from "./workflow.ts";
+import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { runMechanicalValidation, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";

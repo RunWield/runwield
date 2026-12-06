@@ -936,14 +936,37 @@ review. Ready Epics also offer the explicit Architect send-back action defined i
 **Requirement: Resume an accepted Slicer handoff.** Approve & Slice starts Slicer in the Session that received the
 review answer, with the approved ready revision, review annotations, and images. When that Session reattaches after
 an interruption, RunWield retries a handoff that failed before dispatch. A recorded handoff stays in the existing
-Slicer conversation.
+Slicer conversation. A live or resumed Slicer finalizes only the saved Project and Epic selected for that conversation.
+If the Epic was renamed and another Plan took its former name, finalization leaves both Plans unchanged. Reopen the
+original Epic under its saved name to continue. Slicer shows the approved document from the registered checkout
+when it owns the Epic. The child handoff includes existing children on the locally available Epic branch.
+
+**Requirement: Preserve saved child authority during decomposition.** RunWield inherits the Epic's target branch
+when a child descriptor omits its branch. An explicit null remains effective when RunWield finalizes saved
+drafts or retries branch preparation. A branch deliberately saved on a child is preserved. An opted-out child
+opens from its own document and starts fresh execution against its selected target or the repository default.
+An existing attempt keeps its recorded branch. Regenerating an ordinary
+draft keeps its Work Kind when the descriptor omits it. A retained child already owned by a registered worktree
+or an available Epic branch keeps that document and lifecycle. If a later child write fails, RunWield compensates
+earlier writes that still hold their written revision and preserves concurrent editor saves. Branch preparation
+uses the identity of the committed Epic. A repair decision applies to the draft observed before the user's choice,
+with its saved ID and revision. After a passing review, the gate closes only the observed, unchanged repair drafts
+before advancing the Epic. A replaced or edited draft stays open and the gate remains available for retry.
 
 **Requirement: Every Epic starts and ends on its own branch.** Architect names an Epic branch, by default
-`epic/<epic-name>`. Each child Plan publishes its implementation to that branch. The integration gate reviews their combined changes before the branch can be merged into its final target. When the Epic
-starts executing its first child, RunWield prepares the branch from the latest primary branch and records the child's
-starting commit on its execution attempt. An existing branch keeps its history. Saved Plans stay in the Plan Store
-and the user's checkout stays as it is. Epics whose children started before Epic branches existed keep their earlier
-behavior.
+`epic/<epic-name>`. Children inherit that branch as their delivery target by default. A child with an explicit
+opt-out uses its own saved branch or the repository target. A retained independent child can start with its saved
+Plan document at the target's current code baseline when the target has no copy. A conflicting Plan identity at the
+target blocks preparation, including on the repository default. An interrupted setup keeps the attempt's branch
+and checks any later explicit target change before resuming. Independent execution prepares its own Plan in its
+worktree and keeps its deviations in that Plan. Epic QA and the Epic's generated deviation summary stay with work delivered to the Epic branch.
+The integration gate confirms an independent child's delivery on its recorded target. It reviews the combined
+changes delivered to the Epic branch before that branch can be merged into its final target. When its first inherited
+child starts, RunWield prepares the Epic branch from the latest primary branch and records the starting commit
+on the child's execution attempt. An independent child can publish before the Epic branch exists. If every child
+delivers independently, RunWield prepares the Epic branch during delivery reconciliation before offering the
+integration gate. An existing branch keeps its history. Saved Plans stay in the Plan Store and the user's checkout
+stays as it is. Epics whose inherited children started before Epic branches existed keep their earlier behavior.
 
 **Requirement: Browse saved Epics from the Plan Store.** `/load-plan` lists the saved child names, order, and status.
 Opening the Epic, its child list, or Plan details does not fetch Git refs, prepare branches or worktrees, or reconcile
@@ -951,10 +974,21 @@ delivery. RunWield checks delivery after child publication and when the user sta
 
 **Requirement: Read legacy checkout Plans from the Epic branch.** Legacy checkout mode uses available local Git
 snapshots for child membership, names, and published content. This includes an existing default Epic branch when
-its name is not yet recorded on the Epic, even if children have already started. Loading does not publish stale
-checkout drafts. A published rename keeps the child's stable identity and compatible saved planning edits. Active
-execution keeps its own document authority. If a child has no Plan ID when its session starts, Core creates one during
-worktree preparation and saves it in the child's planning document. Later sessions reuse that identity and worktree.
+its name is not yet recorded on the Epic, even if children have already started. Decomposition verifies branch
+membership against the saved Epic in the primary or a linked worktree. Adding a missing branch Epic requires
+independent evidence for each linked child already on the branch. Loading and finalization honor a published
+rename and preserve compatible saved planning edits and the child's stable identity. Opening the earlier name
+reports the published name and leaves the older checkout unchanged. Opening the published name resumes the same
+unstarted planning worktree and carries compatible edits forward. Two committed names with the same child ID
+block finalization and integration until the conflict is resolved. Finalization requires an
+existing draft's saved family to match the selected Epic, including when its path matches a proposed child.
+Slicer also stops at startup if a saved child and the committed Plan at its path have different Plan IDs.
+The Epic's child list and integration gate show an active child's execution status and delivery evidence under
+its published name. Active execution keeps its own document authority. If a child has no Plan ID when its
+session starts, Core creates one during worktree preparation and saves it in the child's planning document.
+Later sessions reuse that identity and worktree.
+When a different checkout Plan occupies a committed child's path and prevents selecting the published child,
+the integration gate reports the conflict and leaves the family pending.
 Before successful worktree creation, the Epic branch or primary checkout owns the Plan document. After creation, the
 worktree owns the document, even if the source copy changes or is removed. The registry owns attempt metadata keyed by
 Plan ID; it does not replace document content. A failed creation that was rolled back does not transfer document
@@ -964,6 +998,10 @@ ownership.
 branch, child discovery and selection include its local edits and valid untracked child Plans. On any other branch,
 checkout files do not enter the target family. Registered planning and execution documents retain their content,
 lifecycle, and order authority; a saved planning document does not restore a child removed from the target catalog.
+The picker skips completed children in the next-child shortcut. For a legacy child marked `validated`, RunWield can
+confirm delivery from its exact committed Plan on the Epic branch. When the Plan and controller name validation or
+delivery commits, every distinct claim must be in that branch's history. Unpublished edits and active execution do
+not count as delivery.
 The picker shows distinct child-relative paths without repeating the Epic parent prefix and orders children by explicit
 Front Matter `order`, never filename prefixes. Mixed numbered and descriptive child names follow that same rule,
 including when statuses differ. Generated integration repairs take their next order from child metadata, including
@@ -1025,7 +1063,8 @@ manual checks are collected in an advisory [Manual QA checklist](#manual-qa-chec
 If an implemented Epic is blocked only by gate-created repair children still in draft, its load-plan menu offers
 **Retry the integration gate** and names the drafts and report. A passing retry closes all open repair drafts without
 verification, with a reason that names the checked commit; it does not delete them. New findings replace the newest
-draft's Findings and checked commit while preserving its identity and other sections. A pause leaves drafts unchanged.
+draft's Findings and checked commit while preserving its identity and other sections. RunWield adds the evidence
+when the author has removed the generated layout. A pause leaves drafts unchanged.
 A started repair or any undelivered non-repair child blocks retry. The automatic gate still requires every child to be
 settled; it does not skip repair drafts.
 
@@ -1047,6 +1086,8 @@ siblings active. Listings show held work separately from active and finished wor
   in its planning worktree.
 - Given an existing default Epic branch and completed children, but no recorded Epic target, `/load-plan` lists that
   branch's current children and opens its next child, not a stale primary-checkout name.
+- Given that the Epic branch contains a completed legacy `validated` child, the picker opens the next incomplete child
+  without updating the completed Plan or recording new lifecycle state.
 - Given the primary checkout on the Epic target branch, a local child order edit and an untracked new child appear in
   the picker and selection opens those same documents. A known older remote snapshot does not hide them. First Resume
   planning transfers only the selected Plan to its registered planning worktree, assigns a missing ID on the copy, and
@@ -1062,6 +1103,9 @@ siblings active. Listings show held work separately from active and finished wor
   Slicer available starts it with the original ready revision and review context without asking for another approval.
 - Given completed Slicer decomposition, resuming a draft child in the same Session opens its planning worktree with
   Planner active. The handoff does not reload or restore the Epic-scoped Slicer as a selectable Agent.
+- Given a target branch path occupied by a Plan outside the selected Epic, Slicer reports the Epic identity
+  mismatch when asked to save or finalize a child at that path. If a saved child at that path has a different Plan ID,
+  Slicer reports the mismatch at startup. The Epic, child drafts, and target branch stay unchanged.
 - Given a target-branch child without a Plan ID, starting its session creates a durable identity and planning worktree.
   Repeated or concurrent session preparation reuses both without changing the primary checkout or publishing to the Epic
   branch.
@@ -1085,6 +1129,16 @@ siblings active. Listings show held work separately from active and finished wor
 - Given unpublished implementation changes in that child worktree, continuation preserves them and refuses the planning refresh.
 - Given conflicting saved scope, continuation preserves both versions without leaving an unfinished merge.
 - Given a last child that has validated but not finished publishing, the Epic is not yet implemented.
+- Given the branch contains a `reviewed` child without delivery evidence or a child whose recorded validation commit
+  is absent from that branch, the integration gate stays closed. A matching committed legacy `validated` child counts
+  as delivered when it predates commit stamps or its recorded commit is present.
+- Given a legacy child with different validation and delivery commits, dependency preparation leaves it unverified
+  and records no verification timestamp until the Epic branch contains both commits. The gate also waits for both.
+- Given an independently routed child with an older same-ID Plan on its target, validation uses the current owned
+  Plan's claims. When an upstream is configured, dependency preparation and the gate require those commits on the
+  upstream even when every commit is available in the local checkout.
+- Given a confirmed non-Git project with an unstamped legacy `validated` child, dependency preparation can verify
+  the child in place. An unavailable Git repository cannot prove non-Git completion.
 - Given all children delivered, a passing integration gate marks the Epic reviewed for that branch head; the primary
   branch is unchanged.
 - Given a fresh gate checkout with submodules and a configured setup command, submodules are initialized before setup,
@@ -1105,7 +1159,10 @@ siblings active. Listings show held work separately from active and finished wor
   checkout, load-plan offers **Retry the integration gate** and names the draft and report. A passing retry marks the
   Epic reviewed and closes the draft without verification with a reason that names the checked commit.
 - Given new findings on a retry, the newest open repair draft receives the findings and checked commit without a new
-  child. Its Plan ID, order, status, target, and other sections stay unchanged. A paused retry changes no draft.
+  child. Its Plan ID, order, status, target, and other sections stay unchanged. If its generated Findings section
+  and context are missing, the next retry adds the evidence and subsequent retries refresh it in place.
+  The retry preserves authored sibling sections with indented or underlined Markdown headings.
+  A paused retry changes no draft.
 - Given a started repair child or an undelivered ordinary child, no retry option is offered. An open repair draft still
   blocks the automatic gate.
 - Given Planner moves scope into an approved, unstarted sibling, the sibling returns to draft with the change.

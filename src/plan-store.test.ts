@@ -1,3 +1,4 @@
+import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
@@ -51,7 +52,6 @@ import {
     createPulledCollaborationPlan,
     onboardExternalPlan,
     operatePlanFile,
-    saveChildFeaturePlans,
     savePlanBodyById,
     updatePlanCollaborationMetadata,
 } from "./plan-store/index.ts";
@@ -203,7 +203,7 @@ async function recordActiveAttempt(cwd: string, planName: string) {
  * @param {string} planName
  * @param {Partial<import('@runwield/plans').PlanFrontMatter>} updates
  * @param {Partial<import('@runwield/plans').PlanFrontMatter>} [recoveryAttrs]
- * @param {import('./plan-store/index.ts').PlanWriteOptions} [options]
+ * @param {import('./plan-store.ts').PlanWriteOptions} [options]
  */
 async function updatePlanFrontMatterForTest(
     cwd: string,
@@ -224,7 +224,7 @@ async function updatePlanFrontMatterForTest(
  * @param {string} planName
  * @param {import('@runwield/plans').PlanFrontMatter['status']} status
  * @param {Partial<import('@runwield/plans').PlanFrontMatter>} [recoveryAttrs]
- * @param {import('./plan-store/index.ts').PlanWriteOptions} [options]
+ * @param {import('./plan-store.ts').PlanWriteOptions} [options]
  */
 async function updatePlanStatusForTest(
     cwd: string,
@@ -1375,11 +1375,11 @@ testWithFs("archive helpers reject traversal and active archive source names", a
     });
 });
 
-testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order and legacy sequence alias", async () => {
+testWithFs("Draft materialization creates draft child FEATURE plans with order and legacy sequence alias", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
-            const results = await saveChildFeaturePlans(cwd, "project-breakdown-epic", [
+            const results = await checkoutEpicDecomposition.materializeDrafts(cwd, "project-breakdown-epic", [
                 {
                     order: 1,
                     title: "Preserve Epic and child metadata",
@@ -1425,6 +1425,7 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
                 devServerUrl: "http://localhost:5173",
                 devServerHmr: true,
                 targetBranch: "feature-base",
+                inheritEpicTargetBranch: false,
             });
 
             const first = await checkoutPlanDocuments
@@ -1443,23 +1444,25 @@ testWithFs("saveChildFeaturePlans creates draft child FEATURE plans with order a
             assertEquals(first?.attrs.devServerUrl, "http://localhost:5173");
             assertEquals(first?.attrs.devServerHmr, true);
             assertEquals(first?.attrs.targetBranch, "feature-base");
+            assertEquals(first?.attrs.inheritEpicTargetBranch, false);
 
             const second = await checkoutPlanDocuments.open(cwd).load("project-breakdown-epic/load-child-features");
             assertEquals(second?.attrs.dependencies, ["project-breakdown-epic/preserve-epic-and-child-metadata"]);
             assertEquals(second?.attrs.workKind, "DOCUMENTATION");
+            assertEquals(second?.attrs.inheritEpicTargetBranch, undefined);
         } finally {
             await fsRm(cwd, { recursive: true });
         }
     });
 });
 
-testWithFs("saveChildFeaturePlans rejects invalid child policies before writing any files", async () => {
+testWithFs("Draft materialization rejects invalid child policies before writing any files", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await assertRejects(
                 () =>
-                    saveChildFeaturePlans(cwd, "project-breakdown-epic", [
+                    checkoutEpicDecomposition.materializeDrafts(cwd, "project-breakdown-epic", [
                         {
                             order: 1,
                             title: "Valid child",
@@ -1516,7 +1519,7 @@ testWithFs("findPlansByParent sorts child plans by order before name", async () 
     });
 });
 
-testWithFs("saveChildFeaturePlans updates existing drafts at stable child paths", async () => {
+testWithFs("Draft materialization updates existing drafts at stable child paths", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
@@ -1528,9 +1531,9 @@ testWithFs("saveChildFeaturePlans updates existing drafts at stable child paths"
                 dependencies: [],
                 content: "# Write Draft Plans\n\nInitial content",
             };
-            await saveChildFeaturePlans(cwd, "epic-a", [descriptor]);
+            await checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [descriptor]);
 
-            const results = await saveChildFeaturePlans(cwd, "epic-a", [
+            const results = await checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [
                 {
                     ...descriptor,
                     summary: "Updated summary",
@@ -1548,7 +1551,7 @@ testWithFs("saveChildFeaturePlans updates existing drafts at stable child paths"
     });
 });
 
-testWithFs("saveChildFeaturePlans rejects invalid child and parent names", async () => {
+testWithFs("Draft materialization rejects invalid child and parent names", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
@@ -1562,23 +1565,23 @@ testWithFs("saveChildFeaturePlans rejects invalid child and parent names", async
             };
 
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "../outside", []),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "../outside", []),
                 Error,
                 "Plan name cannot escape docs/plans/",
             );
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "/tmp/outside", []),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "/tmp/outside", []),
                 Error,
                 "Plan name must be relative to docs/plans/",
             );
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "epic-a/nested", [validChild]),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a/nested", [validChild]),
                 Error,
                 "Parent Epic plan name must be a top-level plan",
             );
             await assertRejects(
                 () =>
-                    saveChildFeaturePlans(cwd, "epic-a", [
+                    checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [
                         {
                             sequence: 1,
                             title: "...",
@@ -1592,18 +1595,18 @@ testWithFs("saveChildFeaturePlans rejects invalid child and parent names", async
                 "Child plan title must produce a valid plan name",
             );
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "epic-a", [{ ...validChild, sequence: -1 }]),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [{ ...validChild, sequence: -1 }]),
                 Error,
                 "Child plan order must be a non-negative integer",
             );
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "epic-a", [{ ...validChild, sequence: 1.5 }]),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [{ ...validChild, sequence: 1.5 }]),
                 Error,
                 "Child plan order must be a non-negative integer",
             );
             await assertRejects(
                 () =>
-                    saveChildFeaturePlans(cwd, "epic-a", [
+                    checkoutEpicDecomposition.materializeDrafts(cwd, "epic-a", [
                         { ...validChild, title: "Same child" },
                         { ...validChild, title: "Same child" },
                     ]),
@@ -1612,7 +1615,7 @@ testWithFs("saveChildFeaturePlans rejects invalid child and parent names", async
             );
             await assertRejects(
                 () =>
-                    saveChildFeaturePlans(
+                    checkoutEpicDecomposition.materializeDrafts(
                         cwd,
                         "epic-a",
                         // @ts-expect-error Slicer JSON can supply a non-array value.
@@ -2469,11 +2472,11 @@ testWithFs("malformed remote-canonical front matter variants reject recovery wri
     });
 });
 
-testWithFs("saveChildFeaturePlans rejects stale expected child revisions", async () => {
+testWithFs("Draft materialization rejects stale expected child revisions", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         try {
-            await saveChildFeaturePlans(cwd, "epic", [
+            await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                 {
                     title: "Child",
                     order: 1,
@@ -2487,7 +2490,7 @@ testWithFs("saveChildFeaturePlans rejects stale expected child revisions", async
             await updatePlanFrontMatterForTest(cwd, "epic/child", { complexity: "HIGH" });
             await assertRejects(
                 () =>
-                    saveChildFeaturePlans(
+                    checkoutEpicDecomposition.materializeDrafts(
                         cwd,
                         "epic",
                         [
@@ -2522,7 +2525,7 @@ testWithFs("retained named authoring assigns fresh IDs and ignores identity over
             await saveNamedPlan(cwd, "anonymous", "# Without an incoming ID");
             const anonymous = await checkoutPlanDocuments.open(cwd).load("anonymous");
             assert(anonymous?.attrs.planId && anonymous.attrs.planId !== original.attrs.planId);
-            const created = await saveChildFeaturePlans(cwd, "epic", [
+            const created = await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                 {
                     title: "First",
                     summary: "Child",
@@ -2564,7 +2567,7 @@ testWithFs("retained named authoring assigns fresh IDs and ignores identity over
     });
 });
 
-testWithFs("saveChildFeaturePlans rejects overwriting locked child plans", async () => {
+testWithFs("Draft materialization rejects overwriting locked child plans", async () => {
     const cwd = await makeTempDirectory({ prefix: "runwield-fixture-" });
     return await withRetainedPlanFixture(cwd, async () => {
         const identity = { planId: "locked-child", planName: "epic/01-child" };
@@ -2577,7 +2580,7 @@ testWithFs("saveChildFeaturePlans rejects overwriting locked child plans", async
         await fsWriteFile(path, markdown);
         await assertRejects(
             () =>
-                saveChildFeaturePlans(cwd, "epic", [
+                checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                     {
                         title: "Child",
                         summary: "Changed",
@@ -2893,7 +2896,7 @@ testWithFs(
         return await withRetainedPlanFixture(cwd, async () => {
             try {
                 await savePlan(cwd, "epic", "# Epic", { classification: "PROJECT", status: "approved" });
-                await saveChildFeaturePlans(cwd, "epic", [
+                await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                     {
                         title: "Child",
                         order: 1,
@@ -2904,7 +2907,7 @@ testWithFs(
                         content: "# Child",
                     },
                 ]);
-                await saveChildFeaturePlans(cwd, "epic", [
+                await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                     {
                         title: "Child",
                         order: 1,
@@ -2919,7 +2922,7 @@ testWithFs(
                         url: "https://example.com/tickets/CHILD-1",
                     },
                 ]);
-                await saveChildFeaturePlans(cwd, "epic", [
+                await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                     {
                         title: "Child",
                         order: 1,
@@ -3429,7 +3432,7 @@ testWithFs("child reorder keeps descriptive paths, identity, and dependency refe
                     content: "# Alpha",
                 },
             ];
-            const written = await saveChildFeaturePlans(cwd, "epic", children);
+            const written = await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", children);
             assertEquals(
                 written.map((child) => child.name),
                 ["epic/zulu", "epic/alpha"],
@@ -3439,7 +3442,7 @@ testWithFs("child reorder keeps descriptive paths, identity, and dependency refe
                 (await checkoutPlanDocuments.open(cwd).children("epic")).map((child) => child.name),
                 ["epic/zulu", "epic/alpha"],
             );
-            await saveChildFeaturePlans(
+            await checkoutEpicDecomposition.materializeDrafts(
                 cwd,
                 "epic",
                 children.map((child) => ({ ...child, order: child.order === 2 ? 10 : 2 })),
@@ -3461,7 +3464,7 @@ testWithFs("child regeneration reuses a unique legacy path regardless of its pre
     return await withRetainedPlanFixture(cwd, async () => {
         try {
             await savePlan(cwd, "epic/99-zulu", "# Old", { parentPlan: "epic", order: 99, planId: "legacy-zulu" });
-            const written = await saveChildFeaturePlans(cwd, "epic", [
+            const written = await checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [
                 { title: "Zulu", order: 2, summary: "Zulu", affectedPaths: [], dependencies: [], content: "# Zulu" },
             ]);
             assertEquals(
@@ -3501,14 +3504,18 @@ testWithFs("ambiguous legacy children and duplicate slugs fail before any writes
                 content: "# Changed",
             };
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "epic", [{ ...child, title: "New" }, child]),
+                () => checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [{ ...child, title: "New" }, child]),
                 Error,
                 "Ambiguous legacy",
             );
             assertEquals(await checkoutPlanDocuments.open(cwd).load("epic/new"), null);
             assertEquals((await checkoutPlanDocuments.open(cwd).load("epic/01-zulu"))?.body.trim(), "# Old");
             await assertRejects(
-                () => saveChildFeaturePlans(cwd, "other", [child, { ...child, title: "Zulu!", order: 4 }]),
+                () =>
+                    checkoutEpicDecomposition.materializeDrafts(cwd, "other", [
+                        child,
+                        { ...child, title: "Zulu!", order: 4 },
+                    ]),
                 Error,
                 "Duplicate child",
             );
@@ -3602,7 +3609,8 @@ for (const status of ["in_progress", "validated"] as const) {
                     content: "# Replaced",
                 };
                 await assertRejects(
-                    () => saveChildFeaturePlans(cwd, "epic", [{ ...child, title: "First" }, child]),
+                    () =>
+                        checkoutEpicDecomposition.materializeDrafts(cwd, "epic", [{ ...child, title: "First" }, child]),
                     Error,
                     "non-draft child",
                 );

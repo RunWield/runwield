@@ -387,7 +387,7 @@ async function cleanCopy(root: string, copy: PruneCopy, journal: string) {
             if (cursor === root) break;
         }
     }
-    await removeContainedCopy(root, path, copy.digest, journal);
+    await removeContainedCopy(root, path, copy.digest, journal, { leaveUndetachedCopy: true });
 }
 async function settlePruneCopies(cwd: string, kind: RetentionKind, token: string): Promise<PruneResult> {
     return await readLocalHomeStore<PruneResult>(

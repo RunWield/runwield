@@ -578,7 +578,7 @@ parent resolution can produce the Epic record. Explicit `epic_done_enough` sets 
 child is delivered. An Epic with a branch stays reviewed after its integration gate until its checked commit reaches the
 recorded final target; `epic_publication_confirmed` then records verified.
 
-Sources: [Slicer tool and runner](../src/shared/workflow/workflow-slicer.ts),
+Sources: [Slicer tool and runner](../packages/session-runtime/slicer.ts),
 [child selection](../src/cmd/load-plan/plan-epic-flow.ts),
 [continuation resolver/runner](../src/shared/workflow/epic-continuation.ts),
 [Session continuation](../packages/session-runtime/runtime/workflows.ts),
