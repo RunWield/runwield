@@ -15,7 +15,6 @@ import {
     savePlanPackageDocument,
 } from "./plan-store/packages.ts";
 import { archivePlan, listArchivedPlans } from "./plan-store/index.ts";
-import { withPackageProject } from "./plan-store/workflows.ts";
 import { git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "./shared/project-runtime-layout.ts";
 import { addEntry, getWorktreeRegistryPath, updateEntry } from "./shared/worktree-registry.ts";
@@ -663,7 +662,7 @@ test("an archived import stays listed after its validated execution Plan documen
         await fs.mkdir(join(f.path, "docs/plans/archived"), { recursive: true });
         await fs.rename(join(f.path, "docs/plans/active.md"), join(f.path, "docs/plans/archived/active.md"));
 
-        const listed = await withPackageProject(f.root, f.identity, () => listArchivedPlans(f.root));
+        const listed = await listArchivedPlans(f.root);
 
         const saved = await read(f.identity, "active-plan");
         deepEqual(
