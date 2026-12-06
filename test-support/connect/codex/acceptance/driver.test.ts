@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { deepStrictEqual as equal, throws, rejects } from "node:assert/strict";
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCodexAcceptanceArgs } from "../../../../scripts/connect-codex-acceptance.ts";
 import { runAcceptance } from "./driver.ts";
@@ -12,16 +12,18 @@ import { workflowValidationCommand } from "@runwield/workflow/validation-command
 import type { Snapshot } from "../../claude/acceptance/evidence.ts";
 import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
 
+const authenticationRuntime = "apps/cli/cmd/attached/codex/runtime.ts";
+
 // Authentication qualification owns its source inputs; concurrent builds must not alter its baseline.
 const authenticationSource = defineGitFixture(async (root) => {
-    await mkdir(join(root, "apps/cli/cmd/attached/codex"), { recursive: true });
+    await mkdir(join(root, dirname(authenticationRuntime)), { recursive: true });
     await cp(new URL("../../../../plugins/codex", import.meta.url), join(root, "plugins/codex"), { recursive: true });
     await mkdir(join(root, ".agents/plugins"), { recursive: true });
     await cp(
         new URL("../../../../.agents/plugins/marketplace.json", import.meta.url),
         join(root, ".agents/plugins/marketplace.json"),
     );
-    await writeFile(join(root, "src/runtime.ts"), "export const runtime = 1;\n");
+    await writeFile(join(root, authenticationRuntime), "export const runtime = 1;\n");
     await git(root, ["add", "."]);
     await git(root, ["commit", "-m", "Authentication source fixture"]);
 });
@@ -156,7 +158,7 @@ if(process.argv.includes("--version")){console.log("codex-cli 0.164.0-alpha.11.1
 let buffer="";process.stdin.on("data",bytes=>{buffer+=bytes;let n;while((n=buffer.indexOf("\\n"))>=0){const q=JSON.parse(buffer.slice(0,n));buffer=buffer.slice(n+1);if(!q.id)continue;
 if(q.method==="initialize")console.log(JSON.stringify({id:q.id,result:{}}));
 else if(q.method==="account/read"){
-${changedSource ? `writeFileSync(${JSON.stringify(join(checkout, "src/runtime.ts"))},"export const runtime = 2;\\n");` : ""}
+${changedSource ? `writeFileSync(${JSON.stringify(join(checkout, authenticationRuntime))},"export const runtime = 2;\\n");` : ""}
 console.log(JSON.stringify({id:q.id,${missing ? "result:{requiresOpenaiAuth:true,account:null}" : 'error:{code:401,message:"PRIVATE-CREDENTIAL"}'}}));
 }
 else process.exit(1);
