@@ -4505,7 +4505,7 @@ test("a fresh managed Session retries the same Sequence approval after a transie
     await withRuntimeCommandFixture(
         "runtime-reopen-sequence-approval-",
         async ({ projectRoot, setModelResponseFactory }) => {
-            const { createPlanWrittenTool } = await import("../../tools/plan-written.ts");
+            const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
             const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
             const { workflowEvents } = await import("@runwield/workflow/events");
             const planId = "runtime-review-sequence";

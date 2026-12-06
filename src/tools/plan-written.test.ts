@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../testing/assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createPlanWrittenTool } from "./plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
 

@@ -148,7 +148,7 @@ return approved/ready Plans to draft; formatting-only changes preserve status. R
 The queue, isolated question sends, and approval warning follow
 [Workspace Browser Plan review](prd/runwield-workspace-prd.md#browser-plan-review-and-workflow).
 
-Sources: [plan_written](../src/tools/plan-written.ts),
+Sources: [native Plan submission](plans/runwield-package-architecture/session-native-plan-submission.md),
 [checkout Plan review decisions](plans/runwield-package-architecture/checkout-plan-review.md),
 [planning runner](../src/shared/workflow/planning-agent.ts),
 [decision interpreter](../packages/workflow/decisions.ts), [root handler](../src/shared/session/agent-handler.ts).

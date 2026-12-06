@@ -1,9 +1,11 @@
+/** Native planning tool binding for hosted Sessions. */
+
 import {
     publishSequenceReviewHandoff,
     rememberSequenceHandoff,
     sequenceRunOutcome,
     recordSequenceApprovalForSession,
-} from "../shared/workflow/sequence-review-handoff.ts";
+} from "./plan-written-tool/sequence-review-handoff.ts";
 import {
     SAVED_APPROVAL_CHANGED,
     checkoutPlanApproval,
@@ -22,7 +24,7 @@ import {
     type PlanSubmissionDocument,
     type PlanSubmissionOptions,
 } from "@runwield/plans/checkout-plan-submission";
-import { buildPlanConversationRequest } from "@runwield/session-runtime/plan-review";
+import { buildPlanConversationRequest } from "./plan-review.ts";
 import { reviewDefinitionStillMatches } from "@runwield/plans/review-markdown";
 import {
     isSequencePlan,
@@ -35,47 +37,35 @@ import {
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { snapshotSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 
-/**
- * @module plan-written
- * Custom tool for planning agents to declare a plan and
- * run the review-and-approve lifecycle.
- *
- * createPlanWrittenTool captures hosted-session context and triage metadata at session-start
- * time. The tool runs review inside execute, but does NOT execute the plan — that's
- * the orchestrator's job after the planning
- * session ends. The outcome (`approved_execute`, `approved_decompose`, `saved`, `feedback`, `canceled`,
- * `repair_required`) is returned via `details.outcome` so the orchestrator can
- * dispatch the next agent, while `feedback` and `repair_required` keep the planner
- * in-session to iterate.
- */
-
-import { rememberPlannedVerificationCommand } from "../shared/workflow/planned-verification-command.ts";
+import { rememberPlannedVerificationCommand } from "./plan-written-tool/planned-verification-command.ts";
 
 import { pathToFileURL as toFileUrl } from "node:url";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
-import { CLI_BIN } from "../constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
-import {
-    emitHostedSessionRuntimeEvent,
-    emitSystemStatus,
-    requestHostedSessionInteraction,
-} from "@runwield/session-runtime/host";
-import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import { emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
+import { requestHostedSessionInteraction } from "./interaction-broker.ts";
+import { RuntimeEventTypes } from "./events.ts";
+import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
 import {
     appendSessionCompleteGuidance,
     requestPlanReviewRetryConfirmation,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
-} from "@runwield/session-runtime/plan-review-recovery";
+} from "./plan-review-recovery.ts";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { NativePlanSubmissionSession } from "./plan-written-tool/session.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
+
+export {
+    publishSequenceReviewHandoff,
+    recoverSequencePlanningOutcome,
+} from "./plan-written-tool/sequence-review-handoff.ts";
 
 const planWritten = toolRegistry.get("plan_written");
 const triageReport = toolRegistry.get("triage_report");
@@ -133,7 +123,7 @@ interface PlanReviewMeta {
 interface PlanWrittenOptions {
     triageMeta?: TriageMeta;
     agentName?: string;
-    hostedSession?: HostedSession;
+    hostedSession?: NativePlanSubmissionSession;
     /** Submit can retry an accepted handoff. Review deliberately opens the saved Plan. */
     intent?: "submit" | "review";
 }
@@ -280,15 +270,8 @@ async function resolveTriageMeta(
 }
 
 /**
- * Create the plan_written tool with lifecycle context captured at session start.
- *
- * @param {{
- *   triageMeta?: TriageMeta,
- *   agentName?: string,
- *   hostedSession?: import('@runwield/session-runtime/host').HostedSession,
- *   intent?: "submit" | "review",
- * }} opts
- * @returns {import('@earendil-works/pi-coding-agent').ToolDefinition}
+ * Bind the Tools definition to the current Session and its planning metadata.
+ * Review runs inside the tool. Workflow consumes the accepted result after the planning turn.
  */
 export function createPlanWrittenTool({
     triageMeta,

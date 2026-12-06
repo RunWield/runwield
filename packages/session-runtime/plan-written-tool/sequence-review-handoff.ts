@@ -8,12 +8,12 @@ import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { PlanNotFoundError } from "@runwield/plans/store-errors";
 import { isSequencePlan } from "@runwield/plans/format";
-import type { HostedSession } from "@runwield/session-runtime/host";
+import type { NativePlanSubmissionSession } from "./session.ts";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 
 /** Project the Plans-owned Run decision into the active Workflow queue. */
 export function publishSequenceReviewHandoff(
-    hostedSession: HostedSession,
+    hostedSession: NativePlanSubmissionSession,
     toolCallId: string,
     outcome: PlanWrittenEventPayload,
 ): string | undefined {
@@ -45,7 +45,10 @@ export function sequenceRunOutcome(accepted: AcceptedPlanReview): PlanWrittenEve
     };
 }
 
-export function rememberSequenceHandoff(hostedSession: HostedSession, { documents }: SequenceApprovalHandoff): void {
+export function rememberSequenceHandoff(
+    hostedSession: NativePlanSubmissionSession,
+    { documents }: SequenceApprovalHandoff,
+): void {
     for (const document of documents ?? []) {
         hostedSession.planReviewConversations.rememberReviewBase(document.planId, {
             attrs: document.frontmatter,
@@ -56,7 +59,7 @@ export function rememberSequenceHandoff(hostedSession: HostedSession, { document
 
 /** Bind the exact accepted answer to the Session that is about to continue it. */
 export function recordSequenceApprovalForSession(
-    hostedSession: HostedSession,
+    hostedSession: NativePlanSubmissionSession,
     planName: string,
     planningAgentName: string,
     submission: ReviewAnswerReference,
@@ -79,7 +82,7 @@ export function recordSequenceApprovalForSession(
 
 /** Resume an unconsumed approval for the Sequence or child this planning request selected. */
 export async function recoverSequencePlanningOutcome(
-    hostedSession: HostedSession,
+    hostedSession: NativePlanSubmissionSession,
     planName: string,
     cwd: string,
     agentName: string,

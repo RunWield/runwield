@@ -2,7 +2,7 @@ import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execu
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
-import { createPlanWrittenTool } from "../../tools/plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";

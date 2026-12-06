@@ -24,6 +24,7 @@
         "./host/native-session-events": "./native-session-events.ts",
         "./host/native-system-prompt": "./native-system-prompt.ts",
         "./host/pair-checkpoint": "./pair-checkpoint-tool.ts",
+        "./host/plan-submission": "./plan-written-tool.ts",
         "./host": "./host.ts",
         "./host/turn-control": "./agent-turn-control.ts",
         "./host/user-interview": "./user-interview-tool.ts",

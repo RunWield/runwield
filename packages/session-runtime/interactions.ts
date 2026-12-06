@@ -239,6 +239,17 @@ export interface RuntimeInteractionResponse {
     _meta?: RuntimeInteractionResponseMetadata;
 }
 
+/** The result of a Session Runtime interaction request. */
+export interface RuntimeInteractionResult {
+    outcome?: string;
+    message?: string;
+    value?: string | boolean;
+    valueLabel?: string;
+    otherText?: string;
+    ok?: boolean;
+    error?: string;
+}
+
 /** Presents a Session's interaction using the host's user interface. */
 export interface RuntimeInteractionAdapter {
     /** Resolve a prompt or stop presenting it when the supplied signal aborts. */

@@ -7,7 +7,7 @@ import { assertEquals } from "../../../src/testing/assertions.ts";
 import { loadPlan } from "../../../src/plan-store.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { workflowEvents } from "@runwield/workflow/events";
-import { createPlanWrittenTool } from "../../../src/tools/plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 
 test("AUDIT A1: PROJECT approve-later emits its saved workflow event", async () => {
     const cwd = await makeTempDirectory({ prefix: "epic-save-audit-" });

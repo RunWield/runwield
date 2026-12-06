@@ -420,7 +420,7 @@ try {
             }),
         );
     } else if (input.mode === "sequence-handoff") {
-        const { createPlanWrittenTool } = await import("../../tools/plan-written.ts");
+        const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
         const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
         const { checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
         const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");

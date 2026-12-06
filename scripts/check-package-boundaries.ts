@@ -628,7 +628,17 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const nativeAgentBuilderSpecifier = "../../src/shared/session/session.ts";
     const nativeAgentBuilderFile = join(rootSource, "shared", "session", "session.ts");
     const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
+    const nativePlanSubmissionEntry = "@runwield/session-runtime/host/plan-submission";
     const relocatedHostFiles = [
+        {
+            paths: [
+                "tools/plan-written",
+                "shared/workflow/sequence-review-handoff",
+                "shared/workflow/planned-verification-command",
+            ],
+            entry: nativePlanSubmissionEntry,
+            ownerPath: "packages/session-runtime/plan-written-tool.ts",
+        },
         {
             paths: ["read", "grep", "edit", "docs-file-tools", "bash"].map((tool) => `tools/${tool}`),
             entry: nativeFileShellEntry,
@@ -743,6 +753,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const isNativeFileShellFile = (file: string) =>
         file === nativeFileShellEntryFile ||
         Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
+    const nativePlanSubmissionFile = session && join(session.directory, "plan-written-tool.ts");
+    const nativePlanSubmissionDirectory = session && join(session.directory, "plan-written-tool");
+    const isNativePlanSubmissionFile = (file: string) =>
+        file === nativePlanSubmissionFile ||
+        Boolean(nativePlanSubmissionDirectory && contains(nativePlanSubmissionDirectory, file));
     const userInterviewEntry = session && join(session.directory, "user-interview-tool.ts");
     const nativeAgentTurnsFile = session && join(session.directory, "native-agent-turns.ts");
     const nativeAgentTurnSupportFiles = new Set(
@@ -1254,6 +1269,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Native Agent turns are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some(isNativePlanSubmissionFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "The Plan submission tool is available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === userInterviewEntry)) {
                     nativeImports.push({
                         file,
@@ -1659,6 +1681,26 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               "native Session interview execution",
                           )
                         : []),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativePlanSubmissionFile),
+                        fileDependencies,
+                    ),
+                    ...[nativePlanSubmissionFile, nativePlanSubmissionDirectory].flatMap((target) =>
+                        target
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  "native Plan submission",
+                              )
+                            : [],
+                    ),
                     ...[nativePiHookEntry, nativePiHookDirectory].flatMap((target) =>
                         target
                             ? checkRootSourceDependencies(

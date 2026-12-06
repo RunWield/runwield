@@ -38,7 +38,7 @@ const checkoutPlanSubmissionMembers = [
 ];
 const movedCheckoutPlanSubmissionMembers = new Set(checkoutPlanSubmissionMembers);
 const checkoutPlanSubmissionHosts = new Set([
-    "src/tools/plan-written.ts",
+    "packages/session-runtime/plan-written-tool.ts",
     "src/shared/attached/coordinator.ts",
     "src/plan-store/checkout-plan-store.test.ts",
 ]);

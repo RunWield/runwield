@@ -12,7 +12,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { projects } from "@runwield/projects";
-import { createPlanWrittenTool } from "../../tools/plan-written.ts";
+import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
 export const sequenceReviewFixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n" });
