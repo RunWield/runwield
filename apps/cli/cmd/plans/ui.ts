@@ -1,3 +1,4 @@
+import { PLAN_UI_TOKEN_QUERY } from "@runwield/browser-review/server/request";
 import process from "node:process";
 /**
  * @module cmd/plans/ui
@@ -9,10 +10,9 @@ import {
     PLAN_UI_COMMAND_LABEL,
     PLAN_UI_DEFAULT_HOST,
     PLAN_UI_DEFAULT_PORT,
-    PLAN_UI_TOKEN_QUERY,
 } from "../../../../src/constants.ts";
 import type { BrowserPort } from "../../../../src/shared/browser-port.ts";
-import { startWorkspaceServer } from "../../../../src/ui/workspace/server.ts";
+import { startWorkspaceServer } from "../../../workspace/server.ts";
 
 interface PlansUiOptions {
     host: string;

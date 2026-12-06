@@ -104,7 +104,7 @@ The legacy SQLite catalog derives its result from `CatalogedSession` without `ar
 and receipt serialization stay in the adapter. Workspace's owner coordination service continues to delegate live
 Session operations to the native store and uses SQLite for registration, device state, and durable receipts.
 The package boundary check rejects Session Runtime imports from the owner coordination adapter, including type imports.
-[Public persistence entry](../../../packages/session-runtime/persistence.ts) · [Runtime adoption](../../../packages/session-runtime/services.ts) · [Workspace composition](../../../src/shared/owner-coordination/index.ts)
+[Public persistence entry](../../../packages/session-runtime/persistence.ts) · [Runtime adoption](../../../packages/session-runtime/services.ts) · [Workspace composition](../../../packages/owner-coordination/index.ts)
 
 ## Native host integration
 

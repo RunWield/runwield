@@ -223,7 +223,25 @@ jobs:
                   if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi
                   load_plan=apps/cli/cmd/load-plan
                   if [ ! -d "$load_plan" ]; then load_plan=src/cmd/load-plan; fi
-                  bun "$runner" src/shared/native-file-lock.test.ts src/shared/foreground-process.test.ts src/shared/runtime-identity.test.ts src/shared/sqlite.test.ts src/shared/private-json-file.test.ts scripts/run-bun-tests.test.ts "$load_plan/reopen-plan-review-worktree.integration.test.ts" src/shared/primary-checkout.test.ts "$load_plan/primary-plan-recovery.test.ts" "$load_plan/plan-authority.integration.test.ts" "$load_plan/legacy-validation.integration.test.ts" scripts/install-platforms.test.ts scripts/install-integrity.test.ts scripts/install-interaction.test.ts scripts/pre-commit-hook.test.ts scripts/docs-workflow.test.ts scripts/public-docs.test.ts src/shared/owner-coordination/database.test.ts src/shared/session/live-session-connection.test.ts src/shared/session/live-session-events.test.ts src/testing/workflow-binary-fixtures.test.ts src/shared/remote/entry-isolation.test.ts
+                  test_path() {
+                    if [ -f "$1" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
+                  }
+                  checkout_test=$(test_path test-support/integration/project-runtime/project-checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")
+                  bun "$runner" \
+                    "$(test_path test-support/integration/resources/native-file-lock.test.ts src/shared/native-file-lock.test.ts)" \
+                    "$(test_path test-support/integration/resources/foreground-process.test.ts src/shared/foreground-process.test.ts)" \
+                    "$(test_path test-support/integration/resources/runtime-identity.test.ts src/shared/runtime-identity.test.ts)" \
+                    "$(test_path test-support/integration/resources/sqlite.test.ts src/shared/sqlite.test.ts)" \
+                    "$(test_path test-support/integration/resources/private-json-file.test.ts src/shared/private-json-file.test.ts)" \
+                    scripts/run-bun-tests.test.ts "$load_plan/reopen-plan-review-worktree.integration.test.ts" "$checkout_test" \
+                    "$load_plan/primary-plan-recovery.test.ts" "$load_plan/plan-authority.integration.test.ts" "$load_plan/legacy-validation.integration.test.ts" \
+                    scripts/install-platforms.test.ts scripts/install-integrity.test.ts scripts/install-interaction.test.ts \
+                    scripts/pre-commit-hook.test.ts scripts/docs-workflow.test.ts scripts/public-docs.test.ts \
+                    "$(test_path packages/owner-coordination/database.test.ts src/shared/owner-coordination/database.test.ts)" \
+                    "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)" \
+                    "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)" \
+                    "$(test_path test-support/workflow-binary-fixtures.test.ts src/testing/workflow-binary-fixtures.test.ts)" \
+                    "$(test_path apps/cli/cmd/remote/entry-isolation.test.ts src/shared/remote/entry-isolation.test.ts)"
             - name: Compile native executable and embedded Workspace
               id: compile
               if: ${{ matrix.phase == 'package' && !cancelled() && steps.install.outcome == 'success' }}

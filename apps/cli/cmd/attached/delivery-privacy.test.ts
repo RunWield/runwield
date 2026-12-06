@@ -17,7 +17,7 @@ import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 import type {
     AttachedJsonObject,

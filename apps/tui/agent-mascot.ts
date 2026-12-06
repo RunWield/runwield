@@ -1,5 +1,5 @@
-import { mascotForAgent } from "../../src/ui/mascot/mascot.ts";
-import type { Pose } from "../../src/ui/mascot/frames.ts";
+import { mascotForAgent } from "@runwield/bundled-assets/mascot/mascot";
+import type { Pose } from "@runwield/bundled-assets/mascot/frames";
 
 export interface TuiMascotState {
     agentName: string;

@@ -59,7 +59,7 @@ const checkoutPlanStoreHosts = new Set([
     "test-support/integration/workflow/plan-executor.integration.test.ts",
     "test-support/integration/workflow/validation-loop-delivery.test.ts",
     "src/tools/artifact-written.test.ts",
-    "src/ui/workspace/session-artifact-route.integration.test.ts",
+    "apps/workspace/session-artifact-route.integration.test.ts",
 ]);
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
@@ -606,7 +606,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "test-support/integration/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
         "test-support/integration/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
-        "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
+        "apps/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
     },
     [epicBranch]: {
         [decompositionChildren]: ["defaultEpicBranchName", "sameEpicTarget"],
@@ -663,9 +663,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "test-support/integration/plans/project-work-records.test.ts": ["workRecordCollections"],
         [workRecordSupersession]: ["workRecordCollections"],
         "apps/tui/tutorial-guidance.ts": ["workRecordCollections"],
-        "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
-        "src/ui/workspace/server/project-artifacts.ts": ["workRecordCollections"],
-        "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
+        "apps/workspace/package-surface-qa.ts": ["workRecordCollections"],
+        "apps/workspace/server/project-artifacts.ts": ["workRecordCollections"],
+        "apps/workspace/server/workspace-search.ts": ["workRecordCollections"],
     },
     [publishedRecordingSource]: {
         [recording]: ["preparePublishedWorkRecordSource"],
@@ -851,8 +851,8 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "test-support/integration/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
     "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
     "src/tools/plan-written.test.ts": ["authorCheckoutPlan"],
-    "src/ui/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
-    "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
+    "apps/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
+    "apps/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutEpicDecomposition]: ["inspectLocalHomeStore", "withLocalProjectAction"],
@@ -888,7 +888,7 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [workRecordImport]: ["withLocalProjectAction"],
     "apps/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
     "apps/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
-    "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
+    "apps/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
     [projectPlanCatalog]: ["readLocalHomeStore"],
     [activePlanCatalog]: ["readLocalHomeStore"],
     [checkoutPlanRead]: ["readLocalHomeStore"],
@@ -926,8 +926,8 @@ const collaborationBypassCallers = new Set([
     "test-support/integration/workflow/plan-document-authority.integration.test.ts",
 ]);
 const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = {
-    "src/ui/review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
-    "src/ui/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
+    "packages/browser-review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
+    "apps/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
 };
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";

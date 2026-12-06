@@ -20,7 +20,7 @@ import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../test-support/browser-review/scripted-review-browser.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";

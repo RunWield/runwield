@@ -1,5 +1,5 @@
 // @ts-nocheck: Workspace React UI is the scoped TypeScript/TSX exception zone.
-import { RunWieldThinkingDots } from "../../../src/ui/design-system/components/react/RunWieldPrimitives.tsx";
+import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 export function RemoteCommentPopover(
     { mode, selection, displayName, body, disabled, onDisplayNameChange, onBodyChange, onCancel, onSubmit },

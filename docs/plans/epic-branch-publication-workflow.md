@@ -13,7 +13,7 @@ affectedPaths:
     - "src/cmd/plans/"
     - "src/tools/"
     - "src/ui/tui/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "docs/plan-lifecycle.md"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
@@ -138,7 +138,7 @@ Three existing invariants constrain the design and are not open for renegotiatio
 - `src/cmd/plans/` — the owner-facing publication command, its confirmation, and its resume path.
 - `src/tools/` — a typed publication-conflict completion boundary for the bounded repair role, separate from
   implementation and validation completion.
-- `src/ui/tui/` and `src/ui/workspace/` — offer publication on a verified Epic, show publication progress and stage, and
+- `src/ui/tui/` and `apps/workspace/` — offer publication on a verified Epic, show publication progress and stage, and
   present a failed or interrupted attempt with concrete owner actions.
 - `docs/plan-lifecycle.md`, `docs/domain-language.md`, and `docs/prd/runwield-core-prd.md` — define `published`, the
   publication workflow, and its owner-facing behavior.

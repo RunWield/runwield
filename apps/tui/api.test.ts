@@ -18,7 +18,7 @@ import {
 } from "./blocks.ts";
 import stripAnsi from "strip-ansi";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
-import { getEditorTheme, initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { getEditorTheme, initRunWieldTheme } from "@runwield/terminal-theme";
 
 initRunWieldTheme();
 

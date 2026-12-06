@@ -37,16 +37,24 @@ async function entry(path: string, name: string): Promise<void> {
 }
 
 try {
-    await mirror("", ["runtime-root.ts", "src", "dist"]);
+    await mirror("", ["runtime-root.ts", "apps", "packages", "dist", "node_modules"]);
     await fsCopyFile(join(sourceRoot, "runtime-root.ts"), join(root, "runtime-root.ts"));
-    await mirror("src", ["ui"]);
-    await mirror("src/ui", ["workspace"]);
-    await mirror("src/ui/workspace", ["server.ts", "server"]);
-    await mirror("src/ui/workspace/server", ["astro-renderer.ts"]);
-    await fsCopyFile(join(sourceRoot, "src/ui/workspace/server.ts"), join(root, "src/ui/workspace/server.ts"));
+    await mirror("apps", ["workspace"]);
+    await mirror("apps/workspace", ["server.ts"]);
+    await mirror("packages", ["browser-review"]);
+    await mirror("packages/browser-review", ["server"]);
+    await mirror("packages/browser-review/server", ["astro-renderer.ts"]);
+    await mirror("node_modules", ["@runwield"]);
+    await mirror("node_modules/@runwield", ["browser-review"]);
+    await fsSymlink(
+        join(root, "packages/browser-review"),
+        join(root, "node_modules/@runwield/browser-review"),
+        "junction",
+    );
+    await fsCopyFile(join(sourceRoot, "apps/workspace/server.ts"), join(root, "apps/workspace/server.ts"));
     await fsCopyFile(
-        join(sourceRoot, "src/ui/workspace/server/astro-renderer.ts"),
-        join(root, "src/ui/workspace/server/astro-renderer.ts"),
+        join(sourceRoot, "packages/browser-review/server/astro-renderer.ts"),
+        join(root, "packages/browser-review/server/astro-renderer.ts"),
     );
     const source = join(
         root,
@@ -55,7 +63,7 @@ try {
     const runtime = join(root, "dist/workspace-runtime/server.mjs");
     if (process.argv.slice(2)[0] !== "missing") await entry(source, "source");
     await entry(runtime, "runtime");
-    const { createWorkspaceApp } = await import(toFileUrl(join(root, "src/ui/workspace/server.ts")).href);
+    const { createWorkspaceApp } = await import(toFileUrl(join(root, "apps/workspace/server.ts")).href);
     const handler = createWorkspaceApp({ cwd: root, token: "secret" }).handler();
     const page = async (value: string): Promise<string> => {
         const response = await handler(new Request(`http://localhost/?token=secret&page=${value}`));

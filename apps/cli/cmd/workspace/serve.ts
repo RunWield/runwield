@@ -9,7 +9,7 @@ import { CLI_BIN } from "../../../../src/constants.ts";
 import {
     getOwnerCoordinationDatabasePath,
     openOwnerCoordinationStore,
-} from "../../../../src/shared/owner-coordination/index.ts";
+} from "@runwield/owner-coordination";
 import { startMetricsExportScheduler } from "../../metrics-export/metrics-export-scheduler.ts";
 import { isLoopbackHost, parsePort } from "../plans/ui.ts";
 import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
@@ -109,7 +109,7 @@ export async function runWorkspaceServeCommand(argv: string[]): Promise<void> {
     const store = openOwnerCoordinationStore();
     const stopMetricsExport = startMetricsExportScheduler({ signal: controller.signal });
     try {
-        const { startWorkspaceServer } = await import("../../../../src/ui/workspace/server.ts");
+        const { startWorkspaceServer } = await import("../../../workspace/server.ts");
         const server = startWorkspaceServer({
             mode: "owner",
             host: parsed.host,

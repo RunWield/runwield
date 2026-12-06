@@ -10,7 +10,7 @@ chalk.level = 3;
 
 // Initialize the runwield theme before importing blocks (theme must be ready)
 // Initialize the runwield theme before importing blocks (theme must be ready)
-import { initRunWieldTheme, theme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme, theme } from "@runwield/terminal-theme";
 initRunWieldTheme();
 
 import {

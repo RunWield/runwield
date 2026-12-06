@@ -7,7 +7,7 @@ import process from "node:process";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { SessionHost } from "@runwield/session-runtime/host";
 import {
     InteractiveSessionRuntime as SessionRuntime,

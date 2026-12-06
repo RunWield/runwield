@@ -4,7 +4,7 @@ import { copyToClipboard } from "../../../../src/shared/clipboard-text.ts";
  * Command to copy the last assistant message to the clipboard.
  */
 
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import type { CommandContext } from "../registry.ts";
 
 /**

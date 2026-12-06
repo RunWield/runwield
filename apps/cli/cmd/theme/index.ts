@@ -11,7 +11,7 @@ import {
     discoverAndRegisterThemes,
     getAvailableThemes,
     setTheme,
-} from "../../../../src/ui/theme/theme.ts";
+} from "@runwield/terminal-theme";
 import { printCommandHelp } from "../help/index.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 

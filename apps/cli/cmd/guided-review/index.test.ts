@@ -18,7 +18,7 @@ import {
     parseGuidedReviewMetadataLine,
     parseGuidedReviewUsageEventLine,
     type GuidedReviewUsage,
-} from "./protocol.ts";
+} from "@runwield/browser-review/guided-review-protocol";
 import { generateGuidedReview, runGuidedReviewCommand } from "./index.ts";
 
 interface DeferredSignal {

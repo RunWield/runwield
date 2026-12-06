@@ -26,4 +26,4 @@ Changing to a different personal settings location starts with a fresh read. Ord
 Pi manager reads continue to use their own live storage rules.
 
 [Settings owner](../../../packages/pi-ai/settings.ts) · [Runtime reload](../../../packages/session-runtime/runtime/agent-settings.ts) ·
-[Workspace Session options](../../../src/ui/workspace/server/session-continuation.ts) · [Core mascot setting](../../prd/runwield-core-prd.md#agent-mascots)
+[Workspace Session options](../../../apps/workspace/server/session-continuation.ts) · [Core mascot setting](../../prd/runwield-core-prd.md#agent-mascots)

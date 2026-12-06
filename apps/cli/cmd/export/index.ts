@@ -5,7 +5,7 @@
 
 import { dirname, isAbsolute, join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { renderSessionExportHtml } from "../../../../src/ui/session-export/session-export-html.ts";
+import { renderSessionExportHtml } from "@runwield/design-system/session-export-html";
 import type { CommandContext } from "../registry.ts";
 
 type ExportCommandOptions = Pick<CommandContext, "sessionRuntime" | "sessionId" | "sessionStartedAt"> & {

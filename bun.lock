@@ -46,8 +46,11 @@
         "@radix-ui/react-tooltip": "1.2.16",
         "@runwield/acp": "workspace:*",
         "@runwield/agents": "workspace:*",
+        "@runwield/browser-review": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
         "@runwield/connect": "workspace:*",
+        "@runwield/design-system": "workspace:*",
+        "@runwield/owner-coordination": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
         "@runwield/plans": "workspace:*",
@@ -56,6 +59,7 @@
         "@runwield/resources": "workspace:*",
         "@runwield/session-files": "workspace:*",
         "@runwield/session-runtime": "workspace:*",
+        "@runwield/terminal-theme": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
         "@runwield/workflow-presentation": "workspace:*",
@@ -139,6 +143,24 @@
         "@runwield/tools": "workspace:*",
       },
     },
+    "packages/browser-review": {
+      "name": "@runwield/browser-review",
+      "dependencies": {
+        "@pierre/diffs": "1.4.2",
+        "@runwield/agents": "workspace:*",
+        "@runwield/design-system": "workspace:*",
+        "@runwield/parsing": "workspace:*",
+        "@runwield/plans": "workspace:*",
+        "@runwield/project-runtime": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
+        "@runwield/tools": "workspace:*",
+        "@runwield/workflow": "workspace:*",
+        "mermaid": "12.0.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+      },
+    },
     "packages/bundled-assets": {
       "name": "@runwield/bundled-assets",
     },
@@ -153,6 +175,31 @@
         "@runwield/session-runtime": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+      },
+    },
+    "packages/design-system": {
+      "name": "@runwield/design-system",
+      "dependencies": {
+        "@base-ui/react": "1.9.0",
+        "@radix-ui/react-dialog": "1.3.1",
+        "@radix-ui/react-tabs": "1.1.21",
+        "@runwield/bundled-assets": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
+        "@zag-js/dialog": "1.48.0",
+        "@zag-js/preact": "1.45.0",
+        "preact": "11.0.1",
+        "quikdown": "1.2.23",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+      },
+    },
+    "packages/owner-coordination": {
+      "name": "@runwield/owner-coordination",
+      "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
       },
     },
     "packages/parsing": {
@@ -258,6 +305,14 @@
         "@runwield/workflow": "workspace:*",
         "@silvia-odwyer/photon-node": "0.3.4",
         "typebox": "1.4.7",
+      },
+    },
+    "packages/terminal-theme": {
+      "name": "@runwield/terminal-theme",
+      "dependencies": {
+        "@earendil-works/pi-coding-agent": "1.6.0",
+        "@earendil-works/pi-tui": "1.6.0",
+        "@runwield/pi-ai": "workspace:*",
       },
     },
     "packages/tools": {
@@ -898,9 +953,15 @@
 
     "@runwield/agents": ["@runwield/agents@workspace:packages/agents"],
 
+    "@runwield/browser-review": ["@runwield/browser-review@workspace:packages/browser-review"],
+
     "@runwield/bundled-assets": ["@runwield/bundled-assets@workspace:packages/bundled-assets"],
 
     "@runwield/connect": ["@runwield/connect@workspace:packages/connect"],
+
+    "@runwield/design-system": ["@runwield/design-system@workspace:packages/design-system"],
+
+    "@runwield/owner-coordination": ["@runwield/owner-coordination@workspace:packages/owner-coordination"],
 
     "@runwield/parsing": ["@runwield/parsing@workspace:packages/parsing"],
 
@@ -921,6 +982,8 @@
     "@runwield/session-files": ["@runwield/session-files@workspace:packages/session-files"],
 
     "@runwield/session-runtime": ["@runwield/session-runtime@workspace:packages/session-runtime"],
+
+    "@runwield/terminal-theme": ["@runwield/terminal-theme@workspace:packages/terminal-theme"],
 
     "@runwield/tools": ["@runwield/tools@workspace:packages/tools"],
 

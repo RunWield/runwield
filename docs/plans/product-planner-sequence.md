@@ -11,9 +11,9 @@ affectedPaths:
     - "src/shared/session/"
     - "src/tools/plan-written.ts"
     - "src/cmd/load-plan/"
-    - "src/ui/review/"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
-    - "src/ui/workspace/routes/api/"
+    - "packages/browser-review/"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
+    - "apps/workspace/routes/api/"
     - "src/agent-definitions/"
     - "src/skills/prototype/"
     - ".gitmodules"
@@ -240,7 +240,7 @@ the user, not to the file list.
 
 - `packages/plans/` and `src/plan-store/` — prototype artifact operations and the product record behind the public store
   interface; one lifecycle-policy eligibility rule; prototypes excluded from delivery copies and Shared Spaces.
-- `src/ui/review/plan-review.ts`, `PlanReviewSurface.tsx`, feedback types and review handlers — expose retained HTML and
+- `packages/browser-review/plan-review.ts`, `PlanReviewSurface.tsx`, feedback types and review handlers — expose retained HTML and
   carry typed revision/state annotations through the existing owner conversation.
 - `.gitmodules`, `third_party/plannotator` pin, `package.json`/`bun.lock`, and Plannotator-backed review code — pin and
   adapt to a fork commit with two upstream options (resource restrictions,

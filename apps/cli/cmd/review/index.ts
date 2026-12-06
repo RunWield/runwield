@@ -5,8 +5,8 @@ import {
     resolveReviewTarget,
     ReviewTargetError,
     type ReviewTarget,
-} from "../../../../src/shared/standalone-review/review-target.ts";
-import { runStandaloneReview } from "../../../../src/shared/standalone-review/review-loop.ts";
+} from "@runwield/browser-review/standalone/review-target";
+import { runStandaloneReview } from "@runwield/browser-review/standalone/review-loop";
 export async function runReviewCommand(args: string[]): Promise<void> {
     if (args.includes("--help") || args.includes("-h")) {
         console.log(

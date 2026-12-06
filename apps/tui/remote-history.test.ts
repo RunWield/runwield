@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { RunWieldTui } from "./tui.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { remoteHistoryFooter, showRemoteHistory } from "./remote-history.ts";

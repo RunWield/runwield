@@ -7,9 +7,9 @@
 import { NO_OPEN_BROWSER_PORT } from "../browser-port.ts";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
-import { runCodeReview } from "../../ui/review/code-review.ts";
-import { submitPlanForReview } from "../../ui/review/plan-review.ts";
-import { startArtifactReadSurface } from "../../ui/review/review-launcher.ts";
+import { runCodeReview } from "@runwield/browser-review/code-review";
+import { submitPlanForReview } from "@runwield/browser-review/plan-review";
+import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 /**
  * @param {import("@runwield/session-runtime/interactions").RuntimeInteractionRequest} request

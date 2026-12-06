@@ -404,7 +404,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
             "packages/plans/package-storage.ts",
         ],
     },
-    "src/ui/workspace/package-surface-qa.ts": {
+    "apps/workspace/package-surface-qa.ts": {
         reason: "Disposable headed-browser launcher creates real packages, stale checkout copies and malformed-package fixtures.",
         modules: ["packages/plans/package-storage.ts"],
     },
@@ -499,6 +499,6 @@ export const PLAN_TEST_SUPPORT = new Set([
     "apps/tui/testing/published-plan-fixture.ts",
     "apps/tui/testing/scenario-runner.ts",
     "apps/tui/testing/shared-environment-child.ts",
-    "src/ui/workspace/package-surface-qa.ts",
-    "src/ui/workspace/testing/managed-review-recovery-process.ts",
+    "apps/workspace/package-surface-qa.ts",
+    "apps/workspace/testing/managed-review-recovery-process.ts",
 ]);

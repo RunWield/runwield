@@ -15,7 +15,7 @@ import {
     setCompactionKeepRecentTokens,
     setCompactionReserveTokens,
 } from "@runwield/pi-ai/settings";
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import { printCommandHelp } from "../help/index.ts";
 import { editPolicySetting, getPolicySettings } from "./policies.ts";
 

@@ -23,10 +23,10 @@ import {
     createWorkspaceApp,
     startWorkspaceServer,
     type RemoteWorkspaceApp,
-} from "../../src/ui/workspace/server.ts";
+} from "../workspace/server.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
-import { createTestApiContext, createTestEnv } from "../../src/ui/workspace/workspace-test-helpers.ts";
+import { createTestApiContext, createTestEnv } from "../workspace/workspace-test-helpers.ts";
 import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
 
 interface RemoteStatusResponse {
@@ -104,10 +104,26 @@ test("Workspace remote-mode factory and launcher keep Plan Server route admissio
         const health = await request("/healthz");
         assertEquals(health.status, 200);
         assertEquals<RemoteStatusResponse, RemoteStatusResponse>(await health.json(), { ok: true, mode: "remote" });
-        for (const path of ["/", "/api/plans", "/api/owner/projects"]) {
+        for (const path of ["/", "/api/plans", "/api/owner/projects", "/api/owner/notifications/stream"]) {
             const response = await request(path);
             assertEquals(response.status, 404, path);
             await response.text();
+        }
+        for (const [path, contentType] of [
+            ["/workspace.webmanifest", "application/manifest+json"],
+            ["/workspace-worker.js", "text/javascript"],
+            ["/workspace-pwa.js", "text/javascript"],
+            ["/connection-required", "text/html"],
+            ["/pwa/icon-192.png", "image/png"],
+            ["/pwa/icon-512.png", "image/png"],
+            ["/pwa/icon-maskable-512.png", "image/png"],
+            ["/pwa/apple-touch-icon.png", "image/png"],
+        ]) {
+            const response = await request(path);
+            assertEquals(response.status, 200, path);
+            assertStringIncludes(response.headers.get("content-type") || "", contentType);
+            assertEquals(response.headers.get("cache-control"), "no-store");
+            assertEquals((await response.arrayBuffer()).byteLength > 0, true, path);
         }
     }
 
@@ -218,5 +234,7 @@ test("remote Shared Space review route SSR smoke keeps fragments out of rendered
         assertStringIncludes(html, "Remote Plan Review");
         assertEquals(html.includes("secret-key"), false);
         assertEquals(html.includes("secret-cap"), false);
+        assertEquals(html.includes('rel="manifest"'), false);
+        assertEquals(html.includes('src="/workspace-pwa.js"'), false);
     }
 });

@@ -13,7 +13,7 @@ import process from "node:process";
 import { readPinnedBunVersion } from "../../../scripts/check-bun-runtime.ts";
 import { Terminal } from "@xterm/headless";
 import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
-import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../test-support/browser-review/scripted-review-browser.ts";
 
 interface DriverStart {
     root: string;

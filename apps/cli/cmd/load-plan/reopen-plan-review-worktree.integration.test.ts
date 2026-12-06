@@ -7,8 +7,8 @@ import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { recordPlanEvent, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { submitPlanForReview } from "../../../../src/ui/review/plan-review.ts";
-import { createScriptedReviewBrowser, readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { submitPlanForReview } from "@runwield/browser-review/plan-review";
+import { createScriptedReviewBrowser, readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 import { fileURLToPath } from "node:url";
 import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
@@ -34,13 +34,13 @@ import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.t
 import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { makeManagedSessionFixture } from "../../../../src/testing/managed-session-fixture.ts";
-import { WorkspaceSessionContinuationService } from "../../../../src/ui/workspace/server/session-continuation.ts";
+import { WorkspaceSessionContinuationService } from "../../../workspace/server/session-continuation.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     InteractiveSessionRuntime,
 } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 
@@ -775,7 +775,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot: repo });
             const store = fixture.openStore();
             const service = new WorkspaceSessionContinuationService({ store });
-            const storeUrl = new URL("../../../../src/shared/owner-coordination/index.ts", import.meta.url).href;
+            const storeUrl = new URL("../../../../packages/owner-coordination/index.ts", import.meta.url).href;
             const runtimeUrl = import.meta.resolve("@runwield/session-runtime/services");
             const code = `
             import { openOwnerCoordinationStore } from ${JSON.stringify(storeUrl)};

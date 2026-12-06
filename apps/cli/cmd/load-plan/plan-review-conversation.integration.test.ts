@@ -11,11 +11,11 @@ import { parsePlanFrontMatter, planDocumentMarkdown } from "@runwield/plans/form
 
 import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 interface ReviewAnswer {
     approved: boolean;

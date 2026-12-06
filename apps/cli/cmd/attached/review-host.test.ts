@@ -16,7 +16,7 @@ import {
 } from "@runwield/workflow/attached-record-store";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
-import { stopActiveReviewSurfaces } from "../../../../src/ui/review/review-launcher.ts";
+import { stopActiveReviewSurfaces } from "@runwield/browser-review/review-launcher";
 import {
     EVIDENCE,
     activateInput,
@@ -29,7 +29,7 @@ import {
     withProject,
 } from "./attached-test-fixture.ts";
 
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes a changed child", async () => {
     await withProject(async (root) => {

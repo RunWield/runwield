@@ -24,7 +24,7 @@ import { formatWorkRecordList } from "../../../../src/shared/work-records/index.
 import { formatWorkRecordSearchResults } from "@runwield/plans/work-record-result-format";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
-import { startArtifactReadSurface } from "../../../../src/ui/review/review-launcher.ts";
+import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 import { printCommandHelp } from "../help/index.ts";
 import {
     resolveWorkRecordSupersessionProposals,

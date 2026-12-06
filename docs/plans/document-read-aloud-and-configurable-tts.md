@@ -6,10 +6,10 @@ affectedPaths:
     - "src/shared/settings.ts"
     - "packages/session-runtime/native-session.ts"
     - "packages/tools/registry.ts"
-    - "src/ui/review/review-launcher.ts"
-    - "src/ui/workspace/server.ts"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
-    - "src/ui/workspace/react/ArtifactReadSurface.tsx"
+    - "packages/browser-review/review-launcher.ts"
+    - "apps/workspace/server.ts"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
+    - "packages/browser-review/react/ArtifactReadSurface.tsx"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
 devServerCommand: "bun run workspace:dev"
@@ -195,10 +195,10 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   existing locking or losing other custom keys; document enablement, voices, first-use storage, and endpoint setup.
 - New `src/tools/read-aloud.ts`, `packages/tools/registry.ts`, `packages/session-runtime/native-session.ts`, and shared Agent guidance —
   expose the capability in native and bridged root turns, with correct lifetime and result reporting.
-- `src/ui/review/review-launcher.ts`, `src/ui/workspace/server.ts`, relevant owner/review routes, and
-  `src/ui/workspace/server/review-host.ts` — deliver authorized speech requests, assets, settings, and acknowledgements
+- `packages/browser-review/review-launcher.ts`, `apps/workspace/server.ts`, relevant owner/review routes, and
+  `packages/browser-review/server/review-host.ts` — deliver authorized speech requests, assets, settings, and acknowledgements
   across standalone, linked-document, and owner Workspace readers without changing review decisions.
-- `src/ui/workspace/react/PlanReviewSurface.tsx`, `ArtifactReadSurface.tsx`, and new shared speech controls/worker —
+- `packages/browser-review/react/PlanReviewSurface.tsx`, `ArtifactReadSurface.tsx`, and new shared speech controls/worker —
   consistent settings and playback, browser-local inference, teardown, responsive and accessible states.
 - `package.json`, `bun.lock`, Workspace build configuration and package-asset handling — pin and ship lazy browser
   runtime/phonemizer assets without Node-native inference entering the Bun executable.

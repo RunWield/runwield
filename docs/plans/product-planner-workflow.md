@@ -12,7 +12,7 @@ affectedPaths:
     - "packages/session-runtime/native-tools/delegate-agent.ts"
     - "packages/workflow/execution-start.ts"
     - "src/cmd/load-plan/"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
@@ -220,7 +220,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/cmd/load-plan/`, `packages/workflow/execution-start.ts`, `packages/connect/coordinator.ts` — route by product
   phase and confirm each entry point reaches a guarded store command.
 - Session workflow event/dispatch and saved review-reference modules — continue/save, destination persistence, stale-event handling.
-- `src/ui/review/plan-review.ts`, `PlanReviewSurface.tsx`, review decision API/types — product-specific acceptance and stage display.
+- `packages/browser-review/plan-review.ts`, `PlanReviewSurface.tsx`, review decision API/types — product-specific acceptance and stage display.
 - Ideator, Planner, Architect, Slicer and Engineer guidance as needed, document formats, and handoff prompts — accepted
   intent stays available through technical planning, decomposition, implementation, and AI review.
 - Core/Workspace PRDs, the root PRD's Plan description, transient proposal, `docs/domain-language.md`, `docs/plan-lifecycle.md`, and
@@ -324,7 +324,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
   both technical destinations, restart after save, and finish technical submission followed by ordinary review. Verify
   product approval and technical stage are distinct, actions work by keyboard, and narrow-screen controls remain usable.
   Capture screenshots, console errors, and the dispatched Agent/state evidence; a screenshot alone does not prove guards.
-- Run `bun scripts/run-tests.ts src/ui/workspace/react/plan-review-behavior.test.tsx src/ui/workspace/plan-workflow-gates.integration.test.ts src/ui/workspace/plan-workflow-resume.integration.test.ts`.
+- Run `bun scripts/run-tests.ts apps/workspace/react/plan-review-behavior.test.tsx apps/workspace/plan-workflow-gates.integration.test.ts apps/workspace/plan-workflow-resume.integration.test.ts`.
   Preserve review chat without forced revisions, technical approve-for-later/run, ordinary Epic slicing, Sequence review,
   existing Plan sharing, cancellation, and replan worktree preservation. No existing behavior is retired for ordinary
   technical Plans. Verify PRD scenarios, glossary, lifecycle/ADR guidance, and live references agree; shared prototype

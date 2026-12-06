@@ -12,8 +12,8 @@ affectedPaths:
     - "src/shared/mcp/"
     - "packages/workflow/"
     - "packages/resources/foreground-process.ts"
-    - "src/ui/review/"
-    - "src/ui/workspace/server.ts"
+    - "packages/browser-review/"
+    - "apps/workspace/server.ts"
     - "scripts/compile.js"
     - "scripts/release-assets.js"
     - "docs/prd/remote-ssh-prd.md"
@@ -452,7 +452,7 @@ platform scope, trust, persistence ownership, or dependency strategy returns for
   integrations, connection-owned processes, cancellation outside blocked Agent execution.
 - `packages/workflow/` — preserve project-owned workflow truth, remote validation/publication, and evidence-based
   recovery while Session history is local.
-- `src/shared/browser-port.ts`, `src/ui/review/`, TUI review integration, and `src/ui/workspace/server.ts` — automatic
+- `src/shared/browser-port.ts`, `packages/browser-review/`, TUI review integration, and `apps/workspace/server.ts` — automatic
   local forwarding, local reopen URLs, remote review content and Guided Review. No visual redesign.
 - `scripts/compile.js`, release/helper packaging and runtime resource handling — matched Linux builds, verified private
   dependencies, compiled UI, licensing, and non-destructive bootstrap.

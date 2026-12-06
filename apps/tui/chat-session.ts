@@ -14,7 +14,7 @@ import {
  */
 
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
-import { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
+import { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import { initTUI } from "./tui.ts";
 import { setTerminalTitleForName } from "./terminal-title.ts";
 import { SYSTEM_BROWSER_PORT } from "../../src/shared/browser-port.ts";

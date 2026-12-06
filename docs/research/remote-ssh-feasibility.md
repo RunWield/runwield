@@ -96,8 +96,8 @@ Official provider documentation confirms that remote browser login is not the sa
   [`file-session-store.ts`](../../src/shared/session/file-session-store.ts),
   [`live-session-connection.ts`](../../packages/session-runtime/live/connection.ts).
 - Reviews currently bind a server to machine-local loopback. Remote reviews need laptop access and must return decisions
-  to the same Session. Sources: [`review server`](../../src/ui/workspace/server.ts),
-  [`review launcher tests`](../../src/ui/review/review-launcher.test.ts).
+  to the same Session. Sources: [`review server`](../../apps/workspace/server.ts),
+  [`review launcher tests`](../../apps/tui/review-launcher.test.ts).
 - RunWield has process-tree cancellation, but this does not prove cleanup after SSH loss. CLI backends, helpers, and MCP
   subprocesses do not all share the same termination path. Sources:
   [`foreground-process.ts`](../../packages/resources/foreground-process.ts),

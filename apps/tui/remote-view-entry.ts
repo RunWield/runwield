@@ -9,7 +9,7 @@ export interface RemoteInteractiveConfig {
     resources: import("../../src/shared/remote/personal-resources.ts").RemotePersonalResources;
     cwd: string;
     memoryCollection: string;
-    review: import("../../src/ui/workspace/server/review-host.ts").RemoteReviewHostConfig;
+    review: import("@runwield/browser-review/server/review-host").RemoteReviewHostConfig;
 }
 
 /** Admit private bootstrap data before importing the ordinary TUI composition. */
@@ -39,7 +39,7 @@ export async function parseRemoteInteractiveConfig(header: string): Promise<Remo
         config.resources.personalOwner.identity.includes("\0")
     )
         throw new Error("Invalid remote interactive configuration");
-    const { validateRemoteReviewHostConfig } = await import("../../src/ui/workspace/server/review-host.ts");
+    const { validateRemoteReviewHostConfig } = await import("@runwield/browser-review/server/review-host");
     validateRemoteReviewHostConfig(config.review);
     return config;
 }
@@ -60,7 +60,7 @@ export async function runRemoteView(): Promise<void> {
     const clearMemory = configureRemoteMemoryConnection({ ...config.connection, collection: config.memoryCollection });
     const { configureRemoteClipboardConnection } = await import("./clipboard.ts");
     const clearClipboard = configureRemoteClipboardConnection(config.connection);
-    const { configureRemoteReviewHost } = await import("../../src/ui/workspace/server/review-host.ts");
+    const { configureRemoteReviewHost } = await import("@runwield/browser-review/server/review-host");
     const clearReviewHost = configureRemoteReviewHost(config.review);
     let clearGuideRunner: (() => void) | undefined;
     let clearModels: (() => void) | undefined;
@@ -74,7 +74,7 @@ export async function runRemoteView(): Promise<void> {
     try {
         const { configureRemoteModelConnection } = await import("@runwield/pi-ai/models");
         clearModels = await configureRemoteModelConnection(config.connection);
-        const { configureGuideRunner } = await import("../../src/ui/workspace/routes/api/review-agent-handlers.ts");
+        const { configureGuideRunner } = await import("@runwield/browser-review/routes/api/review-agent-handlers");
         const { runRemoteGuideCommand } = await import("../../src/shared/remote/guide-runner.ts");
         clearGuideRunner = configureGuideRunner(runRemoteGuideCommand);
         const tuiModule = await import("./tui.ts");

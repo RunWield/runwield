@@ -49,8 +49,8 @@ import { continueWorkflowValidation } from "@runwield/session-runtime/host/valid
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { configureRemoteReviewHost } from "../../ui/workspace/server/review-host.ts";
-import { configureGuideRunner } from "../../ui/workspace/routes/api/review-agent-handlers.ts";
+import { configureRemoteReviewHost } from "@runwield/browser-review/server/review-host";
+import { configureGuideRunner } from "@runwield/browser-review/routes/api/review-agent-handlers";
 import { runRemoteGuideCommand } from "./guide-runner.ts";
 import { createRemoteBrowserPort } from "./browser-bridge.ts";
 

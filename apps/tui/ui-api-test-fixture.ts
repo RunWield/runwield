@@ -1,5 +1,5 @@
 import { Container, TuiMainScreen } from "@earendil-works/pi-tui";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock } from "./blocks.ts";
 import stripAnsi from "strip-ansi";

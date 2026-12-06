@@ -7,7 +7,7 @@ import { assertEquals, assertStringIncludes } from "../../src/testing/assertions
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { createChatView } from "./chat-view.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
-import { mascotForAgent } from "../../src/ui/mascot/mascot.ts";
+import { mascotForAgent } from "@runwield/bundled-assets/mascot/mascot";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 

@@ -9,7 +9,7 @@ import { getCwd } from "../../../src/constants.ts";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { PlanFrontMatterInput } from "@runwield/plans";
-import type { runCodeReview } from "../../../src/ui/review/code-review.ts";
+import type { runCodeReview } from "@runwield/browser-review/code-review";
 import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { GitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";

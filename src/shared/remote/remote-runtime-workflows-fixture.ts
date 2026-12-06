@@ -12,7 +12,7 @@ import { assertEquals } from "../../testing/assertions.ts";
 import { git } from "../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { type RuntimeFixture, type RuntimeProcess } from "./remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./remote-runtime-test-client.ts";
-import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../test-support/browser-review/scripted-review-browser.ts";
 
 export const deliveryContextMarkdown = `# Remote delivery
 

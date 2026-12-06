@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

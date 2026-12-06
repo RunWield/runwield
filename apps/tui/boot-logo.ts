@@ -9,7 +9,7 @@
 
 import { Spacer, Text } from "@earendil-works/pi-tui";
 import { getTUI } from "./tui.ts";
-import { theme } from "../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 
 interface BootLogoContainer {
     addChild(child: unknown): void;

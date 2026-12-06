@@ -164,9 +164,10 @@ Use this as an orientation map, not a directory inventory:
 - `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
 - `apps/plan-server/` owns self-hosted Plan sharing, including the HTTP API, database, and encrypted review page.
   Build the deployable bundle with `./scripts/with-bun.sh run workspace:remote:build`.
-- `apps/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.ts`, and `src/ui/review/` are
-  the browser Workspace and review surfaces. Shared visual language belongs in `src/ui/design-system/` and
-  `src/ui/theme/`.
+- `apps/tui/` is the terminal adapter. `apps/workspace/` owns the personal browser Workspace and Astro build.
+  `packages/browser-review/` owns the shared Plan, code, and document review surfaces and their HTTP handlers.
+  `packages/owner-coordination/` owns browser pairing, devices, and Session coordination.
+  `packages/design-system/` owns browser styles and components. `packages/terminal-theme/` owns terminal themes.
 - `docs/plans/` stores durable Plan Markdown. `docs/` (outside `docs/plans/`) stores user, contributor, architecture,
   ADR, PRD, and product docs.
 

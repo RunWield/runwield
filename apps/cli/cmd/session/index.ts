@@ -7,7 +7,7 @@ import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { CommandContext } from "../registry.ts";
 import type { MeasurementAvailability } from "@runwield/session-runtime/events";
 
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 
 type SessionCompactionSettings = ReturnType<SettingsManager["getCompactionSettings"]>;
 

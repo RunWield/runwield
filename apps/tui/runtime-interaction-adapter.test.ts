@@ -8,7 +8,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../src/tes
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 
-import { createScriptedReviewBrowser } from "../../src/ui/review/review-test-fixture.ts";
+import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 
 // Real prompt components receive terminal input; only the browser is controlled.

@@ -8,14 +8,14 @@ import { RunWieldModelSelectorComponent } from "./model-selector.ts";
 import { runModelsCommand } from "../cli/cmd/models/index.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { getEditorTheme, initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { getEditorTheme, initRunWieldTheme } from "@runwield/terminal-theme";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock, ToolExecutionGroupBlock } from "./blocks.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { installUiApiOverrides } from "./ui-api-overrides.ts";
 
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
-import { createScriptedReviewBrowser } from "../../src/ui/review/review-test-fixture.ts";
+import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
 
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 

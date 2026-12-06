@@ -11,7 +11,7 @@ import { Container, Editor, type TUI, TuiMainScreen } from "@earendil-works/pi-t
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { getEditorTheme } from "../../../../src/ui/theme/theme.ts";
+import { getEditorTheme } from "@runwield/terminal-theme";
 import { createUiApi } from "../../../tui/api.ts";
 import { SpinnerBlock } from "../../../tui/blocks.ts";
 import { VirtualTerminal } from "../../../tui/testing/virtual-terminal.ts";

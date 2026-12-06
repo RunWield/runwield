@@ -17,7 +17,7 @@ import {
     SIDEBAR_MOTION_SOURCE,
     SIDEBAR_MOTION_URL,
     transpileSidebarMotionScript,
-} from "../src/ui/workspace/server/public-workspace-assets.ts";
+} from "@runwield/browser-review/server/public-workspace-assets";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -307,7 +307,7 @@ export async function checkBunPackage(
                 equal(response.status, 200, assetUrl.pathname);
                 match(response.headers.get("content-type") || "", /(?:text|application)\/javascript/i);
                 const sidebarMotion = assetUrl.pathname === SIDEBAR_MOTION_URL;
-                const sourcePath = sidebarMotion ? SIDEBAR_MOTION_SOURCE : `src/ui${assetUrl.pathname}`;
+                const sourcePath = sidebarMotion ? SIDEBAR_MOTION_SOURCE : `packages${assetUrl.pathname}`;
                 const source = await readFile(join(ROOT, sourcePath));
                 const expected = sidebarMotion
                     ? new TextEncoder().encode(transpileSidebarMotionScript(source.toString("utf8")))

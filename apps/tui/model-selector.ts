@@ -1,7 +1,7 @@
 import { Container, fuzzyFilter, getKeybindings, Input, matchesKey, Spacer, Text } from "@earendil-works/pi-tui";
 import type { Focusable, TUI } from "@earendil-works/pi-tui";
 import type { ModelDescriptor, ModelRegistry } from "@runwield/pi-ai";
-import { theme } from "../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 
 interface ModelItem {
     provider: string;

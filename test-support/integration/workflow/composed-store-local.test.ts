@@ -21,7 +21,7 @@ import { executionInput, completionInput } from "../../../apps/cli/cmd/attached/
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../apps/cli/cmd/attached/review-host.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { readReviewPagePayload } from "../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../browser-review/scripted-review-browser.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed migration\n" });
 

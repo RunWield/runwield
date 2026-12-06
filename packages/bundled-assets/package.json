@@ -4,6 +4,8 @@
     "type": "module",
     "exports": {
         ".": "./index.ts",
-        "./model-presets": "./model-presets.ts"
+        "./model-presets": "./model-presets.ts",
+        "./mascot/frames": "./mascot/frames.ts",
+        "./mascot/mascot": "./mascot/mascot.ts"
     }
 }

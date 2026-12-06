@@ -3,7 +3,7 @@
  * TUI command to inspect active Agent Session context-window usage.
  */
 
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import { getHomeDir } from "../../../../src/constants.ts";
 import type { CommandContext } from "../registry.ts";
 import type { ContextProjectionItem, SessionContextReport } from "@runwield/session-runtime/transcript";

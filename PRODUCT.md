@@ -58,7 +58,7 @@ Use the public names RunWield and RunWield Workspace. Use Plan, Session, Project
 - [RunWield Workspace PRD](docs/prd/runwield-workspace-prd.md) distinguishes current capabilities from planned personal
   work.
 - [RunWield PRD](docs/prd/runwield.md) defines the product family and positioning.
-- [Design system](docs/design-system.md) and `src/ui/workspace/` document the incumbent browser implementation.
+- [Design system](docs/design-system.md) and `apps/workspace/` document the incumbent browser implementation.
 - [Demo video](brand/runwield-demo.mp4) and [poster](brand/runwield-demo-poster.jpg) show a real workflow. Do not invent
   customer proof or claim that planned capabilities have shipped.
 

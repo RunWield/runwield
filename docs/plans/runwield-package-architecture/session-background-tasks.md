@@ -65,5 +65,5 @@ reaches the model. Ordinary turn completion, view closure, and root dehydrate pr
 Explicit Stop, accepted Task Completion, and host shutdown suppress late delivery. Task Completion clears its
 queued task steering and awaits cancellation before recording acceptance.
 [Runtime delivery](../../../packages/session-runtime/runtime/turns.ts) ·
-[Workspace owner retention](../../../src/ui/workspace/server/session-continuation.ts) ·
+[Workspace owner retention](../../../apps/workspace/server/session-continuation.ts) ·
 [SSH terminal cleanup](../../../apps/tui/remote-view-entry.ts)

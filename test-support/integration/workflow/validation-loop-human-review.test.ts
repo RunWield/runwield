@@ -22,7 +22,7 @@ import type {
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
 } from "@runwield/session-runtime/interactions";
-import type { runCodeReview } from "../../../src/ui/review/code-review.ts";
+import type { runCodeReview } from "@runwield/browser-review/code-review";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import type { CodeReviewConversation } from "@runwield/workflow/validation-types";

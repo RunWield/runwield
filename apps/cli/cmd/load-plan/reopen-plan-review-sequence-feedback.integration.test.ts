@@ -7,7 +7,7 @@ import { assertEquals, assertStringIncludes } from "../../../../src/testing/asse
 import { fauxAssistantMessage, fauxText, type TranscriptContext } from "@earendil-works/pi-ai";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

@@ -4,7 +4,7 @@ import { getCapabilities, hyperlink, Markdown, visibleWidth } from "@earendil-wo
 import type { AsciiRenderOptions } from "beautiful-mermaid";
 import type { MarkdownTheme, DefaultTextStyle, MarkdownOptions } from "@earendil-works/pi-tui";
 import type { Token, Tokens } from "marked";
-import type { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
+import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 
 interface InlineStyleContext {
     applyText: (text: string) => string;

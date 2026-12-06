@@ -5,17 +5,17 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertEquals, assertThrows } from "../src/testing/assertions.ts";
 import { bunArtifactTarget, PASSIVE_PATHS } from "./compile-bun.ts";
-import bunAdapter from "../src/ui/workspace/integrations/bun-adapter.ts";
-import { SIDEBAR_MOTION_SOURCE, SIDEBAR_MOTION_URL } from "../src/ui/workspace/server/public-workspace-assets.ts";
+import bunAdapter from "../apps/workspace/integrations/bun-adapter.ts";
+import { SIDEBAR_MOTION_SOURCE, SIDEBAR_MOTION_URL } from "@runwield/browser-review/server/public-workspace-assets";
 
 test("compiled Workspace includes the unbundled shell's browser imports", async () => {
     const root = fileURLToPath(new URL("../", import.meta.url));
-    const shell = await readFile(new URL("../src/ui/workspace/static/workspace-shell.ts", import.meta.url), "utf8");
+    const shell = await readFile(new URL("../packages/browser-review/static/workspace-shell.ts", import.meta.url), "utf8");
     const imports = [...shell.matchAll(/from\s+["']([^"']+)["']/g)];
     assert(imports.length > 0);
     for (const [, specifier] of imports) {
         const browserPath = new URL(specifier, "https://workspace.test/workspace-shell.js").pathname;
-        const sourcePath = browserPath === SIDEBAR_MOTION_URL ? SIDEBAR_MOTION_SOURCE : `src/ui${browserPath}`;
+        const sourcePath = browserPath === SIDEBAR_MOTION_URL ? SIDEBAR_MOTION_SOURCE : `packages${browserPath}`;
         const path = resolve(root, sourcePath);
         assert((await stat(path)).isFile());
         const packaged = relative(root, path).replaceAll("\\", "/");

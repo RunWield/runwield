@@ -26,7 +26,7 @@ import {
     initRunWieldTheme,
     onThemeChange,
     theme,
-} from "../../src/ui/theme/theme.ts";
+} from "@runwield/terminal-theme";
 import { VERSION } from "@runwield/resources/version";
 import {
     getCachedUpdateAvailabilitySync,
@@ -55,10 +55,10 @@ import {
 } from "./session-sidebar.ts";
 import { readSessionArtifact } from "../../src/shared/session/read-session-artifact.ts";
 import { type BrowserPort } from "../../src/shared/browser-port.ts";
-import { startArtifactReadSurface } from "../../src/ui/review/review-launcher.ts";
+import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 import { TuiAgentMascot } from "./agent-mascot.ts";
-import { mascotPose } from "../../src/ui/mascot/mascot.ts";
+import { mascotPose } from "@runwield/bundled-assets/mascot/mascot";
 
 const SESSION_SIDEBAR_MIN_WIDTH = 132;
 const MASCOT_RAIL_MIN_WIDTH = 80;
@@ -69,7 +69,7 @@ export interface ChatViewSessionSnapshot extends TuiSessionSidebarSnapshot {
     activeModel: { model?: string | null; provider?: string | null };
 }
 
-import type { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
+import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 
 interface ChatViewSharedOptions {
     browser: BrowserPort;

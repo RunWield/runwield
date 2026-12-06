@@ -7,7 +7,7 @@ import {
 } from "@runwield/projects";
 import process from "node:process";
 import { Key, matchesKey, TuiAltScreen } from "@earendil-works/pi-tui";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { PromptSelectBlock } from "./blocks.ts";
 import { getTUI, initTUI, stopTUI } from "./tui.ts";
 

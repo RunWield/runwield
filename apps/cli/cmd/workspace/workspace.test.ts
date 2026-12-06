@@ -15,7 +15,7 @@ import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 
 interface WorkspaceCommandFixture {
     databasePath: string;

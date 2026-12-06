@@ -3,7 +3,7 @@
  * Command to manually compact the session context.
  */
 
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import type { CommandContext } from "../registry.ts";
 
 function notifyCompactionFinished(options: CommandContext) {

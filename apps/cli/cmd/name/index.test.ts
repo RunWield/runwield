@@ -11,7 +11,7 @@ import {
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { initRunWieldTheme } from "../../../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { runNameCommand } from "./index.ts";
 
 interface NameCommandFixture {

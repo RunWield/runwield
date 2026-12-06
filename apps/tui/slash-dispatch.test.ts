@@ -1,7 +1,7 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { Editor } from "@earendil-works/pi-tui";
-import { getEditorTheme } from "../../src/ui/theme/theme.ts";
+import { getEditorTheme } from "@runwield/terminal-theme";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";

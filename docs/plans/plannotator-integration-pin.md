@@ -7,10 +7,10 @@ affectedPaths:
     - "third_party/plannotator"
     - "third_party/plannotator-revision.txt"
     - "third_party/README.md"
-    - "src/ui/workspace/astro.config.ts"
+    - "apps/workspace/astro.config.ts"
     - "package.json"
     - "bun.lock"
-    - "src/ui/workspace/react/"
+    - "apps/workspace/react/"
     - "docs/adr/006-local-first-workspace-plan-board.md"
 devServerCommand: "bun run workspace:dev"
 devServerUrl: "http://127.0.0.1:5173/dev/plan-review"
@@ -131,8 +131,8 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `~/web/plannotator` branch `runwield/html-review-integration` — the combined, pushed commit RunWield pins.
 - `.gitmodules`, `third_party/plannotator` gitlink, `third_party/plannotator-revision.txt` — one agreed commit and source.
 - `third_party/README.md`, `docs/adr/006-local-first-workspace-plan-board.md` — current fork source and return rule.
-- `src/ui/workspace/astro.config.ts` — aliases and package paths that changed upstream.
-- `src/ui/workspace/react/` (`PlanReviewSurface.tsx`, `CodeReviewSurface.tsx`, `plannotator.css`,
+- `apps/workspace/astro.config.ts` — aliases and package paths that changed upstream.
+- `apps/workspace/react/` (`PlanReviewSurface.tsx`, `CodeReviewSurface.tsx`, `plannotator.css`,
   `plannotator-table-compat.ts`) and other `@plannotator/*` importers — adapt to changed exports and props.
 - `package.json`, `bun.lock` — dependencies the newer Plannotator source needs.
 
@@ -179,7 +179,7 @@ before checks. Never run `bun test` directly.
   `git config -f .gitmodules --get-regexp 'submodule.third_party/plannotator.*'` agree on commit, fork URL, and branch.
   `bun run submodules:check:remote` passes. A pin to an unpushed or local-only commit fails this check.
 - **Build and tests:** `bun run workspace:build`, then
-  `bun run workspace:test` (`bun scripts/run-tests.ts --isolated src/ui/workspace src/cmd/plans/ui.test.ts`).
+  `bun run workspace:test` (`bun scripts/run-tests.ts --isolated apps/workspace src/cmd/plans/ui.test.ts`).
   Existing review tests are the regression protection; no existing behavior is retired. A test that no longer compiles
   is rewritten against the new Plannotator interface, not deleted.
 - **Headed browser:** `bun run workspace:dev`, then `/dev/plan-review` and `/dev/code-review` in an

@@ -1,8 +1,8 @@
 import process from "node:process";
 import { generateGuidedReview } from "../../../apps/cli/cmd/guided-review/index.ts";
 import { RuntimeUsageTotals } from "@runwield/session-runtime/events";
-import type { GuidedReviewUsage } from "../../../apps/cli/cmd/guided-review/protocol.ts";
-import { runWldJobCommand, type GuideProgress } from "../../ui/workspace/routes/api/review-agent-handlers.ts";
+import type { GuidedReviewUsage } from "@runwield/browser-review/guided-review-protocol";
+import { runWldJobCommand, type GuideProgress } from "@runwield/browser-review/routes/api/review-agent-handlers";
 
 export type { GuideProgress };
 

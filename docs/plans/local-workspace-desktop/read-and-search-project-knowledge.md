@@ -3,10 +3,10 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "MEDIUM"
 affectedPaths:
-    - "src/ui/workspace/server/project-artifacts.ts"
-    - "src/ui/workspace/server/workspace-search.ts"
-    - "src/ui/workspace/react/ArtifactReadSurface.tsx"
-    - "src/ui/workspace/react/UnifiedWorkspaceSearch.tsx"
+    - "apps/workspace/server/project-artifacts.ts"
+    - "apps/workspace/server/workspace-search.ts"
+    - "packages/browser-review/react/ArtifactReadSurface.tsx"
+    - "apps/workspace/react/UnifiedWorkspaceSearch.tsx"
     - "src/shared/workspace-search-refresh.ts"
     - "src/acp/"
     - "src/ui/desktop/"
@@ -69,7 +69,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Verification Plan
 
-- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts src/ui/workspace/server/workspace-search.test.ts src/ui/workspace/session-artifact-route.integration.test.ts src/ui/workspace/routes/api/review-file-containment.test.ts src/ui/workspace/routes/api/review-file-content.test.ts`.
+- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts apps/workspace/server/workspace-search.test.ts apps/workspace/session-artifact-route.integration.test.ts packages/browser-review/routes/api/review-file-containment.test.ts packages/browser-review/routes/api/review-file-content.test.ts`.
 - Planner defines focused real-process reader/search tests using real canonical data. Prove refresh after external edits, stale hit exclusion, map revocation, safe symlink/path handling, pagination after revalidation, cache corruption, and bounded large-resource behavior.
 - Headed verification uses desktop knowledge navigation -> document -> provenance -> return, and search -> filter/page -> result -> back. Discover and record the desktop dev command and URL/origin. Exercise images, contents navigation, print, keyboard access, and long documents.
 - Confirm desktop does not launch/embed standalone reader pages. Separately prove retained standalone reading works without Electron and does not gain broader access.

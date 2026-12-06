@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { RuntimeEventTypes, RuntimeUsageTotals, type RuntimeUsage } from "@runwield/session-runtime/events";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../../src/constants.ts";
 import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";

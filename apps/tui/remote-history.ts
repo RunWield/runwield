@@ -5,7 +5,7 @@ import { createReplayEvents } from "@runwield/session-runtime/transcript";
 import { createUiApi } from "./api.ts";
 import { SpinnerBlock } from "./blocks.ts";
 import { createTuiDisplayConsumer } from "./runtime-display.ts";
-import { initRunWieldTheme, theme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme, theme } from "@runwield/terminal-theme";
 import { initTUI, stopTUI } from "./tui.ts";
 
 export async function runRemoteHistory(saved: SavedRemoteSession[]): Promise<void> {

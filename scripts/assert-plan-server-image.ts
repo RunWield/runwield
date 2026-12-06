@@ -13,11 +13,11 @@ export const REQUIRED_IMAGE_FILES = Object.freeze([
     "/app/dist/workspace-runtime/server.mjs",
     "/app/brand/logo.svg",
     "/app/packages/agents/definitions/router.md",
-    "/app/src/ui/workspace/static/styles.css",
-    "/app/src/ui/workspace/static/workspace.css",
-    "/app/src/ui/design-system/tokens.css",
-    "/app/src/ui/design-system/components.css",
-    "/app/src/ui/theme/catppuccin-mocha.json",
+    "/app/packages/browser-review/static/styles.css",
+    "/app/packages/browser-review/static/workspace.css",
+    "/app/packages/design-system/tokens.css",
+    "/app/packages/design-system/components.css",
+    "/app/packages/terminal-theme/catppuccin-mocha.json",
 ]);
 
 export const REQUIRED_IMAGE_DIRECTORIES = Object.freeze(["/data"]);
@@ -32,11 +32,11 @@ const ALLOWED_APP_SOURCE_FILES = new Set([
     "/app/packages/agents/definitions/recorder.md",
     "/app/packages/agents/definitions/router.md",
     "/app/packages/agents/definitions/tester.md",
-    "/app/src/ui/workspace/static/styles.css",
-    "/app/src/ui/workspace/static/workspace.css",
-    "/app/src/ui/design-system/tokens.css",
-    "/app/src/ui/design-system/components.css",
-    "/app/src/ui/theme/catppuccin-mocha.json",
+    "/app/packages/browser-review/static/styles.css",
+    "/app/packages/browser-review/static/workspace.css",
+    "/app/packages/design-system/tokens.css",
+    "/app/packages/design-system/components.css",
+    "/app/packages/terminal-theme/catppuccin-mocha.json",
 ]);
 
 export interface ImageFilesystemAssertion {

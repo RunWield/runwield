@@ -1,7 +1,7 @@
 import { assertEquals } from "../../../../src/testing/assertions.ts";
 import { test } from "node:test";
 import stripAnsi from "strip-ansi";
-import { initRunWieldTheme } from "../../../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { getHomeDir } from "../../../../src/constants.ts";

@@ -16,7 +16,7 @@ affectedPaths:
     - "src/shared/work-records/"
     - "src/cmd/load-plan/"
     - "src/ui/tui/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "src/testing/"
 createdAt: "2026-08-28T16:06:55-04:00"
 origin: "internal"
@@ -339,7 +339,7 @@ conform to the same application state model rather than create parallel lifecycl
   explain closed, stale, inaccessible, and failed outcomes.
 - `src/ui/tui/` — select delivery/review presets, display the change-request URL and exact phase, refresh state, select
   feedback, resume repair, and distinguish merged code from complete finalization.
-- `src/ui/workspace/` — show the same application read model through current RunWield browser design-system primitives;
+- `apps/workspace/` — show the same application read model through current RunWield browser design-system primitives;
   do not create a Workspace-only lifecycle authority.
 - `src/testing/`, Git fixtures, workflow integration tests, and authentic TUI/Workspace journeys — prove provider
   contracts, process-loss recovery, revision staleness, proof, finalization, and Direct Delivery regression safety.

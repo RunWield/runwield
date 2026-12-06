@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { startReviewWorkspaceServer } from "../../../../src/review-workspace-server.ts";
+import { startReviewWorkspaceServer } from "@runwield/browser-review/server/review-server";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 import { join } from "node:path";

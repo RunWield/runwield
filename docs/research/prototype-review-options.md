@@ -27,8 +27,8 @@ storage and backend behavior. This is a reuse option, not verified compatibility
 Source: [embedding guidance](https://github.com/backnotprop/plannotator/blob/main/packages/ui/HANDOFF.md).
 
 RunWield already imports Plannotator's Viewer, AnnotationPanel, MarkdownEditor, and PlanDiffViewer into
-[PlanReviewSurface](../../src/ui/workspace/react/PlanReviewSurface.tsx). Its
-[review widget store](../../src/ui/workspace/routes/api/review-widget-handlers.ts) can serve HTML and supporting assets,
+[PlanReviewSurface](../../packages/browser-review/react/PlanReviewSurface.tsx). Its
+[review widget store](../../packages/browser-review/routes/api/review-widget-handlers.ts) can serve HTML and supporting assets,
 but keeps them in temporary directories and deletes them on cleanup. Existing widgets do not establish durable
 prototype review.
 

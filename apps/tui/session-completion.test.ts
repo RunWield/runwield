@@ -5,7 +5,7 @@ import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-
 import process from "node:process";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { DEV_DELIVERY_REPORT } from "../../src/ui/workspace/server/dev-delivery-fixture.ts";
+import { DEV_DELIVERY_REPORT } from "../workspace/server/dev-delivery-fixture.ts";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { TuiAltScreen } from "@earendil-works/pi-tui";

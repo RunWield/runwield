@@ -567,10 +567,11 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const apps = join(root, "apps");
     const retiredWorkflowDirectory = join(rootSource, "shared", "workflow");
     const packageSources = join(root, "packages");
-    const ownerCoordination = join(rootSource, "shared", "owner-coordination");
-    const workspace = join(rootSource, "ui", "workspace");
-    const workspaceBrowserDirectories = ["browser", "islands", "react", "static"].map((directory) =>
-        join(workspace, directory),
+    const ownerCoordination = join(packageSources, "owner-coordination");
+    const workspace = join(apps, "workspace");
+    const browserReview = join(packageSources, "browser-review");
+    const workspaceBrowserDirectories = [workspace, browserReview].flatMap((owner) =>
+        ["browser", "islands", "react", "static"].map((directory) => join(owner, directory)),
     );
     const workspaceReactRenderer = join(workspace, "integrations", "react-client.ts");
     const workspaceBrowserEntries = new Set<string>();
@@ -1062,7 +1063,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         const astro = file.endsWith(".astro");
         if (
             !isTestFile(file) &&
-            ((astro && contains(workspace, importer)) ||
+            ((astro && (contains(workspace, importer) || contains(browserReview, importer))) ||
                 importer === workspaceReactRenderer ||
                 workspaceBrowserDirectories.some((directory) => contains(directory, importer)))
         ) {

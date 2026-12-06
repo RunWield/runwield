@@ -5,7 +5,7 @@ export { CLI_BIN } from "./shared/cli-name.ts";
  */
 
 import { join } from "node:path";
-import { RUNWIELD_SOURCE_ROOT } from "../runtime-root.ts";
+import { RUNWIELD_ROOT, RUNWIELD_SOURCE_ROOT } from "../runtime-root.ts";
 
 export { describeUnsandboxedTestRun, getCwd, getHomeDir, isTestModulePath } from "@runwield/resources/home";
 
@@ -31,7 +31,7 @@ export const SKILLS_DIR = resolveBundledResourcePath("skills");
 export const SNIP_FILTERS_DIR = resolveBundledResourcePath("snip-filters");
 
 /** Path to the bundled Catppuccin Mocha theme JSON. */
-export const CATPPUCCIN_MOCHA_THEME_PATH = resolveBundledResourcePath("ui", "theme", "catppuccin-mocha.json");
+export const CATPPUCCIN_MOCHA_THEME_PATH = join(RUNWIELD_ROOT, "packages", "terminal-theme", "catppuccin-mocha.json");
 /** Directory name where canonical Work Record markdown files are stored. */
 export const WORK_RECORDS_DIR_NAME = "docs/work-records";
 
@@ -43,12 +43,6 @@ export const PLAN_UI_DEFAULT_HOST = "127.0.0.1";
 
 /** Default Plans Workspace port. 0 asks the OS for an available random port. */
 export const PLAN_UI_DEFAULT_PORT = 0;
-
-/** Query parameter accepted for bootstrapping Workspace access. */
-export const PLAN_UI_TOKEN_QUERY = "token";
-
-/** Header accepted by read-only Workspace API endpoints. */
-export const PLAN_UI_TOKEN_HEADER = "x-runwield-workspace-token";
 
 /** User-facing label for the Plans Workspace subcommand. */
 export const PLAN_UI_COMMAND_LABEL = "plans ui";
