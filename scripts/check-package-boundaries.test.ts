@@ -1048,19 +1048,42 @@ test("Claude CLI execution keeps its parser private and stays outside browser an
     ]);
 });
 
-test("Workflow Plan action evidence cannot import the app journal through a helper", async (context) => {
+test("Workflow Plan actions stay native and independent of application and Session Runtime", async (context) => {
+    const action = "packages/workflow/plan-actions.ts";
+    const dependencies = "packages/workflow/action-observation.ts";
+    const browser = "src/ui/workspace/islands/example.tsx";
+    const entry = "@runwield/workflow/plan-actions";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
             exports: { "./plan-actions": "./plan-actions.ts" },
         }),
-        "packages/workflow/plan-actions.ts": 'import "./action-observation.ts";',
-        "packages/workflow/action-observation.ts": 'import "../../src/plan-store/journal.ts";',
+        [action]: 'import "./action-observation.ts";',
+        [dependencies]:
+            'import "../../src/plan-store/journal.ts"; import type { Session } from "@runwield/session-runtime/host";',
         "src/plan-store/journal.ts": "export {};",
-        "src/app.ts": 'import "@runwield/workflow/plan-actions";',
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host": "./host.ts" },
+        }),
+        "packages/session-runtime/host.ts": "export type Session = string;",
+        "src/app.ts": `import { executePlanAction } from "${entry}";`,
+        [browser]: `import type { PlanActionRequest } from "${entry}";\nimport { executePlanAction } from "${entry}";`,
     });
+    const diagnostics = lintRepository();
     assert(
-        lintRepository().some(({ message }) => message.includes("plan-actions.ts") && message.includes("journal.ts")),
+        diagnostics.some(({ message }) =>
+            message.includes(`${action} -> ${dependencies} -> src/plan-store/journal.ts`),
+        ),
+    );
+    assert(
+        diagnostics.some(
+            ({ message }) => message.includes("Session Runtime") && message.includes(`${action} -> ${dependencies}`),
+        ),
+    );
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [2],
     );
 });
 

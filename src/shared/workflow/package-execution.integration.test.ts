@@ -19,7 +19,7 @@ import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-data
 import { packageWorkflowRevision, updatePlanPackageMetadata } from "@runwield/plans/package-storage";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { settleDiscardedRecoveryAttempt } from "../../cmd/load-plan/plan-recovery-discard.ts";
-import { executePlanAction } from "../../plan-store/index.ts";
+import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";

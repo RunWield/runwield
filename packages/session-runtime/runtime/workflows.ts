@@ -23,9 +23,8 @@ import { readPersistedPendingSegmentContinuationEntry } from "../workflow-contex
 import { hasRecordedRequestDispatch } from "../request-attempts.ts";
 import { readPlanAssociations } from "../plan-association.ts";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
-import { executePlanAction } from "../../../src/plan-store/index.ts";
 import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
+import { executePlanAction, type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
 
 import { buildSemanticRepairCiState, isRuntimeRootSessionManager } from "./support.ts";
 import {

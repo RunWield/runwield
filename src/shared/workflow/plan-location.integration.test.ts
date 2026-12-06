@@ -41,7 +41,7 @@ import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
-import { executePlanAction } from "../../plan-store/index.ts";
+import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// application\n" });

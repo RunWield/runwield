@@ -766,6 +766,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowJournal = byName.get("@runwield/workflow-metrics-journal");
     const checkoutTransitionMetric = workflowJournal && join(workflowJournal.directory, "checkout-transition.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
+    const workflowPlanActions = workflow && join(workflow.directory, "plan-actions.ts");
     const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
     const workflowSetup = workflow && join(workflow.directory, "execution-setup.ts");
     const nativeExecutionSetup = new Set([workflowSetup, session && join(session.directory, "execution-setup.ts")]);
@@ -1260,6 +1261,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                             "Mechanical Validation commands and their Session host are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowPlanActions)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow Plan actions are available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowValidationContext)) {
                     nativeImports.push({
                         file,
@@ -1736,6 +1744,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                   (file) =>
                                       workflowMetricsFiles.has(file) ||
                                       file === join(boundary.directory, "implementation-checkpoint.ts") ||
+                                      file === workflowPlanActions ||
                                       file === workflowValidationComposition ||
                                       file === workflowSetup ||
                                       file === workflowValidationContext ||

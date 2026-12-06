@@ -1048,6 +1048,21 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     ]);
 });
 
+test("Plan action execution uses the Workflow entry instead of the Plan Store", () => {
+    const file = "src/shared/workflow/consumer.ts";
+    const entry = "@runwield/workflow/plan-actions";
+    equal(inspectPlanStoreImports(file, `import { executePlanAction } from "${entry}";`).length, 0);
+    for (const source of [
+        'import { executePlanAction as applyAction } from "../../plan-store/index.ts";',
+        'const { executePlanAction } = await import("../../plan-store/index.ts");',
+        'import { executePlanAction } from "../../plan-store/plan-actions.ts";',
+        'import { executePlanAction } from "../../../packages/workflow/plan-actions.ts";',
+        `export { executePlanAction } from "${entry}";`,
+    ]) {
+        equal(inspectPlanStoreImports(file, source).find(({ message }) => message.includes(entry))?.line, 1, source);
+    }
+});
+
 test("CLI and validation import Plan Doctor directly from the Plans entry point", () => {
     const entry = "@runwield/plans/maintenance";
     for (const [file, privatePath, retiredPath] of [

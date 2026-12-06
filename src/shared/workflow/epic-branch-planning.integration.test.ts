@@ -41,7 +41,7 @@ import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { executePlan } from "./plan-executor.ts";
-import { executePlanAction } from "../../plan-store/index.ts";
+import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 type PlanFixtureAttribute = string | number | boolean | string[];

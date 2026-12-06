@@ -8,7 +8,7 @@ import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-wor
 import { plans } from "@runwield/plans";
 import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import type { PlanActionName } from "@runwield/workflow/plan-actions";
+import { executePlanAction, type PlanActionName } from "@runwield/workflow/plan-actions";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
@@ -41,7 +41,6 @@ import {
 import { isSharedPlanLocked, SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import { openNativeWorkRecordRecording } from "../../../shared/work-records/native-recording.ts";
-import { executePlanAction } from "../../../plan-store/index.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
