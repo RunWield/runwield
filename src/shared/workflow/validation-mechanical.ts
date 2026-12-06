@@ -1,3 +1,4 @@
+import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
@@ -11,12 +12,7 @@ import { agentRegistry } from "@runwield/agents";
 import type { AgentTurnOutcome, ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
-import {
-    getProjectRoot,
-    preserveValidationContinuationState,
-    recordLifecycleEvent,
-    resolvePhaseContext,
-} from "./validation-context.ts";
+import { getProjectRoot, preserveValidationContinuationState, resolvePhaseContext } from "./validation-context.ts";
 import { CI_REPAIR_CYCLES, readCiAttempts } from "@runwield/workflow/decisions";
 import type { UserActionOption } from "@runwield/workflow/decisions";
 import { clampCycle, emitProgress, emitStatus, repairBlockedReason } from "@runwield/workflow/validation-feedback";
@@ -30,7 +26,6 @@ import type { CiRunEvidence } from "@runwield/plans/controller-state";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
-import { requestHostRepair } from "./validation-host-repair.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -43,7 +38,7 @@ const ENGINEER_FOLLOW_UP_OPTIONS: UserActionOption[] = [
 function adoptRecordedPlanState(
     args: ValidationLoopArgs,
     context: PhaseContext,
-    attrs: Awaited<ReturnType<typeof recordLifecycleEvent>>,
+    attrs: Awaited<ReturnType<typeof recordValidationLifecycleEvent>>,
 ): void {
     args.triageMeta = attrs as ValidationLoopArgs["triageMeta"];
     context.workflowBase.triageMeta = args.triageMeta;
@@ -145,7 +140,7 @@ async function continueLastRepairSession(
             "Inspect the current files before editing. After completing the repair, call task_completed. RunWield will rerun the complete configured CI command; full validation remains pending.",
     });
     if (args.hostTurn) {
-        return await requestHostRepair(args, context, repairPrompt, "engineer_follow_up");
+        return await validationHostEvidence.repair.wait(args, context, repairPrompt, "engineer_follow_up");
     }
     return await args.session.continueLastRepairTurn(repairPrompt);
 }
@@ -320,7 +315,12 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
         }
 
         if (ciResult.kind === "completed" && ciResult.exitCode === 0) {
-            await recordLifecycleEvent(args, phase.context.projectRoot, "mechanical_validation_passed", "implemented");
+            await recordValidationLifecycleEvent(
+                args,
+                phase.context.projectRoot,
+                "mechanical_validation_passed",
+                "implemented",
+            );
             preserveValidationContinuationState(args, phase.context);
             emitProgress(args, buildValidationUserMessage({ kind: "checks_passed" }), "success", {
                 stage: "cycle",
@@ -384,7 +384,7 @@ export async function runMechanicalValidationPhase(args: ValidationLoopArgs): Pr
                 reason: `${pause.whatHappened} ${pause.doThis}`,
             };
         }
-        const attrs = await recordLifecycleEvent(
+        const attrs = await recordValidationLifecycleEvent(
             args,
             phase.context.projectRoot,
             "mechanical_validation_failed",
@@ -484,7 +484,7 @@ export async function dispatchCiRepair(
         }),
         cwd: context.executionCwd,
     };
-    if (args.hostTurn) return await requestHostRepair(args, context, request.userRequest, "ci");
+    if (args.hostTurn) return await validationHostEvidence.repair.wait(args, context, request.userRequest, "ci");
     return await args.session.runIndependentRepairTurn(request);
 }
 

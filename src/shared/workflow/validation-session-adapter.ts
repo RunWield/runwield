@@ -29,7 +29,7 @@ import { logValidationFailure } from "./validation-state-errors.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { createReviewCompletedTool } from "../../tools/review-complete.ts";
 import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
@@ -272,17 +272,19 @@ async function acceptedRepairOutcome(
     const workflow = event.workflow;
     if (kind === "validation" && workflow?.validationRepairGeneration && workflow.executionCwd) {
         hostedSession.getManagedOperationCapability?.()?.assertLive();
-        await recordValidationRepairCompletion({
-            projectRoot: workflow.executionCwd,
-            planName: workflow.planName,
-            repairGeneration: workflow.validationRepairGeneration,
-            report: payload.message,
-            session: hostedSession,
-            owner: { pid: process.pid, hostname: getLockHostname() },
-        }).catch((error) => {
-            workflowEvents(hostedSession).release(event);
-            throw error;
-        });
+        await validationAttempt
+            .recordRepairCompletion({
+                projectRoot: workflow.executionCwd,
+                planName: workflow.planName,
+                repairGeneration: workflow.validationRepairGeneration,
+                report: payload.message,
+                session: hostedSession,
+                owner: { pid: process.pid, hostname: getLockHostname() },
+            })
+            .catch((error) => {
+                workflowEvents(hostedSession).release(event);
+                throw error;
+            });
     }
     workflowEvents(hostedSession).settle(event);
     return { completed: true, report: payload.message };

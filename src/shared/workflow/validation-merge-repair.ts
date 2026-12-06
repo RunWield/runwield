@@ -10,7 +10,6 @@ import type { MergeRepairError } from "@runwield/project-runtime/retained-worktr
 import { agentRegistry } from "@runwield/agents";
 import { PlanLockTimeoutError } from "@runwield/plans/store-errors";
 
-import { requestHostRepair } from "./validation-host-repair.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
@@ -280,7 +279,7 @@ export async function dispatchMergeRepair(
     if (args.hostTurn) {
         const plan = await checkoutPlanDocuments.open(context.executionCwd).load(args.planName);
         if (!plan) throw new Error(`Plan not found: ${args.planName}`);
-        await requestHostRepair(args, context, prompt, "publication", undefined, {
+        await validationHostEvidence.repair.wait(args, context, prompt, "publication", undefined, {
             cwd: repairCwd,
             nextPhase: "delivery",
             expectedStatus: plan.attrs.status,

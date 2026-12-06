@@ -989,9 +989,9 @@ and rejects references into root application code or Session Runtime. Both setup
 
 ### Validation contract
 
-Workflow owns the phase inputs, phase decisions, progress record, and host evidence checks used by validation. It
-composes the validation host that advances saved requests. The application binds the separate live Session adapter.
-Plans owns the saved checkpoint and decisions. [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
+Workflow owns validation admission and process claims, checkpoint settlement and repair receipts, phase inputs,
+progress, and host evidence checks. The application composes the phase loop and the live Session adapter. Plans owns
+the saved checkpoint and decisions. [Validation attempt ownership](runwield-package-architecture/workflow-validation.md#validation-attempt-ownership) · [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
 
 ### Review and delivery reports
 

@@ -1050,20 +1050,26 @@ test("checkout document readers use the admitted catalog and keep explicit file 
 
 test("CLI and validation import Plan Doctor directly from the Plans entry point", () => {
     const entry = "@runwield/plans/maintenance";
-    for (const file of ["src/cmd/plans/doctor.ts", "src/shared/workflow/validation-supervisor.ts"]) {
+    for (const [file, privatePath, retiredPath] of [
+        ["src/cmd/plans/doctor.ts", "../../../packages/plans/maintenance.ts", "../../plan-store/doctor.ts"],
+        ["packages/workflow/validation-attempt.ts", "../plans/maintenance.ts", "../../src/plan-store/doctor.ts"],
+    ]) {
         equal(inspectPlanStoreImports(file, `import { planDoctor } from "${entry}";`).length, 0);
         equal(inspectPlanStoreImports(file, `export { planDoctor } from "${entry}";`).length, 1);
-        equal(
-            inspectPlanStoreImports(file, 'import { planDoctor } from "../../../packages/plans/maintenance.ts";')
-                .length,
-            1,
-        );
-        equal(inspectPlanStoreImports(file, 'import { runPlansDoctor } from "../../plan-store/doctor.ts";').length, 1);
+        equal(inspectPlanStoreImports(file, `import { planDoctor } from "${privatePath}";`).length, 1);
+        equal(inspectPlanStoreImports(file, `import { runPlansDoctor } from "${retiredPath}";`).length, 1);
     }
     equal(
         inspectPlanStoreImports(
             "src/shared/workflow/validation-supervisor.ts",
             'import { runPlansDoctorCommand } from "../../cmd/plans/doctor.ts";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/workflow/validation-attempt.ts",
+            'import { runPlansDoctorCommand } from "../../src/cmd/plans/doctor.ts";',
         ).length,
         1,
     );

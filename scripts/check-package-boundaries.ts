@@ -1286,6 +1286,20 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Workflow metrics storage is available only to native hosts.",
                     });
                 }
+                if (
+                    workflow &&
+                    destinations.some((destination) =>
+                        ["validation-attempt.ts", "validation-lifecycle.ts"].some(
+                            (entry) => destination === join(workflow.directory, entry),
+                        ),
+                    )
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow validation ownership is available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowValidationRecovery)) {
                     nativeImports.push({
                         file,
@@ -1695,12 +1709,14 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "prompts.ts",
                     "publication-runtime.ts",
                     "segment-handoff.ts",
+                    "validation-attempt.ts",
                     "validation-command.ts",
                     "validation-execution-context.ts",
                     "validation-feedback.ts",
                     "validation-host-composition.ts",
                     "validation-host-evidence.ts",
                     "validation-host-recorder.ts",
+                    "validation-lifecycle.ts",
                     "validation-recovery.ts",
                 ].map((entry) => join(boundary.directory, entry));
                 return [
@@ -1724,8 +1740,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                                       file === workflowSetup ||
                                       file === workflowValidationContext ||
                                       file === workflowValidationRecovery ||
-                                      file === join(boundary.directory, "validation-feedback.ts") ||
-                                      file === join(boundary.directory, "validation-host-recorder.ts"),
+                                      [
+                                          "validation-attempt.ts",
+                                          "validation-feedback.ts",
+                                          "validation-host-evidence.ts",
+                                          "validation-host-recorder.ts",
+                                          "validation-lifecycle.ts",
+                                      ].some((entry) => file === join(boundary.directory, entry)),
                               ),
                               fileDependencies,
                               undefined,

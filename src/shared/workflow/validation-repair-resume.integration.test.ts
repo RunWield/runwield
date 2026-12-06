@@ -4,7 +4,7 @@ import { readFile as fsReadFile, stat as fsStat, utimes as fsUtimes, writeFile a
 import { test } from "node:test";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { getLockHostname } from "@runwield/resources/locks";
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -221,7 +221,7 @@ test("mechanical failure state is durable before CI repair dispatch", async () =
                     const repairGeneration = checkpoint.repairGeneration;
                     assertExists(repairGeneration);
                     await assertRejects(() =>
-                        recordValidationRepairCompletion({
+                        validationAttempt.recordRepairCompletion({
                             projectRoot,
                             planName: "p",
                             repairGeneration,

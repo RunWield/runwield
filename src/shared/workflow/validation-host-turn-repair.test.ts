@@ -8,7 +8,7 @@ import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { git } from "../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { makeValidationCheckpoint, applyRoundFindings, createLedger } from "@runwield/workflow/state";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
@@ -183,7 +183,7 @@ for (const resumeWithCompletion of [true, false]) {
         try {
             const repair = hostRequest(await fixture.processTurn(), "repair");
             await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
-            await recordValidationRepairCompletion({
+            await validationAttempt.recordRepairCompletion({
                 projectRoot: fixture.cwd,
                 planName: "p",
                 repairGeneration: repair.repairGeneration,

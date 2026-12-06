@@ -8,13 +8,14 @@ import { agentRegistry } from "@runwield/agents";
 import { assertEquals, assertExists, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { getLockHostname } from "@runwield/resources/locks";
-import { rejects, throws } from "node:assert/strict";
+import { ok, rejects, throws } from "node:assert/strict";
 
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { ValidationHostShutdown } from "@runwield/workflow/host-contract";
 import { createValidationProgress, type ValidationWorkflowState } from "@runwield/workflow/state";
 import { createHostTurnValidationPorts } from "@runwield/workflow/validation-host-composition";
-import { recordValidationRepairCompletion } from "./validation-supervisor.ts";
+import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { complete, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
 
 import process from "node:process";
@@ -56,6 +57,48 @@ test("an aborted host cannot claim validation through a resumed attempt", async 
         assertEquals(await fixture.evidence(), evidence);
         assertEquals(await fixture.ciCount(), 0);
         hostRequest(await attempt.advanceHostValidation(), "repair");
+        assertEquals(await fixture.ciCount(), 1);
+    } finally {
+        await fixture.close();
+    }
+});
+
+test("a resumed repair claim separates the accepted report from its settled operation", async () => {
+    const fixture = await hostFixture();
+    const liveness = { kind: "host" as const };
+    try {
+        const repair = hostRequest(await fixture.turn(), "repair");
+        const args = { projectRoot: fixture.root, planName: "p", hostResume: complete(repair) };
+        await checkoutPlanAccess.withWorkflow(fixture.root, "p", async () => {
+            const admission = await validationAttempt.resumeHostResponse(args, liveness);
+            assertEquals(admission, { taskCompletionId: repair.repairGeneration });
+            const ready = (await fixture.plan()).attrs.validationCheckpoint;
+            assertEquals(ready?.state, "ready");
+            assertEquals(ready?.repairCompletedOperationId, repair.repairGeneration);
+            assertEquals(ready?.lastSettledOperationId, undefined);
+
+            const restart = { projectRoot: fixture.root, planName: "p" };
+            const claim = await validationAttempt.claim(restart, liveness);
+            ok(claim.kind === "claimed");
+            assertEquals(claim.pendingRepairCompletionId, repair.repairGeneration);
+            const resumed = { ...restart, taskCompletionId: claim.pendingRepairCompletionId };
+            assertEquals(claim.claimedFromState, "ready");
+            assertEquals(claim.checkpoint.generation, repair.identity.generation);
+            assertEquals(claim.checkpoint.ownerPid, process.pid);
+            assertEquals((await validationAttempt.claim(resumed, liveness)).kind, "active");
+
+            await validationAttempt.settle(
+                resumed,
+                claim,
+                { kind: "paused", projectRoot: fixture.root, planName: "p" },
+                liveness,
+            );
+            const settled = (await fixture.plan()).attrs.validationCheckpoint;
+            assertEquals(settled?.state, "paused");
+            assertEquals(settled?.ownerPid, undefined);
+            assertEquals(settled?.lastSettledOperationId, repair.repairGeneration);
+            assertEquals((await validationAttempt.claim(resumed, liveness)).kind, "settled_completion");
+        });
         assertEquals(await fixture.ciCount(), 1);
     } finally {
         await fixture.close();
@@ -125,7 +168,7 @@ for (const state of ["awaiting_repair", "ready", "paused"] as const) {
             assertEquals(completion.kind, "paused");
             if (completion.kind === "paused") assertEquals(completion.recovery?.code, "validation_owner_active");
             await assertRejects(() =>
-                recordValidationRepairCompletion({
+                validationAttempt.recordRepairCompletion({
                     projectRoot: fixture.cwd,
                     planName: "p",
                     repairGeneration: repair.repairGeneration,

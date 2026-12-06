@@ -1840,7 +1840,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
-        if (file === "src/shared/workflow/validation-supervisor.ts" && target === "src/cmd/plans/doctor.ts") {
+        if (
+            ["src/shared/workflow/validation-supervisor.ts", "packages/workflow/validation-attempt.ts"].includes(
+                file,
+            ) &&
+            target === "src/cmd/plans/doctor.ts"
+        ) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,

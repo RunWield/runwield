@@ -2,6 +2,28 @@
 
 Workflow decides how a Plan proceeds through Mechanical Validation, Semantic Review and delivery. Plans owns the recorded attempt, checkpoint and user decisions. The interactive host binds Workflow's operations to a live Session. Attached and worker hosts can advance the same attempt through saved requests and reports. [Core validation requirements](../../prd/runwield-core-prd.md#execution-validation-and-recovery)
 
+## Validation attempt ownership
+
+Use `validationAttempt` from `@runwield/workflow/validation-attempt` inside the admitted checkout workflow scope.
+`ValidationAttemptOptions` carries the primary Project root and Plan name, optional expected Plan and worktree IDs,
+the saved response when supplied, and any accepted completion ID. `ValidationAttemptLiveness` carries either the
+interactive host's `assertLive()` capability or the worker's abort signal.
+
+| Member | Inputs and results |
+| --- | --- |
+| `assertLive(liveness)` | Checks operation ownership or connection cancellation before validation admits effects. |
+| `resumeHostResponse(options, liveness)` | Checks a supplied decision or repair report against the saved request. A matching repair report records a ready receipt before returning its completion ID. Rejection, a saved pending request, or an already settled completion can return a validation result immediately. |
+| `claim(options, liveness)` | Runs Plan Doctor, resolves the execution Plan, and claims its validation generation against the observed Plan and controller revisions. A live owner or settled completion returns its existing status. A successful claim includes the checkpoint, earlier state, execution Plan checkout, Markdown, and metadata. A worker claim includes any ready repair completion ID it can consume after a restart. |
+| `settle(options, claim, result, liveness, hostReport?)` | Updates only the still-owned checkpoint. Releases the owner, preserves pending requests and accepted responses, records completion, or clears the checkpoint after verification. After publication removes the execution checkout, settlement uses the admitted Project's controller. |
+| `recordRepairCompletion(options)` | Takes the Plan checkout, name, repair generation and report, with optional Session attribution and matching inline owner identity. Writes the ready receipt once. Publication repairs retain the saved next phase. Every other repair resumes at Mechanical Validation. |
+| `settleClaimedRepair(options, host, completion)` | Checks the outbox report's repair generation, records the receipt, and acknowledges the report. A failed write releases the report claim for retry. |
+
+Workflow checks process birth evidence before taking over a saved owner. Plans owns checkpoint persistence and compares
+the observed document and controller revisions. Workflow retries revision conflicts in admission, settlement, and receipt
+writes. The application supervisor still composes the phase loop, retries after a recoverable phase write conflict, and
+reports failures to the host log. The same ownership operations serve the live Session and the saved-request worker.
+[Attempt owner](../../../packages/workflow/validation-attempt.ts) · [Application supervisor](../../../src/shared/workflow/validation-supervisor.ts)
+
 ## Validation execution context
 
 Use `workflowValidationContext.resolve(options)` from `@runwield/workflow/validation-execution-context` before native
@@ -125,7 +147,7 @@ The validation phases use `@runwield/workflow/validation-feedback` to send statu
 
 Isolated Agent results include review verdict and diff coverage flags, repair completion and report, or Manual QA artifact status and optional path or warning. Each variant can report a classified operational failure. Accepted review detail uses Tools' verdict and findings vocabulary. A semantic repair handoff carries the generation, round, ledger, baseline, diff and findings for a pending repair. A feedback repair packet carries its diff, findings, reason, optional images and working context. The host runs the Agents and translates their tool results into these outcomes.
 
-The interactive composition enriches requests with the live Code Review conversation, guided-review presentation and surface-ready callback. It supplies the Work Record indexing subprocess to the Session adapter. Workflow owns the shared phase inputs and composes the worker's Git, Work Record indexing, and in-memory validation state. The shared supervisor creates fresh worker state after each successful claim, including on a stale-write retry. The worker checks its abort signal before starting effects and resolves Agent display names through a separate registry cache. Plan lifecycle writes and Epic continuation still use application composition. [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts) · [Shared supervisor](../../../src/shared/workflow/validation-supervisor.ts)
+The interactive composition enriches requests with the live Code Review conversation, guided-review presentation and surface-ready callback. It supplies the Work Record indexing subprocess to the Session adapter. Workflow owns the shared phase inputs and composes the worker's Git, Work Record indexing, and in-memory validation state. The shared supervisor creates fresh worker state after each successful claim, including on a stale-write retry. The worker checks its abort signal before starting effects and resolves Agent display names through a separate registry cache. Epic continuation still uses application composition. [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts) · [Shared supervisor](../../../src/shared/workflow/validation-supervisor.ts)
 
 ## Validation result
 
@@ -190,8 +212,13 @@ Use `validationHostEvidence` from `@runwield/workflow/validation-host-evidence` 
 | `reviewer.acceptReport(context, candidate, report, state)` | Rechecks the identity against the candidate in the Semantic Review phase. Validates each recorded range against its scope, file, and byte length, then rebuilds inspection and interprets the reported verdict against the current Review Issue ledger. Returns inspection, reviewer outcome, and correction feedback. |
 | `reviewer.readLegacyRound(meta)`, `reviewer.saveCorrection(context, round, count, correction)` | Read the saved legacy round count and retain reviewer correction progress through a pause. |
 | `repair.prepare(checkpoint, checkout, prompt, kind, options)` | Builds the request and pending checkpoint. A semantic repair reuses its recorded generation. Other repairs receive a new generation. Publication repairs increment their own counter. |
+| `repair.wait(context, checkout, prompt, kind, failureReason?, options?)` | Saves the pending repair and yields the associated host request. With a failure reason, the validation lifecycle event saves the checkpoint as part of the same Plan update. |
 | `repair.prompt(input)`, `repair.semanticPrompt(checkout, diff, findings)` | Render a bounded repair prompt from checkout facts, the failure or findings, and the diff inspection guide when applicable. |
 
 The Workflow carrier checks the displayed Plan before preparation, runs the same reviewer preflight before recording a claim, and uses the saved round and correction to recognize consumed reports during recovery.
 
-Plans reads the admitted Plan and owns the revision-checked write. Project Runtime supplies Git diffs. The native validation host still schedules the phase, records lifecycle events, runs Agents, and publishes status and metrics. When a repair starts with a validation failure, the host commits its checkpoint with the existing lifecycle event before yielding the request. [Checked Plan writes](checkout-plan-documents.md) · [Native repair wait](../../../src/shared/workflow/validation-host-repair.ts)
+Plans reads the admitted Plan and owns the revision-checked write. Project Runtime supplies Git diffs. Native hosts
+schedule phases, run Agents, and publish status and metrics. The validation phases use
+`recordValidationLifecycleEvent(context, projectRoot, event, status, failureReason?, details?)` from
+`@runwield/workflow/validation-lifecycle` to select the execution Plan and apply the existing Plans lifecycle event.
+[Checked Plan writes](checkout-plan-documents.md) · [Validation lifecycle](../../../packages/workflow/validation-lifecycle.ts)

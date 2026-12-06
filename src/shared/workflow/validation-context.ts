@@ -1,6 +1,6 @@
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { BasicPlanEvent, PlanEventDetails, PlanHumanReviewMetadata, PlanStatus } from "@runwield/plans/lifecycle";
+import type { BasicPlanEvent, PlanHumanReviewMetadata, PlanStatus } from "@runwield/plans/lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /**
@@ -14,7 +14,7 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
  */
 
 import { extractYaml } from "../front-matter.ts";
-import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import {
     normalizeLedger,
@@ -51,7 +51,7 @@ export async function resolvePhaseContext(
             buildValidationUserMessage({ kind: "context_blocked", planName: args.planName }),
             resolution.message,
         );
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             projectRoot,
             "validation_failed",
@@ -157,31 +157,6 @@ export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): PlanHum
         humanReviewDecision: meta.humanReviewDecision || "not_required",
         humanReviewedAt: typeof meta.humanReviewedAt === "string" ? meta.humanReviewedAt : null,
     };
-}
-
-export async function recordLifecycleEvent(
-    args: ValidationLoopArgs,
-    projectRoot: string,
-    event: BasicPlanEvent,
-    currentStatus: PlanStatus | undefined,
-    failureReason?: string,
-    extraDetails: PlanEventDetails = {},
-): Promise<PlanFrontMatter> {
-    const activeWorkflow = args.session.getActiveWorkflow();
-    const lifecycleCwd =
-        activeWorkflow?.executionMode === "worktree" && activeWorkflow.executionCwd
-            ? activeWorkflow.executionCwd
-            : args.executionContext?.executionMode === "worktree" && args.executionContext.executionCwd
-              ? args.executionContext.executionCwd
-              : projectRoot;
-    const result = await checkoutPlanLifecycle.applyWorkflowEvent({
-        cwd: lifecycleCwd,
-        planName: args.planName,
-        event,
-        currentStatus,
-        details: { triageMeta: args.triageMeta, failureReason, ...extraDetails },
-    });
-    return result;
 }
 
 /**
