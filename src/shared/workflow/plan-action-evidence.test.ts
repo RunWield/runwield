@@ -7,7 +7,7 @@ import {
 } from "@runwield/project-runtime/layout";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
-import { deepEqual, rejects } from "node:assert/strict";
+import { deepEqual, notEqual, rejects } from "node:assert/strict";
 import {
     mkdir as fsMkdir,
     readFile as fsReadFile,
@@ -22,7 +22,7 @@ import { dirname } from "node:path";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
-import { executePlanAction } from "../../plan-store/index.ts";
+import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 import { PlanFrontMatterParseError } from "@runwield/plans/format";
 import {
@@ -581,7 +581,11 @@ test("applies a valid lifecycle action and returns new evidence", async () => {
         holdReason: "pause",
     });
 
-    assertEquals(result.kind, "success");
+    if (result.kind !== "success") throw new Error(result.message);
+    const refreshed = await loadPlanActionEvidence(root, "plan-demo");
+    if (refreshed.kind !== "success") throw new Error(refreshed.message);
+    deepEqual(result.evidence, refreshed.evidence);
+    notEqual(result.evidence.revision, evidence.evidence.revision);
     const current = await checkoutPlanDocuments.open(root).load("demo");
     assertEquals(current?.attrs.status, "on_hold");
 });

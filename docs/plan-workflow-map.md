@@ -644,7 +644,7 @@ Source: [load-plan dispatcher](../src/cmd/load-plan/index.ts),
 [recovery menu](../src/cmd/load-plan/plan-recovery-flow.ts),
 [recovery actions](../src/cmd/load-plan/plan-recovery-actions.ts), [reset](../src/cmd/load-plan/plan-recovery-reset.ts),
 [hold](../src/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
-[canonical actions](../src/plan-store/plan-actions.ts).
+[canonical actions](../packages/workflow/plan-actions.ts).
 
 Direct review is available for draft, approved, and ready-for-work Plans with a valid execution policy,
 including Plans without custom shell checks. The old automatic Plan Amendment approval gate has been removed from the

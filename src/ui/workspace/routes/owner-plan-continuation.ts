@@ -1,7 +1,6 @@
 /** Plan-scoped continuation entry points, including Plans without a working Session. */
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
-import { executePlanAction } from "../../../plan-store/index.ts";
-import { type PlanActionRequest } from "@runwield/workflow/plan-actions";
+import { executePlanAction, type PlanActionRequest } from "@runwield/workflow/plan-actions";
 import { runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
 import { requireOwnerProjectRoot } from "../server/owner-projects.ts";

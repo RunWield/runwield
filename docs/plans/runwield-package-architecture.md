@@ -525,9 +525,9 @@ Plans owns checkout-bound document reads, editor and review evidence, linked doc
 resolution for native, managed and retained sources. `checkoutPlanUpdates` owns checked document and definition
 edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also checks the exact Plan document for setup recovery and handles formatting-only recovery of an attached publication copy. Workflow owns the setup receipt and its recovery rules, along with publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
-Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
-It matches the observed Plan generation to the accepted approval and the Project Runtime registry. Plans commits
-the accepted actions through its checkout transaction journal.
+Workflow owns [checkout Plan action execution](runwield-package-architecture/workflow-plan-actions.md#workflow-plan-action-execution)
+for TUI, Workspace, Session Runtime, and SSH. It checks the caller's evidence against the current Plan generation and
+Project Runtime registry. Plans supplies the observation and commits accepted actions through its checkout transaction journal.
 [Plan checkout transactions](runwield-package-architecture/checkout-plan-transactions.md)
 
 Workflow composes the [triage displays and Agent handoff prompts](runwield-package-architecture/workflow-prompts.md) from caller-supplied facts. Plans supplies canonical document parsing and approved deviations. Agents supplies role IDs and system prompts.

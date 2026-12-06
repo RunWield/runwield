@@ -637,7 +637,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
-        "src/plan-store/plan-actions.ts": ["PlanningNotStartedError"],
+        "packages/workflow/plan-actions.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         [workflowObservations]: ["resolveRetainedPlanLocation"],
         "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
@@ -918,6 +918,9 @@ const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = 
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";
 const publicSurface = "src/plan-store/index.ts";
+const workflowPlanActions = "packages/workflow/plan-actions.ts";
+const workflowPlanActionEntry = "@runwield/workflow/plan-actions";
+const movedPlanActionMembers = new Set(["executePlanAction"]);
 const retiredPublicationFacade = "src/plan-store/publication.ts";
 const movedPublicationMembers = new Set([
     "preparePlanInPlacePublication",
@@ -1413,6 +1416,20 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message:
                     "Import retention through @runwield/plans/retention. Retention policy, selection, and effects are private to Plans.",
+            });
+            return;
+        }
+        if (
+            target === "src/plan-store/plan-actions.ts" ||
+            (target === publicSurface && importsNamedMember(node, movedPlanActionMembers)) ||
+            (target === workflowPlanActions &&
+                !file.startsWith("packages/workflow/") &&
+                (specifier !== workflowPlanActionEntry || ts.isExportDeclaration(node.parent)))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: `Import Plan action execution directly from ${workflowPlanActionEntry}.`,
             });
             return;
         }

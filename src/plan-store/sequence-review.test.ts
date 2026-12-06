@@ -343,7 +343,7 @@ test("An interrupted Sequence write blocks child actions until the complete grou
             const { planFixtureJournalPath } = await import("../shared/testing/plan-state-fixture.ts");
             const { getPlanRevisionForText } = await import("@runwield/plans/format");
             const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
-            const { executePlanAction } = await import("./index.ts");
+            const { executePlanAction } = await import("@runwield/workflow/plan-actions");
             const plans = await Promise.all(
                 documents.map(async (doc) => {
                     const after = doc.plan.replace('status: "draft"', 'status: "ready_for_work"');

@@ -53,6 +53,5 @@ export {
     type UnsharedPlan,
 } from "./collaboration/unshare.ts";
 
-export { executePlanAction } from "./plan-actions.ts";
 export { openRegisteredPlanDocuments } from "./registered-documents.ts";
 export { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "./checkout-presentation.ts";
