@@ -10,7 +10,7 @@ import type { MemoryParams } from "@runwield/tools";
 import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { agentRegistry } from "@runwield/agents";
 import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../cmd/sleep/index.ts";
-import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
+import { startInteractiveSession } from "../../../apps/tui/chat-session.ts";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources, type RemotePersonalResources } from "./personal-resources.ts";

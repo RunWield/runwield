@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
-import { parseRemoteInteractiveConfig } from "./entry.ts";
+import { parseRemoteInteractiveConfig } from "../../../apps/tui/remote-view-entry.ts";
 
 import process from "node:process";
 

@@ -23,11 +23,11 @@ import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "./workspace/server/session-continuation.ts";
 import { ownerSessionOptionsApi } from "./workspace/routes/owner-session-api.ts";
 import { Container, TuiMainScreen } from "@earendil-works/pi-tui";
-import { VirtualTerminal } from "./tui/testing/virtual-terminal.ts";
-import { createUiApi } from "./tui/api.ts";
-import { SpinnerBlock } from "./tui/blocks.ts";
+import { VirtualTerminal } from "../../apps/tui/testing/virtual-terminal.ts";
+import { createUiApi } from "../../apps/tui/api.ts";
+import { SpinnerBlock } from "../../apps/tui/blocks.ts";
 import { initRunWieldTheme } from "./theme/theme.ts";
-import { runScopedSubmitHandoffLoop } from "./tui/chat-session.ts";
+import { runScopedSubmitHandoffLoop } from "../../apps/tui/chat-session.ts";
 import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
 
 interface NamedInvocationProfile {

@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { UiAPI } from "../ui/tui/api.ts";
+import type { UiAPI } from "../../apps/tui/api.ts";
 import { seedPlanState, seedPlan } from "../shared/testing/plan-state-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { join } from "node:path";

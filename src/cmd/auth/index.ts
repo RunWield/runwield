@@ -6,7 +6,7 @@
 import { agentRegistry } from "@runwield/agents";
 import { getModelRegistry, isExternalCliProvider, type ModelRegistry } from "@runwield/pi-ai";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 
 export interface AuthUiPort {
     abortActivePrompt: NonNullable<UiAPI["abortActivePrompt"]>;

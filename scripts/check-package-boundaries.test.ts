@@ -118,6 +118,27 @@ test("preserves declared entry points, package-local paths and unrelated imports
     assert.deepEqual(lint('import "./xyz.ts";', "packages/beta/example.ts"), []);
 });
 
+test("packages cannot import applications through paths or aliases", async (context) => {
+    const { lint } = await makeRepository(context, {
+        "packages/beta/tsconfig.json": JSON.stringify({
+            extends: "../../tsconfig.json",
+            compilerOptions: { paths: { "tui-api": ["../../apps/tui/api.ts"] } },
+        }),
+        "apps/tui/api.ts": "export type UiApi = string;",
+    });
+    const source = [
+        'import "../../apps/tui/api.ts";',
+        'import type { UiApi } from "tui-api";',
+        'export * from "../../apps/tui/api.ts";',
+    ].join("\n");
+    assert.deepEqual(
+        lint(source, "packages/beta/consumer.ts").map(({ line, message }) => [line, message]),
+        [1, 2, 3].map((line) => [line, "Packages cannot import apps/."]),
+    );
+    assert.deepEqual(lint('import "../../apps/tui/api.ts";', "packages/standalone/helper.ts").length, 1);
+    assert.deepEqual(lint('import "../apps/tui/api.ts";', "src/cli.ts"), []);
+});
+
 test("requires the public HTTP server entry after the former source file is removed", async (context) => {
     const { lint } = await makeRepository(context, {
         "packages/resources/package.json": JSON.stringify({
@@ -1413,21 +1434,21 @@ test("saved Plan review orchestration cannot depend on application code", async 
         }),
         [`${runtime}/saved-plan-review.ts`]: 'export { review } from "./direct-plan-review.ts";',
         [direct]: 'export const review = true; import "./review-helper.ts";',
-        [execution]: 'import type { UiApi } from "../../src/ui/tui/api.ts";',
+        [execution]: 'import type { ReviewApi } from "../../src/shared/review-api.ts";',
         [retry]: 'import "../../src/shared/review.ts";',
         [continuation]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
-        [helper]: 'import "../../src/ui/tui/api.ts";',
+        [helper]: 'import "../../src/shared/review-api.ts";',
         [workflows]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
         [command]: "export {};",
-        "src/ui/tui/api.ts": "export type UiApi = string;",
+        "src/shared/review-api.ts": "export type ReviewApi = string;",
         "src/shared/review.ts": "export {};",
         "src/load.ts": 'import "@runwield/session-runtime/saved-plan-review";',
         "src/load-internal.ts":
             'import { reopenSavedPlanReview } from "../packages/session-runtime/runtime/saved-plan-review.ts";',
     });
     const diagnostics = lintRepository();
-    assert(diagnostics.some(({ message }) => message.includes(`${direct} -> ${helper} -> src/ui/tui/api.ts`)));
-    assert(diagnostics.some(({ message }) => message.includes(`${execution} -> src/ui/tui/api.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${direct} -> ${helper} -> src/shared/review-api.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${execution} -> src/shared/review-api.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${retry} -> src/shared/review.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${continuation} -> ${command}`)));
     assert(

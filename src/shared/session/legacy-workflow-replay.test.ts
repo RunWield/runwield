@@ -5,7 +5,7 @@ import { assertEquals, assertExists } from "../../testing/assertions.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../../testing/managed-session-fixture.ts";
-import { tuiSessionSidebarProjection } from "../../ui/tui/session-sidebar.ts";
+import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";
 
 for (const planState of ["verified", "implemented", "missing", "different-id"] as const) {
     test(`legacy sidebar reconciles completion only from the same Plan: ${planState}`, async () => {

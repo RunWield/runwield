@@ -82,7 +82,7 @@ import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 import { agentRegistry } from "@runwield/agents";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import type { EditorAPI, SelectOption, UiAPI } from "../../ui/tui/api.ts";
+import type { EditorAPI, SelectOption, UiAPI } from "../../../apps/tui/api.ts";
 
 interface LoadPlanUiFixture {
     editor: EditorAPI;

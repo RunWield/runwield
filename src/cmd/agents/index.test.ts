@@ -12,11 +12,11 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { getEditorTheme } from "../../ui/theme/theme.ts";
-import { createUiApi } from "../../ui/tui/api.ts";
-import { SpinnerBlock } from "../../ui/tui/blocks.ts";
-import { VirtualTerminal } from "../../ui/tui/testing/virtual-terminal.ts";
+import { createUiApi } from "../../../apps/tui/api.ts";
+import { SpinnerBlock } from "../../../apps/tui/blocks.ts";
+import { VirtualTerminal } from "../../../apps/tui/testing/virtual-terminal.ts";
 import { runAgentsCommand } from "./index.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 
 const decoder = new TextDecoder();
 const FIXTURE_AGENT = "fixture-agent";
@@ -50,7 +50,7 @@ interface AgentTuiHarness {
     editor: Editor;
     terminal: CompatibleVirtualTerminal;
     tui: TUI;
-    uiAPI: import("../../ui/tui/api.ts").UiAPI;
+    uiAPI: import("../../../apps/tui/api.ts").UiAPI;
 }
 
 async function writeFixtureAgent(projectRoot: string): Promise<void> {

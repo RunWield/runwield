@@ -4,7 +4,7 @@ import { isRemovedAgyProvider, removedAgyModelError } from "@runwield/pi-ai/mode
  * Handler for the model listing and switching command.
  */
 
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";

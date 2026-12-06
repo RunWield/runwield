@@ -46,7 +46,7 @@ import { resetRecoveryPlan } from "./plan-recovery-reset.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type {
     RecoveryActionContext,
     RecoveryActionName,

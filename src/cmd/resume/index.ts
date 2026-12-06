@@ -15,7 +15,7 @@ import { buildConversationRestoredMessage } from "@runwield/session-runtime/live
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "../../constants.ts";
-import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
+import { setTerminalTitleForName } from "../../../apps/tui/terminal-title.ts";
 
 const DEFAULT_COMPACT_ON_RESUME_PCT = 50;
 const DEFAULT_CONTEXT_WINDOW = 128000;
@@ -129,7 +129,7 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
             console.error("Usage: wld resume <session-id>");
             return;
         }
-        const { SYSTEM_INTERACTIVE_SESSION_PORT } = await import("../../ui/tui/interactive-session-port.ts");
+        const { SYSTEM_INTERACTIVE_SESSION_PORT } = await import("../../../apps/tui/interactive-session-port.ts");
         await SYSTEM_INTERACTIVE_SESSION_PORT.startInteractiveSession(null, {
             sessionStartMode: "continue",
             resumeSessionId: requestedSessionId,

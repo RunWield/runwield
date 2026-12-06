@@ -78,7 +78,7 @@ async function launchPlanningAgent(pulled: OwnedPlanPullResult, options: RunPlan
     let sessionRuntime = options.sessionRuntime;
     let sessionId = options.sessionId;
     if (!sessionRuntime || !sessionId) {
-        const { startInteractiveSession } = await import("../../ui/tui/" + "chat-session.ts");
+        const { startInteractiveSession } = await import("../../../apps/tui/chat-session.ts");
         await startInteractiveSession(null, {
             browser: (await import("../../shared/browser-port.ts")).SYSTEM_BROWSER_PORT,
             onSessionReady: (nextSessionId: string, nextRuntime: SessionRuntime) => {

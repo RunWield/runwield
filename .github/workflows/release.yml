@@ -324,7 +324,9 @@ jobs:
                   fi
                   runner=scripts/run-tests.ts
                   if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi
-                  bun "$runner" --isolated src/ui/tui/testing src/ui/tui/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json
+                  tui=apps/tui
+                  if [ ! -d "$tui" ]; then tui=src/ui/tui; fi
+                  bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios" --fail-fast --timings-file .ci-cache/golden-timings.json
 
             - name: Save Golden timing history
               if: always() && hashFiles('.ci-cache/golden-timings.json') != ''

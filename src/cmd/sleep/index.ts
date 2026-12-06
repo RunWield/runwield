@@ -33,11 +33,11 @@ export interface InteractiveSessionPort {
     startInteractiveSession(
         initialRequest: string | null,
         options: { initialAgentName?: string },
-    ): Promise<import("../../ui/tui/api.ts").UiAPI | void>;
+    ): Promise<import("../../../apps/tui/api.ts").UiAPI | void>;
 }
 
 export interface SleepCommandOptions {
-    uiAPI?: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage">;
+    uiAPI?: Pick<import("../../../apps/tui/api.ts").UiAPI, "appendSystemMessage">;
     sessionId?: string;
     sessionRuntime?: SessionRuntime;
     mnemotecaPort: MnemotecaPort;

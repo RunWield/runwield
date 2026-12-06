@@ -12,15 +12,15 @@ import {
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getCwd } from "../../constants.ts";
 import { COMMAND_NAMES } from "../registry.ts";
-import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import { setTerminalTitleForName } from "../../../apps/tui/terminal-title.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 
 export { getAgentCompletions } from "./getArgumentCompletions.ts";
 
 interface AgentsCommandOptions {
-    tui?: import("../../ui/tui/api.ts").TuiAPI;
-    uiAPI?: import("../../ui/tui/api.ts").UiAPI;
-    editor?: import("../../ui/tui/api.ts").EditorAPI;
+    tui?: import("../../../apps/tui/api.ts").TuiAPI;
+    uiAPI?: import("../../../apps/tui/api.ts").UiAPI;
+    editor?: import("../../../apps/tui/api.ts").EditorAPI;
     sessionId?: string;
     sessionRuntime?: SessionRuntime;
     sessionPort: InteractiveSessionPort;
@@ -28,9 +28,9 @@ interface AgentsCommandOptions {
 }
 
 interface AgentsTuiOptions {
-    tui?: import("../../ui/tui/api.ts").TuiAPI;
-    uiAPI: import("../../ui/tui/api.ts").UiAPI;
-    editor?: import("../../ui/tui/api.ts").EditorAPI;
+    tui?: import("../../../apps/tui/api.ts").TuiAPI;
+    uiAPI: import("../../../apps/tui/api.ts").UiAPI;
+    editor?: import("../../../apps/tui/api.ts").EditorAPI;
     sessionId?: string;
     sessionRuntime?: SessionRuntime;
 }
@@ -109,12 +109,12 @@ async function runAgentsCommandTUI(
             `Could not switch to Agent "${chosenAgent}": ${switchResult.error}. The active Agent did not change. Use /model or /settings to choose an available model, then try /agent again.`,
             true,
         );
-        if (tui && editor) tui.setFocus(editor as import("../../ui/tui/api.ts").EditorAPI & Component);
+        if (tui && editor) tui.setFocus(editor as import("../../../apps/tui/api.ts").EditorAPI & Component);
         return "failed";
     }
     if (!sessionRuntime.getSessionSnapshot(sessionId)?.name) setTerminalTitleForName(undefined);
 
-    if (tui && editor) tui.setFocus(editor as import("../../ui/tui/api.ts").EditorAPI & Component);
+    if (tui && editor) tui.setFocus(editor as import("../../../apps/tui/api.ts").EditorAPI & Component);
     return "succeeded";
 }
 

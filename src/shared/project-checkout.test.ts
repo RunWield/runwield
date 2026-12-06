@@ -53,7 +53,7 @@ test("Epic child recovery repairs moved submodule links and preserves unfinished
         await git(movedRoot, ["config", "--local", "--unset", "runwield.projectId"]);
         const { confirmRecoveryWorktreeAvailable } = await import("../cmd/load-plan/plan-recovery-worktree.ts");
         const messages: string[] = [];
-        const ui: Partial<import("../ui/tui/api.ts").UiAPI> = {
+        const ui: Partial<import("../../apps/tui/api.ts").UiAPI> = {
             appendSystemMessage: (message) => messages.push(message),
         };
         assertEquals(
@@ -61,7 +61,7 @@ test("Epic child recovery repairs moved submodule links and preserves unfinished
                 movedRoot,
                 "epic/child",
                 { path: child, branch: "epic-child", status: "completed" },
-                ui as import("../ui/tui/api.ts").UiAPI,
+                ui as import("../../apps/tui/api.ts").UiAPI,
             ),
             true,
         );

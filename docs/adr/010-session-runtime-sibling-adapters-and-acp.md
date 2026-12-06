@@ -98,7 +98,7 @@ transitions. The adapter owns rendering and the review surface.
 
 ## Consequences
 
-- ACP must not import or call `src/ui/tui/chat-session.ts` TUI internals to
+- ACP must not import or call `apps/tui/chat-session.ts` TUI internals to
   submit prompts.
 - TUI-specific orchestration that is actually session behavior should move into
   `SessionRuntime` or lower-level shared modules.
@@ -125,9 +125,9 @@ transitions. The adapter owns rendering and the review surface.
   the underlying Agent Session prompt settles; different Hosted Sessions remain
   independently promptable.
 - Production modules under `src/shared` and `src/tools` keep their dependencies
-  independent of `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `src/cmd/acp`.
+  independent of `apps/tui`, `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `src/cmd/acp`.
 - TUI composition, terminal integration helpers, and their tests live under
-  `src/ui/tui`. The `src/shared` tree is reserved for reusable runtime, session,
+  `apps/tui`. The `src/shared` tree is reserved for reusable runtime, session,
   model, workflow, Plan, tool-support, and platform policy.
 - Core requests user attention through semantic runtime events. Desktop
   notification delivery and terminal activation are TUI adapter behavior, so ACP

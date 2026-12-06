@@ -50,7 +50,7 @@ import {
 } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { type PlanFrontMatter } from "@runwield/plans/format";
-import { type UiAPI } from "../../ui/tui/api.ts";
+import { type UiAPI } from "../../../apps/tui/api.ts";
 import { type PlanSessionSurface } from "./plan-session-types.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";

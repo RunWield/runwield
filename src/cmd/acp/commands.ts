@@ -3,10 +3,10 @@ import type { InteractiveSessionRuntime } from "@runwield/session-runtime/servic
 import {
     RuntimeInteractionOutcomes,
     RuntimeInteractionTypes,
+    type RuntimeInteractionOption,
     type RuntimeInteractionRequest,
 } from "@runwield/session-runtime/interactions";
 import type { AcpCommandInvocation, AcpServerCommandHost } from "@runwield/acp";
-import type { SelectOption } from "../../ui/tui/api.ts";
 import { getCommandDefinition, getSlashCommandDefinition } from "../registry.ts";
 import {
     applyUserModelSelection,
@@ -27,7 +27,7 @@ function createAcpCommandUiAPI(options: AcpCommandUiOptions) {
     const requestSelection = async (
         type: RuntimeInteractionRequest["type"],
         title: string,
-        choices: SelectOption[],
+        choices: RuntimeInteractionOption[],
         requestOptions: AcpTextOptions = {},
     ) => {
         const response = await options.runtime.requestInteraction(options.runtimeSessionId, {
@@ -52,7 +52,7 @@ function createAcpCommandUiAPI(options: AcpCommandUiOptions) {
         return String(response.value || "");
     };
     const appendAgentText = (text: string) => options.sendMessage(text);
-    const promptSelect = (title: string, choices: SelectOption[]) =>
+    const promptSelect = (title: string, choices: RuntimeInteractionOption[]) =>
         requestSelection(RuntimeInteractionTypes.SELECT, title, choices);
     const promptText = (title: string, textOptions: AcpTextOptions = {}) =>
         requestSelection(RuntimeInteractionTypes.TEXT, title, [], {

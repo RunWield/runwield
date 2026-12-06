@@ -146,7 +146,7 @@ test(
                     new URL("../../../deno.json", import.meta.url).pathname,
                     `
 import { configureRemoteClipboardConnection, readClipboardImage, hasClipboardImage } from ${JSON.stringify(
-                        new URL("../../ui/tui/clipboard.ts", import.meta.url).href,
+                        new URL("../../../apps/tui/clipboard.ts", import.meta.url).href,
                     )};
 const close = configureRemoteClipboardConnection(${JSON.stringify(fixture.connection)});
 const image = await readClipboardImage();

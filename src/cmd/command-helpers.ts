@@ -3,7 +3,7 @@
  */
 
 import type { Component } from "@earendil-works/pi-tui";
-import type { EditorAPI, TuiAPI, UiAPI } from "../ui/tui/api.ts";
+import type { EditorAPI, TuiAPI, UiAPI } from "../../apps/tui/api.ts";
 
 type FocusableEditor = EditorAPI & Component;
 

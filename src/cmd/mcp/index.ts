@@ -1,6 +1,6 @@
 import process from "node:process";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 
 interface McpCommandContext {
     sessionId?: string;

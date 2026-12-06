@@ -24,7 +24,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
-import type { EditorAPI, UiAPI } from "../../ui/tui/api.ts";
+import type { EditorAPI, UiAPI } from "../../../apps/tui/api.ts";
 
 const seed = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "README.md": "Project\n" });
 const driver = fromFileUrl(new URL("../../shared/workflow/testing/publication-process-driver.ts", import.meta.url));

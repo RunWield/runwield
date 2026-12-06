@@ -2,22 +2,9 @@ import { projects } from "@runwield/projects";
 import process from "node:process";
 import { isStandaloneExecutable } from "../runtime-identity.ts";
 import { readStreamInto } from "../socket-listener.ts";
+import { readPrivateHeader } from "./private-header.ts";
 /* Private entry points run before ordinary CLI initialization. This module must
  * not eagerly import the command registry, browser, settings or project runtime. */
-
-const MAX_VIEW_HEADER_BYTES = 16 * 1024;
-
-async function readPrivateHeader(): Promise<string> {
-    const byte = new Uint8Array(1);
-    const parts: number[] = [];
-    while (parts.length < MAX_VIEW_HEADER_BYTES) {
-        const count = await readStreamInto(process.stdin, byte);
-        if (count === null) throw new Error("Remote view configuration is missing or incomplete");
-        if (byte[0] === 10) return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(parts));
-        parts.push(byte[0]);
-    }
-    throw new Error("Remote view configuration is too large");
-}
 
 /** Run the bounded proof outside the supervisor so stalled resource reads cannot stop supervision. */
 export async function runRemoteModelProofEntry(): Promise<void> {
@@ -67,120 +54,6 @@ export async function runRemotePreflight(): Promise<void> {
             runtimeVersion: process.versions.bun,
         }),
     );
-}
-
-export interface RemoteInteractiveConfig {
-    view: import("../../ui/tui/remote-connection-view.ts").RemoteConnectionViewConfig;
-    connection: import("@runwield/session-runtime/remote").RemoteSessionControlConnection;
-    resources: import("./personal-resources.ts").RemotePersonalResources;
-    cwd: string;
-    memoryCollection: string;
-    review: import("../../ui/workspace/server/review-host.ts").RemoteReviewHostConfig;
-}
-
-/** Admit private bootstrap data before importing the ordinary TUI composition. */
-export async function parseRemoteInteractiveConfig(header: string): Promise<RemoteInteractiveConfig> {
-    const config: RemoteInteractiveConfig = JSON.parse(header);
-    const { parseRemoteConnectionViewConfig } = await import("../../ui/tui/remote-connection-view.ts");
-    parseRemoteConnectionViewConfig(JSON.stringify(config.view ?? config));
-    if (
-        typeof config.memoryCollection !== "string" ||
-        !config.memoryCollection ||
-        config.memoryCollection.includes("\0") ||
-        !config.connection ||
-        !Number.isInteger(config.connection.port) ||
-        config.connection.port < 1 ||
-        config.connection.port > 65535 ||
-        !/^[a-f0-9]{64}$/.test(config.connection.credential) ||
-        typeof config.cwd !== "string" ||
-        !config.cwd.startsWith("/") ||
-        config.cwd.includes("\0") ||
-        config.cwd !== config.view.cwd ||
-        !config.resources ||
-        typeof config.resources.globalRoot !== "string" ||
-        !config.resources.globalRoot.startsWith("/") ||
-        config.resources.personalOwner?.kind !== "managed-remote" ||
-        typeof config.resources.personalOwner.identity !== "string" ||
-        !config.resources.personalOwner.identity ||
-        config.resources.personalOwner.identity.includes("\0")
-    )
-        throw new Error("Invalid remote interactive configuration");
-    const { validateRemoteReviewHostConfig } = await import("../../ui/workspace/server/review-host.ts");
-    validateRemoteReviewHostConfig(config.review);
-    return config;
-}
-
-/** Start the normal remote TUI, then stay alive until its process lifetime ends. */
-export async function runRemoteView(): Promise<void> {
-    const config = await parseRemoteInteractiveConfig(await readPrivateHeader());
-    const { configureRemotePersonalResources, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
-        await import("@runwield/resources/personal");
-    configureRemotePersonalResources(config.resources);
-    process.env[PERSONAL_PLAN_STORE_ROOT_ENV] = config.resources.globalRoot;
-    process.env[PERSONAL_PLAN_STORE_OWNER_ENV] = config.resources.personalOwner!.identity;
-    const { configureRemoteSettingsConnection } = await import("@runwield/pi-ai/settings/remote");
-    configureRemoteSettingsConnection(config.connection);
-    const { configureRemoteMcpConnection } = await import("@runwield/session-runtime/mcp/host");
-    const clearMcp = configureRemoteMcpConnection(config.connection);
-    const { configureRemoteMemoryConnection } = await import("@runwield/session-runtime/remote/memory");
-    const clearMemory = configureRemoteMemoryConnection({ ...config.connection, collection: config.memoryCollection });
-    const { configureRemoteClipboardConnection } = await import("../../ui/tui/clipboard.ts");
-    const clearClipboard = configureRemoteClipboardConnection(config.connection);
-    const { configureRemoteReviewHost } = await import("../../ui/workspace/server/review-host.ts");
-    const clearReviewHost = configureRemoteReviewHost(config.review);
-    let clearGuideRunner: (() => void) | undefined;
-    let clearModels: (() => void) | undefined;
-    let stopTUI: (() => void) | undefined;
-    let lifecycle: import("../../ui/tui/chat-session.ts").InteractiveLifecycleHandle | undefined;
-    const lifetime = Promise.withResolvers<void>();
-    function end() {
-        lifetime.resolve();
-    }
-    const signals = ["SIGTERM", "SIGHUP"] as const;
-    try {
-        const { configureRemoteModelConnection } = await import("@runwield/pi-ai/models");
-        clearModels = await configureRemoteModelConnection(config.connection);
-        const { configureGuideRunner } = await import("../../ui/workspace/routes/api/review-agent-handlers.ts");
-        const { runRemoteGuideCommand } = await import("./guide-runner.ts");
-        clearGuideRunner = configureGuideRunner(runRemoteGuideCommand);
-        const tuiModule = await import("../../ui/tui/tui.ts");
-        stopTUI = tuiModule.stopTUI;
-        for (const signal of signals) process.on(signal, end);
-        process.chdir(config.cwd);
-        const { RemoteSessionControl } = await import("@runwield/session-runtime/remote");
-        const { createRemoteBrowserPort } = await import("./browser-bridge.ts");
-        const { startInteractiveSession } = await import("../../ui/tui/chat-session.ts");
-        const browser = createRemoteBrowserPort(config.connection);
-        // The supervisor pipes terminal input. Open the TUI before directory consent needs it.
-        if (projects.directory.inspect(config.cwd).classified) tuiModule.initTUI(browser);
-        const { formatRemoteConnectionDetails } = await import("../../ui/tui/remote-connection-view.ts");
-        await startInteractiveSession(null, {
-            remoteSessionControl: new RemoteSessionControl(config.connection),
-            startupNotice: formatRemoteConnectionDetails(config.view),
-            browser,
-            onLifecycleReady: (handle) => (lifecycle = handle),
-        });
-        // entry dispatch exits after return. Startup completion is not TUI exit.
-        await lifetime.promise;
-    } finally {
-        for (const signal of signals) process.off(signal, end);
-        try {
-            await lifecycle?.dispose();
-        } finally {
-            try {
-                await clearMcp();
-                clearClipboard();
-                clearGuideRunner?.();
-                clearReviewHost();
-                clearMemory();
-                clearModels?.();
-                stopTUI?.();
-            } finally {
-                const { disposeRemoteBackgroundTaskLogs } = await import("@runwield/session-runtime/background-tasks");
-                disposeRemoteBackgroundTaskLogs();
-            }
-        }
-    }
 }
 
 /** Verify Session and Memory identity without changing the checkout or its Plan Store. */

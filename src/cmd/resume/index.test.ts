@@ -23,7 +23,7 @@ import {
     resolveSessionContinuation,
     SESSION_CHECKOUT_UNAVAILABLE,
 } from "@runwield/session-runtime/services";
-import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
+import { startInteractiveSession } from "../../../apps/tui/chat-session.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../shared/browser-port.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";

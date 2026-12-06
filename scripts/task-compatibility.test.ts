@@ -115,9 +115,9 @@ test("original compound task names preserve argument boundaries and prerequisite
                 path: "scripts/run-tests.ts",
                 args: [
                     "--exclude",
-                    "src/ui/tui/golden-scenarios",
+                    "apps/tui/golden-scenarios",
                     "--exclude",
-                    "src/ui/tui/testing",
+                    "apps/tui/testing",
                     "a directory/test.ts",
                     "--filter",
                     "literal [name]",

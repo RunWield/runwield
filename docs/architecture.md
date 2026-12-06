@@ -354,7 +354,7 @@ flowchart LR
 
 Core review logic lives in workflow modules and knows only the semantic request and response. Browser-aware plan/code
 review implementations live under `src/ui/review/`. The TUI maps interactions in
-`src/ui/tui/runtime-interaction-adapter.ts`; ACP maps them in `packages/acp/interaction-mapper.ts`.
+`apps/tui/runtime-interaction-adapter.ts`; ACP maps them in `packages/acp/interaction-mapper.ts`.
 
 ## Root cause of the duplicated TUI blocks
 
@@ -1092,7 +1092,7 @@ The current layout is:
 | ------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------- |
 | `src/shared/session/`                | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
 | `src/shared/workflow/`, `src/tools/` | Consumer-neutral workflow and tool engine                   | May emit through internal session sink; never render          |
-| `src/ui/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
+| `apps/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
 | `packages/acp/`                      | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
 | `src/ui/review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
 | `src/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
@@ -1115,9 +1115,9 @@ dependency guard are what prevent this seam from silently returning.
 | One Pi text/thinking/tool translation                  | `packages/session-runtime/native-session-events.test.ts`                                    |
 | Consumer-ready event identity, usage, and tool data    | `src/shared/session/session-runtime-events.test.ts`                                 |
 | One shared tool title and semantic-kind implementation | `packages/session-runtime/tool-event-title.test.ts`                                  |
-| TUI and ACP consume the same transcript                | `src/ui/tui/runtime-adapter.test.ts`, `packages/acp/event-mapper.test.ts`                |
-| Duplicate TUI adapter attachment fails until disposal  | `src/ui/tui/runtime-adapter.test.ts`                                                |
-| Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.ts`, `src/ui/tui/bash-interceptor.test.js` |
+| TUI and ACP consume the same transcript                | `apps/tui/runtime-adapter.test.ts`, `packages/acp/event-mapper.test.ts`                |
+| Duplicate TUI adapter attachment fails until disposal  | `apps/tui/runtime-adapter.test.ts`                                                |
+| Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.ts` |
 | Semantic interactions and cancellation                 | `src/shared/session/session-runtime.test.ts`, adapter interaction tests             |
 | Workflow tools emit messages/events without UI ports   | tool tests under `src/tools/__tests__/`                                             |
 | CI, system status, errors, reviews, repair, merge      | `src/shared/workflow/validation.test.js`                                            |
@@ -1175,7 +1175,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`                   |
 | Settings and models                       | `src/shared/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions       |
-| TUI adapter                               | `src/ui/tui/chat-session.ts`, `src/ui/tui/runtime-adapter.ts`                 |
+| TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                 |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `src/cmd/acp/`   |
 | Workspace Plan adapter                    | `src/ui/workspace/server/plan-adapter.ts`                                     |
 | Review consumer surface                   | `src/ui/review/review-launcher.ts`, `src/review-workspace-server.ts`          |

@@ -18,8 +18,8 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import type { ReviewDecisionValue, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import { defineCommittedGitFixture } from "../../shared/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { createUiApiFixture } from "../tui/ui-api-test-fixture.ts";
-import { createTuiInteractionAdapter } from "../tui/runtime-interaction-adapter.ts";
+import { createUiApiFixture } from "../../../apps/tui/ui-api-test-fixture.ts";
+import { createTuiInteractionAdapter } from "../../../apps/tui/runtime-interaction-adapter.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     startArtifactReadSurface,

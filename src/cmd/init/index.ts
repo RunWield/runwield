@@ -8,7 +8,7 @@
  * model/tools.
  */
 
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
 import { parseArgs } from "../../shared/cli-args.ts";
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
@@ -28,14 +28,14 @@ import { printCommandHelp } from "../help/index.ts";
 import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
 import { createInitVerificationCommandOperation } from "../../tools/init-verification-command.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 import { enter } from "@runwield/project-runtime";
 import { confirmInitFiles, INIT_DECLINED_MESSAGE } from "./init-consent.ts";
 import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
 
 interface InitCommandBaseOptions {
-    uiAPI?: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage"> &
-        Partial<Pick<import("../../ui/tui/api.ts").UiAPI, "promptSelect">>;
+    uiAPI?: Pick<import("../../../apps/tui/api.ts").UiAPI, "appendSystemMessage"> &
+        Partial<Pick<import("../../../apps/tui/api.ts").UiAPI, "promptSelect">>;
     sessionPort: InteractiveSessionPort;
     projectRoot?: string;
 }

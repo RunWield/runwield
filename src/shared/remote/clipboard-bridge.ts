@@ -1,4 +1,4 @@
-import type { ClipboardImage, ClipboardReader } from "../../ui/tui/clipboard.ts";
+import type { ClipboardImage, ClipboardReader } from "../clipboard.ts";
 
 export interface RemoteClipboardConnection {
     port: number;

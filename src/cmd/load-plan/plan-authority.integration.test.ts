@@ -14,7 +14,7 @@ import { runLoadPlanCommand } from "./index.ts";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../../shared/git-test-fixture.ts";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 
 for (const action of ["hold", "review", "validate"]) {
     test(`load-plan ${action} acts on the execution Plan and leaves primary bytes unchanged`, async () => {

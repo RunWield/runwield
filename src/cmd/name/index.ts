@@ -4,7 +4,7 @@
  */
 
 import { toolRegistry } from "@runwield/tools";
-import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
+import { setTerminalTitleForName } from "../../../apps/tui/terminal-title.ts";
 import { theme } from "../../ui/theme/theme.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 

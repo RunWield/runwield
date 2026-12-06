@@ -562,6 +562,8 @@ function checkPackageCycles(
 export async function createPackageBoundaryLint(repoRoot: string, files: readonly string[]) {
     const root = await realpath(repoRoot);
     const rootSource = join(root, "src");
+    const apps = join(root, "apps");
+    const packageSources = join(root, "packages");
     const ownerCoordination = join(rootSource, "shared", "owner-coordination");
     const workspace = join(rootSource, "ui", "workspace");
     const workspaceBrowserDirectories = ["browser", "islands", "react", "static"].map((directory) =>
@@ -771,7 +773,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         {
             paths: ["shared/workflow/validation-helpers"],
             message:
-                "Use @runwield/session-runtime/host/validation for validation, @runwield/session-runtime/host/work-records for supersession, or src/ui/tui/work-record-supersession.ts for the direct TUI prompt.",
+                "Use @runwield/session-runtime/host/validation for validation, @runwield/session-runtime/host/work-records for supersession, or apps/tui/work-record-supersession.ts for the direct TUI prompt.",
         },
     ];
     const retiredWorkflowHostPaths = new Map(
@@ -1078,7 +1080,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const { named, entries, direct, actual } = resolveImport(reference, importer);
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
-            const applicationReexport = reexport && contains(rootSource, importer);
+            const applicationReexport = reexport && (contains(rootSource, importer) || contains(apps, importer));
             if ((direct && retiredHttpServerPaths.has(direct)) || (actual && retiredHttpServerPaths.has(actual))) {
                 diagnostics.push({
                     file,
@@ -1277,6 +1279,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 destinations.push(direct);
             }
             if (actual) destinations.push(actual);
+            if (
+                contains(packageSources, importer) &&
+                ((direct && contains(apps, direct)) || destinations.some((destination) => contains(apps, destination)))
+            ) {
+                diagnostics.push({ file, line, message: "Packages cannot import apps/." });
+            }
             if (
                 nativeAgentTurnsFile &&
                 destinations.includes(nativeAgentTurnsFile) &&

@@ -22,12 +22,12 @@ test("test runner parses scheduling controls without passing them to Deno", () =
         "--timings-file",
         ".ci-cache/golden-timings.json",
         "--isolated",
-        "src/ui/tui/testing",
+        "apps/tui/testing",
     ]);
 
     assertEquals(parsed.failFast, true);
     assertEquals(parsed.timingsFile?.endsWith(join(".ci-cache", "golden-timings.json")), true);
-    assertEquals(parsed.rest, ["--isolated", "src/ui/tui/testing"]);
+    assertEquals(parsed.rest, ["--isolated", "apps/tui/testing"]);
 });
 
 test("historical timings schedule slow files first and place new files near the median", () => {

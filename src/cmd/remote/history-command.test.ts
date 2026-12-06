@@ -98,8 +98,8 @@ test("remote sessions opens committed laptop history offline while its writer re
             const before = store.inspectSessionActivation(id);
             const script = join(homeDir, "offline-child.ts");
             const command = new URL("./index.ts", import.meta.url).href;
-            const tui = new URL("../../ui/tui/tui.ts", import.meta.url).href;
-            const virtualTerminal = new URL("../../ui/tui/testing/virtual-terminal.js", import.meta.url).href;
+            const tui = new URL("../../../apps/tui/tui.ts", import.meta.url).href;
+            const virtualTerminal = new URL("../../../apps/tui/testing/virtual-terminal.ts", import.meta.url).href;
             await fsWriteFile(
                 script,
                 `

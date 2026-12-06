@@ -114,7 +114,7 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
     assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.js");
     assertStringIncludes(
         script(jobs["golden-shards"]),
-        'bun "$runner" --isolated src/ui/tui/testing src/ui/tui/golden-scenarios',
+        'bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios"',
     );
     assertStringIncludes(script(jobs["release-check"]), "--runtime bun --binary-only");
     assertStringIncludes(

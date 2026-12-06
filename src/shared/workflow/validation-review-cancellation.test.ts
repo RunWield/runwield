@@ -16,7 +16,7 @@ import { SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import { createTuiInteractionAdapter } from "../../ui/tui/runtime-interaction-adapter.ts";
+import { createTuiInteractionAdapter } from "../../../apps/tui/runtime-interaction-adapter.ts";
 import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 import {
     attachRecorder,
