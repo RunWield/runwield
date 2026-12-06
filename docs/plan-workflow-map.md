@@ -264,7 +264,8 @@ The engine bounds one call to 12 phase dispatches. The outer stable-boundary wra
 loop. Operational exceptions preserve state and, where requested, the pending completion claim. Stale Plan/controller
 writes get bounded reload/retry; other exceptions produce a pause, not an inferred successful repair.
 
-Sources: [supervisor](../src/shared/workflow/validation-supervisor.ts),
+Sources: [validation attempt ownership](../packages/workflow/validation-attempt.ts),
+[supervisor](../src/shared/workflow/validation-supervisor.ts),
 [engine](../src/shared/workflow/validation-engine.ts),
 [checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
 [checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
@@ -373,7 +374,7 @@ Sources: [semantic phase and round runner](../src/shared/workflow/validation-sem
 [review_complete](../src/tools/review-complete.ts), [diff tool](../packages/session-runtime/review-diff-tool.ts),
 [review outcome](../packages/workflow/review-outcome.ts), [Review Issue ledger](../packages/workflow/review-ledger.ts),
 [managed repair continuation](../packages/session-runtime/runtime/workflows.ts),
-[repair receipt](../src/shared/workflow/validation-supervisor.ts).
+[repair receipt](../packages/workflow/validation-attempt.ts).
 
 ## H — Human code review and human-feedback repair
 

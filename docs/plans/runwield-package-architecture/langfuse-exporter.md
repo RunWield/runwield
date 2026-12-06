@@ -152,7 +152,7 @@ locks. Plans supplies the checked Plan ID, including for in-place attempts witho
 and validation record outcomes at their existing completion and recovery boundaries.
 Saved validation reports can record a repair receipt without a live Session.
 [Implementation checkpoint](../../../packages/workflow/implementation-checkpoint.ts) ·
-[Validation repair settlement](../../../src/shared/workflow/validation-supervisor.ts)
+[Validation repair settlement](../../../packages/workflow/validation-attempt.ts)
 
 Publication already holds the confirmed Plan ID, verification instant and retained history epoch. It calls the outcome
 recorder directly with those facts and its deadline. Workflow opens the attempt's retained completion through

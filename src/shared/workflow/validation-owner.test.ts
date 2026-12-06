@@ -40,7 +40,7 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 
-import { recordValidationRepairCompletion, settleClaimedValidationRepair } from "./validation-supervisor.ts";
+import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { getLockHostname } from "@runwield/resources/locks";
 
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;
@@ -250,13 +250,13 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
             expectedRevision: plan.revision,
         });
 
-        await recordValidationRepairCompletion({
+        await validationAttempt.recordRepairCompletion({
             projectRoot: root,
             planName: "demo",
             repairGeneration: "repair-one",
             report: "Fixed R1-1.",
         });
-        await recordValidationRepairCompletion({
+        await validationAttempt.recordRepairCompletion({
             projectRoot: root,
             planName: "demo",
             repairGeneration: "repair-one",
@@ -275,7 +275,7 @@ test("semantic repair completion is an idempotent mechanical receipt", async () 
         );
         await assertRejects(
             () =>
-                recordValidationRepairCompletion({
+                validationAttempt.recordRepairCompletion({
                     projectRoot: root,
                     planName: "demo",
                     repairGeneration: "different-repair",
@@ -341,7 +341,7 @@ test("a busy validation owner and a failed journal write both leave the exact re
         assertEquals(second.completionId, secondId);
 
         const args = { projectRoot: root, planName: "demo", repairGeneration: "repair-one" };
-        const error = await assertRejects(() => settleClaimedValidationRepair(args, session, first), Error);
+        const error = await assertRejects(() => validationAttempt.settleClaimedRepair(args, session, first), Error);
         assertEquals(error.constructor.name, "ValidationAlreadyRunningError");
         const stillOwned = await checkoutPlanDocuments.open(root).load("demo");
         assertExists(stillOwned);
@@ -361,7 +361,7 @@ test("a busy validation owner and a failed journal write both leave the exact re
         await fsRename(sessionPath, savedPath);
         await fsMkdir(sessionPath);
         try {
-            await assertRejects(() => settleClaimedValidationRepair(args, session, retry), Error);
+            await assertRejects(() => validationAttempt.settleClaimedRepair(args, session, retry), Error);
             assertEquals(
                 (await checkoutPlanDocuments.open(root).load("demo"))?.attrs.validationCheckpoint
                     ?.repairCompletedOperationId,
@@ -379,7 +379,7 @@ test("a busy validation owner and a failed journal write both leave the exact re
         const finalClaim = claimPendingTaskCompletion(session, agent);
         assertExists(finalClaim);
         assertEquals(finalClaim.completionId, firstId);
-        await settleClaimedValidationRepair(args, session, finalClaim);
+        await validationAttempt.settleClaimedRepair(args, session, finalClaim);
         const reopened = new HostedSession({
             id: "repair-retry-reopened",
             cwd: root,

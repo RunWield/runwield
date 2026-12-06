@@ -1,3 +1,4 @@
+import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
 import { projects } from "@runwield/projects";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { formatWorkRecordRetryCommand } from "@runwield/workflow/work-record-recording";
@@ -67,7 +68,6 @@ import {
     publicationFailureNeedsUserAction,
     type PublicationStage,
 } from "./validation-merge-repair.ts";
-import { recordLifecycleEvent } from "./validation-context.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { completeValidationProgress, updateValidationProgress } from "@runwield/workflow/state";
 import { emitProgress, emitStatus } from "@runwield/workflow/validation-feedback";
@@ -323,7 +323,7 @@ async function runLockedPublicationPhase(
         const deliveryEvidence: DeliveryEvidence = context.nonGitInPlace
             ? { version: 1, mode: "non_git_in_place", ...(workRecordSource && { workRecordSource }) }
             : null;
-        await recordLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
+        await recordValidationLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
             executionMode: context.nonGitInPlace ? "non_git_in_place" : undefined,
             deliveryEvidence,
             pendingPublication: Boolean(checkoutPlanAccess.hasCanonicalAccess()),

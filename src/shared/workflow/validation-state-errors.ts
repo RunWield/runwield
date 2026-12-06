@@ -3,15 +3,6 @@ import { join } from "node:path";
 import { getHomeDir } from "../../constants.ts";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 
-export type ValidationStateProblem = "plan_missing" | "unknown_plan_status";
-
-export class ValidationStateError extends Error {
-    constructor(readonly code: ValidationStateProblem) {
-        super(code);
-        this.name = "ValidationStateError";
-    }
-}
-
 /** Diagnostics must never write over the TUI or prevent recovery. */
 export async function logValidationFailure(error: Error, operation: string): Promise<void> {
     try {

@@ -1276,9 +1276,8 @@ ${outcome.feedback || ""}`,
                     reason: "Semantic repair segment paused before task_completed.",
                 };
             }
-            const { settleClaimedValidationRepair } =
-                await import("../../../src/shared/workflow/validation-supervisor.ts");
-            await settleClaimedValidationRepair(
+            const { validationAttempt } = await import("@runwield/workflow/validation-attempt");
+            await validationAttempt.settleClaimedRepair(
                 {
                     projectRoot: executionCwd,
                     planName: continuation.plan.planName,

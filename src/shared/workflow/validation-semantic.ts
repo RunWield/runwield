@@ -1,3 +1,4 @@
+import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 /**
@@ -47,7 +48,6 @@ import {
     hasFinalHumanReviewDecision,
     readHumanReviewMetadata,
     readSemanticRoundState,
-    recordLifecycleEvent,
     resolvePhaseContext,
 } from "./validation-context.ts";
 import {
@@ -66,7 +66,6 @@ import { validationRecovery } from "@runwield/workflow/validation-recovery";
 
 import { ValidationHostRejected, ValidationHostWait } from "@runwield/workflow/host-contract";
 import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
-import { requestHostRepair } from "./validation-host-repair.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -107,7 +106,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             "Non-Git in-place workflow has no implementation diff review.",
         );
         emitStatus(args, buildValidationUserMessage({ kind: "semantic_skipped", reason: "non_git" }), "info");
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             context.projectRoot,
             "semantic_review_passed",
@@ -129,7 +128,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
     // objections the user has already moved past, and cost a full review cycle for
     // every note they write. Run the tests, then give them the diff back.
     if (args.triageMeta.humanReviewDecision === "changes_requested") {
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             context.projectRoot,
             "semantic_review_passed",
@@ -160,7 +159,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             ? "No implementation changes detected in workflow diff; only plan document changes were found."
             : "No implementation changes detected in workflow diff.";
         emitHalted(args, buildValidationUserMessage({ kind: "semantic_diff_missing", planOnly }), reason);
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             context.projectRoot,
             "validation_failed",
@@ -179,7 +178,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             "No implementation diff remained to review.",
         );
         emitStatus(args, buildValidationUserMessage({ kind: "semantic_skipped", reason: "empty_diff" }), "info");
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             context.projectRoot,
             "semantic_review_passed",
@@ -212,7 +211,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                 humanReviewDecision: null,
                 humanReviewedAt: null,
             });
-            await recordLifecycleEvent(
+            await recordValidationLifecycleEvent(
                 args,
                 context.projectRoot,
                 "semantic_review_passed",
@@ -250,7 +249,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             }
             const feedback = typeof response.value === "string" ? response.value.trim() : "";
             if (args.hostTurn) {
-                return await requestHostRepair(
+                return await validationHostEvidence.repair.wait(
                     args,
                     context,
                     [
@@ -268,7 +267,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                     feedback,
                 );
             }
-            await recordLifecycleEvent(
+            await recordValidationLifecycleEvent(
                 args,
                 context.projectRoot,
                 "validation_failed",
@@ -371,7 +370,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
         });
         if (review.kind === "paused") return review.result;
         if (review.kind === "failed") {
-            await recordLifecycleEvent(
+            await recordValidationLifecycleEvent(
                 args,
                 context.projectRoot,
                 "validation_failed",
@@ -419,7 +418,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
                 reviewState,
                 candidateIdentity: candidateIdentity(diffText, args.planName),
             });
-            await recordLifecycleEvent(
+            await recordValidationLifecycleEvent(
                 args,
                 context.projectRoot,
                 "semantic_review_passed",
@@ -462,7 +461,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
             repairGeneration,
             reviewState,
         });
-        await recordLifecycleEvent(
+        await recordValidationLifecycleEvent(
             args,
             context.projectRoot,
             "semantic_review_feedback",
@@ -525,7 +524,7 @@ export async function runSemanticReviewPhase(args: ValidationLoopArgs): Promise<
         );
         if (args.hostTurn) {
             args.validationCheckpoint = repairCheckpoint;
-            return await requestHostRepair(
+            return await validationHostEvidence.repair.wait(
                 args,
                 context,
                 validationHostEvidence.repair.semanticPrompt(context, diffText, findingsSection),
@@ -1191,7 +1190,7 @@ export async function dispatchReviewFeedbackRepair(
     );
     emitStatus(args, buildValidationUserMessage({ kind: "review_repair", repairKind: packet.repairKind }), "warning");
     if (args.hostTurn) {
-        await requestHostRepair(
+        await validationHostEvidence.repair.wait(
             args,
             context,
             validationHostEvidence.repair.prompt({

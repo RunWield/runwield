@@ -1064,7 +1064,13 @@ test("Workflow Plan action evidence cannot import the app journal through a help
     );
 });
 
-for (const operation of ["validation-feedback", "validation-host-evidence", "validation-host-recorder"]) {
+for (const operation of [
+    "validation-attempt",
+    "validation-feedback",
+    "validation-host-evidence",
+    "validation-host-recorder",
+    "validation-lifecycle",
+]) {
     test(`Workflow ${operation} cannot reach root src through another package`, async (context) => {
         const entry = `packages/workflow/${operation}.ts`;
         const { lintRepository } = await makeRepository(context, {
@@ -1093,35 +1099,37 @@ for (const operation of ["validation-feedback", "validation-host-evidence", "val
     });
 }
 
-test("Workflow validation host composition cannot import application or Session Runtime types", async (context) => {
-    const composition = "packages/workflow/validation-host-composition.ts";
-    const helper = "packages/workflow/worker-dependencies.ts";
-    const { lintRepository } = await makeRepository(context, {
-        "packages/workflow/package.json": JSON.stringify({
-            name: "@runwield/workflow",
-            exports: { "./validation-host-composition": "./validation-host-composition.ts" },
-        }),
-        [composition]: [
-            'import type { LiveMetadata } from "../../src/validation.ts";',
-            'import type { Session } from "./worker-dependencies.ts";',
-        ].join("\n"),
-        [helper]: 'export type { Session } from "@runwield/session-runtime/host";',
-        "src/validation.ts": "export type LiveMetadata = string;",
-        "packages/session-runtime/package.json": JSON.stringify({
-            name: "@runwield/session-runtime",
-            exports: { "./host": "./host.ts" },
-        }),
-        "packages/session-runtime/host.ts": "export type Session = string;",
+for (const owner of ["validation-attempt", "validation-host-composition", "validation-lifecycle"]) {
+    test(`Workflow ${owner} cannot import application or Session Runtime types`, async (context) => {
+        const composition = `packages/workflow/${owner}.ts`;
+        const helper = "packages/workflow/worker-dependencies.ts";
+        const { lintRepository } = await makeRepository(context, {
+            "packages/workflow/package.json": JSON.stringify({
+                name: "@runwield/workflow",
+                exports: { [`./${owner}`]: `./${owner}.ts` },
+            }),
+            [composition]: [
+                'import type { LiveMetadata } from "../../src/validation.ts";',
+                'import type { Session } from "./worker-dependencies.ts";',
+            ].join("\n"),
+            [helper]: 'export type { Session } from "@runwield/session-runtime/host";',
+            "src/validation.ts": "export type LiveMetadata = string;",
+            "packages/session-runtime/package.json": JSON.stringify({
+                name: "@runwield/session-runtime",
+                exports: { "./host": "./host.ts" },
+            }),
+            "packages/session-runtime/host.ts": "export type Session = string;",
+        });
+        const diagnostics = lintRepository();
+        assert(diagnostics.some(({ file, message }) => file === composition && message.includes("root src/")));
+        assert(
+            diagnostics.some(
+                ({ file, message }) =>
+                    file === helper && message.includes("Session Runtime") && message.includes(composition),
+            ),
+        );
     });
-    const diagnostics = lintRepository();
-    assert(diagnostics.some(({ file, message }) => file === composition && message.includes("root src/")));
-    assert(
-        diagnostics.some(
-            ({ file, message }) =>
-                file === helper && message.includes("Session Runtime") && message.includes(composition),
-        ),
-    );
-});
+}
 
 test("Workflow validation recovery stays with native Workflow and its host contract", async (context) => {
     const recovery = "packages/workflow/validation-recovery.ts";

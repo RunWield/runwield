@@ -5,6 +5,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { getWorktreeReviewDiff, getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { resolveReviewTarget } from "./review-target.ts";
 import { semanticReviewMode } from "./validation-policy.ts";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
 import { readValidationReviewState } from "./validation-checkpoint.ts";
 import { buildDiffInspectionSection, requiredReviewDiffFiles } from "./review-diff.ts";
 import { ReviewInspection } from "./review-inspection.ts";
@@ -19,6 +20,7 @@ import {
     type ValidationHostRequest,
     type ValidationHostResume,
     type ValidationHostTurn,
+    type ValidationPhaseInput,
     type ValidationReviewerIdentity,
     type ValidationSessionPort,
 } from "./host-contract.ts";
@@ -91,6 +93,52 @@ function prepareHostRepair(
         hostDecisionChoices: undefined,
     };
     return { request, repairCheckpoint };
+}
+
+type HostRepairContext = Pick<
+    ValidationPhaseInput,
+    "planName" | "triageMeta" | "executionContext" | "validationCheckpoint"
+> & {
+    session: Pick<ValidationSessionPort, "cwd" | "getActiveWorkflow">;
+};
+
+type HostRepairCheckout = {
+    projectRoot: string;
+    executionCwd: string;
+};
+
+/** Record a host repair wait before yielding the request. */
+async function waitForHostRepair(
+    args: HostRepairContext,
+    context: HostRepairCheckout,
+    prompt: string,
+    repairKind: string,
+    failureReason?: string,
+    options: HostRepairOptions = {},
+): Promise<never> {
+    const { request, repairCheckpoint } = prepareHostRepair(
+        args.validationCheckpoint || args.triageMeta.validationCheckpoint,
+        context.executionCwd,
+        prompt,
+        repairKind,
+        options,
+    );
+    if (failureReason !== undefined) {
+        await recordValidationLifecycleEvent(
+            args,
+            context.projectRoot,
+            "validation_failed",
+            args.triageMeta.status === "reviewed"
+                ? "reviewed"
+                : args.triageMeta.status === "implemented"
+                  ? "implemented"
+                  : "validated_ci",
+            failureReason,
+            { validationCheckpoint: repairCheckpoint },
+        );
+        args.validationCheckpoint = repairCheckpoint;
+    } else await saveHostCheckpoint(args, repairCheckpoint);
+    throw new ValidationHostWait(request);
 }
 
 function readSemanticRound(meta: Partial<PlanFrontMatter>): number {
@@ -384,6 +432,8 @@ export const validationHostEvidence = {
     repair: {
         /** Build a pending request and the checkpoint to save with it. */
         prepare: prepareHostRepair,
+        /** Save the repair checkpoint and yield the matching host request. */
+        wait: waitForHostRepair,
         /** Render the bounded repair packet for a focused Agent turn. */
         prompt: buildValidationRepairPrompt,
         /** Render the prompt for a new or reclaimed semantic repair. */

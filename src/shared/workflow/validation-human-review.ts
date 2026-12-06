@@ -1,3 +1,4 @@
+import { recordValidationLifecycleEvent } from "@runwield/workflow/validation-lifecycle";
 import type { PlanHumanReviewMetadata } from "@runwield/plans/lifecycle";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
 /**
@@ -13,7 +14,7 @@ import type { CodeReviewAnnotation, ValidationInteractionResponse } from "@runwi
 import { ValidationInteractionTypes } from "@runwield/workflow/decisions";
 import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
 import type { UserActionPause } from "@runwield/workflow/decisions";
-import { getPlanAttrs, readSemanticRoundState, recordLifecycleEvent } from "./validation-context.ts";
+import { getPlanAttrs, readSemanticRoundState } from "./validation-context.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { emitProgress } from "@runwield/workflow/validation-feedback";
@@ -305,7 +306,7 @@ export async function runHumanReviewPhase(
                         humanReviewDecision: "changes_requested",
                         humanReviewedAt: null,
                     });
-                    await recordLifecycleEvent(
+                    await recordValidationLifecycleEvent(
                         args,
                         context.projectRoot,
                         "validation_failed",
@@ -348,7 +349,13 @@ export async function runHumanReviewPhase(
                 humanReviewedAt: null,
             });
             if (!args.hostTurn) {
-                await recordLifecycleEvent(args, context.projectRoot, "validation_failed", "reviewed", feedbackText);
+                await recordValidationLifecycleEvent(
+                    args,
+                    context.projectRoot,
+                    "validation_failed",
+                    "reviewed",
+                    feedbackText,
+                );
             }
             const repair = await dispatchReviewFeedbackRepair(args, context, {
                 diffText,
