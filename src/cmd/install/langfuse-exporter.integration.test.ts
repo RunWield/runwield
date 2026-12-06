@@ -14,7 +14,7 @@ import {
     readMetricsExporterDeclaration,
     resolveApprovedMetricsExporters,
 } from "../../shared/extensions/metrics-exporter.ts";
-import { resolveInstalledWldExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
+import { packageCodeExtensions } from "@runwield/pi-ai/package-resources";
 import {
     __resetSettingsForTests,
     setCustomSetting,
@@ -100,7 +100,7 @@ test("real absolute-directory install, owner approval, grant, journal, and worke
                     const approved = await resolveApprovedMetricsExporters();
                     assertEquals(approved.length, 1);
                     assertEquals(approved[0].entryPath, join(source, "exporter.ts"));
-                    assertEquals(await resolveInstalledWldExtensionResources(), []);
+                    assertEquals(await packageCodeExtensions.resolveInstalled(), []);
                     const { session } = await buildAgentSession({ agentName: "router", cwd: project });
                     try {
                         const { extensions, errors } = session.resourceLoader.getExtensions();

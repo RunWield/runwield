@@ -8,8 +8,11 @@ import { DefaultPackageManager, type PackageSource, SettingsManager } from "@ear
 import { relative } from "node:path";
 import { getCwd } from "../../constants.ts";
 import { approveMetricsExporter, listInstalledMetricsExporters } from "../../shared/extensions/metrics-exporter.ts";
-import { filterWldCompatibleExtensionResources } from "../../shared/extensions/wld-extension-manifest.ts";
-import { countPackageResourcesForSource, resolveConfiguredUserPackageSource } from "@runwield/pi-ai/package-resources";
+import {
+    countPackageResourcesForSource,
+    packageCodeExtensions,
+    resolveConfiguredUserPackageSource,
+} from "@runwield/pi-ai/package-resources";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { discoverAndRegisterThemes } from "../../ui/theme/theme.ts";
 
@@ -94,7 +97,7 @@ export async function runInstallCommand(argv: string[]): Promise<void> {
         // Inspect the unfiltered source, without importing it or applying Project precedence.
         const candidates = await packageManager.resolveExtensionSources([configuredSource]);
         const counts = countPackageResourcesForSource(candidates, configuredSource);
-        const compatibleExtensions = await filterWldCompatibleExtensionResources(candidates.extensions);
+        const compatibleExtensions = await packageCodeExtensions.filterCompatible(candidates.extensions);
         const ignoredExtensionCount = Math.max(0, counts.extensions - compatibleExtensions.length);
         let skippedExtensionCount = 0;
 
@@ -135,7 +138,7 @@ export async function runInstallCommand(argv: string[]): Promise<void> {
         const fromSource = (resource: (typeof installed.themes)[number]) =>
             resource.enabled && resource.metadata.source === configuredSource;
         const enabledExtensionCount = (
-            await filterWldCompatibleExtensionResources(installed.extensions.filter(fromSource))
+            await packageCodeExtensions.filterCompatible(installed.extensions.filter(fromSource))
         ).length;
 
         console.log(`Installed ${source}`);
