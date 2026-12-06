@@ -15,8 +15,7 @@ import {
     savePlanPackageDocument,
 } from "@runwield/plans/package-storage";
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
-import { listLocalArchivedPlans } from "@runwield/plans/project-plan-catalog";
-import { withPackageProject } from "@runwield/plans/project-workflow-scope";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { addEntry, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";
@@ -668,7 +667,7 @@ test("an archived import stays listed after its validated execution Plan documen
         await fs.mkdir(join(f.path, "docs/plans/archived"), { recursive: true });
         await fs.rename(join(f.path, "docs/plans/active.md"), join(f.path, "docs/plans/archived/active.md"));
 
-        const listed = await withPackageProject(f.root, f.identity, () => listLocalArchivedPlans(f.root));
+        const listed = await checkoutPlanDocuments.open(f.root).archives();
 
         const saved = await read(f.identity, "active-plan");
         deepEqual(
