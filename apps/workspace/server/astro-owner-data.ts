@@ -37,10 +37,15 @@ type SessionContinuation = ReturnType<typeof createWorkspaceSessionContinuationS
 type ProjectArtifactsModule = typeof import("./project-artifacts.ts");
 type ProjectArtifactsImporter = (specifier: string) => Promise<ProjectArtifactsModule>;
 
+interface WorkspaceArtifactModules {
+    project: Promise<ProjectArtifactsModule>;
+    session: Promise<typeof import("@runwield/session-runtime/read-session-artifact")>;
+}
+
 interface OwnerWorkspaceGlobals {
     [OWNER_WORKSPACE_STORE_KEY]?: OwnerCoordinationStore | null;
     [OWNER_WORKSPACE_SESSION_CONTINUATION_KEY]?: SessionContinuation | null;
-    [PROJECT_ARTIFACTS_MODULE_KEY]?: Promise<ProjectArtifactsModule>;
+    [PROJECT_ARTIFACTS_MODULE_KEY]?: WorkspaceArtifactModules;
 }
 
 type OwnerWorkspaceRuntime = typeof globalThis & OwnerWorkspaceGlobals;
@@ -60,6 +65,10 @@ export const OWNER_WORKSPACE_SESSION_CONTINUATION_KEY = Symbol.for("runwield.wor
 
 export function setAstroOwnerWorkspaceStore(store: OwnerCoordinationStore | null) {
     (globalThis as OwnerWorkspaceRuntime)[OWNER_WORKSPACE_STORE_KEY] = store;
+}
+
+export function setAstroOwnerWorkspaceArtifactModules(modules: WorkspaceArtifactModules) {
+    (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY] = modules;
 }
 
 export function setAstroOwnerWorkspaceSessionContinuation(sessionContinuation: SessionContinuation | null) {
@@ -129,8 +138,8 @@ async function workspaceProjectArtifacts(): Promise<ProjectArtifactsModule> {
         return await (Function("specifier", "return import(specifier)") as ProjectArtifactsImporter)(
             new URL("./project-artifacts.ts", import.meta.url).href,
         );
-    const hostModule = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
-    return await (hostModule || (bundledProjectArtifacts ??= import("./project-artifacts.ts")));
+    const hostModules = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
+    return await (hostModules?.project ?? (bundledProjectArtifacts ??= import("./project-artifacts.ts")));
 }
 
 export async function loadOwnerProjectArtifact(projectId: string, artifactType: string, sourceId: string) {
@@ -159,6 +168,8 @@ export async function loadOwnerSessionArtifact(projectId: string, runwieldSessio
         .listSessionArtifacts(runwieldSessionId)
         .find((candidate) => candidate.artifactId === artifactId);
     if (!artifact) throw new Error("Session artifact not found.");
-    const { readSessionArtifact } = await workspaceProjectArtifacts();
+    const hostModules = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
+    const { readSessionArtifact } = await (hostModules?.session ??
+        import("@runwield/session-runtime/read-session-artifact"));
     return await readSessionArtifact(root, artifact, { projectId, registry: store.projects });
 }
