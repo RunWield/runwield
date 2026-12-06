@@ -105,9 +105,11 @@ Review Issues, it returns `validation_repair_evidence_missing` and runs CI zero 
 - Writer: [prepareRepairInvocation](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/validation-session-adapter.ts#L374).
 - Branch: [continueValidationAttempt](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L416).
 - Rejection: [rebuildSemanticRepairHandoff](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L246).
-- Probe: [ci-repair-resume.probe.ts](probes/ci-repair-resume.probe.ts). The real adapter writes the checkpoint; the
+- Probe: [archived CI repair probe](https://github.com/RunWield/runwield/blob/051dc5407daff8bb10c6bf86f9a759a23a772094/docs/audits/probes/ci-repair-resume.probe.ts). The real adapter writes the checkpoint; the
   external repair turn is held open while a fresh Session attempts resume. The probe does not fabricate controller state
   or fake Plan writes, lifecycle operations, or locks. It releases the suspended turn during cleanup.
+- The executable probe was retired after RunWield introduced exclusive validation ownership. While the first repair
+  is alive, a second Session receives `validation_owner_active`. The [live-owner regression](../../src/shared/workflow/validation-repair-resume.integration.test.ts#L200) checks that CI cannot run twice.
 - Existing [repair-resume tests](../../src/shared/workflow/validation-repair-resume.integration.test.ts#L250) pass,
   including tests named “process loss during CI repair” and “process loss after repair changes the worktree”. Their
   helper `saveRunningMechanicalCheckpoint` seeds `state="running"`, bypassing the adapter's actual awaiting state.
@@ -262,7 +264,7 @@ deno run -A scripts/run-tests.js \
 ```
 
 The three audit probes assert the intended invariant and **fail on the audited implementation**. They are deliberately
-named `.probe.js`/`.probe.ts`, outside automatic test discovery. Run them explicitly, one safe sandbox per command:
+named `.probe.js`/`.probe.ts`, outside automatic test discovery. These commands record how they were run in the historical checkout:
 
 ```sh
 deno run -A scripts/run-tests.js docs/audits/probes/epic-save.probe.js
