@@ -1,3 +1,4 @@
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -633,7 +634,6 @@ archiveTest(
 archiveTest(
     "renamed Epics retain readable archived versions and keep their new name after content restore",
     async ({ projectRoot }) => {
-        const { renamePlan } = await import("../../../../src/plan-store/index.ts");
         const { recordPlanEvent } = await import("../../../../src/shared/testing/plan-state-fixture.ts");
         await authorCheckoutPlan(projectRoot, {
             planName: "original",

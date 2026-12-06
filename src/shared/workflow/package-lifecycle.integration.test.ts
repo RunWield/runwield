@@ -5,10 +5,10 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanController, inspectPlanFixtureController } from "../testing/plan-state-fixture.ts";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 
-import { savePlanBodyById } from "../../plan-store/index.ts";
+import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 import { listFixturePlanHistory, readFixtureMilestone } from "../testing/plan-query-fixture.ts";
 import {
     updatePlanPackageMetadata,

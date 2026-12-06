@@ -23,11 +23,8 @@ import {
     isProjectPlan,
     resolveSiblingChildPlanDependencyStates,
 } from "@runwield/plans/format";
-import {
-    editCheckoutPlanBody,
-    openRegisteredPlanDocuments,
-    readCheckoutPlanDisplayCatalog,
-} from "../../../plan-store/index.ts";
+import { editCheckoutPlanBody, readCheckoutPlanDisplayCatalog } from "@runwield/plans/checkout-plan-presentation";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import {
     type PlanEvent,

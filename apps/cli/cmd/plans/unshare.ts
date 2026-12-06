@@ -5,9 +5,7 @@ import {
     unsharePlan as unshareOwnedPlan,
     type UnsharePlanOptions,
     type UnsharedPlan,
-} from "../../../../src/plan-store/index.ts";
-
-export type { UnsharePlanOptions, UnsharedPlan };
+} from "@runwield/plans/checkout-plan-sharing";
 
 interface PlansUnshareArgs {
     target?: string;

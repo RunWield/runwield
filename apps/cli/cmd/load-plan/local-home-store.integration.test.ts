@@ -4,7 +4,7 @@ import { equal, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { packageFixture } from "../../../../src/shared/testing/plan-package-fixture.ts";
-import { resolvePlanWithPrimaryRecovery } from "../../../../src/plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 test("load by name never adopts checkout prose; explicit path imports once and canonical references survive source deletion", async () => {
     const fixture = await packageFixture();

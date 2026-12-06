@@ -9,7 +9,7 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { importPlans } from "../../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 
 const repository = defineCommittedGitFixture({ "README.md": "Recovery composition\n" });
 const driver = new URL("./testing/composed-runtime-process.ts", import.meta.url).pathname;

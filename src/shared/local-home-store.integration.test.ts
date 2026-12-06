@@ -7,7 +7,7 @@ import { deepEqual, equal } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 
-import { importPlans } from "../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import { updateArchivedPlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
 import { packageFixture, tree } from "./testing/plan-package-fixture.ts";
 
@@ -153,7 +153,7 @@ test("mounted and ordinary checkouts share the same Project and Plan files acros
         const before = JSON.parse(
             await fs.readFile(join(personalRoot, "projects", projectId, "project.wld.json"), "utf8"),
         );
-        const secrets = await import("./collaboration/secrets.ts");
+        const secrets = await import("@runwield/plans/testing/collaboration-secrets");
         const projectSecrets = await secrets.getProjectSecretStoreLocation(fixture.root);
         const credential = {
             planId: local!.attrs.planId!,

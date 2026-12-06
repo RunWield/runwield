@@ -1,5 +1,5 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { renamePlan } from "../../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { create as createPackageFixture, packageFixture } from "../../shared/testing/plan-package-fixture.ts";
 import { withRetainedPlanFixture } from "../../shared/testing/retained-plan-fixture.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";

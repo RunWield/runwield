@@ -40,7 +40,7 @@ import {
     resolvePullSecretRecord,
     SECRET_STORE_SCHEMA_VERSION,
     writeSecretStore,
-} from "./secrets.ts";
+} from "@runwield/plans/testing/collaboration-secrets";
 
 const gitFixture = defineCommittedGitFixture({ "README.md": "# Collaboration secrets fixture\n" });
 

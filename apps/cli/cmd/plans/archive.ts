@@ -4,7 +4,7 @@ import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { ArchivedPlanEntry } from "@runwield/plans/project-plan-catalog";
 
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
-import { discoverPlanDocumentRoot } from "../../../../src/plan-store/index.ts";
+import { discoverPlanDocumentRoot } from "@runwield/plans/checkout-plan-resolution";
 
 /**
  * @module cmd/plans/archive

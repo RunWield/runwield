@@ -22,7 +22,7 @@ export async function withRetainedPlanReadFixture<T>(root: string, run: () => Pr
     return await withRetainedCheckoutSource(admitted.identity, run);
 }
 
-import { importPlans } from "../../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 /** Arrange a cutover while preserving the test’s retained execution context. */
 export async function importCanonicalPlanFixture(root: string, source: string) {
     return await withoutRetainedCheckoutSource(() => importPlans(root, source));

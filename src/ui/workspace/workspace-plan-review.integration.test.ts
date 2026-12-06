@@ -1,3 +1,4 @@
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -795,7 +796,6 @@ test("owner requests retain admitted document identity and reject stale saves wi
         );
         equal(otherPage.status, 200);
         assert((await otherPage.text()).includes("Independent edit"));
-        const { openRegisteredPlanDocuments } = await import("../../plan-store/index.ts");
         const otherDocuments = openRegisteredPlanDocuments(empty.projectId, store.projects);
         const otherCatalog = await otherDocuments.openSearchCatalog();
         equal((await otherCatalog.read("plan-one"))?.body, "# Independent edit");

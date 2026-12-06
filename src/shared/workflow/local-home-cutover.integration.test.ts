@@ -16,7 +16,9 @@ import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-s
 import { packageFixture, read, tree } from "../testing/plan-package-fixture.ts";
 import { git } from "../git-test-fixture.ts";
 import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { editCheckoutPlanBody, importPlans, savePlanBodyById } from "../../plan-store/index.ts";
+import { editCheckoutPlanBody } from "@runwield/plans/checkout-plan-presentation";
+import { importPlans } from "@runwield/plans/plan-import";
+import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { openProjectPlanStore } from "@runwield/plans/store";

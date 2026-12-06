@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./checkout-publication-cleanup": "./checkout-publication-cleanup.ts",
         ".": "./index.ts",
         "./plan-summary": "./plan-summary.ts",
         "./completion-outbox": "./completion-outbox.ts",

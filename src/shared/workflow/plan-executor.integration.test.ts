@@ -22,7 +22,7 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { renamePlan } from "../../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { preparePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 
 interface PlanExecutorSessionFixture {

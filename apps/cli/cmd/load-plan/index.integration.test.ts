@@ -65,7 +65,7 @@ import { addEntry, findById, listEntries, removeEntry, updateEntry } from "@runw
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { importPlans } from "../../../../src/plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 

@@ -13,7 +13,7 @@ import { Buffer } from "node:buffer";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { loadOwnerUsage } from "../server/owner-usage.ts";
 import {
     loadUsageSettings,

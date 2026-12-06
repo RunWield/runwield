@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile, lstat, rm, realpath } from "node:fs/promise
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { importPlans } from "../../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";

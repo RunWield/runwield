@@ -1,18 +1,15 @@
 /** Pull a shared Plan and launch its planning Agent. */
 import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
 import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { pullPlanForRevision } from "../../../../src/plan-store/index.ts";
+import { pullPlanForRevision } from "@runwield/plans/checkout-plan-sharing";
 import { redactCollaborationUrl } from "@runwield/plans/plan-server";
-import type { OwnedPlanPullResult } from "../../../../src/plan-store/index.ts";
+import type { OwnedPlanPullResult } from "@runwield/plans/checkout-plan-sharing";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {
     buildPullRevisionRequest,
     selectPullPlanningAgent,
     summarizePullPlanningOutcome,
 } from "../../../../src/shared/workflow/collaboration-pull.ts";
-
-export { pullPlanForRevision } from "../../../../src/plan-store/index.ts";
-export type { OwnedPlanPullResult as PulledPlanRevision } from "../../../../src/plan-store/index.ts";
 
 interface PlansPullArgs {
     target?: string;

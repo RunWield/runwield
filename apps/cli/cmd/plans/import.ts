@@ -1,7 +1,7 @@
 import process from "node:process";
 import { relative } from "node:path";
 import { getCwd } from "../../../../src/constants.ts";
-import { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "../../../../src/plan-store/index.ts";
+import { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "@runwield/plans/plan-import";
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
 
 const usage = "Usage: wld plans import <file-or-folder> [--include-archived]";

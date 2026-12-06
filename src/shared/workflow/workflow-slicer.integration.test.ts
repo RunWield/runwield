@@ -15,7 +15,7 @@ import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { renamePlan } from "../../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import {
     beginSlicerContextPhase,
     createSlicerFinalizeTool,

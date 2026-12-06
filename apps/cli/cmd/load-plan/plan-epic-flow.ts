@@ -27,7 +27,7 @@ import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { confirmReviewedEpicDelivery, reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
-import { resolvePlanWithPrimaryRecovery } from "../../../../src/plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import { readPlanExecution } from "@runwield/plans/checkout-execution";
 import {

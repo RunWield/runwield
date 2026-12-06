@@ -18,7 +18,7 @@ import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { getHomeDir } from "../../constants.ts";
-import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createValidationProgress } from "@runwield/workflow/state";

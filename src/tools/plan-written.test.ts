@@ -7,7 +7,7 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../shared/testing/retained-plan-fixture.ts";
-import { importPlans } from "../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import process from "node:process";
 import {
     mkdir as fsMkdir,
@@ -379,7 +379,7 @@ test("submitting plain Plan text assigns identity before review", async () => {
     });
 });
 
-import { renamePlan } from "../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
 test("plan_written persists policy in the original checkout selected for an unfinished import", async () => {
     const root = await LINKED_REVIEW_GIT.checkout();

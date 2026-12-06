@@ -9,7 +9,7 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
 import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
-import { renamePlan } from "../../../../src/plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import type { SequenceReviewPresentation as SequenceReviewDocument } from "@runwield/plans/lifecycle";

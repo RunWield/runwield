@@ -11,7 +11,7 @@ import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timer
 import { DatabaseSync } from "../../../shared/sqlite.ts";
 import { dirname, join, relative } from "node:path";
 import { getHomeDir } from "../../../constants.ts";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";

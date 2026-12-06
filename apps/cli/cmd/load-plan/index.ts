@@ -34,7 +34,7 @@ import { parseArgs } from "../../../../src/shared/cli-args.ts";
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { onboardExternalPlan } from "../../../../src/plan-store/index.ts";
+import { onboardExternalPlan } from "@runwield/plans/checkout-plan-editing";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
@@ -73,11 +73,8 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
 import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
-import {
-    discoverPlanDocumentRoot,
-    resolvePlanWithPrimaryRecovery,
-    resumePlanPublicationCleanup,
-} from "../../../../src/plan-store/index.ts";
+import { discoverPlanDocumentRoot, resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resumePlanPublicationCleanup } from "@runwield/workflow/checkout-publication-cleanup";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../../tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";

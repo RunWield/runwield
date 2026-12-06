@@ -18,13 +18,13 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 
-import { savePlanBodyById } from "../../plan-store/index.ts";
+import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
-import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";

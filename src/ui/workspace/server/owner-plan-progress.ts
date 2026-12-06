@@ -4,7 +4,7 @@ import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 import type { WorkflowProgress } from "@runwield/workflow";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";

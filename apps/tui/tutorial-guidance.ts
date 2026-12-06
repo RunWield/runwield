@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { workRecordCollections } from "@runwield/plans/project-store-collections";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
-import { hasPlanDeliveryEvidence } from "../../src/plan-store/index.ts";
+import { hasPlanDeliveryEvidence } from "@runwield/plans/checkout-plan-continuation";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 

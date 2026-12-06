@@ -3,7 +3,7 @@ import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { recordAttrs, recordBody } from "../../shared/work-records/test-fixtures/package-records.ts";
 import { projects } from "@runwield/projects";
 import { seedPlanController } from "../../shared/testing/plan-state-fixture.ts";
-import { importPlans } from "../../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import { openProjectPlanStore } from "@runwield/plans/store";
 
 import { withRetainedPlanReadFixture } from "../../shared/testing/retained-plan-fixture.ts";

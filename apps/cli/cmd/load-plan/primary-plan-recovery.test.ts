@@ -16,7 +16,7 @@ import { getDeclaredPlanStatus } from "@runwield/plans/format";
 
 import { createTestWorktreeAttempt, makeRepo } from "../../../../src/shared/worktree-test-helpers.ts";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { resolvePlanWithPrimaryRecovery } from "../../../../src/plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 test("load-plan reads the execution Plan without recreating a missing primary Plan", async () => {
     const projectRoot = await makeRepo();

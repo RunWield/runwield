@@ -59,7 +59,8 @@ test("image admission permits passive assets but rejects executable or unlisted 
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
             "/app/src/ui/design-system/tokens.css",
             "/app/src/ui/theme/catppuccin-mocha.json",
-            "/app/src/shared/collaboration/secrets.ts",
+            "/app/packages/plans/collaboration/secrets.ts",
+            "/app/test-support/integration/plans/testing/review-contention.ts",
             "/app/src/ui/theme/unlisted-theme.json",
         ],
         [...REQUIRED_IMAGE_DIRECTORIES],
@@ -71,8 +72,9 @@ test("image admission permits passive assets but rejects executable or unlisted 
             "/app/apps/plan-server/pages/shared-space.astro",
             "/app/apps/plan-server/remote-server.ts",
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
-            "/app/src/shared/collaboration/secrets.ts",
+            "/app/packages/plans/collaboration/secrets.ts",
             "/app/src/ui/theme/unlisted-theme.json",
+            "/app/test-support/integration/plans/testing/review-contention.ts",
         ],
     });
 });
