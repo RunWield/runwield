@@ -11,13 +11,14 @@ import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 
 import { agentRegistry } from "@runwield/agents";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { executePlan, runPlanningAgent } from "./workflow.ts";
+import { executePlan } from "./interactive-execution.ts";
+import { runPlanningAgent } from "./interactive-planning.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "./interactive-validation.ts";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
-import { buildPlanSummary } from "../plan-presentation.ts";
+import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { EpicContinuationResolution, WorkflowValidationResult } from "@runwield/workflow/host-contract";
@@ -141,7 +142,7 @@ export async function runEpicChildContinuation({
     });
     if (executionDecision.kind !== "run_validation") return null;
     const latestPlan = await checkoutPlanDocuments.open(planRoot).load(planName);
-    return /** @type {any} */ await continueWorkflowValidation({
+    return await continueWorkflowValidation({
         hostedSession,
         planName,
         planContent: latestPlan?.markdown || plan.markdown || plan.body || "",

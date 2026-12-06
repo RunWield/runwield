@@ -5,7 +5,7 @@ import { type PlanExecutionPolicy, parsePlanFrontMatter, resolvePlanExecutionPol
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { decidePostExecution, executionRoles, type PostExecutionOptions } from "@runwield/workflow/decisions";
-import { buildPairPausedMessage } from "./engineer-runner.ts";
+import { buildPairPausedMessage } from "@runwield/workflow/prompts";
 
 test("Plan metadata normalizes explicit pair execution ownership", () => {
     const parsed = parsePlanFrontMatter(`---

@@ -1,151 +1,44 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-/**
- * @module shared/workflow/validation-helpers
- *
- * Supporting helpers for Workflow Validation: bundled prompt loading, local CI
- * execution, manual QA handoffs, agent-turn repair, and post-merge publication
- * proof. The validation loop itself lives in `validation.ts`; this module holds
- * the pieces it calls out to.
- */
+/** Native QA, repair, and Work Record handoffs for validation. */
 
-import { dirname } from "node:path";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
 
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import { verifyPostMergeCandidatePublished } from "./validation-merge-verification.ts";
-import { buildValidationUserMessage, executionRoles } from "@runwield/workflow/decisions";
+import {
+    buildValidationUserMessage,
+    decideQuickFixMechanicalOutcome,
+    executionRoles,
+    QUICK_FIX_REPAIR_ATTEMPT_LIMIT,
+} from "@runwield/workflow/decisions";
 import {
     completeValidationProgress,
     createValidationProgress,
+    createPendingQuickFixRepair,
     updateValidationProgress,
+    type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { workflowEvents } from "@runwield/workflow/events";
-import { createManualQaCompletedTool } from "../../tools/manual-qa-completed.ts";
+import { createManualQaCompletedTool } from "./manual-qa-completed.ts";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
+import { runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
 import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 
-import { openNativeWorkRecordRecording } from "../work-records/native-recording.ts";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
-    confirmWorkRecordSupersessionProposal,
-    rejectWorkRecordSupersessionProposal,
-} from "@runwield/plans/work-record-supersession";
-import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
-
-export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
-
-export interface ResolveWorkRecordSupersessionProposalsOptions {
-    projectRoot: string;
-    successorRecordId: string;
-    proposals: WorkRecordSupersessionCandidate[];
-    mnemotecaPort: WorkRecordMnemotecaPort;
-    choose: (proposal: WorkRecordSupersessionCandidate) => Promise<WorkRecordSupersessionDecision | null>;
-    notify: (message: string, warning?: boolean) => void;
-}
-
-/** Prompt for and apply decisions without making a completed workflow non-terminal. */
-export async function resolveWorkRecordSupersessionProposals({
-    projectRoot,
-    successorRecordId,
-    proposals,
-    mnemotecaPort,
-    choose,
-    notify,
-}: ResolveWorkRecordSupersessionProposalsOptions): Promise<void> {
-    for (const proposal of proposals) {
-        let decision: WorkRecordSupersessionDecision | null = null;
-        try {
-            decision = await choose(proposal);
-            if (decision === "confirm") {
-                const result = await confirmWorkRecordSupersessionProposal(projectRoot, {
-                    successorRecordId,
-                    predecessorRecordId: proposal.recordId,
-                    mnemotecaPort,
-                });
-                notify(`Confirmed Work Record supersession: ${proposal.recordId} -> ${successorRecordId}.`);
-                if (result.indexWarning) notify(result.indexWarning, true);
-                continue;
-            }
-            if (decision === "reject") {
-                const result = await rejectWorkRecordSupersessionProposal(projectRoot, {
-                    successorRecordId,
-                    predecessorRecordId: proposal.recordId,
-                    mnemotecaPort,
-                });
-                notify(`Rejected Work Record supersession proposal: ${proposal.recordId} -> ${successorRecordId}.`);
-                if (result.indexWarning) notify(result.indexWarning, true);
-                continue;
-            }
-        } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            notify(`Could not resolve supersession proposal for ${proposal.recordId}: ${reason}`, true);
-        }
-        notify(
-            `Supersession proposal remains pending: ${proposal.recordId} -> ${successorRecordId}. Run wld wr supersede ${successorRecordId}.`,
-        );
-    }
-}
-
-export interface ResolveWorkRecordSupersessionProposalsWithUiOptions {
-    projectRoot: string;
-    successorRecordId: string;
-    proposals: WorkRecordSupersessionCandidate[];
-    mnemotecaPort: WorkRecordMnemotecaPort;
-    uiAPI: Pick<import("../../ui/tui/api.ts").UiAPI, "promptSelect" | "appendSystemMessage">;
-}
-
-/** Resolve generated proposals on a direct TUI surface. */
-export function resolveWorkRecordSupersessionProposalsWithUi({
-    projectRoot,
-    successorRecordId,
-    proposals,
-    mnemotecaPort,
-    uiAPI,
-}: ResolveWorkRecordSupersessionProposalsWithUiOptions): Promise<void> {
-    return resolveWorkRecordSupersessionProposals({
-        projectRoot,
-        successorRecordId,
-        proposals,
-        mnemotecaPort,
-        choose: async (proposal) => {
-            const answer = await uiAPI.promptSelect(
-                buildValidationUserMessage({
-                    kind: "work_record_prompt",
-                    recordId: proposal.recordId,
-                    reason: proposal.reason,
-                }),
-                [
-                    { value: "confirm", label: "Confirm supersession" },
-                    { value: "reject", label: "Reject proposal" },
-                    { value: "later", label: "Decide later" },
-                ],
-            );
-            return ["confirm", "reject", "later"].includes(String(answer))
-                ? (answer as WorkRecordSupersessionDecision)
-                : null;
-        },
-        notify: (message, warning = false) =>
-            uiAPI.appendSystemMessage(
-                buildValidationUserMessage({ kind: "work_record_notice", message }),
-                warning,
-                "RunWield",
-            ),
-    });
-}
-
-export const __dirname = dirname(fromFileUrl(import.meta.url));
-
-interface RunManualQaChecklistPromptOptions {
+    openNativeWorkRecordRecording,
+    resolveWorkRecordSupersessionProposals,
+    type WorkRecordSupersessionDecision,
+} from "./native-work-records.ts";
+import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+/** The verified source shown to the native QA Agent. */
+export interface RunManualQaChecklistPromptOptions {
     hostedSession: import("@runwield/session-runtime/host").HostedSession;
     name: string;
     classification: "QUICK_FIX" | "PLANNED_CHANGE";
@@ -386,12 +279,22 @@ async function runCompletionGatedRepair({
     return true;
 }
 
-interface RunMechanicalValidationOptions {
-    sessionManager: import("@earendil-works/pi-coding-agent").SessionManager | undefined;
-    hostedSession?: import("@runwield/session-runtime/host").HostedSession;
+/** Live Session and optional checkout override for no-Plan Mechanical Validation. */
+export interface RunMechanicalValidationOptions {
+    /** The attempt whose caller cleared the live binding before validation. */
+    completingWorkflow?: ActiveExecutionWorkflow;
+    sessionManager?: import("@earendil-works/pi-coding-agent").SessionManager;
+    hostedSession: import("@runwield/session-runtime/host").HostedSession;
     cwd?: string;
     manualQaName?: string;
     manualQaContext?: string;
+}
+
+/** The outcome of configured local CI and any completion-gated repair attempts. */
+export interface MechanicalValidationResult {
+    passed: boolean;
+    attempts: number;
+    reason?: string;
 }
 
 /**
@@ -413,24 +316,28 @@ interface RunMechanicalValidationOptions {
  */
 export async function runMechanicalValidation(
     {
+        completingWorkflow,
         sessionManager,
         hostedSession,
         cwd,
-        manualQaName = "quick-fix",
-        manualQaContext = "The QUICK_FIX implementation completed and passed automated verification.",
+        manualQaName: qaName,
+        manualQaContext: qaContext,
     }: RunMechanicalValidationOptions,
     localCI: LocalCIPort,
-): Promise<{
-    passed: boolean;
-    attempts: number;
-    reason?: string;
-}> {
+): Promise<MechanicalValidationResult> {
     if (!hostedSession) throw new Error("runMechanicalValidation: hostedSession is required");
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     const projectRoot = hostedSession?.cwd || cwd;
     if (!projectRoot) throw new Error("runMechanicalValidation: hostedSession or cwd is required");
+    const active = completingWorkflow ?? hostedSession.getActiveExecutionWorkflow();
+    const workflow = active?.triageMeta.classification === "QUICK_FIX" ? active : undefined;
+    const manualQaName = qaName ?? workflow?.manualQaName ?? "quick-fix";
+    const manualQaContext =
+        qaContext ??
+        workflow?.manualQaContext ??
+        "The QUICK_FIX implementation completed and passed automated verification.";
     const metricProjectRoot = projectRoot;
-    const validationCwd = cwd || hostedSession?.getActiveExecutionCwd?.() || projectRoot;
+    const validationCwd = cwd || workflow?.executionCwd || hostedSession.getActiveExecutionCwd() || projectRoot;
     const validationOperationId = crypto.randomUUID();
     function recordWorkflowMetricImpl(metric: WorkflowMetricV1Input) {
         if (metric.event === "mechanical_validation_finished") {
@@ -453,7 +360,7 @@ export async function runMechanicalValidation(
         if (!hostedSession) return;
         await switchActiveAgent(hostedSession, { agentName });
     };
-    const maxRepairAttempts = 3;
+    const maxRepairAttempts = QUICK_FIX_REPAIR_ATTEMPT_LIMIT;
     let repairAttempts = 0;
     let progress = createValidationProgress({
         kind: "mechanical",
@@ -512,18 +419,19 @@ export async function runMechanicalValidation(
                         ? "succeeded"
                         : "failed",
         });
-        if (ciResult.kind === "operational_failure") {
+        const decision = decideQuickFixMechanicalOutcome(ciResult, repairAttempts);
+        if (decision.kind === "blocked") {
             progress = updateValidationProgress(progress, {
                 outcome: "paused",
                 stage: "terminal",
-                message: ciResult.failure.message,
+                message: decision.reason,
                 checks: { ci: "canceled" },
             });
-            sessionValidationFeedback.emitStatus(hostedSession, ciResult.failure.message, "warning", progress);
+            sessionValidationFeedback.emitStatus(hostedSession, decision.reason, "warning", progress);
             await activateAgent(executionRoles.quickFixAgent);
-            return { passed: false, attempts: repairAttempts, reason: ciResult.failure.message };
+            return { passed: false, attempts: repairAttempts, reason: decision.reason };
         }
-        if (ciResult.kind === "canceled") {
+        if (decision.kind === "canceled") {
             progress = updateValidationProgress(progress, {
                 outcome: "paused",
                 stage: "terminal",
@@ -545,7 +453,7 @@ export async function runMechanicalValidation(
             await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason: "canceled" };
         }
-        if (ciResult.exitCode === 0) {
+        if (decision.kind === "passed") {
             progress = updateValidationProgress(progress, { checks: { ci: "passed" } });
             sessionValidationFeedback.emitStatus(
                 hostedSession,
@@ -592,7 +500,7 @@ export async function runMechanicalValidation(
             return { passed: true, attempts: repairAttempts };
         }
 
-        if (repairAttempts >= maxRepairAttempts) {
+        if (decision.kind === "attempt_limit") {
             const reason = `QUICK_FIX Mechanical Validation failed after ${maxRepairAttempts} Engineer repair attempts.`;
             progress = completeValidationProgress(
                 updateValidationProgress(progress, { checks: { ci: "failed" } }),
@@ -652,7 +560,7 @@ export async function runMechanicalValidation(
                 "you fixed and what stopped you. " +
                 "The output below is a tail; the full log path is at its end. Read the log from the start when the tail shows timeouts, interrupted checks, or failures that could be caused by an earlier error. " +
                 "If the repair involves tests, follow the write-tests skill for sound testing behavior:\n\n" +
-                ciResult.output,
+                decision.output,
             sessionManager,
             cwd: validationCwd,
             hostedSession,
@@ -693,19 +601,19 @@ export async function runMechanicalValidation(
                 planName: "quick-fix",
                 details: { passed: false, attempts: repairAttempts, reason: "repair_without_task_completed" },
             });
-            hostedSession?.setActiveExecutionWorkflow({
-                planName: "quick-fix",
-                triageMeta: { classification: "QUICK_FIX" },
-                executionAgent: executionRoles.quickFixAgent,
-                executionCwd: validationCwd,
-                validationContinuation: true,
-                manualQaName,
-                manualQaContext,
-            });
+            hostedSession.setActiveExecutionWorkflow(
+                createPendingQuickFixRepair(
+                    {
+                        projectRoot,
+                        executionCwd: validationCwd,
+                        manualQaName,
+                        manualQaContext,
+                    },
+                    workflow,
+                ),
+            );
             await activateAgent(executionRoles.quickFixAgent);
             return { passed: false, attempts: repairAttempts, reason };
         }
     }
 }
-
-export { verifyPostMergeCandidatePublished };

@@ -25,7 +25,7 @@ import { findById } from "@runwield/project-runtime/test-fixtures";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { runWorkflowValidationToStableBoundary } from "../../shared/workflow/validation.ts";
+import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";

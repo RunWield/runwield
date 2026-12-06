@@ -16,7 +16,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
-import { createAgentHandler } from "./agent-handler.ts";
+import { createAgentHandler } from "@runwield/session-runtime/host/active-agent";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import { RuntimeEventTypes, type RuntimeQueuedMessage } from "@runwield/session-runtime/events";
@@ -24,7 +24,7 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowEvents } from "@runwield/workflow/events";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 
-import { dispatchPostTriage } from "../workflow/orchestrator.ts";
+import { dispatchPostTriage } from "@runwield/session-runtime/host/interactive-workflow";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
@@ -721,6 +721,45 @@ test("sequential QUICK_FIX completions each run Mechanical Validation", async ()
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
         assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
         fixture.hostedSession.dispose();
+    });
+});
+
+test("a later QUICK_FIX completion preserves the pending Mechanical Validation repair", async () => {
+    await withRuntimeCommandFixture("agent-handler-quick-fix-repair-", async ({ projectRoot, setModelResponse }) => {
+        setModelResponse("Repair blocked by a missing dependency.");
+        await setCustomSetting("verification_command", "exit 1", "project", projectRoot);
+        const fixture = await activateHandler(projectRoot, "engineer", []);
+        try {
+            fixture.hostedSession.setActiveExecutionWorkflow({
+                planName: "quick-fix",
+                triageMeta: { classification: "QUICK_FIX", summary: "Repair settings persistence" },
+                executionAgent: "engineer",
+                executionStarted: true,
+                executionAttemptStartedAtMs: 42,
+                projectRoot,
+                executionCwd: projectRoot,
+                manualQaName: "settings-save",
+                manualQaContext: "Verify the edited settings after reloading.",
+            });
+            await createTaskCompletedTool({ hostedSession: fixture.hostedSession, agentName: "engineer" }).execute(
+                "quick-fix-repair-completion",
+                { message: "- Initial task done." },
+                undefined,
+                undefined,
+                EXTENSION_CONTEXT,
+            );
+            await fixture.handler("Continue with verification.", [], fixture.sessionManager);
+
+            const active = fixture.hostedSession.getActiveExecutionWorkflow();
+            assertEquals(active?.validationContinuation, true);
+            assertEquals(active?.executionAttemptStartedAtMs, 42);
+            assertEquals(active?.triageMeta.summary, "Repair settings persistence");
+            assertEquals(active?.manualQaName, "settings-save");
+            assertEquals(active?.manualQaContext, "Verify the edited settings after reloading.");
+            assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+        } finally {
+            await fixture.hostedSession.dispose();
+        }
     });
 });
 

@@ -23,7 +23,7 @@ import {
 import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
 import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-git";
 
-import { buildPlanSummary } from "../../shared/plan-presentation.ts";
+import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 

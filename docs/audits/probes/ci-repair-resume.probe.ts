@@ -7,7 +7,7 @@ import { assertEquals, assertExists } from "../../../src/testing/assertions.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
-import { continueWorkflowValidation } from "../../../src/shared/workflow/validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { makeStubGitPort, makeValidationProjectRoot } from "../../../src/shared/workflow/validation-test-helpers.ts";
 
 type ValidationArgs = Parameters<typeof continueWorkflowValidation>[0];

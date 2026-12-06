@@ -11,7 +11,7 @@ import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { attachRecorder, makeUi, makeValidationProjectRoot, runValidationLoop } from "./validation-test-helpers.ts";
 
 type RepairRunOptions = {

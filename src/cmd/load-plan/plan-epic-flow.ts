@@ -20,15 +20,15 @@ import {
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
-import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workflow/validation-helpers.ts";
-import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
+import { resolveWorkRecordSupersessionProposalsWithUi } from "../../ui/tui/work-record-supersession.ts";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { confirmReviewedEpicDelivery, reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { buildPlanSummary } from "../../shared/plan-presentation.ts";
+import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import { readPlanExecution } from "@runwield/plans/checkout-execution";
 import {
     buildEpicDoneEnoughSummary,

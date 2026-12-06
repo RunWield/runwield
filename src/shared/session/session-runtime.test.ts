@@ -74,7 +74,7 @@ import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
-import { switchActiveAgent } from "./agent-switching.ts";
+import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import {
@@ -1369,6 +1369,9 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
         "runtime-managed-plan-workflow-",
         async ({ homeDir: home, projectRoot: cwd, setModelMessages }) => {
             setModelMessages([fauxAssistantMessage(fauxText("Planning remains active after hydration."))]);
+            const planId = crypto.randomUUID();
+            const planName = "existing-plan";
+            await seedPlan(cwd, planName, "# Existing Plan", { planId });
             const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
             try {
                 store.projects.register({ root: cwd, now: () => "2026-01-01T00:00:01.000Z" });
@@ -1389,10 +1392,19 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
                     const result = await runtime.runPlanningAgent(created.sessionId, {
                         agentName: "planner",
                         initialRequest: "Resume planning",
+                        planName,
+                        triageMeta: { planId, classification: "PLANNED_CHANGE", status: "legacy-unrecognized" },
                     });
 
                     assertEquals(result, { outcome: "no_call" });
-                    assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, 1);
+                    const snapshot = runtime.getSessionSnapshot(created.sessionId);
+                    assertEquals(snapshot?.managed?.generation, 1);
+                    assert(snapshot?.managed);
+                    const associations = store.listSessionPlanAssociations(
+                        snapshot.managed.runwieldSessionId,
+                        snapshot.managed.projectId,
+                    );
+                    assert(associations.some((entry) => entry.planId === planId && entry.planName === planName));
                     assertEquals(typeof runtime.getSessionSnapshot(created.sessionId)?.sessionManagerId, "string");
                 } finally {
                     await runtime.closeAllSessionsWhenIdle?.();

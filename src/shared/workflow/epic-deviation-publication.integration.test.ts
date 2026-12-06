@@ -17,7 +17,7 @@ import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtu
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
-import { createEngineValidationArgs } from "./validation.ts";
+import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { runPublicationPhase } from "@runwield/workflow/validation-publication";

@@ -1,6 +1,10 @@
-// @ts-nocheck: Callback parameters and result shapes are implicit.
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
-import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval, checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
+import {
+    SAVED_APPROVAL_CHANGED,
+    checkoutPlanApproval,
+    checkoutPlanReview,
+    type ApprovedExecutionReceipt,
+} from "@runwield/plans/checkout-plan-review";
 import { planActionEvidenceMismatch } from "@runwield/plans/workflow-observations";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -9,7 +13,11 @@ import {
     releaseTaskCompletion,
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
-import type { RuntimeExecutePlanOptions } from "@runwield/session-runtime/services";
+import {
+    nativePlanningTriage,
+    type RuntimeExecutePlanOptions,
+    type RuntimeTriageInput,
+} from "./runtime/workflow-options.ts";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -19,10 +27,15 @@ import { executionRoles, type PostExecutionReport } from "@runwield/workflow/dec
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isEpicPlan, resolvePlanExecutionPolicy, isProjectPlan } from "@runwield/plans/format";
 import { agentRegistry } from "@runwield/agents";
-import { CLI_BIN } from "../../constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 
 import { emitSystemStatus, requestHostedSessionInteraction, type HostedSession } from "@runwield/session-runtime/host";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import {
+    RuntimeInteractionOutcomes,
+    RuntimeInteractionTypes,
+    type RuntimeInteractionResponse,
+    type RuntimeInteractionResponseMetadata,
+} from "@runwield/session-runtime/interactions";
 import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 
@@ -30,17 +43,18 @@ import { plans } from "@runwield/plans";
 import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import {
     appendSessionCompleteGuidance,
+    isPlanReviewRetryAccepted,
     requestPlanReviewRetryConfirmation,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
 } from "@runwield/session-runtime/plan-review-recovery";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { runPlanningAgent } from "./planning-agent.ts";
-import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { runPlanningAgent } from "./interactive-planning.ts";
+import { workflowSegmentHandoffs, type ExecutionSegmentContinuation } from "@runwield/workflow/segment-handoff";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
-import type { PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
-import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./engineer-runner.ts";
+import type { PlanStatus, PlanWorktreeExpectation } from "@runwield/plans/lifecycle";
+import { runEngineerWithPlan, runEngineerWithSegmentHandoff } from "./execution-agent.ts";
 import { workflowPrompts } from "@runwield/workflow/prompts";
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -49,16 +63,7 @@ import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
-function isPlanReviewRetryAccepted(response) {
-    if (!response || typeof response !== "object") return false;
-    if (response.outcome === RuntimeInteractionOutcomes.ACCEPTED) return true;
-    if (response.value === true) return true;
-    const value = String(response.value || "")
-        .trim()
-        .toLowerCase();
-    return value === "yes" || value === "review_again" || value === "review";
-}
-
+/** Outcome of a native execution turn or a prepared handoff to its next segment. */
 export interface PlanExecutionResult extends PostExecutionReport {
     paused?: boolean;
     checkpointPending?: boolean;
@@ -74,24 +79,47 @@ export interface PlanExecutionResult extends PostExecutionReport {
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
 }
 
+/** Execution request with an identified Plan and live Session. */
 export interface ExecutePlanOptions extends Omit<
     RuntimeExecutePlanOptions,
-    "triageMeta" | "expectedGeneration" | "initialRequest" | "planContent"
+    "planName" | "expectedGeneration" | "initialRequest" | "planContent"
 > {
     planName: string;
-    triageMeta?: Partial<PlanFrontMatter>;
     hostedSession: HostedSession;
 }
 
-export interface ExecuteSingleEngineerPlanOptions {
+interface ApprovalSnapshot {
+    planId: string;
+    revision: string;
+    status: string;
+    worktree: PlanWorktreeExpectation;
+    controllerEvidence?: string;
+}
+
+interface HandoffApprovalCheck {
+    projectRoot: string;
+    planName: string;
+    triageMeta: Partial<PlanFrontMatter>;
+    approvalSnapshot: ApprovalSnapshot | null;
+    currentStatus: PlanStatus;
+    sequenceEvidence?: PlanActionEvidence;
+}
+
+type HandoffApprovalResult = { kind: "ok" } | { kind: "rejected"; message: string };
+
+interface RecoveryReviewMetadata extends RuntimeInteractionResponseMetadata {
+    planId?: string;
+}
+
+interface ExecuteSingleEngineerPlanOptions {
     planName: string;
     planBody: string;
     approvedMarkdown?: string;
-    approvalTriageMeta?: Partial<PlanFrontMatter>;
+    approvalTriageMeta?: RuntimeTriageInput;
     approvalEvidence?: PlanActionEvidence;
     triageMeta: Partial<PlanFrontMatter>;
     sessionManager?: SessionManager;
-    currentStatus: import("@runwield/plans/lifecycle").PlanStatus;
+    currentStatus: PlanStatus;
     hostedSession: HostedSession;
     routerMessage?: string;
     reviewFeedback?: string;
@@ -103,6 +131,7 @@ export interface ExecuteSingleEngineerPlanOptions {
     resumePreviousRequest?: boolean;
 }
 
+/** Start or resume approved execution with the Plan and checkout bound to the live Session. */
 export async function executePlan(options: ExecutePlanOptions): Promise<PlanExecutionResult> {
     options.hostedSession.getManagedOperationCapability?.()?.assertLive();
     const cwd = options.hostedSession.cwd;
@@ -162,7 +191,19 @@ async function executePlanInScope({
 
         let recoveryAttempt = 0;
         let recoveryReason = initialLoad.error ? "plan_load_failed" : "plan_not_found";
-        let recoveryResponse = { outcome: RuntimeInteractionOutcomes.UNSUPPORTED, message: recoveryReason };
+        let recoveryResponse: RuntimeInteractionResponse = {
+            outcome: RuntimeInteractionOutcomes.UNSUPPORTED,
+            message: recoveryReason,
+        };
+        const planningAgentName = isEpicPlan(
+            _triageMeta && {
+                classification: _triageMeta.classification ?? undefined,
+                type: "type" in _triageMeta ? _triageMeta.type : undefined,
+            },
+        )
+            ? primaryAgentIds.ARCHITECT
+            : primaryAgentIds.PLANNER;
+        const planningTriage = nativePlanningTriage(_triageMeta);
         while (!plan) {
             recoveryAttempt += 1;
             const retryResponse = await requestPlanReviewRetryConfirmation(
@@ -203,10 +244,8 @@ async function executePlanInScope({
                                 planName,
                                 planId: reviewedPlanId,
                                 planPath: reviewPlan.path,
-                                triageMeta: _triageMeta || {},
-                                planningAgentName: isEpicPlan(_triageMeta)
-                                    ? primaryAgentIds.ARCHITECT
-                                    : primaryAgentIds.PLANNER,
+                                triageMeta: planningTriage || {},
+                                planningAgentName,
                             },
                         },
                         undefined,
@@ -232,12 +271,14 @@ async function executePlanInScope({
                 };
             }
 
-            const reviewResponse = recoverableReview.response || {};
+            const reviewResponse = recoverableReview.response;
             const submission = checkoutPlanReview.parseAnswerReference(reviewResponse._meta?.committedPlanReview);
             const committed =
                 submission && (await checkoutPlanReview.recoverAccepted(projectRoot, submission, planName));
             if (submission && !committed) throw new Error("The accepted Plan review is unavailable.");
-            const reviewMeta = { ...(reviewResponse._meta || reviewResponse), ...committed };
+            const recoveryMetadata: RecoveryReviewMetadata = reviewResponse._meta || reviewResponse;
+            const reviewMeta = { ...recoveryMetadata, ...committed };
+            const reviewImages = reviewMeta.images?.filter((image) => "base64" in image);
             if (reviewMeta.remoteReview === true) {
                 const message = reviewResponse.message || `Plan "${planName}" saved for remote review.`;
                 emitSystemStatus(hostedSession, message, { header: "RunWield" });
@@ -250,7 +291,6 @@ async function executePlanInScope({
                 };
             }
             if (!reviewMeta.approved) {
-                const planningAgentName = isEpicPlan(_triageMeta) ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
                 const revisionOutcome = await runPlanningAgent({
                     agentName: planningAgentName,
                     intent: "review",
@@ -262,8 +302,8 @@ async function executePlanInScope({
                         "",
                         reviewMeta.feedback || "(no specific feedback provided)",
                     ].join("\n"),
-                    triageMeta: _triageMeta,
-                    images: Array.isArray(reviewMeta.images) ? reviewMeta.images : undefined,
+                    triageMeta: planningTriage,
+                    images: reviewImages,
                     sessionManager,
                     hostedSession,
                 });
@@ -315,9 +355,12 @@ async function executePlanInScope({
                 continue;
             }
 
-            const approvedPlanId = plans.identity.parse(
-                reviewMeta.planId ?? reviewMeta.planAttrs?.planId ?? reviewedPlanId,
-            );
+            const approvalAttrs = reviewMeta.planAttrs;
+            const attrsPlanId =
+                approvalAttrs && "planId" in approvalAttrs && typeof approvalAttrs.planId === "string"
+                    ? approvalAttrs.planId
+                    : undefined;
+            const approvedPlanId = plans.identity.parse(reviewMeta.planId ?? attrsPlanId ?? reviewedPlanId);
             const approvedRevision = reviewMeta.revision;
             const currentStatus = recoveredPlan.attrs.status;
             const epic = isProjectPlan(recoveredPlan.attrs);
@@ -338,7 +381,7 @@ async function executePlanInScope({
                 continue;
             }
 
-            let ready = { planId: approvedPlanId, revision: approvedRevision };
+            let ready: ApprovedExecutionReceipt = { planId: approvedPlanId, revision: approvedRevision };
             if (currentStatus === "approved") {
                 try {
                     const prepared =
@@ -407,9 +450,7 @@ async function executePlanInScope({
             if (typeof reviewMeta.feedback === "string" && reviewMeta.feedback.trim()) {
                 effectiveReviewFeedback = reviewMeta.feedback;
             }
-            if (Array.isArray(reviewMeta.images) && reviewMeta.images.length > 0) {
-                effectiveReviewImages = reviewMeta.images;
-            }
+            if (reviewImages?.length) effectiveReviewImages = reviewImages;
         }
     }
 
@@ -615,7 +656,7 @@ function emitLaunchingExecutionAgent(hostedSession: HostedSession | undefined, a
     return emitSystemStatus(hostedSession, `Starting ${agentDisplayName}...`, { header: "RunWield" });
 }
 
-export async function executeSingleEngineerPlan({
+async function executeSingleEngineerPlan({
     planName,
     planBody,
     approvedMarkdown,
@@ -636,11 +677,13 @@ export async function executeSingleEngineerPlan({
 }: ExecuteSingleEngineerPlanOptions): Promise<PlanExecutionResult & { completionClaim?: PendingTaskCompletionClaim }> {
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     if (approvalEvidence?.sequenceReview && approvalEvidence.status === "ready_for_work") {
-        const verified = await checkoutPlanApproval.readExecutionEvidence(
-            hostedSession.cwd,
-            planName,
-            approvalEvidence,
-        );
+        const approvedPlanId = plans.identity.parse(approvalEvidence.planId);
+        const verified =
+            approvedPlanId &&
+            (await checkoutPlanApproval.readExecutionEvidence(hostedSession.cwd, planName, {
+                ...approvalEvidence,
+                planId: approvedPlanId,
+            }));
         if (!verified) return { repairRequired: false, executionComplete: false, error: SAVED_APPROVAL_CHANGED };
         approvalEvidence = verified;
     }
@@ -706,7 +749,15 @@ export async function executeSingleEngineerPlan({
         });
         return { repairRequired: false, executionComplete: false, error: message };
     }
-    const preparedPlan = (await checkoutPlanLocations.resolve(executionContext.executionCwd, planName)).plan;
+    const executionCwd = executionContext.executionCwd;
+    if (!executionCwd) {
+        return {
+            repairRequired: true,
+            executionComplete: false,
+            error: `Prepared execution has no checkout: ${planName}`,
+        };
+    }
+    const preparedPlan = (await checkoutPlanLocations.resolve(executionCwd, planName)).plan;
     if (!preparedPlan) {
         return {
             repairRequired: false,
@@ -779,7 +830,7 @@ export async function executeSingleEngineerPlan({
         planName,
         planBody,
         sessionManager,
-        executionContext.executionCwd,
+        executionCwd,
         hostedSession,
         executionContext.projectRoot,
         routerMessage,
@@ -816,7 +867,7 @@ async function validateApprovedPlanSnapshotForHandoff({
     approvalSnapshot,
     currentStatus,
     sequenceEvidence,
-}) {
+}: HandoffApprovalCheck): Promise<HandoffApprovalResult> {
     if (!approvalSnapshot) {
         return {
             kind: "rejected",
@@ -828,7 +879,11 @@ async function validateApprovedPlanSnapshotForHandoff({
         ? undefined
         : await loadPlanActionEvidence(projectRoot, approvalSnapshot.planId);
     const evidence = sequenceEvidence ?? (observation?.kind === "success" ? observation.evidence : undefined);
-    if (!evidence) return { kind: "rejected", message: observation?.message ?? SAVED_APPROVAL_CHANGED };
+    if (!evidence)
+        return {
+            kind: "rejected",
+            message: observation && observation.kind !== "success" ? observation.message : SAVED_APPROVAL_CHANGED,
+        };
     const mismatch = planActionEvidenceMismatch(evidence, { ...approvalSnapshot, planName });
     if (mismatch === "identity" || (triageMeta?.planId && triageMeta.planId !== approvalSnapshot.planId)) {
         return { kind: "rejected", message: "Plan action evidence no longer matches the approved Plan." };
@@ -855,18 +910,21 @@ async function validateApprovedPlanSnapshotForHandoff({
     return { kind: "ok" };
 }
 
-function normalizeApprovalSnapshotForHandoff(snapshot) {
-    if (!snapshot || typeof snapshot !== "object") return null;
+function normalizeApprovalSnapshotForHandoff(snapshot?: RuntimeTriageInput): ApprovalSnapshot | null {
+    if (!snapshot) return null;
     const planId = typeof snapshot.planId === "string" && snapshot.planId.trim() ? snapshot.planId.trim() : "";
-    const revision = typeof snapshot.revision === "string" && snapshot.revision.trim() ? snapshot.revision.trim() : "";
+    const revision = nonEmptyString("revision" in snapshot ? snapshot.revision : undefined);
     const status = typeof snapshot.status === "string" && snapshot.status.trim() ? snapshot.status.trim() : "";
-    const worktree = normalizeApprovalWorktreeEvidence(snapshot.worktree || snapshot.expectedWorktree);
+    const worktree = normalizeApprovalWorktreeEvidence(
+        ("worktree" in snapshot ? snapshot.worktree : undefined) ||
+            ("expectedWorktree" in snapshot ? snapshot.expectedWorktree : undefined),
+    );
     if (!planId || !revision || !status || !worktree) return null;
     return { planId, revision, status, worktree };
 }
 
-function normalizeApprovalWorktreeEvidence(worktree): PlanWorktreeExpectation | null {
-    if (!worktree || typeof worktree !== "object") return null;
+function normalizeApprovalWorktreeEvidence(worktree?: PlanWorktreeExpectation): PlanWorktreeExpectation | null {
+    if (!worktree) return null;
     if (worktree.kind === "none") return { kind: "none" };
     if (worktree.kind !== "attempt") return null;
     const id = nonEmptyString(worktree.id);
@@ -880,20 +938,24 @@ function normalizeApprovalWorktreeEvidence(worktree): PlanWorktreeExpectation | 
     return { kind: "attempt", id, planId, status, branch, baseBranch, baseRef, baseCommit };
 }
 
-function nonEmptyString(value): string {
+function nonEmptyString(value: string | null | undefined): string {
     return typeof value === "string" && value.trim() ? value.trim() : "";
 }
 
+/** Start the native execution turn recorded in the accepted segment handoff. */
+export interface PreparedPlanSegmentHandoffOptions {
+    continuation: ExecutionSegmentContinuation;
+    sessionManager?: SessionManager;
+    hostedSession: HostedSession;
+}
+
+/** Resume the prepared checkout and settle its recorded completion. */
 export async function executePreparedPlanSegmentHandoff({
     continuation,
     sessionManager,
     hostedSession,
-}: {
-    continuation: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
-    sessionManager?: SessionManager;
-    hostedSession: HostedSession;
-}): Promise<PlanExecutionResult> {
-    const workflow = continuation.activeWorkflow as ActiveExecutionWorkflow;
+}: PreparedPlanSegmentHandoffOptions): Promise<PlanExecutionResult> {
+    const workflow = continuation.activeWorkflow;
     hostedSession.getManagedOperationCapability?.()?.assertLive();
     const planWorkflow = await openCheckoutWorkflow({
         cwd: workflow.projectRoot || hostedSession.cwd,

@@ -8,7 +8,7 @@ import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { createChatView } from "./chat-view.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { mascotForAgent } from "../mascot/mascot.ts";
-import { createValidationSessionPort } from "../../shared/workflow/validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 
 test("publication shows Base and default working text without an active Agent", async () => {

@@ -20,7 +20,7 @@ import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
-import { runActiveAgentTurn } from "../../../src/shared/session/agent-switching.ts";
+import { runActiveAgentTurn } from "../active-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { createReviewDiffTool } from "../review-diff-tool.ts";
 import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../validation-progress.ts";
@@ -49,7 +49,7 @@ import type { RuntimeReads } from "./reads.ts";
 import type { RuntimeAgentSettings } from "./agent-settings.ts";
 import type { RuntimeManagedSync } from "./managed-sync.ts";
 import type { RuntimeTurns } from "./turns.ts";
-import { isValidationTriageMeta } from "./workflow-options.ts";
+import { isValidationTriageMeta, nativePlanningTriage } from "./workflow-options.ts";
 import type {
     RuntimeValidationResult,
     SemanticRepairHandoffResult,
@@ -784,22 +784,30 @@ ${outcome.feedback || ""}`,
         return await this.events.runBusyOperation(sessionId, async () => {
             await this.lifecycle.materializeDeferredWorkflowSession(session);
             const managed = session.getManagedMetadata?.();
+            const reviewOperationId = options.approvalEvidence?.reviewOperationId;
+            if (managed) {
+                const pendingResult = await this.resumePendingExecutionSegmentHandoff(
+                    session,
+                    options,
+                    reviewOperationId,
+                );
+                if (pendingResult) return pendingResult;
+                if (reviewOperationId && this.lastPlanReview(session)?.handledOperationId === reviewOperationId)
+                    return { executionComplete: false };
+            }
+            const planName = options.planName;
+            if (!planName) throw new Error("SessionRuntime.executePlan: Plan name is required");
             if (!managed) {
                 return await this.runWorkflowOperation(session, "executePlan", options, async () => {
-                    const { executePlan } = await import("../../../src/shared/workflow/workflow.ts");
-                    return await executePlan({ ...options, hostedSession: session });
+                    const { executePlan } = await import("../interactive-workflow.ts");
+                    return await executePlan({ ...options, planName, hostedSession: session });
                 });
             }
-            const reviewOperationId = options.approvalEvidence?.reviewOperationId;
-            const pendingResult = await this.resumePendingExecutionSegmentHandoff(session, options, reviewOperationId);
-            if (pendingResult) return pendingResult;
-            if (reviewOperationId && this.lastPlanReview(session)?.handledOperationId === reviewOperationId)
-                return { executionComplete: false };
             const prepared = await this.runWorkflowOperation(session, "prepareExecutePlan", options, async () => {
                 session.getManagedOperationCapability?.()?.assertLive();
-                const { executePlan } = await import("../../../src/shared/workflow/workflow.ts");
+                const { executePlan } = await import("../interactive-workflow.ts");
                 const { checkoutPlanLifecycle } = await import("@runwield/plans/project-lifecycle");
-                const location = await checkoutPlanLocations.inspect(session.cwd, options.planName || "");
+                const location = await checkoutPlanLocations.inspect(session.cwd, planName);
                 if (options.triageMeta?.planId && location.plan?.attrs.planId !== options.triageMeta.planId) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
                 }
@@ -815,7 +823,7 @@ ${outcome.feedback || ""}`,
                     // its worktree and tools; an ordinary user turn cannot establish that context.
                     await checkoutPlanLifecycle.applyWorkflowEvent({
                         cwd: location.documentRoot,
-                        planName: options.planName || "",
+                        planName,
                         event: "recovery_continue",
                         currentStatus: location.plan.attrs.status,
                         expectedRevision: location.plan.revision,
@@ -829,6 +837,7 @@ ${outcome.feedback || ""}`,
                         : undefined;
                 return await executePlan({
                     ...options,
+                    planName,
                     hostedSession: session,
                     prepareSegmentHandoff: !interrupted || acceptedPreparation,
                     ...(approvalImageSegmentId && { approvalImageSegmentId }),
@@ -950,7 +959,7 @@ ${outcome.feedback || ""}`,
                         "managed",
                     );
                 }
-                const { executePreparedPlanSegmentHandoff } = await import("../../../src/shared/workflow/workflow.ts");
+                const { executePreparedPlanSegmentHandoff } = await import("../interactive-workflow.ts");
                 let continuation = resolved.continuation;
                 const imageSegmentId = continuation.approval?.imageSegmentId;
                 if (imageSegmentId) {
@@ -984,13 +993,20 @@ ${outcome.feedback || ""}`,
     async runPlanningAgent(sessionId: string, options: RuntimePlanningOptions) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runPlanningAgent: session not found");
+        const { agentName, initialRequest, triageMeta } = options;
+        if (!agentName) throw new Error("SessionRuntime.runPlanningAgent: Agent name is required");
+        if (typeof initialRequest !== "string")
+            throw new Error("SessionRuntime.runPlanningAgent: initial request is required");
         return await this.runWorkflowOperation(session, "runPlanningAgent", options, async () => {
             session.planReviewConversations.canceled = false;
-            const { runPlanningAgent } = await import("../../../src/shared/workflow/workflow.ts");
+            const { runPlanningAgent } = await import("../interactive-workflow.ts");
             const manager = session.getRootSessionManager();
             try {
                 const result = await runPlanningAgent({
                     ...options,
+                    agentName,
+                    initialRequest,
+                    triageMeta: nativePlanningTriage(triageMeta),
                     hostedSession: session,
                     sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
                 });
@@ -1061,8 +1077,7 @@ ${outcome.feedback || ""}`,
             planContent = plan.markdown;
             triageMeta = plan.attrs;
             const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../validation-reviewer.ts");
-            const { runWorkflowValidationToStableBoundary } =
-                await import("../../../src/shared/workflow/validation.ts");
+            const { runWorkflowValidationToStableBoundary } = await import("../interactive-validation.ts");
             const { createGitPort } = await import("@runwield/project-runtime/git-port");
             const { sessionMechanicalValidation } = await import("../mechanical-validation.ts");
             const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
@@ -1321,7 +1336,7 @@ ${outcome.feedback || ""}`,
         let currentOldSession = oldSession;
         let latestSessionId;
         while (currentContinuation) {
-            const { runEpicChildContinuation } = await import("../../../src/shared/workflow/epic-continuation.ts");
+            const { runEpicChildContinuation } = await import("../interactive-epic-continuation.ts");
             const { resolveEpicContinuation } = await import("@runwield/workflow/epic-continuation");
             let resolution: EpicContinuationResolution =
                 currentContinuation.resolution ||

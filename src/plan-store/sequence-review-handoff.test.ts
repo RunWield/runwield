@@ -35,9 +35,9 @@ import {
     type PlanWrittenEventPayload,
 } from "@runwield/workflow/events";
 import { plans } from "@runwield/plans";
-import { executePlan } from "../shared/workflow/workflow.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { runPlanningAgent } from "../shared/workflow/planning-agent.ts";
+import { runPlanningAgent } from "@runwield/session-runtime/host/interactive-workflow";
 import {
     setupSequenceReview,
     runSequencePlanWritten,

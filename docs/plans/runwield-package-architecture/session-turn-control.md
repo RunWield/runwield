@@ -40,7 +40,7 @@ returns it from `getActiveOnMessage()`. Passing `null` to `setActiveOnMessage()`
 handler with the prepared model request, persisted attachments where applicable, the current root Pi
 `SessionManager`, and the prompt's cancellation signal or managed operation's signal if available. If the turn
 rejects, Runtime follows its existing error and cancellation paths and settles the turn.
-[Host interface](../../../packages/session-runtime/host.ts) · [Activation](../../../src/shared/session/agent-switching.ts) ·
+[Host interface](../../../packages/session-runtime/host.ts) · [Activation](../../../packages/session-runtime/active-agent.ts) ·
 [Runtime turns](../../../packages/session-runtime/runtime/turns.ts)
 
 A result with only `kind: "complete"` ends the turn. With `executionToStart`, the managed prompt releases its
@@ -55,7 +55,7 @@ within the turn and reports the ordinary prompt result, including a replacement 
 The native handler implementation still lives in the application. It checks the root identity, runs the Agent,
 and dispatches follow-up Workflow actions from accepted tool outcomes. Runtime owns the handler slot and invocation.
 Workflow owns the validation outcome and Epic decision.
-[Native handler](../../../src/shared/session/agent-handler.ts)
+[Native handler](../../../packages/session-runtime/active-agent-handler.ts)
 
 ## Installed root Agent state
 
@@ -236,7 +236,7 @@ The backend controls when it accepts or consumes the message. Runtime uses backe
 delivery and settlement to publish `queued`, `consumed`, and `dequeued` events. While an Agent changes, HostedSession
 holds the input in submission order. A terminal Workflow event clears the captured outgoing backend queue after the
 handoff has recorded pending steering.
-[Runtime queues](../../../packages/session-runtime/runtime/queues.ts) · [Workflow handoff](../../../src/shared/session/root-workflow-turn.ts)
+[Runtime queues](../../../packages/session-runtime/runtime/queues.ts) · [Workflow handoff](../../../packages/session-runtime/root-workflow-turn.ts)
 
 Only a directly exposed streaming root receives live background completions. A wrapped Claude CLI root uses a
 managed follow-up. Foreground Claude CLI steering, targeted recall, and cancellation use its live backend.

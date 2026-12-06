@@ -1,36 +1,28 @@
-// @ts-nocheck: Callback parameters and result shapes are implicit.
-import { switchActiveAgent } from "../session/agent-switching.ts";
-import { runRootTurnUntilRootWorkflowEvent } from "../session/root-workflow-turn.ts";
+import { switchActiveAgent } from "./active-agent.ts";
+import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
 import { recoverSequencePlanningOutcome } from "@runwield/session-runtime/host/plan-submission";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "@runwield/session-runtime/host";
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { TriageMeta } from "@runwield/workflow/state";
 import type { RuntimePlanningOptions } from "@runwield/session-runtime/services";
-
-/**
- * @typedef {"approved_execute" | "approved_decompose" | "saved" | "conversation" | "feedback" | "canceled" | "repair_required" | "no_call"} PlanOutcome
- */
-
-/**
- * @typedef {Object} PlanOutcomeResult
- * @property {PlanOutcome} outcome
- * @property {string} [planName]
- * @property {import("@runwield/workflow/state").TriageMeta} [triageMeta]
- * @property {string} [feedback]
- * @property {Array<{base64: string, mimeType: string}>} [images]
- */
 
 type PlanOutcomeResult = import("@runwield/workflow/events").PlanWrittenEventPayload;
 
+/** The Agent, request, and known Plan context for a native planning turn. */
 export interface RunPlanningAgentOptions extends Omit<RuntimePlanningOptions, "triageMeta"> {
     agentName: string;
     initialRequest: string;
     hostedSession: HostedSession;
-    triageMeta?: Partial<PlanFrontMatter>;
+    triageMeta?: TriageMeta;
     sessionManager?: SessionManager;
 }
 
+/**
+ * Run a root Planner or Architect. Record the known Plan before starting the
+ * turn so a compacted Session can find its draft. Only resume may recover a
+ * saved Sequence Run for that Plan.
+ */
 export async function runPlanningAgent({
     agentName,
     initialRequest,

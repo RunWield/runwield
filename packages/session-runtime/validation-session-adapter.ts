@@ -16,7 +16,7 @@ import {
     type ReviewerInput,
 } from "@runwield/session-runtime/validation-feedback";
 import { clearValidationPosition, rememberValidationPosition } from "@runwield/session-runtime/validation-position";
-import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
+import { runFeaturePostVerificationHandoffs } from "./interactive-validation-handoffs.ts";
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 
@@ -25,9 +25,9 @@ import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
-import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
+import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { releaseActiveAgent, switchActiveAgent } from "../session/agent-switching.ts";
+import { releaseActiveAgent, switchActiveAgent } from "./active-agent.ts";
 import {
     type AgentTurnOutcome,
     type IndependentRepairTurnRequest,
@@ -247,6 +247,13 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
     });
 }
 
+/** External services and reviewer input available to a live validation turn. */
+export interface ValidationSessionOptions {
+    workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
+    semanticReviewPort?: SemanticReviewPort;
+    reviewerInput?: ReviewerInput;
+}
+
 /** Bind validation to a live Session and its external Agent runner. */
 export function createValidationSessionPort(
     hostedSession: HostedSession,
@@ -254,11 +261,7 @@ export function createValidationSessionPort(
         semanticReviewPort,
         reviewerInput,
         workRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    }: {
-        workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
-        semanticReviewPort?: SemanticReviewPort;
-        reviewerInput?: ReviewerInput;
-    } = {},
+    }: ValidationSessionOptions = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);

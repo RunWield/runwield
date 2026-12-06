@@ -156,7 +156,7 @@ When Project workflow metrics are enabled, the native phase caller records one o
 
 The workflow loop and stand-alone mechanical validation use the same functions. Session Runtime carries the record in its event and context fields and validates the event before the host stores or displays it. The live Session can clear its display when work settles. [Progress](../../../packages/workflow/validation-progress.ts) · [Session event validation](../../../packages/session-runtime/events.ts) · [Native validation feedback](session-validation-feedback.md)
 
-The validation phases use `@runwield/workflow/validation-feedback` to send status and derive the display record from the active run. Session Runtime carries the current panel on status-only events and validates and stores the events. The Session adapter registers live delivery artifact references. [Workflow feedback](../../../packages/workflow/validation-feedback.ts) · [Session adapter](../../../src/shared/workflow/validation-session-adapter.ts)
+The validation phases use `@runwield/workflow/validation-feedback` to send status and derive the display record from the active run. Session Runtime carries the current panel on status-only events and validates and stores the events. The Session adapter registers live delivery artifact references. [Workflow feedback](../../../packages/workflow/validation-feedback.ts) · [Session adapter](../../../packages/session-runtime/validation-session-adapter.ts)
 
 | Operation | Inputs and results |
 | --- | --- |
@@ -191,7 +191,7 @@ The interactive composition passes the live Code Review conversation, guided-rev
 callback through the Session port. It supplies the Work Record indexing subprocess. Session Runtime hosts the Agent
 operations and stores the displayed progress and position. The worker checks its abort signal before starting effects
 and resolves Agent display names through a separate registry cache.
-[Interactive composition](../../../src/shared/workflow/validation-session-adapter.ts) · [Session position](../../../packages/session-runtime/validation-position.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts)
+[Interactive composition](../../../packages/session-runtime/validation-session-adapter.ts) · [Session position](../../../packages/session-runtime/validation-position.ts) · [Worker composition](../../../packages/workflow/validation-host-composition.ts)
 
 ## Validation result
 
@@ -209,7 +209,7 @@ child names, the child's status, summary and Plan front matter, and the reason f
 uses Workflow’s supplied resolution or asks Workflow to resolve the next action from the Project.
 [Workflow host contract](../../../packages/workflow/host-contract.ts) ·
 [Session turn handler](session-turn-control.md#active-agent-handler) ·
-[Native Epic continuation](../../../src/shared/workflow/epic-continuation.ts)
+[Native Epic continuation](../../../packages/session-runtime/interactive-epic-continuation.ts)
 
 ## Saved host turns
 

@@ -582,7 +582,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
         "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
         "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
-        "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
+        "packages/session-runtime/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
     [projectWorkflowAccess]: {
         [checkoutPublication]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog"],
@@ -1813,7 +1813,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (
             retiredEpicDecomposition.has(target) ||
-            ([publicSurface, "src/plan-store.ts", "src/shared/workflow/workflow.ts"].includes(target) &&
+            ([publicSurface, "src/plan-store.ts", "packages/session-runtime/interactive-workflow.ts"].includes(
+                target,
+            ) &&
                 importsNamedMember(node, retiredDecompositionMembers)) ||
             (target === decompositionChildren && file !== checkoutEpicDecomposition) ||
             (target === checkoutEpicDecomposition &&

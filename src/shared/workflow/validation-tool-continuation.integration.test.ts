@@ -20,17 +20,17 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { attachRecorder, makeUi, makeValidationProjectRoot, runValidationLoop } from "./validation-test-helpers.ts";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
-import { runWorkflowValidationToStableBoundary } from "./validation.ts";
+import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { createTestWorktreeAttempt, git as runGit, makeRepo } from "../worktree-test-helpers.ts";
-import { runActiveAgentTurn, switchActiveAgent } from "../session/agent-switching.ts";
-import { runEpicChildContinuation } from "./epic-continuation.ts";
+import { runActiveAgentTurn, switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
+import { runEpicChildContinuation } from "@runwield/session-runtime/host/epic-continuation";
 
 test("publication repair completion never creates a validation checkpoint in either checkout", async () => {
     const projectRoot = await makeRepo();

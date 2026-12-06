@@ -5,7 +5,7 @@
 
 import { appendDebugLog } from "@runwield/session-runtime/host/debug-log";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
-import { createAgentHandler } from "./agent-handler.ts";
+import { createAgentHandler } from "./active-agent-handler.ts";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
@@ -395,4 +395,4 @@ export async function runActiveAgentTurn(options: ActiveAgentTurnOptions): Promi
 }
 
 // Keep the legacy module export on the same implementation as planning and interactive turns.
-export { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
+export { createAgentHandler, type AgentHandlerOptions } from "./active-agent-handler.ts";

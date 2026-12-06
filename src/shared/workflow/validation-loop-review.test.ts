@@ -20,7 +20,7 @@ import {
     type ReviewDiffParams,
     type ReviewDiffTexts,
 } from "@runwield/workflow/review";
-import { createEngineValidationArgs } from "./validation.ts";
+import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { runReviewerRound } from "@runwield/workflow/validation-semantic";
 import { type ReviewLedger } from "@runwield/plans/controller-state";
@@ -35,7 +35,7 @@ import {
     UNEXPECTED_VALIDATION_PORTS,
 } from "./validation-test-helpers.ts";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, type TextContent, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { type SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";

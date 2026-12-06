@@ -19,7 +19,7 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { listEntries as listWorktreeRegistryEntries } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { executePlan } from "./plan-executor.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { listPendingTaskCompletions, recordAcceptedTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { renamePlan } from "../../plan-store/index.ts";

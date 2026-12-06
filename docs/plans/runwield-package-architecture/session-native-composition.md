@@ -18,9 +18,9 @@ Import from `@runwield/session-runtime/host/native-session`.
 | `runRootTurn(options)` | Dispatches a request against the installed root. Active Agent switching, the workflow turn helpers and SSH qualification use this operation. |
 | `runNonInteractiveAgentPrompt(options)` | Runs one disposable Pi prompt without creating a Hosted Session. Native prompt and provider tests exercise this path. |
 
-The interactive CLI registers the root through its [Agent switching](../../../src/shared/session/agent-switching.ts)
-handler and invokes it from the [root workflow turn](../../../src/shared/session/root-workflow-turn.ts) and
-[workflow orchestrator](../../../src/shared/workflow/orchestrator.ts). Managed and remote entry points continue to
+The interactive CLI registers the root through its [Agent switching](../../../packages/session-runtime/active-agent.ts)
+handler and invokes it from the [root workflow turn](../../../packages/session-runtime/root-workflow-turn.ts) and
+[workflow orchestrator](../../../packages/session-runtime/interactive-routing.ts). Managed and remote entry points continue to
 route through the same Hosted Session and its verified SSH save bridge.
 
 `@runwield/session-runtime/host/native-agent-turns` exposes `runIsolatedAgentSession(options)` to background tasks,

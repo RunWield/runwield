@@ -40,7 +40,7 @@ import {
 } from "@runwield/plans/lifecycle";
 import { isSharedPlanLocked, SHARED_PLAN_LOCK_REPAIR, SharedPlanLockError } from "@runwield/plans/collaboration-lock";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
-import { openNativeWorkRecordRecording } from "../../../shared/work-records/native-recording.ts";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 

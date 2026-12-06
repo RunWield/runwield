@@ -11,7 +11,7 @@ import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work
  * List, search, read, index, and backfill canonical Work Records.
  */
 
-import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
+import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import type { WorkRecordResult } from "@runwield/workflow/work-record-recording";
 import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
@@ -29,7 +29,7 @@ import { printCommandHelp } from "../help/index.ts";
 import {
     resolveWorkRecordSupersessionProposals,
     type WorkRecordSupersessionDecision,
-} from "../../shared/workflow/validation-helpers.ts";
+} from "@runwield/session-runtime/host/work-records";
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
 
 export interface WorkRecordCommandOptions {

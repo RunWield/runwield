@@ -13,7 +13,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "// app\n" });

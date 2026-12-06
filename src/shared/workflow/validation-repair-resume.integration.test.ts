@@ -14,7 +14,7 @@ import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbo
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeStubGitPort, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import process from "node:process";

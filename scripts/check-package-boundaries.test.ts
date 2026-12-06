@@ -162,6 +162,86 @@ test("requires the Workflow prompts entry after removing the application modules
     );
 });
 
+test("requires Session Runtime host entries after moving interactive workflow files", async (context) => {
+    const entry = "@runwield/session-runtime/host/interactive-workflow";
+    const { lint } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/interactive-workflow": "./interactive-workflow.ts" },
+        }),
+        "packages/session-runtime/interactive-workflow.ts": "export {};",
+    });
+    const file = "scripts/native-flow.ts";
+    const source = [
+        'import type { ExecutePlanOptions } from "../src/shared/workflow/plan-executor.ts";',
+        'void import("../src/shared/workflow/workflow");',
+        'import { executePlan } from "../packages/session-runtime/interactive-workflow.ts";',
+        'import { resolveWorkRecordSupersessionProposalsWithUi } from "../src/shared/workflow/validation-helpers.ts";',
+        'import { runRootTurnUntilRootWorkflowEvent } from "../src/shared/session/agent-switching.ts";',
+        `import { executePlan } from "${entry}";`,
+    ].join("\n");
+    const diagnostics = lint(source, file);
+    assert.deepEqual(
+        diagnostics.map(({ line }) => line),
+        [1, 2, 3, 4, 5],
+    );
+    assert.equal(diagnostics[0].message, `Import from ${entry}.`);
+    assert.match(diagnostics[1].message, /host\/interactive-workflow.*host\/workflow-results/);
+    assert.equal(diagnostics[2].message, `Import from ${entry}.`);
+    assert.match(diagnostics[3].message, /host\/validation.*host\/work-records.*work-record-supersession.ts/);
+    assert.match(diagnostics[4].message, /host\/active-agent.*Root workflow turns are private/);
+});
+
+test("directs former orchestrator imports to their Session Runtime host entries", async (context) => {
+    const { lint } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./host/interactive-workflow": "./interactive-workflow.ts",
+                "./host/workflow-results": "./workflow-results.ts",
+                "./host/validation": "./interactive-validation.ts",
+            },
+        }),
+        "packages/session-runtime/interactive-workflow.ts": "export {};",
+        "packages/session-runtime/workflow-results.ts": "export {};",
+        "packages/session-runtime/interactive-validation.ts": "export {};",
+    });
+    const file = "scripts/orchestrate.ts";
+    const source = [
+        'import { dispatchPostTriage } from "../src/shared/workflow/orchestrator.ts";',
+        'import { readLatestTriageOutcome } from "../src/shared/workflow/orchestrator.ts";',
+        'import { runMechanicalValidation } from "../src/shared/workflow/orchestrator.ts";',
+        'import { dispatchPostTriage } from "@runwield/session-runtime/host/interactive-workflow";',
+        'import { readLatestTriageOutcome } from "@runwield/session-runtime/host/workflow-results";',
+        'import { runMechanicalValidation } from "@runwield/session-runtime/host/validation";',
+    ].join("\n");
+    const diagnostics = lint(source, file);
+    assert.deepEqual(
+        diagnostics.map(({ line }) => line),
+        [1, 2, 3],
+    );
+    assert.match(diagnostics[0].message, /host\/interactive-workflow for interactive routing/);
+    assert.match(diagnostics[1].message, /host\/workflow-results for transcript readers/);
+    assert.match(diagnostics[2].message, /host\/validation for runMechanicalValidation/);
+});
+
+test("keeps Session Runtime and Workflow independent from application imports", async (context) => {
+    const { lintRepository } = await makeRepository(context, {
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { ".": "./index.ts" },
+        }),
+        "packages/session-runtime/index.ts": 'export { host } from "./host.ts";',
+        "packages/session-runtime/host.ts": 'export type Host = import("../../src/example.ts").Host;',
+        "packages/workflow/package.json": JSON.stringify({ name: "@runwield/workflow", exports: "./index.ts" }),
+        "packages/workflow/index.ts": 'export const load = () => import("../../src/example.ts");',
+        "src/example.ts": "export interface Host { name: string }",
+    });
+    const diagnostics = lintRepository();
+    assert.ok(diagnostics.some(({ message }) => message.startsWith("@runwield/session-runtime depends on root src/:")));
+    assert.ok(diagnostics.some(({ message }) => message.startsWith("@runwield/workflow depends on root src/:")));
+});
+
 for (const [domain, formatDirectory, format] of [
     ["plans", "storage-format", "@runwield/plan-storage-format"],
     ["workflow", "publication-format", "@runwield/workflow-publication-format"],
@@ -274,7 +354,7 @@ test("checks Langfuse exporter tests through repository test support", async (co
     ]);
 });
 
-test("checks Session Runtime tests and their repository helpers while the native host migration continues", async (context) => {
+test("checks Session Runtime tests and their repository helpers", async (context) => {
     const runtime = "packages/session-runtime";
     const testFile = `${runtime}/replay.test.ts`;
     const fixture = "test-support/replay.ts";
@@ -367,6 +447,16 @@ test("Session Runtime production code uses its persistence contracts without imp
     assert.deepEqual(lintRepository(), [
         { file: operations, line: 1, message: diagnostic },
         { file: lifecycle, line: 1, message: diagnostic },
+        {
+            file: operations,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${operations} -> ${activationAdapter}.`,
+        },
+        {
+            file: lifecycle,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${lifecycle} -> ${catalogAdapter}.`,
+        },
     ]);
 });
 
@@ -551,6 +641,11 @@ test("independent packages cannot reach root src through aliases, public exports
             message:
                 "@runwield/tools depends on root src/: packages/tools/index.ts -> packages/beta/entry.ts -> helpers/result.ts -> src/app.ts.",
         },
+        {
+            file: "packages/workflow/index.ts",
+            line: 1,
+            message: "@runwield/workflow depends on root src/: packages/workflow/index.ts -> src/app.ts.",
+        },
     ]);
 });
 
@@ -622,9 +717,9 @@ test("permits unrelated legacy dependencies and dependencies used only by anothe
         "packages/beta/entry.ts": "export const result = 1;",
         "packages/beta/entry.test.ts": 'import "./test-fixture.ts";',
         "packages/beta/test-fixture.ts": 'import "@runwield/tools";\nimport "../../src/app.ts";',
-        "packages/workflow/package.json": JSON.stringify({ name: "@runwield/workflow", exports: "./index.ts" }),
-        "packages/workflow/index.ts": 'import "../../src/app.ts";\nimport "@sample/alpha";',
-        "packages/alpha/src/index.ts": 'import "@runwield/workflow";',
+        "packages/legacy/package.json": JSON.stringify({ name: "@sample/legacy", exports: "./index.ts" }),
+        "packages/legacy/index.ts": 'import "../../src/app.ts";\nimport "@sample/alpha";',
+        "packages/alpha/src/index.ts": 'import "@sample/legacy";',
         "src/app.ts": "export {};",
     });
     assert.deepEqual(lintRepository(), []);
@@ -732,6 +827,11 @@ test("Session live transport stays in the package and off Workspace browser code
 
     assert.deepEqual(lintRepository(), [
         { file: host, line: 1, message: "Session live transport and availability cannot import root src/." },
+        {
+            file: host,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${host} -> src/transport.ts.`,
+        },
         ...[island, browser, react].map((file) => ({
             file,
             line: 1,
@@ -780,6 +880,12 @@ test("managed SSH save isolates the worker and exposes only the native host entr
             message:
                 "@runwield/session-runtime depends on root src/: " +
                 `${worker} -> packages/session-runtime/private-helper.ts -> src/host-shim.ts.`,
+        },
+        {
+            file: "packages/session-runtime/shared-types.ts",
+            line: 1,
+            message:
+                "@runwield/session-runtime depends on root src/: packages/session-runtime/shared-types.ts -> src/format-reader.ts.",
         },
         ...[browser, island, react].map((file) => ({
             file,
@@ -1043,6 +1149,11 @@ test("Claude CLI execution keeps its parser private and stays outside browser an
             file: worker,
             line: 1,
             message: `@runwield/session-runtime depends on native Claude CLI execution: ${worker} -> ${parser}.`,
+        },
+        {
+            file: parser,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${parser} -> ${app}.`,
         },
         { file: browser, line: 1, message: "Claude CLI execution is available only to native Session hosts." },
     ]);
@@ -1939,7 +2050,7 @@ test("native Recorder owns its tool gate outside the root application and Worksp
     );
     assert(diagnostics.some(({ message }) => message.includes(`${recorder} -> ${helper} -> src/agent.ts`)));
     assert(diagnostics.some(({ message }) => message.includes(`${step} -> src/turn.ts`)));
-    assert(diagnostics.every(({ message }) => !message.includes("src/session.ts")));
+    assert(diagnostics.some(({ message }) => message.includes(`${runtime}/hosted-session.ts -> src/session.ts`)));
 });
 
 test("native capability and Memory adapters stay in the Session host", async (context) => {

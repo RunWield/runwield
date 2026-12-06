@@ -6,17 +6,24 @@
  * compatibility data only.
  */
 
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { JsonValue } from "@earendil-works/pi-ai";
 import type { AgentOutputMessage } from "@runwield/session-runtime/transcript";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { ReviewAdvisory, ReviewFinding } from "@runwield/tools";
+import {
+    toolRegistry,
+    type ReviewAdvisory,
+    type ReviewFinding,
+    type TriageOutcome,
+    type TriageOutcomeInput,
+} from "@runwield/tools";
 
-interface RawImageBlock {
-    type?: unknown;
-    data?: unknown;
-    mimeType?: unknown;
+interface TriageToolResultMessage {
+    role: "toolResult";
+    toolName: string;
+    details?: TriageOutcomeInput;
 }
 
 export interface WorkflowResultDetails {
@@ -136,11 +143,11 @@ export function readLatestPlanOutcome(messages: AgentOutputMessage[], fromIndex?
     return null;
 }
 
-function readToolResultImages(content: unknown): ImageAttachment[] {
+function readToolResultImages(content: Array<ImageContent | TextContent> | undefined): ImageAttachment[] {
     if (!Array.isArray(content)) return [];
     return content.flatMap((block) => {
-        if (!block || typeof block !== "object") return [];
-        const image = block as RawImageBlock;
+        if (!block || typeof block !== "object" || Array.isArray(block)) return [];
+        const image = block;
         if (image.type !== "image" || typeof image.data !== "string" || typeof image.mimeType !== "string") {
             return [];
         }
@@ -191,4 +198,34 @@ export function readLatestTaskCompletedReport(
         }
     }
     return { completed: false, message: "" };
+}
+
+const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
+
+/**
+ * Read the latest triage_report tool result's details from a message stream.
+ * This is a compatibility helper for legacy tests and transcript display. Live
+ * routing uses accepted Workflow Tool Events.
+ *
+ * @param {import('@earendil-works/pi-agent-core').AgentMessage[]} messages
+ * @param {number} [fromIndex]
+ * @returns {TriageOutcome | null}
+ */
+export function readLatestTriageOutcome(messages: AgentMessage[], fromIndex?: number): TriageOutcome | null {
+    const start = fromIndex != null ? fromIndex : 0;
+    for (let i = messages.length - 1; i >= start; i--) {
+        const msg = messages[i];
+        if (
+            msg &&
+            "role" in msg &&
+            msg.role === "toolResult" &&
+            "toolName" in msg &&
+            msg.toolName === "triage_report"
+        ) {
+            const toolResult = msg as AgentMessage & TriageToolResultMessage;
+            const normalized = normalizeTriageOutcome(toolResult.details);
+            if (normalized) return normalized;
+        }
+    }
+    return null;
 }

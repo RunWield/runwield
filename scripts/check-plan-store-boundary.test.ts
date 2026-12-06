@@ -447,8 +447,8 @@ test("the package composes bound artifacts and legacy workflow callers use the n
     equal(inspectPlanStoreImports(composition, 'import * as artifacts from "./project-plan-artifacts.ts";').length, 1);
     const appBinder = binder.replace("./project-plan-artifacts.ts", "../../packages/plans/project-plan-artifacts.ts");
     equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", appBinder).length, 1);
-    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", workflow).length, 0);
-    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", workflow).length, 0);
+    equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", appBinder).length, 1);
     equal(inspectPlanStoreImports("src/ui/workspace/example.ts", workflow).length, 1);
     deepEqual(Object.keys(await import("@runwield/plans/workflow-epic-artifacts")), ["workflowEpicArtifacts"]);
 });

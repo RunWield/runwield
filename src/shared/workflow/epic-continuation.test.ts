@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { recordPlanEvent, seedPlanState } from "../testing/plan-state-fixture.ts";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
 
-import { presentEpicChildPlan } from "./epic-continuation.ts";
+import { presentEpicChildPlan } from "@runwield/session-runtime/host/epic-continuation";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 
 import type { HostedSession } from "@runwield/session-runtime/host";

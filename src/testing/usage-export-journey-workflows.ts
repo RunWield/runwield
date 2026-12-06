@@ -19,7 +19,7 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
 import { runPlanLifecycleEventTransition } from "@runwield/plans/testing/checkout-transitions";
 import { makePublicationOutcomeFixture } from "../shared/workflow/testing/publication-outcome-fixture.ts";
-import { runValidationPhase } from "../shared/workflow/validation.ts";
+import { runValidationPhase } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, UNEXPECTED_VALIDATION_PORTS } from "../shared/workflow/validation-test-helpers.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../cmd/load-plan/plan-recovery-flow.ts";

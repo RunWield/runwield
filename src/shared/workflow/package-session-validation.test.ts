@@ -13,7 +13,11 @@ import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { continueWorkflowValidation, createEngineValidationArgs, type ValidationLoopArgs } from "./validation.ts";
+import {
+    continueWorkflowValidation,
+    createEngineValidationArgs,
+    type ValidationLoopArgs,
+} from "@runwield/session-runtime/host/validation";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import type { ProjectIdentity } from "@runwield/projects";
 import { HostedSession } from "@runwield/session-runtime/host";

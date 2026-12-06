@@ -9,7 +9,7 @@ import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-m
 import { createLedger } from "@runwield/workflow/state";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runReviewerRound } from "@runwield/workflow/validation-semantic";
-import { createValidationSessionPort } from "./validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
 import type { PhaseContext, ValidationLoopArgs } from "@runwield/workflow/validation-types";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";

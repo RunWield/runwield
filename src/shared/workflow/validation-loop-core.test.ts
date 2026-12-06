@@ -34,10 +34,10 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt, makeRepo } from "../worktree-test-helpers.ts";
-import { createEngineValidationArgs } from "./validation.ts";
+import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { runPublicationPhase } from "@runwield/workflow/validation-publication";
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";

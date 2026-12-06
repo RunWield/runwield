@@ -49,6 +49,15 @@ tool implementation so importing Tools never loads Agents or starts a Session.
 
 ### Migration status
 
+**December 6, 2026 stack checkpoint.** The candidate has zero imports from packages into root `src/`
+and no dependency cycles across 18 package manifests, covering 17 Bun workspaces and the standalone Langfuse exporter.
+CI now follows source and test imports, including type references and dynamic imports, across the complete
+Session Runtime and Workflow packages. The applications still use root `src/`. Moving command handling,
+presentation, process startup, remaining tests and assets, and build and release entry points into their owning
+apps is the next pass.
+[Native workflow interface](runwield-package-architecture/session-workflow-invocations.md) ·
+[Workflow validation](runwield-package-architecture/workflow-validation.md) · [Boundary check](../../scripts/check-package-boundaries.ts)
+
 The December 3, 2026 baseline at `87d56b109` had published interfaces for all eight domains. Git tracked no
 files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript test files. Workflow had 55
 direct production module references to root `src/`. Session Runtime had 248 plus one JSDoc type reference.
@@ -74,8 +83,8 @@ into Pi-AI reduced it to 39.
 Moving the [native workflow invocation contracts](runwield-package-architecture/session-workflow-invocations.md)
 into Session Runtime removed three more references. At the December 5 main checkpoint `d464f64b4`, Session Runtime
 had 36 direct production references into root `src/` and Workflow had 13. Plans, Pi-AI and ACP had zero direct
-production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move
-into `apps/` are still open.
+production or test references into root `src/`. At that checkpoint Workflow and Session Runtime still had root imports,
+and the application move into `apps/` remained open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It

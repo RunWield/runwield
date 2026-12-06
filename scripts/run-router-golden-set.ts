@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd, getHomeDir } from "../src/constants.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { readLatestTriageOutcome as readLatestTriageOutcomeFn } from "../src/shared/workflow/orchestrator.ts";
+import { readLatestTriageOutcome as readLatestTriageOutcomeFn } from "@runwield/session-runtime/host/workflow-results";
 import {
     type CsvRow,
     type RouterJudgementScore,

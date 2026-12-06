@@ -52,7 +52,7 @@ value is insufficient: they can report `no_call`, or retain an earlier feedback 
 for decomposition.
 
 - Producer: [PROJECT later branch](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/tools/plan-written.ts#L759), in `createPlanWrittenTool`.
-- Consumer: [runPlanningAgent](../../src/shared/workflow/planning-agent.ts#L64) awaits the turn, claims the event, and
+- Consumer: [runPlanningAgent](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/planning-agent.ts#L64) awaits the turn, claims the event, and
   maps an absent event to `no_call`.
 - Probe: [epic-save.probe.ts](probes/epic-save.probe.ts).
 - Observed: `outcome="saved"`, `status="ready_for_decomposition"`, `events=[]`; required saved-event assertion fails.
@@ -69,13 +69,13 @@ remote review, and feedback-to-later sequences. Exercise both direct root and `r
 `task_completed` followed by another tool runs the second tool. The completion is accepted, but the root handler's event
 race only watches `triage_report` and `plan_written`. It waits for turn return before handling task completion.
 
-- [Root event race](../../src/shared/session/agent-handler.ts#L104): excludes `task_completed`. Its non-feedback
+- [Root event race](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/session/agent-handler.ts#L104): excludes `task_completed`. Its non-feedback
   Plan/triage event branch returns without aborting or joining the running producer.
-- [Engineer runners](../../src/shared/workflow/engineer-runner.ts#L33): both initial and segment-handoff paths await
+- [Engineer runners](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/engineer-runner.ts#L33): both initial and segment-handoff paths await
   `runActiveAgentTurn` before claiming accepted completion.
 - [Managed semantic repair](../../packages/session-runtime/runtime/workflows.ts#L591): also awaits the active turn before
   consuming repair completion.
-- [Orchestrator](../../src/shared/workflow/orchestrator.ts): `runRootTurnUntilTaskCompletion` does race the event and
+- [Orchestrator](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/orchestrator.ts): `runRootTurnUntilTaskCompletion` does race the event and
   aborts the turn, but does not wait for producer shutdown before returning.
 - Installed Pi `agent-loop.js`, `executeToolCallsSequential` and `shouldTerminateToolBatch`: sequential execution checks
   abort between tools; the batch terminates only if **every** finalized result requests termination. A mixed batch can
@@ -102,7 +102,7 @@ canned terminal message cannot demonstrate this property.
 a task-completion ID, the supervisor treats every `awaiting_repair` checkpoint as semantic repair. Without semantic
 Review Issues, it returns `validation_repair_evidence_missing` and runs CI zero times.
 
-- Writer: [prepareRepairInvocation](../../src/shared/workflow/validation-session-adapter.ts#L374).
+- Writer: [prepareRepairInvocation](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/validation-session-adapter.ts#L374).
 - Branch: [continueValidationAttempt](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L416).
 - Rejection: [rebuildSemanticRepairHandoff](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-supervisor.ts#L246).
 - Probe: [ci-repair-resume.probe.ts](probes/ci-repair-resume.probe.ts). The real adapter writes the checkpoint; the
@@ -120,12 +120,12 @@ real adapter is awaiting repair, after file edits, after accepted completion, an
 
 **Source-confirmed ordering; crash loss not reproduced.**
 
-- [engineer-runner](../../src/shared/workflow/engineer-runner.ts#L64) claims and acknowledges completion before its
+- [engineer-runner](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/engineer-runner.ts#L64) claims and acknowledges completion before its
   caller reaches [finalizePlanImplementation](../../packages/workflow/implementation-checkpoint.ts).
 - [Managed semantic repair](../../packages/session-runtime/runtime/workflows.ts#L620) acknowledges before
   `recordValidationRepairCompletion` persists the generation receipt.
-- [Planning runner](../../src/shared/workflow/planning-agent.ts#L79) and
-  [root Plan dispatch](../../src/shared/session/agent-handler.ts#L363) settle the accepted Plan event before downstream
+- [Planning runner](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/planning-agent.ts#L79) and
+  [root Plan dispatch](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/session/agent-handler.ts#L363) settle the accepted Plan event before downstream
   workflow dispatch completes.
 - [Event publication](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/workflow-tool-events.ts#L365) inserts into the in-memory event list
   before appending the durable root custom entry. A persistence exception needs its own tested outcome.
@@ -141,7 +141,7 @@ together. Inject failures at actual external persistence/process boundaries and 
 
 **Source-confirmed; contract concern.** [review_diff](../../packages/session-runtime/review-diff-tool.ts) emits an event
 for `list`, including the empty-diff result with `hasDiff:false`. The
-[adapter](../../src/shared/workflow/validation-session-adapter.ts#L279) records only `Boolean(diffEvent)`, and the
+[adapter](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/validation-session-adapter.ts#L279) records only `Boolean(diffEvent)`, and the
 [review consumer](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-semantic.ts#L522) accepts that or `trustedClaudeMcpReview`. The
 gate does not require `show`, track inspected paths/ranges, or consume `hasDiff`. Claude's owning-session kind can
 satisfy the trust exception without that event.
@@ -215,7 +215,7 @@ later, and execution without the retired metadata.
 **Source-confirmed; consumer contract concern.** Publication stages
 [validation_passed](https://github.com/RunWield/runwield/blob/b948cedd2582609f0b0015ee5b3a057d7cb33f8a/src/shared/workflow/validation-publication.ts#L542) before target integration. Meanwhile,
 [terminal/verified helpers](../../packages/plans/lifecycle.ts) include `validated`, as does
-[Epic child selection](../../src/shared/workflow/epic-continuation.ts#L29). The ordinary successful continuation is
+[Epic child selection](https://github.com/RunWield/runwield/blob/2d27a032bdd0d776a8b7ecb68b43f8a2abe6f46c/src/shared/workflow/epic-continuation.ts#L29). The ordinary successful continuation is
 attached to the post-publication result, but status-only readers do not independently consult publication evidence.
 
 Do not equate `attrs.status === "validated"` with “merged to target and cleanup complete.” Whether a particular consumer

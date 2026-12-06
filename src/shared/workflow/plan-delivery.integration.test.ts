@@ -23,8 +23,8 @@ import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { executeWorkflowTestTools } from "../../testing/workflow-agent-tools.ts";
-import { executePlan } from "./plan-executor.ts";
-import { runWorkflowValidationToStableBoundary } from "./validation.ts";
+import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
+import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
 import { inspectPlanFixtureView } from "../testing/plan-state-fixture.ts";
 

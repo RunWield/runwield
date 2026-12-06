@@ -8,7 +8,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";
-import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import {
     failRequestDispatch,
     prepareRequestDispatch,

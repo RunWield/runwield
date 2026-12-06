@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../src/cmd/testing/runtime-command-fixture.ts";
-import { createAgentHandler } from "../../../src/shared/session/agent-handler.ts";
+import { createAgentHandler } from "@runwield/session-runtime/host/active-agent";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 type HostedSessionManager = NonNullable<ConstructorParameters<typeof HostedSession>[0]["sessionManager"]>;

@@ -26,7 +26,7 @@ import type { runCodeReview } from "../../ui/review/code-review.ts";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import type { CodeReviewConversation } from "@runwield/workflow/validation-types";
-import type { ValidationLoopArgs } from "./validation.ts";
+import type { ValidationLoopArgs } from "@runwield/session-runtime/host/validation";
 import { createTestWorktreeAttempt } from "../worktree-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";

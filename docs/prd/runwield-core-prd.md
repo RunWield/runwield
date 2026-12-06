@@ -1304,6 +1304,13 @@ canceled turns, waiting for a decision, and hold are recoverable intermediate co
 workflow, its work, and its continuation path stay available. A pause for approval, an external prerequisite, or a
 user-requested hold keeps the same work and its next step.
 
+**Requirement: Resume a blocked Quick Fix repair.** When Engineer stops before completing a Mechanical Validation
+repair, the Session keeps the current Quick Fix attempt, its pending validation, and the source context for Manual QA.
+
+**Acceptance:** Given a Quick Fix that fails Mechanical Validation and an Engineer repair turn that reports a blocker
+without Task Completion, the Session keeps the repair pending. When Engineer later completes the repair, RunWield
+runs Mechanical Validation before generating the Manual QA checklist for the same work.
+
 **Requirement: RunWield repairs its own machinery automatically.** Locks, settings, storage, lifecycle metadata,
 registries, and Plan synchronization are RunWield's responsibility. RunWield diagnoses, reconciles, repairs, and
 continues automatically and out of the user's view. Detailed diagnostics stay available for deliberate support

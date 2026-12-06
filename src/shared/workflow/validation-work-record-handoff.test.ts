@@ -14,7 +14,7 @@ import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { runPostVerificationHandoffs } from "@runwield/workflow/validation-publication";
-import { createEngineValidationArgs } from "./validation.ts";
+import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 
 const PREDECESSOR_RECORD_ID = "33333333-3333-4333-8333-333333333333";
 type SupersessionInteractionDecision = "confirm" | "reject" | "later" | null;

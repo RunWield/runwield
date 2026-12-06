@@ -38,7 +38,7 @@ import { onboardExternalPlan } from "../../plan-store/index.ts";
 import { isPlanArchivePending, startBackgroundArchive } from "./archive-background.ts";
 import { decidePostPlanning } from "@runwield/workflow/decisions";
 import { buildPlanningReReviewRequest, buildResumeRequest } from "./plan-presentation.ts";
-import { buildPlanSummary } from "../../shared/plan-presentation.ts";
+import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "./plan-recovery-flow.ts";
 import {
     buildManagedUnsupportedLoadPlanMessage,

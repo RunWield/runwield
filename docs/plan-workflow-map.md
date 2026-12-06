@@ -150,8 +150,8 @@ The queue, isolated question sends, and approval warning follow
 
 Sources: [native Plan submission](plans/runwield-package-architecture/session-native-plan-submission.md),
 [checkout Plan review decisions](plans/runwield-package-architecture/checkout-plan-review.md),
-[planning runner](../src/shared/workflow/planning-agent.ts),
-[decision interpreter](../packages/workflow/decisions.ts), [root handler](../src/shared/session/agent-handler.ts).
+[planning runner](../packages/session-runtime/interactive-planning.ts),
+[decision interpreter](../packages/workflow/decisions.ts), [root handler](../packages/session-runtime/active-agent-handler.ts).
 
 ## E — Execution preparation, implementation, and Pair checkpoints
 
@@ -227,9 +227,9 @@ Frontend preflight fields are reports/metrics, not independent browser-test evid
 Execution runners and the managed semantic-repair continuation still await root-turn return before claiming completion.
 Some also acknowledge before the next durable checkpoint. See audit A2 and A4; do not copy that order into new paths.
 
-Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
+Sources: [Plan executor](../packages/session-runtime/interactive-execution.ts),
 [execution start](../packages/workflow/execution-start.ts),
-[execution runner](../src/shared/workflow/engineer-runner.ts),
+[execution runner](../packages/session-runtime/execution-agent.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
 [task_completed](../packages/session-runtime/native-tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
 [Plan Deviation tool](../packages/session-runtime/native-tools/plan-deviation.ts),
@@ -313,9 +313,9 @@ returning a message with a tool name. Normal no-tool returns settle paused. Abru
 Sources: [mechanical phase](../packages/workflow/validation-mechanical.ts),
 [Workflow CI command](../packages/workflow/validation-command.ts),
 [Session CI host](../packages/session-runtime/mechanical-validation.ts),
-[validation composition](../src/shared/workflow/validation.ts),
+[validation composition](../packages/session-runtime/interactive-validation.ts),
 [isolated event runner](../packages/session-runtime/agent-workflow-step.ts),
-[repair adapter](../src/shared/workflow/validation-session-adapter.ts).
+[repair adapter](../packages/session-runtime/validation-session-adapter.ts).
 
 ## V2 — Semantic review, corrections, repair, and round limit
 
@@ -537,7 +537,7 @@ Sources: [publication loop](../packages/workflow/validation-publication.ts),
 [remote/local Git publication](../packages/workflow/isolated-publication.ts),
 [repair dispatch/finalization](../packages/workflow/validation-merge-repair.ts),
 [Git worktree operations](../packages/project-runtime/worktrees.ts),
-[QA/Work Record handoffs](../src/shared/workflow/validation-helpers.ts),
+[QA/Work Record handoffs](../packages/session-runtime/interactive-validation-handoffs.ts),
 [Recorder event consumer](../packages/session-runtime/work-record-recorder.ts).
 
 ## X — Epic decomposition and next-child continuation
@@ -581,7 +581,8 @@ recorded final target; `epic_publication_confirmed` then records verified.
 
 Sources: [Slicer tool and runner](../packages/session-runtime/slicer.ts),
 [child selection](../src/cmd/load-plan/plan-epic-flow.ts),
-[continuation resolver/runner](../src/shared/workflow/epic-continuation.ts),
+[Workflow continuation resolver](../packages/workflow/epic-continuation.ts),
+[native continuation](../packages/session-runtime/interactive-epic-continuation.ts),
 [Session continuation](../packages/session-runtime/runtime/workflows.ts),
 [parent lifecycle handling](../packages/plans/lifecycle.ts),
 [automatic recording](../packages/workflow/work-record-recording.ts).
@@ -659,9 +660,9 @@ attempts advisory `manual_qa_completed` checklist generation. There are no Plan 
 code-review gate, worktree publication, or automatic merge. Its counters are invocation-local; it is not the durable
 saved-Plan recovery model.
 
-Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts),
-[Quick Fix loop](../src/shared/workflow/validation-helpers.ts),
-[later root completion](../src/shared/session/agent-handler.ts).
+Sources: [routing and initial completion](../packages/session-runtime/interactive-routing.ts),
+[Quick Fix loop](../packages/session-runtime/interactive-validation-handoffs.ts),
+[later root completion](../packages/session-runtime/active-agent-handler.ts).
 
 ## Tool and backend coverage
 

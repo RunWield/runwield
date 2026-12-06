@@ -14,7 +14,7 @@ import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openFileSessionStore } from "./file-session-store.ts";
-import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";
+import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 type ModelInputMessage = { role: string; content: Array<{ type: string; text?: string }> };

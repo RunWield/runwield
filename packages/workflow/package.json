@@ -4,6 +4,7 @@
     "type": "module",
     "exports": {
         ".": "./index.ts",
+        "./plan-summary": "./plan-summary.ts",
         "./completion-outbox": "./completion-outbox.ts",
         "./decisions": "./decisions.ts",
         "./delivery-evidence": "./delivery-evidence.ts",

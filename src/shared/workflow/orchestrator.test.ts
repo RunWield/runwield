@@ -24,7 +24,8 @@ import { listPendingTaskCompletions } from "@runwield/workflow/completion-outbox
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
-import { dispatchPostTriage, type DispatchPostTriageArgs, readLatestTriageOutcome } from "./orchestrator.ts";
+import { dispatchPostTriage, type DispatchPostTriageArgs } from "@runwield/session-runtime/host/interactive-workflow";
+import { readLatestTriageOutcome } from "@runwield/session-runtime/host/workflow-results";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, workflowEvents } from "@runwield/workflow/events";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
@@ -300,6 +301,42 @@ test("QUICK_FIX completion runs real Mechanical Validation around the CI port", 
             true,
         );
         fixture.hostedSession.dispose();
+    });
+});
+
+test("QUICK_FIX routing preserves an unfinished Mechanical Validation repair", async () => {
+    await withRuntimeCommandFixture("orchestrator-quick-fix-repair-", async ({ projectRoot, setModelMessages }) => {
+        await initializeGitProject(projectRoot);
+        setModelMessages([
+            taskCompleted("Updated the settings save action."),
+            fauxAssistantMessage(fauxText("Repair blocked by a missing dependency.")),
+        ]);
+        const fixture = createSessionFixture(projectRoot);
+        const ci = defineLocalCIFixture([{ kind: "completed", exitCode: 1, output: "dependency missing" }]);
+        try {
+            await dispatchPostTriage({
+                hostedSession: fixture.hostedSession,
+                triage: {
+                    routingIntent: "QUICK_FIX",
+                    complexity: "LOW",
+                    summary: "settings persistence",
+                    sessionName: "settings-save",
+                },
+                userRequest: "Fix settings persistence.",
+                sessionManager: fixture.sessionManager,
+                localCI: ci.port,
+            });
+
+            const active = fixture.hostedSession.getActiveExecutionWorkflow();
+            assertEquals(ci.calls, [projectRoot]);
+            assertEquals(active?.validationContinuation, true);
+            assertEquals(active?.triageMeta.summary, "settings persistence");
+            assertEquals(active?.manualQaName, "settings-save");
+            assertStringIncludes(active?.manualQaContext ?? "", "Fix settings persistence.");
+            assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
+        } finally {
+            await fixture.hostedSession.dispose();
+        }
     });
 });
 

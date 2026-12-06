@@ -19,7 +19,7 @@ import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
-import { continueWorkflowValidation } from "./validation.ts";
+import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { attachRecorder, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 

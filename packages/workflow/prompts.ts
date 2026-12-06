@@ -1,3 +1,5 @@
+import { agentRegistry } from "@runwield/agents";
+import { executionRoles } from "./execution-roles.ts";
 import { AGENTS } from "@runwield/agents/role-ids";
 import { parsePlanFrontMatter, renderApprovedPlanDeviations, type PlanFrontMatter } from "@runwield/plans/format";
 
@@ -264,6 +266,31 @@ function reAnchorMessage(context: ReAnchorContext = {}): string | null {
     }
 
     return lines.join("\n");
+}
+
+/** Explain why the execution owner paused and how the user can continue. */
+export function buildEngineerPausedMessage(
+    reason: Error | string | undefined,
+    projectRoot?: string,
+    executionAgent: string = AGENTS.ENGINEER,
+) {
+    const base = `${agentRegistry.displayName(
+        executionAgent,
+        projectRoot,
+    )} stopped before reporting the task complete, so the work is unfinished and the Plan stays In Progress. Say "continue" to resume with the execution owner.`;
+    return reason ? `${base}\nReason: ${reason instanceof Error ? reason.message : reason}` : base;
+}
+
+/** Explain the effect of a stopped or canceled Pair Execution checkpoint. */
+export function buildPairPausedMessage(
+    pauseReason: "stop" | "canceled",
+    projectRoot?: string,
+    executionAgent: string = AGENTS.ENGINEER,
+) {
+    const owner = agentRegistry.displayName(executionRoles.planRuntimeAgent(executionAgent), projectRoot);
+    return pauseReason === "stop"
+        ? `${owner} stopped Pair Execution at your checkpoint direction. The Plan remains In Progress; say "continue" to resume Pair Execution.`
+        : `${owner} paused Pair Execution because the checkpoint interaction was canceled. No approval or Task Completion was recorded; say "continue" to resume.`;
 }
 
 /** Compose the approved Plan request with the Router handoff, collaboration style, and approval annotations. */
