@@ -36,11 +36,11 @@ test("cold Attached MCP lists tools and serves instructions without loading nati
 import { plugin } from "bun";
 import { appendFileSync, readFileSync } from "node:fs";
 plugin({ name: "guard-cold-attached-imports", setup(build) {
-    build.onLoad({ filter: /\/src\/attached\/mcp\.ts$/ }, ({ path }) => {
+    build.onLoad({ filter: /\/apps\/cli\/cmd\/attached\/mcp\.ts$/ }, ({ path }) => {
         appendFileSync(${JSON.stringify(loads)}, "mcp\n");
         return { contents: readFileSync(path, "utf8"), loader: "ts" };
     });
-    const forbidden = /\/(?:src\/ui\/review\/review-launcher\.ts|packages\/session-runtime\/(?:hosted-session|native-session|native-agent-turns|claude-cli\/host)\.ts|node_modules\/@earendil-works\/(?:pi-coding-agent|pi-agent-core)\/.*\.js)$/;
+    const forbidden = /\/(?:packages\/browser-review\/review-launcher\.ts|packages\/session-runtime\/(?:hosted-session|native-session|native-agent-turns|claude-cli\/host)\.ts|node_modules\/@earendil-works\/(?:pi-coding-agent|pi-agent-core)\/.*\.js)$/;
     build.onLoad({ filter: forbidden }, ({ path }) => {
         appendFileSync(${JSON.stringify(loads)}, path + "\n");
         throw new Error("Cold Attached MCP loaded " + path);
