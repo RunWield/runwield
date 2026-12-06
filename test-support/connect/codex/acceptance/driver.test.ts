@@ -14,6 +14,8 @@ import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 
 const authenticationRuntime = "apps/cli/cmd/attached/codex/runtime.ts";
 
+const authenticationRuntime = "apps/cli/cmd/attached/codex/runtime.ts";
+
 // Authentication qualification owns its source inputs; concurrent builds must not alter its baseline.
 const authenticationSource = defineGitFixture(async (root) => {
     await mkdir(join(root, dirname(authenticationRuntime)), { recursive: true });
