@@ -1,7 +1,7 @@
-import { projectPlanType } from "@runwield/plans/format";
-import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
+import { projectPlanType } from "./format.ts";
+import type { PlanApprovalAction } from "./lifecycle.ts";
 /**
- * @module shared/workflow/plan-approval
+ * @module @runwield/plans/plan-approval
  * Approval-intent contract shared by Plan Review transport and workflow routing.
  */
 

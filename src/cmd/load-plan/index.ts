@@ -53,8 +53,8 @@ import {
     executeReadyPlanWithRepair,
     prepareApprovedPlanForWork,
     shouldKeepPlanningAgentActive,
-} from "./plan-execution.ts";
-import { getDirectPlanReviewEligibility, reviewLoadedPlanDirectly } from "./plan-review-flow.ts";
+} from "@runwield/session-runtime/plan-execution";
+import { getDirectPlanReviewEligibility, reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
 import {
     handleOnHoldPlan,
     isHoldableStatus,
@@ -282,17 +282,13 @@ export async function runLoadPlanCommand(
         });
     let session = makeSessionSurface();
     projectRoot = session.cwd;
-    let executePlan = session.executePlan;
     let runPlanningAgent = session.runPlanningAgent;
-    let continueWorkflowValidation = session.runValidation;
     let runSlicerAgent = session.runSlicerAgent;
     let switchPlanAgent = session.switchAgent;
     const refreshSessionSurface = () => {
         session = makeSessionSurface();
         projectRoot = session.cwd;
-        executePlan = session.executePlan;
         runPlanningAgent = session.runPlanningAgent;
-        continueWorkflowValidation = session.runValidation;
         runSlicerAgent = session.runSlicerAgent;
         switchPlanAgent = session.switchAgent;
     };
@@ -714,9 +710,6 @@ export async function runLoadPlanCommand(
                 decision: planningDecision,
                 fallbackPlanContent: plan.markdown || plan.body || "",
                 uiAPI,
-                executePlan,
-                continueWorkflowValidation,
-                runSlicerAgent,
                 session,
             });
             if (postPlanningResult === "verified" || shouldKeepPlanningAgentActive(planningDecision)) {
@@ -747,10 +740,6 @@ export async function runLoadPlanCommand(
                 plan,
                 agentName,
                 uiAPI,
-                executePlan,
-                continueWorkflowValidation,
-                runPlanningAgent,
-                runSlicerAgent,
                 session,
             });
             if (reviewResult.keepPlanAgentActive) {
@@ -938,8 +927,6 @@ export async function runLoadPlanCommand(
                         plan,
                         agentName,
                         uiAPI,
-                        executePlan,
-                        continueWorkflowValidation,
                         session,
                     });
                     if (executionResult && typeof executionResult === "object" && executionResult.kind === "verified") {
@@ -961,10 +948,6 @@ export async function runLoadPlanCommand(
                         plan,
                         agentName,
                         uiAPI,
-                        executePlan,
-                        continueWorkflowValidation,
-                        runPlanningAgent,
-                        runSlicerAgent,
                         session,
                     });
                     if (reviewResult.keepPlanAgentActive) {
@@ -1023,10 +1006,6 @@ export async function runLoadPlanCommand(
                         plan,
                         agentName,
                         uiAPI,
-                        executePlan,
-                        continueWorkflowValidation,
-                        runPlanningAgent,
-                        runSlicerAgent,
                         session,
                     });
                     if (reviewResult.keepPlanAgentActive) {
@@ -1060,9 +1039,6 @@ export async function runLoadPlanCommand(
             decision: planningDecision,
             fallbackPlanContent: plan.markdown || plan.body || "",
             uiAPI,
-            executePlan,
-            continueWorkflowValidation,
-            runSlicerAgent,
             session,
         });
         if (postPlanningResult === "verified" || shouldKeepPlanningAgentActive(planningDecision)) {

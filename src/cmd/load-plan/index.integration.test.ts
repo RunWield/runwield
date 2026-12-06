@@ -81,7 +81,6 @@ import {
     prepareSequenceReviewVersion,
 } from "@runwield/plans/retained-plan-review";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { reopenSavedPlanReview } from "./reopen-plan-review.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 import { agentRegistry } from "@runwield/agents";
@@ -2189,9 +2188,14 @@ test("load-plan sends an approved Sequence child back to Planner despite the pen
 test("load-plan rejects a replayed Sequence Run after the first child is edited and approved again", async () => {
     await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
         const planName = "direct-sequence-replaced";
-        await writePlan(projectRoot, planName, { classification: "PROJECT", type: "sequence", status: "draft" });
+        await writePlan(projectRoot, planName, {
+            classification: "PROJECT",
+            type: "sequence",
+            status: "ready_for_work",
+        });
         await writePlan(projectRoot, `${planName}/child`, { status: "draft", parentPlan: planName, order: 1 });
         const { runtime, sessionId } = await createRuntime(projectRoot);
+        const ui = makeUi(["review"]);
         const newerBody = "# New child edits approved separately\n";
         runtime.setInteractionAdapter(sessionId, {
             requestInteraction: async (request) => {
@@ -2230,30 +2234,20 @@ test("load-plan rejects a replayed Sequence Run after the first child is edited 
                 return { outcome: "accepted", _meta: { sequenceDecision } };
             },
         });
-        const sequence = await checkoutPlanDocuments.open(projectRoot).load(planName);
-        if (!sequence?.attrs.planId) throw new Error("Fixture Sequence is unavailable.");
-        const messages: string[] = [];
         try {
-            const result = await reopenSavedPlanReview(
-                runtime,
-                sessionId,
-                {
-                    planId: sequence.attrs.planId,
-                    planName,
-                    planningAgentName: "planner",
-                    requestedAt: new Date().toISOString(),
-                },
-                (message) => messages.push(message),
+            await runLoadPlanCommand([planName], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+            assertStringIncludes(
+                ui.messages.join("\n"),
+                "Plan approval was saved. Its reviewed revision is unavailable.",
             );
-            assertEquals(result.kind, "complete");
-            assertEquals(result.executionToStart, undefined);
-            assertStringIncludes(messages.join("\n"), "Plan approval was saved. Its reviewed revision is unavailable.");
             const child = await checkoutPlanDocuments.open(projectRoot).load(`${planName}/child`);
             assertEquals(child?.body, newerBody);
             assertEquals(child?.attrs.status, "ready_for_work");
+            if (!child?.attrs.planId) throw new Error("Fixture Sequence child is unavailable.");
+            assertEquals(await checkoutPlanAccess.readExecutionAttemptId(projectRoot, child.attrs.planId), undefined);
             assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
         } finally {
-            runtime.closeAllSessions();
+            await runtime.closeAllSessionsWhenIdle();
         }
     });
 });

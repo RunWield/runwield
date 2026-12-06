@@ -5,7 +5,7 @@ import {
     appendSessionCompleteGuidance,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
-} from "./plan-review-recovery.ts";
+} from "@runwield/session-runtime/plan-review-recovery";
 
 test("Plan Review returns substantive answers intact without prompting for recovery", async () => {
     for (const response of [

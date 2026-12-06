@@ -639,8 +639,8 @@ These are command/user paths. None needs to invent a missing agent completion fr
 | Cancellation / agent switch                              | Pause/release runtime ownership while retaining durable evidence; `/load-plan` reconstructs the next action.                                                               |
 
 Source: [load-plan dispatcher](../src/cmd/load-plan/index.ts),
-[direct review](../src/cmd/load-plan/plan-review-flow.ts),
-[readiness/execution actions](../src/cmd/load-plan/plan-execution.ts),
+[direct review](../packages/session-runtime/direct-plan-review.ts),
+[readiness/execution actions](../packages/session-runtime/plan-execution.ts),
 [recovery menu](../src/cmd/load-plan/plan-recovery-flow.ts),
 [recovery actions](../src/cmd/load-plan/plan-recovery-actions.ts), [reset](../src/cmd/load-plan/plan-recovery-reset.ts),
 [hold](../src/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),

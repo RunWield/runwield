@@ -18,7 +18,7 @@ import {
     confirmAffectedPathChangesBeforeExecution,
     executeReadyPlanWithRepair,
     validateCompletedExecution,
-} from "./plan-execution.ts";
+} from "@runwield/session-runtime/plan-execution";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     restoreRetainedCheckout,
@@ -297,7 +297,6 @@ export async function validateRecoveryPlan(context: RecoveryActionContext): Prom
         context.plan.planName,
         context.plan.markdown || context.plan.body || "",
         context.plan.attrs,
-        context.session.runValidation,
         context.worktreeContext,
         context.session,
         context.uiAPI,
@@ -448,8 +447,6 @@ export async function continueRecoveryPlan(context: RecoveryActionContext): Prom
         plan: context.plan,
         agentName: context.agentName,
         uiAPI: context.uiAPI,
-        executePlan: context.session.executePlan,
-        continueWorkflowValidation: context.session.runValidation,
         session: context.session,
         affectedPathsAlreadyConfirmed: true,
     });

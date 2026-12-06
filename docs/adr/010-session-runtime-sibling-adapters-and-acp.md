@@ -90,6 +90,12 @@ events, runtime actions, and interaction requests only. Workspace clients
 consume their negotiated ACP representations, including workbench extensions,
 without importing the runtime implementation.
 
+Saved-Plan review uses the same Session interaction and Agent handoffs for direct
+load, idle reopen, and conversation continuation. Session Runtime opens and
+re-arms the review, and applies execution handoffs after the review writer
+settles. Plans owns persisted review approvals, evidence, and lifecycle
+transitions. The adapter owns rendering and the review surface.
+
 ## Consequences
 
 - ACP must not import or call `src/ui/tui/chat-session.ts` TUI internals to

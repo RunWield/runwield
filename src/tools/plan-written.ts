@@ -58,7 +58,7 @@ import { CLI_BIN } from "../constants.ts";
 
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 
-import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "../shared/workflow/plan-approval.ts";
+import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
 import {
     emitHostedSessionRuntimeEvent,
@@ -72,7 +72,7 @@ import {
     requestPlanReviewRetryConfirmation,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
-} from "../shared/workflow/plan-review-recovery.ts";
+} from "@runwield/session-runtime/plan-review-recovery";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import type { HostedSession } from "@runwield/session-runtime/host";
 import type { TriageMeta } from "@runwield/workflow/state";

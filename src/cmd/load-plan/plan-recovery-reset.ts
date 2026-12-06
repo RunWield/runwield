@@ -19,7 +19,7 @@ import {
     hasWorktreeContext,
     pathExists,
 } from "./plan-recovery-worktree.ts";
-import { executeReadyPlanWithRepair } from "./plan-execution.ts";
+import { executeReadyPlanWithRepair } from "@runwield/session-runtime/plan-execution";
 import { retainedWorktreeReference } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
 import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
@@ -37,8 +37,6 @@ async function executeRecreatedRecovery(context: RecoveryExecutionContext): Prom
         plan,
         agentName: context.agentName,
         uiAPI,
-        executePlan: context.session.executePlan,
-        continueWorkflowValidation: context.session.runValidation,
         session: context.session,
     });
     await context.recordRecoveryResult("reset", "handled");

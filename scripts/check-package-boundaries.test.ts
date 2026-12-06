@@ -1284,6 +1284,49 @@ test("native Session transcript rollover is independent of application code and 
     assert(diagnostics.some(({ message }) => message.includes(`${rollover} -> ${helper} -> src/writer.ts`)));
 });
 
+test("saved Plan review orchestration cannot depend on application code", async (context) => {
+    const runtime = "packages/session-runtime";
+    const direct = `${runtime}/direct-plan-review.ts`;
+    const execution = `${runtime}/plan-execution.ts`;
+    const retry = `${runtime}/plan-review-recovery.ts`;
+    const continuation = `${runtime}/runtime/saved-plan-review.ts`;
+    const helper = `${runtime}/review-helper.ts`;
+    const workflows = `${runtime}/runtime/workflows.ts`;
+    const command = "src/cmd/load-plan/reopen-plan-review.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./saved-plan-review": "./saved-plan-review.ts" },
+        }),
+        [`${runtime}/saved-plan-review.ts`]: 'export { review } from "./direct-plan-review.ts";',
+        [direct]: 'export const review = true; import "./review-helper.ts";',
+        [execution]: 'import type { UiApi } from "../../src/ui/tui/api.ts";',
+        [retry]: 'import "../../src/shared/review.ts";',
+        [continuation]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
+        [helper]: 'import "../../src/ui/tui/api.ts";',
+        [workflows]: 'import("../../../src/cmd/load-plan/reopen-plan-review.ts");',
+        [command]: "export {};",
+        "src/ui/tui/api.ts": "export type UiApi = string;",
+        "src/shared/review.ts": "export {};",
+        "src/load.ts": 'import "@runwield/session-runtime/saved-plan-review";',
+        "src/load-internal.ts":
+            'import { reopenSavedPlanReview } from "../packages/session-runtime/runtime/saved-plan-review.ts";',
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ message }) => message.includes(`${direct} -> ${helper} -> src/ui/tui/api.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${execution} -> src/ui/tui/api.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${retry} -> src/shared/review.ts`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${continuation} -> ${command}`)));
+    assert(
+        diagnostics.some(
+            ({ file, message }) =>
+                file === workflows && message === "Session workflows cannot import the load-plan command.",
+        ),
+    );
+    assert(!diagnostics.some(({ file }) => file === "src/load.ts"));
+    assert(diagnostics.some(({ file }) => file === "src/load-internal.ts"));
+});
+
 test("native Pi request guards stay out of the browser and independent of application code", async (context) => {
     const entry = "@runwield/session-runtime/host/native-request-guards";
     const guards = "packages/session-runtime/native-request-guards.ts";

@@ -10,13 +10,6 @@ import { workflowPrompts } from "@runwield/workflow/prompts";
 import { agentRegistry } from "@runwield/agents";
 import type { PlanFrontMatter } from "@runwield/plans";
 
-/** One commit in the "these paths changed since the Plan was written" warning. */
-export interface CommitHeadsUp {
-    hash: string;
-    date: string;
-    subject: string;
-}
-
 /**
  * Build the resume request handed to the planning agent.
  */
@@ -27,20 +20,6 @@ export function buildResumeRequest(planName: string, attrs: Partial<PlanFrontMat
         `The user re-opened docs/plans/${planName}.md, last saved with status: ${attrs.status}.`,
         "",
         workflowPrompts.triageReport(attrs),
-    ].join("\n");
-}
-
-/**
- * Build the prompt that re-runs the planner after the user submits feedback on a
- * previously approved plan that was re-opened for review.
- */
-export function buildReReviewRevisionRequest(planName: string, feedback: string | undefined): string {
-    return [
-        `## Plan Review Re-opened: ${planName}`,
-        "",
-        `The user provided feedback on the previously approved docs/plans/${planName}.md:`,
-        "",
-        feedback || "(no specific feedback provided)",
     ].join("\n");
 }
 
@@ -59,16 +38,4 @@ export function buildPlanningReReviewRequest(planName: string, agentName: string
         `The user wants docs/plans/${planName}.md to go back through ${reviewPurpose}, without opening the`,
         "local review UI first. No feedback was submitted with the request.",
     ].join("\n");
-}
-
-/** Render the commit list shown before execution starts, capped for readability. */
-export function formatCommitHeadsUp(commits: CommitHeadsUp[]): string[] {
-    const maxVisible = 12;
-    const visible = commits
-        .slice(0, maxVisible)
-        .map((commit) => `  - ${commit.hash} ${commit.date} ${commit.subject}`.trimEnd());
-    if (commits.length > maxVisible) {
-        visible.push(`  - ...and ${commits.length - maxVisible} more`);
-    }
-    return visible;
 }

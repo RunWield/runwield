@@ -1,5 +1,3 @@
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 /**
  * @module cmd/load-plan/plan-session-types
  * Shapes shared across the load-plan modules.
@@ -8,58 +6,17 @@ import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/pl
  * not have to choose one owner for a type several parts need.
  */
 
-import type { PlanFrontMatter, PlanId } from "@runwield/plans";
+import type { PlanReviewRequest, PlanReviewOutcome } from "@runwield/session-runtime/plan-review";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type {
     InteractiveSessionRuntime,
+    RuntimeExecutePlanOptions,
     RuntimePlanningOptions,
     RuntimeSlicerOptions,
     RuntimeValidationOptions,
 } from "@runwield/session-runtime/services";
-import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { PlanActionRequest, PlanActionResult } from "@runwield/workflow/plan-actions";
 import type { EpicIntegrationGateResult } from "../../shared/workflow/epic-integration.ts";
-
-/** An image attached to a review decision. */
-export interface ReviewImage {
-    base64: string;
-    mimeType: string;
-}
-
-/** What a Plan review returns to the command. */
-export interface PlanReviewOutcome {
-    outcome?: import("@runwield/session-runtime/interactions").RuntimeInteractionOutcome;
-    conversationTurn?: boolean;
-    canceled: boolean;
-    cancellationReason?: string;
-    approved: boolean;
-    feedback?: string;
-    approvalAction?: PlanApprovalAction;
-    planId?: PlanId;
-    planAttrs?: Partial<PlanFrontMatter>;
-    images?: ReviewImage[];
-    remoteReview?: boolean;
-    reviewerUrl?: string;
-    spaceId?: string;
-    serverUrl?: string;
-    revision?: string;
-    documentRevision?: string;
-    reused?: boolean;
-    message?: string;
-    sequenceDecision?: SequenceReviewDecision;
-    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
-}
-
-/** The metadata a review is opened with. */
-export interface PlanReviewRequest {
-    planningAgentName?: string;
-    planName: string;
-    planPath: string;
-    triageMeta: Record<string, unknown>;
-    documentRoot?: string;
-    sequenceDocuments?: SequenceReviewPresentation[];
-    displayedVersion?: PlanReviewVersion;
-}
 
 /** Options accepted when switching the active agent. */
 export interface SwitchAgentOptions {
@@ -85,9 +42,8 @@ export interface PlanSessionSurface {
      * switch hydrates and publishes a new Session generation.
      */
     getEffectiveAgentName: () => string | null;
-    switchAgent: (agentName: string, options?: SwitchAgentOptions) => Promise<unknown>;
-    // deno-lint-ignore no-explicit-any
-    executePlan: (options: Record<string, any>) => Promise<any>;
+    switchAgent: (agentName: string, options?: SwitchAgentOptions) => Promise<void>;
+    executePlan: (options: RuntimeExecutePlanOptions) => ReturnType<InteractiveSessionRuntime["executePlan"]>;
     runPlanningAgent: (options: RuntimePlanningOptions) => ReturnType<InteractiveSessionRuntime["runPlanningAgent"]>;
     runValidation: (options: RuntimeValidationOptions) => ReturnType<InteractiveSessionRuntime["runValidation"]>;
     runSlicerAgent: (options: RuntimeSlicerOptions) => ReturnType<InteractiveSessionRuntime["runSlicerAgent"]>;

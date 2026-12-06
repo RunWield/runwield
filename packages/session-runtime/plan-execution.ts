@@ -1,9 +1,10 @@
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 /**
- * @module cmd/load-plan/plan-execution
+ * @module @runwield/session-runtime/plan-execution
  * Driving a Plan from approved through execution to validation.
  *
  * The Readiness Gate, the post-execution checkpoint, and the repair loop that
@@ -16,7 +17,6 @@ import { isInValidation } from "@runwield/plans/lifecycle";
 
 import { isGitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { decidePostExecution, executionRoles } from "@runwield/workflow/decisions";
 
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import {
@@ -24,19 +24,62 @@ import {
     type ResolvedValidationContext,
     workflowValidationContext,
 } from "@runwield/workflow/validation-execution-context";
-import { formatCommitHeadsUp } from "./plan-presentation.ts";
-import { reportInvalidRecoveryPolicy } from "./plan-recovery-worktree.ts";
-import { buildValidationRecoveryNotice, buildValidationUserMessage } from "@runwield/workflow/decisions";
+import {
+    buildPlanRecoveryUserMessage,
+    buildValidationRecoveryNotice,
+    buildValidationUserMessage,
+    decidePostExecution,
+    executionRoles,
+    type PostExecutionReport,
+    type WorkflowDecision,
+} from "@runwield/workflow/decisions";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { UiAPI } from "../../ui/tui/api.ts";
-import type { PlanSessionSurface, ReviewImage } from "./plan-session-types.ts";
-import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
-import type { WorkflowDecision } from "@runwield/workflow/decisions";
+import type { RuntimeInteractionOption } from "./interactions.ts";
+import type {
+    RuntimeExecutePlanOptions,
+    RuntimeSlicerOptions,
+    RuntimeValidationOptions,
+    RuntimeValidationResult,
+} from "./runtime/workflow-options.ts";
+
+export interface PlanWorkflowPresentation {
+    appendSystemMessage(message: string, isError?: boolean, header?: string): void;
+    promptSelect(title: string, options: RuntimeInteractionOption[]): Promise<string | null>;
+}
+
+export interface PlanExecutionSession {
+    readonly cwd: string;
+    activateForPlan(planName: string): Promise<void>;
+    setActiveExecutionWorkflow(workflow: ActiveExecutionWorkflow): Promise<void>;
+    runValidation(options: RuntimeValidationOptions): Promise<RuntimeValidationResult | null>;
+}
+
+interface PlanExecutionRunner extends PlanExecutionSession {
+    executePlan(options: RuntimeExecutePlanOptions): Promise<RuntimeValidationResult>;
+}
+
+interface PostPlanningSession extends PlanExecutionRunner {
+    runSlicerAgent(options: RuntimeSlicerOptions): Promise<{ ok: boolean }>;
+}
+
+type ExecutionResult = RuntimeValidationResult & Partial<PostExecutionReport> & { completionReport?: string };
+
+export function postExecutionReport(
+    result: ExecutionResult | null | undefined,
+): PostExecutionReport | null | undefined {
+    return (
+        result && {
+            ...result,
+            executionComplete: result.executionComplete === true,
+            repairRequired: result.repairRequired === true,
+        }
+    );
+}
 
 type CompletedExecutionContext = ExecutionContextCandidate &
     Pick<ActiveExecutionWorkflow, "inPlaceAttemptId" | "packageAttemptId" | "packageSelection" | "packageInput">;
 
-export type ValidationStartResult = boolean | NonNullable<Awaited<ReturnType<PlanSessionSurface["runValidation"]>>>;
+export type ValidationStartResult = boolean | RuntimeValidationResult;
 
 /** The execution workflow the session is told about when execution starts. */
 export interface ExecutionWorkflowState {
@@ -72,36 +115,30 @@ export interface ConfirmAffectedPathChangesOptions {
     projectRoot: string;
     planName: string;
     triageMeta: Partial<PlanFrontMatter>;
-    uiAPI: UiAPI;
+    uiAPI: PlanWorkflowPresentation;
 }
 
 export interface ValidatePostExecutionDecisionOptions {
     executionDecision: WorkflowDecision;
-    executionResult: unknown;
+    executionResult: ExecutionResult | null | undefined;
     fallbackPlanContent: string;
-    continueWorkflowValidation: PlanSessionSurface["runValidation"];
-    session: PlanSessionSurface;
-    uiAPI?: UiAPI;
+    session: PlanExecutionSession;
+    uiAPI?: PlanWorkflowPresentation;
 }
 
 export interface ExecutePostPlanningDecisionOptions {
     decision: WorkflowDecision;
     fallbackPlanContent: string;
-    uiAPI: UiAPI;
-    executePlan: PlanSessionSurface["executePlan"];
-    continueWorkflowValidation: PlanSessionSurface["runValidation"];
-    runSlicerAgent: PlanSessionSurface["runSlicerAgent"];
-    session: PlanSessionSurface;
+    uiAPI: PlanWorkflowPresentation;
+    session: PostPlanningSession;
 }
 
 export interface ExecuteReadyPlanOptions {
     projectRoot: string;
     plan: ExecutablePlan;
     agentName: string;
-    uiAPI: UiAPI;
-    executePlan: PlanSessionSurface["executePlan"];
-    continueWorkflowValidation: PlanSessionSurface["runValidation"];
-    session: PlanSessionSurface;
+    uiAPI: PlanWorkflowPresentation;
+    session: PlanExecutionRunner;
     affectedPathsAlreadyConfirmed?: boolean;
 }
 
@@ -109,12 +146,6 @@ export interface ExecuteReadyPlanOptions {
  * Warn when affected paths have changed after the plan timestamp, and confirm
  * before execution starts.
  *
- * @param {Object} opts
- * @param {string} opts.projectRoot
- * @param {string} opts.planName
- * @param {Partial<import('@runwield/plans').PlanFrontMatter>} opts.triageMeta
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
- * @returns {Promise<boolean>}
  */
 export async function confirmAffectedPathChangesBeforeExecution({
     projectRoot,
@@ -173,34 +204,18 @@ export async function confirmAffectedPathChangesBeforeExecution({
     return false;
 }
 
-/**
- * @param {unknown} executionResult
- * @param {string} planName
- * @param {string} fallbackPlanContent
- * @param {import('@runwield/plans').PlanFrontMatter} triageMeta
- * @param {PlanSessionSurface["runValidation"]} continueWorkflowValidation
- * @param {RecoveryWorktreeContext | null} worktreeContext
- * @param {PlanSessionSurface} session
- * @param {import('../../ui/tui/api.ts').UiAPI} [uiAPI]
- * @returns {Promise<ValidationStartResult>}
- */
 export async function validateCompletedExecution(
-    executionResult: unknown,
+    executionResult: ExecutionResult | null | undefined,
     planName: string,
     fallbackPlanContent: string,
     triageMeta: PlanFrontMatter,
-    continueWorkflowValidation: PlanSessionSurface["runValidation"],
     worktreeContext: RecoveryWorktreeContext | null,
-    session: PlanSessionSurface,
-    uiAPI?: UiAPI,
+    session: PlanExecutionSession,
+    uiAPI?: PlanWorkflowPresentation,
 ): Promise<ValidationStartResult> {
     const projectRoot = session.cwd;
-    if (!(executionResult && typeof executionResult === "object" && "executionComplete" in executionResult)) {
-        return false;
-    }
-    if (!(/** @type {{ executionComplete?: boolean }} */ executionResult.executionComplete)) return false;
-    const returnedExecutionContext = (executionResult as { executionContext?: CompletedExecutionContext })
-        .executionContext;
+    if (!executionResult?.executionComplete) return false;
+    const returnedExecutionContext: CompletedExecutionContext | undefined = executionResult.executionContext;
     const returnedExecutionCwd = returnedExecutionContext?.executionCwd;
     const authorityRoot =
         typeof returnedExecutionCwd === "string" && returnedExecutionCwd
@@ -222,7 +237,11 @@ export async function validateCompletedExecution(
     const policy = resolvePlanExecutionPolicy(effectiveMeta);
     if (!policy.ok) {
         if (uiAPI) {
-            reportInvalidRecoveryPolicy("validate", planName, policy.error, uiAPI);
+            uiAPI.appendSystemMessage(
+                buildPlanRecoveryUserMessage({ kind: "invalid_policy", action: "validate", planName }),
+                true,
+                "RunWield",
+            );
             return false;
         }
         throw new Error(policy.error);
@@ -282,7 +301,7 @@ export async function validateCompletedExecution(
         effectiveMeta.status !== "verified" &&
         effectiveMeta.status !== "user_verified";
     if (needsImplementationCheckpoint) {
-        const completionReport = (executionResult as { completionReport?: unknown }).completionReport;
+        const completionReport = executionResult.completionReport;
         // The Session is claimed only once validation work actually starts;
         // every blocked check above returns without renaming anything. The
         // operation is one-shot, so callers that already continued work (and
@@ -350,7 +369,7 @@ export async function validateCompletedExecution(
     // are behind us and the Workflow Validation run begins.
     await session.activateForPlan(planName);
     await session.setActiveExecutionWorkflow(workflow);
-    const validationResult = await continueWorkflowValidation({
+    const validationResult = await session.runValidation({
         planName,
         planContent,
         triageMeta: effectiveMeta,
@@ -359,21 +378,11 @@ export async function validateCompletedExecution(
     return validationResult || true;
 }
 
-/**
- * @param {Object} opts
- * @param {import('@runwield/workflow/decisions').WorkflowDecision} opts.executionDecision
- * @param {unknown} opts.executionResult
- * @param {string} opts.fallbackPlanContent
- * @param {PlanSessionSurface["runValidation"]} opts.continueWorkflowValidation
- * @param {PlanSessionSurface} opts.session
- * @param {import('../../ui/tui/api.ts').UiAPI} [opts.uiAPI]
- * @returns {Promise<ValidationStartResult>}
- */
 export async function validatePostExecutionDecision({
     executionDecision,
     executionResult,
     fallbackPlanContent,
-    continueWorkflowValidation,
+
     session,
     uiAPI,
 }: ValidatePostExecutionDecisionOptions): Promise<ValidationStartResult> {
@@ -387,7 +396,7 @@ export async function validatePostExecutionDecision({
         planName,
         fallbackPlanContent,
         triageMeta,
-        continueWorkflowValidation,
+
         null,
         session,
         uiAPI,
@@ -398,28 +407,17 @@ export async function validatePostExecutionDecision({
  * Execute an approved post-planning decision and run validation when execution
  * completes. Returns true when the decision was handled as execution.
  *
- * @param {Object} opts
- * @param {import('@runwield/workflow/decisions').WorkflowDecision} opts.decision
- * @param {string} opts.fallbackPlanContent
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
- * @param {PlanSessionSurface["executePlan"]} opts.executePlan
- * @param {PlanSessionSurface["runValidation"]} opts.continueWorkflowValidation
- * @param {PlanSessionSurface["runSlicerAgent"]} opts.runSlicerAgent
- * @param {PlanSessionSurface} opts.session
- * @returns {Promise<boolean | "verified">}
  */
 export async function executePostPlanningDecision({
     decision,
     fallbackPlanContent,
     uiAPI,
-    executePlan,
-    continueWorkflowValidation,
-    runSlicerAgent,
+
     session,
 }: ExecutePostPlanningDecisionOptions): Promise<boolean | "verified"> {
     const projectRoot = session.cwd;
     if (decision.kind === "start_slicer") {
-        await runSlicerAgent({
+        await session.runSlicerAgent({
             planName: /** @type {string} */ decision.payload.planName,
             triageMeta: /** @type {import('@runwield/plans').PlanFrontMatter} */ decision.payload.triageMeta,
             reviewFeedback: /** @type {string | undefined} */ decision.payload.reviewFeedback,
@@ -448,14 +446,14 @@ export async function executePostPlanningDecision({
         uiAPI.appendSystemMessage(SAVED_APPROVAL_CHANGED, true, "RunWield");
         return true;
     }
-    const execRes = await executePlan({
+    const execRes = await session.executePlan({
         planName,
         triageMeta,
         approvalEvidence,
         reviewFeedback: decision.payload.reviewFeedback as string | undefined,
-        reviewImages: decision.payload.reviewImages as ReviewImage[] | undefined,
+        reviewImages: decision.payload.reviewImages,
     });
-    const executionDecision = decidePostExecution(execRes, {
+    const executionDecision = decidePostExecution(postExecutionReport(execRes), {
         planName,
         triageMeta,
         executionAgentName: executionRoles.recoverPolicyOwner(triageMeta),
@@ -464,7 +462,7 @@ export async function executePostPlanningDecision({
         executionDecision,
         executionResult: execRes,
         fallbackPlanContent,
-        continueWorkflowValidation,
+
         session,
         uiAPI,
     });
@@ -473,20 +471,14 @@ export async function executePostPlanningDecision({
         : true;
 }
 
-/**
- * @param {import('@runwield/workflow/decisions').WorkflowDecision} decision
- * @returns {boolean}
- */
 export function shouldKeepPlanningAgentActive(decision: WorkflowDecision): boolean {
     return decision.kind === "stay_with_agent" || decision.kind === "start_slicer" || decision.kind === "halt";
 }
 
-/**
- * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
- * @returns {boolean}
- */
-export function validatePlanExecutionPolicyForReadiness(plan: { attrs: PlanFrontMatter }, uiAPI: UiAPI): boolean {
+export function validatePlanExecutionPolicyForReadiness(
+    plan: { attrs: PlanFrontMatter },
+    uiAPI: PlanWorkflowPresentation,
+): boolean {
     const policy = resolvePlanExecutionPolicy(plan.attrs);
     if (!policy.ok && policy.reason !== "project_epic") {
         uiAPI.appendSystemMessage(`Plan policy invalid: ${policy.error}`, true, "RunWield");
@@ -498,15 +490,11 @@ export function validatePlanExecutionPolicyForReadiness(plan: { attrs: PlanFront
 /**
  * Run the Readiness Gate for an approved Plan.
  *
- * @param {string} projectRoot
- * @param {{ planName: string, path: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
- * @returns {Promise<boolean>}
  */
 export async function prepareApprovedPlanForWork(
     projectRoot: string,
     plan: { planName: string; path?: string; attrs: PlanFrontMatter; revision?: string },
-    uiAPI: UiAPI,
+    uiAPI: PlanWorkflowPresentation,
 ): Promise<boolean> {
     if (!validatePlanExecutionPolicyForReadiness(plan, uiAPI)) return false;
     const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
@@ -531,24 +519,12 @@ export async function prepareApprovedPlanForWork(
 /**
  * Execute a ready Plan and run validation if execution completes.
  *
- * @param {Object} opts
- * @param {string} opts.projectRoot
- * @param {{ planName: string, markdown?: string, body: string, attrs: import('@runwield/plans').PlanFrontMatter }} opts.plan
- * @param {string} opts.agentName
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
- * @param {PlanSessionSurface["executePlan"]} opts.executePlan
- * @param {PlanSessionSurface["runPlanningAgent"]} opts.runPlanningAgent
- * @param {PlanSessionSurface["runValidation"]} opts.continueWorkflowValidation
- * @param {PlanSessionSurface} opts.session
- * @param {boolean} [opts.affectedPathsAlreadyConfirmed]
- * @returns {Promise<ValidationStartResult>}
  */
 export async function executeReadyPlanWithRepair({
     projectRoot,
     plan,
     agentName,
-    executePlan,
-    continueWorkflowValidation,
+
     session,
     uiAPI,
     affectedPathsAlreadyConfirmed = false,
@@ -566,13 +542,13 @@ export async function executeReadyPlanWithRepair({
     // The final execution confirmation is behind us. Claim the managed Session
     // name immediately before Agent execution starts.
     await session.activateForPlan(plan.planName);
-    const execRes = await executePlan({
+    const execRes = await session.executePlan({
         planName: plan.planName,
         triageMeta: plan.attrs,
     });
     const policy = resolvePlanExecutionPolicy(plan.attrs);
     const executionOwner = policy.ok ? policy.policy.executionAgent : agentName;
-    const executionDecision = decidePostExecution(execRes, {
+    const executionDecision = decidePostExecution(postExecutionReport(execRes), {
         planName: plan.planName,
         triageMeta: /** @type {import("@runwield/workflow/state").TriageMeta} */ plan.attrs,
         executionAgentName: executionOwner,
@@ -581,8 +557,27 @@ export async function executeReadyPlanWithRepair({
         executionDecision,
         executionResult: execRes,
         fallbackPlanContent: plan.markdown || plan.body || "",
-        continueWorkflowValidation,
+
         session,
         uiAPI,
     });
+}
+
+/** One commit in the "these paths changed since the Plan was written" warning. */
+export interface CommitHeadsUp {
+    hash: string;
+    date: string;
+    subject: string;
+}
+
+/** Render the commit list shown before execution starts, capped for readability. */
+export function formatCommitHeadsUp(commits: CommitHeadsUp[]): string[] {
+    const maxVisible = 12;
+    const visible = commits
+        .slice(0, maxVisible)
+        .map((commit) => `  - ${commit.hash} ${commit.date} ${commit.subject}`.trimEnd());
+    if (commits.length > maxVisible) {
+        visible.push(`  - ...and ${commits.length - maxVisible} more`);
+    }
+    return visible;
 }

@@ -3,7 +3,7 @@ import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 /** Review decision transport for Workspace-hosted review surfaces. */
 
 import { toolRegistry } from "@runwield/tools";
-import { readPlanApprovalAction } from "../../../../shared/workflow/plan-approval.ts";
+import { readPlanApprovalAction } from "@runwield/plans/plan-approval";
 import { normalizeCollaborationMode, normalizeExecutionAgent } from "@runwield/plans/format";
 
 import type { ReviewImageDecision, ReviewImageInput, ReviewAnnotationInput } from "@runwield/plans/lifecycle";

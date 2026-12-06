@@ -21,7 +21,7 @@ import type { ReviewAnnotationInput, ReviewImageInput } from "@runwield/plans/li
  * The browser surface is isolated here so core only requests a review.
  */
 
-import { isAnsweredPlanReview } from "../../shared/workflow/plan-review-recovery.ts";
+import { isAnsweredPlanReview } from "@runwield/session-runtime/plan-review-recovery";
 import { startPlanReviewSurface } from "./review-launcher.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";

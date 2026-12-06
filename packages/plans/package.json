@@ -77,6 +77,7 @@
         "./project-lifecycle": "./project-lifecycle.ts",
         "./questions": "./questions.ts",
         "./review-images": "./review-images.ts",
+        "./plan-approval": "./plan-approval.ts",
         "./checkout-plan-review": "./checkout-plan-review.ts",
         "./lifecycle-metadata": "./lifecycle-metadata.ts",
         "./transition-journal": "./transition-journal-access.ts",

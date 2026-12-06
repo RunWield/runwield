@@ -205,7 +205,7 @@ instead of assuming legacy helpers provide the gate.
 
 ### A10 — Direct Plan Review no longer requires retired check metadata
 
-**Resolved by removal (2026-09-24).** [getDirectPlanReviewEligibility](../../src/cmd/load-plan/plan-review-flow.ts) now
+**Resolved by removal (2026-09-24).** [getDirectPlanReviewEligibility](../../packages/session-runtime/direct-plan-review.ts) now
 checks supported status and execution policy only. Direct review opens Plans without custom shell checks, including
 ready-for-work Plans, through the existing review flow. Integration coverage exercises review, feedback, approval for
 later, and execution without the retired metadata.

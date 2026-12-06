@@ -26,13 +26,13 @@ import { isExecutablePlanStatus } from "@runwield/plans/lifecycle";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 
 import { plans } from "@runwield/plans";
-import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "./plan-approval.ts";
+import { normalizePlanApprovalAction, PLAN_APPROVAL_ACTIONS } from "@runwield/plans/plan-approval";
 import {
     appendSessionCompleteGuidance,
     requestPlanReviewRetryConfirmation,
     requestRecoverablePlanReview,
     SESSION_COMPLETE_GUIDANCE,
-} from "./plan-review-recovery.ts";
+} from "@runwield/session-runtime/plan-review-recovery";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { runPlanningAgent } from "./planning-agent.ts";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
