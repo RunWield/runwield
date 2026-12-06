@@ -9,7 +9,7 @@ import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import type { WorkRecordFrontMatter } from "@runwield/plans/work-records";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { createWorkRecordMnemotecaFixture } from "../shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { createWorkRecordSearchTool } from "./work-record-search.ts";
+import { createWorkRecordSearchTool } from "@runwield/session-runtime/host/native-tools/work-record-search";
 
 const RECORD_ID = "11111111-1111-4111-8111-111111111111";
 const EXTENSION_CONTEXT = {} as ExtensionToolContext;

@@ -9,7 +9,10 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createPairCheckpointTool, type PairCheckpointDetails } from "@runwield/session-runtime/host/pair-checkpoint";
 import { readCurrentPairCheckpoint } from "@runwield/session-runtime/pair-checkpoints";
-import { createTaskCompletedTool, type TaskCompletedDetails } from "../task-completed.ts";
+import {
+    createTaskCompletedTool,
+    type TaskCompletedDetails,
+} from "@runwield/session-runtime/host/native-tools/task-completed";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 
 import type { TextContent } from "@earendil-works/pi-ai";

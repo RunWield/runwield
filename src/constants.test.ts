@@ -1,3 +1,4 @@
+import { formatPlannedWorkLabel } from "@runwield/plans/work-record-result-format";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { toolRegistry } from "@runwield/tools";
 import { join } from "node:path";
@@ -13,13 +14,7 @@ import {
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "./testing/assertions.ts";
-import {
-    CATPPUCCIN_MOCHA_THEME_PATH,
-    formatPlannedWorkLabel,
-    PROMPT_TEMPLATES_DIR,
-    SKILLS_DIR,
-    SNIP_FILTERS_DIR,
-} from "./constants.ts";
+import { CATPPUCCIN_MOCHA_THEME_PATH, PROMPT_TEMPLATES_DIR, SKILLS_DIR, SNIP_FILTERS_DIR } from "./constants.ts";
 import { withProcessGlobalTestLock } from "./testing/process-global-lock.ts";
 
 test("bundled resource constants point to file-readable assets", async () => {

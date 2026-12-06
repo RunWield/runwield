@@ -1,6 +1,6 @@
 import type { TurnImage, TurnInput } from "@runwield/pi-ai/turn";
 import { getNativeModelRegistry, getModelRuntime } from "@runwield/pi-ai/models";
-import type { ImageGenerationSettings } from "../image-generation-settings.ts";
+import type { ImageGenerationSettings } from "./settings.ts";
 
 interface OpenCodeImageRequest {
     model: string;

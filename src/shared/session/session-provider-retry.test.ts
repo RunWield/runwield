@@ -14,7 +14,12 @@ import type {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { TextContent, TranscriptContext } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { buildAgentSession, ensureRootAgentSession, runNonInteractiveAgentPrompt, runRootTurn } from "./session.ts";
+import {
+    buildAgentSession,
+    ensureRootAgentSession,
+    runNonInteractiveAgentPrompt,
+    runRootTurn,
+} from "@runwield/session-runtime/host/native-session";
 import { runIsolatedAgentSession, runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { RuntimeTerminalErrorEvent } from "@runwield/session-runtime/events";

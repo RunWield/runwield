@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession } from "../session/session.ts";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import { attachRecorder, makeUi, type ValidationUiRecorder } from "./validation-test-helpers.ts";
 import { sessionMechanicalValidation, type LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";

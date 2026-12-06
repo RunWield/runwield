@@ -1,10 +1,10 @@
 import { toolRegistry, type MultiFileEdit, type MultiFileEditInput, type MultiFileEditParams } from "@runwield/tools";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import { remoteProjectOwner } from "../shared/remote/personal-resources.ts";
+import { remoteProjectOwner } from "@runwield/resources/personal";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { ensurePrivateDir, writeJsonAtomically, syncParentDirectory } from "../shared/private-json-file.ts";
-import { openNativeFileLock } from "../shared/native-file-lock.ts";
+import { ensurePrivateDir, writeJsonAtomically, syncParentDirectory } from "@runwield/resources/fs";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
 import {
     lstat,
@@ -25,8 +25,13 @@ import {
 import { defineTool, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { dirname, isAbsolute, join } from "node:path";
-import { getHomeDir } from "../constants.ts";
-import { operatePlanFile, resolvePlanFileTarget, savePlanFileBatch, type PlanFileResult } from "../plan-store/index.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import {
+    operatePlanFile,
+    resolvePlanFileTarget,
+    savePlanFileBatch,
+    type PlanFileResult,
+} from "@runwield/plans/agent-files";
 
 const multiFileEdit = toolRegistry.get("multi_file_edit");
 

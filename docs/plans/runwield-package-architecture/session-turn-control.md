@@ -62,7 +62,7 @@ Workflow owns the validation outcome and Epic decision.
 `HostedSession` owns one installed root binding. The host builds and registers the backend, then records Agent
 selection in the existing transcript format. Before invoking the backend for a turn, the host reads the installed
 turn configuration, validates required tools, handles steering, and tracks request attempts.
-[Backend composition](../../../src/shared/session/session.ts)
+[Backend composition](../../../packages/session-runtime/native-session.ts)
 
 | Caller           | Interface                                                                                                        | Behavior                                                                                                                                                                                                                                                                          |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -84,7 +84,7 @@ The binding stays installed until its replacement is ready. Replacement clears t
 target and runs the registration's cleanup callback. For a native Pi root, the callback unsubscribes the RunWield
 Session event and metrics observers. In-flight work keeps its original backend. Closing the Session, including a
 TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
-[Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
+[Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../packages/session-runtime/native-session.ts)
 
 ## Native Agent turns
 
@@ -95,17 +95,14 @@ observers on settlement. Background invocations use the same execution path with
 ownership. The package's native Pi prompt runner also serves the installed root. It prepares images and
 late handoff steering, checks prompt capacity, and settles the request guard and event subscription.
 
-The native turn entry loads the application builders when an isolated invocation or an in-memory Guide needs
-a backend. Those builders still select the backend and bind eligible application tools. The Guide keeps its
-existing entry through `@runwield/session-runtime/services`. The boundary check permits one deferred import of
-the application Session builders, restricts the turn entry to declared imports, re-exports, functions, and types,
-and checks the remaining dependency graph for access to application code. The boundary check also follows every
-runtime dependency of the native Epic gate and omits that one edge until Session Runtime owns the builders.
-A cold subprocess test checks that loading the host entry alone leaves the application builders unloaded. The
-root's installation and Workflow handler stay in the application.
+The native turn entry loads the package's [native Session composition](session-native-composition.md) when an
+isolated invocation or an in-memory Guide needs a backend. The Guide uses
+`@runwield/session-runtime/services`. The boundary check follows every runtime dependency of the native Epic
+gate and follows runtime and type dependencies from the native Session builders and tool bindings. It restricts
+the turn entry's module scope to imports, re-exports, functions, and types. A cold subprocess test checks that
+importing the turn entry leaves composition unloaded.
 [Native turn entry](../../../packages/session-runtime/native-agent-turns.ts) ·
-[Pi prompt runner](../../../packages/session-runtime/native-pi-prompt.ts) ·
-[Application builders](../../../src/shared/session/session.ts)
+[Pi prompt runner](../../../packages/session-runtime/native-pi-prompt.ts)
 
 ## Native Pi Session events
 
@@ -113,7 +110,7 @@ Native hosts call `nativePiSessionEvents.attach(options: AttachNativePiSessionEv
 from `@runwield/session-runtime/host/native-session-events`. Attach once to each native Pi `AgentSession`.
 Root replacement detaches the previous subscription. An isolated invocation detaches its subscription before
 disposing its backend. This entry point is separate from the durable worker's Session Runtime entry.
-[Native host entry](../../../packages/session-runtime/native-session-events.ts) · [Native host composition](../../../src/shared/session/session.ts)
+[Native host entry](../../../packages/session-runtime/native-session-events.ts) · [Native host composition](../../../packages/session-runtime/native-session.ts)
 
 ```ts
 interface AttachNativePiSessionEventsOptions {

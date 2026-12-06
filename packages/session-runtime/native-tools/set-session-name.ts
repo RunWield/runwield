@@ -2,7 +2,8 @@
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { emitHostedSessionRuntimeEvent, type HostedSession } from "@runwield/session-runtime/host";
+import { emitHostedSessionRuntimeEvent } from "../event-publication.ts";
+import type { HostedSession } from "../hosted-session.ts";
 import { toolRegistry } from "@runwield/tools";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 

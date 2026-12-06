@@ -35,7 +35,7 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 import { candidateIdentity } from "@runwield/workflow/decisions";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createPlanDeviationTool } from "../../tools/plan-deviation.ts";
+import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 import { assertPreMergeCandidateUnchanged } from "@runwield/project-runtime/test-fixtures";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { makeRecordedSession, makeUi, NO_ISOLATED_AGENT_PORT, runValidationPhase } from "./validation-test-helpers.ts";

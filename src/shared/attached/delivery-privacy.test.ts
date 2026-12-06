@@ -12,7 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime } from "./delivery-test-fixture.ts";
-import { CLI_PATH, EVIDENCE, readRecordBytes } from "./attached-test-fixture.ts";
+import { CLI_PATH, EVIDENCE, readRecordBytes, withProject } from "./attached-test-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
@@ -26,6 +26,54 @@ import type {
     AttachedWorkflowView,
 } from "./operations.ts";
 
+test("cold Attached MCP lists tools and serves instructions without loading native execution or browser review", async () => {
+    await withProject(async (root) => {
+        const monitor = join(root, "monitor.ts");
+        const loads = join(root, "loads");
+        await writeFile(
+            monitor,
+            String.raw`
+import { plugin } from "bun";
+import { appendFileSync, readFileSync } from "node:fs";
+plugin({ name: "guard-cold-attached-imports", setup(build) {
+    build.onLoad({ filter: /\/src\/attached\/mcp\.ts$/ }, ({ path }) => {
+        appendFileSync(${JSON.stringify(loads)}, "mcp\n");
+        return { contents: readFileSync(path, "utf8"), loader: "ts" };
+    });
+    const forbidden = /\/(?:src\/ui\/review\/review-launcher\.ts|packages\/session-runtime\/(?:hosted-session|native-session|native-agent-turns|claude-cli\/host)\.ts|node_modules\/@earendil-works\/(?:pi-coding-agent|pi-agent-core)\/.*\.js)$/;
+    build.onLoad({ filter: forbidden }, ({ path }) => {
+        appendFileSync(${JSON.stringify(loads)}, path + "\n");
+        throw new Error("Cold Attached MCP loaded " + path);
+    });
+} });
+`,
+        );
+        const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: ["--preload", monitor, CLI_PATH, "attached", "mcp"],
+            cwd: root,
+            stderr: "inherit",
+        });
+        const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
+        try {
+            await client.connect(transport);
+            assertEquals(client.getServerVersion()?.name, "runwield-attached");
+            const { tools } = await client.listTools();
+            assert(tools.some(({ name }) => name === "get_role_instructions"));
+            const response = await client.callTool({
+                name: "get_role_instructions",
+                arguments: { role: "guide" },
+            });
+            assertEquals(response.isError ?? false, false);
+            assertStringIncludes(JSON.stringify(response.structuredContent), "You are the Guide");
+            assertEquals(await readFile(loads, "utf8"), "mcp\n");
+        } finally {
+            await client.close().catch(() => {});
+            await transport.close().catch(() => {});
+        }
+    });
+});
+
 test("whole Attached delivery starts zero Core model sessions and excludes private host text from durable outcomes", async () => {
     await prepareIndexRuntime();
     const fixture = await attachedValidationFixture({ attrs: { workKind: "FEATURE", humanReviewMode: "always" } });
@@ -38,7 +86,9 @@ test("whole Attached delivery starts zero Core model sessions and excludes priva
         const nativeTurns = fileURLToPath(
             new URL("../../../packages/session-runtime/native-agent-turns.ts", import.meta.url),
         );
-        const nativeBuilders = fileURLToPath(new URL("../session/session.ts", import.meta.url));
+        const nativeBuilders = fileURLToPath(
+            new URL("../../../packages/session-runtime/native-session.ts", import.meta.url),
+        );
         const claudeBackend = fileURLToPath(
             new URL("../../../packages/session-runtime/claude-cli/host.ts", import.meta.url),
         );
@@ -55,20 +105,27 @@ const signatures = new Map(${JSON.stringify([
                     nativeTurns,
                     [
                         [
+                            "isolated Agent entry",
+                            "export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptions): Promise<AgentMessage[]> {",
+                        ],
+                        ["in-memory Guide entry", "): Promise<InMemoryGuideResult> {"],
+                    ],
+                ],
+                [
+                    nativeBuilders,
+                    [
+                        ["Pi Session admission", "}: BuildAgentSessionOptions): Promise<BuildAgentSessionResult> {"],
+                        [
                             "isolated Agent",
                             "export async function runIsolatedAgentSession(opts: RunIsolatedAgentSessionOptions): Promise<AgentMessage[]> {",
                         ],
                         ["in-memory Guide", "): Promise<InMemoryGuideResult> {"],
                     ],
                 ],
-                [
-                    nativeBuilders,
-                    [["Pi Session admission", "}: BuildAgentSessionOptions): Promise<BuildAgentSessionResult> {"]],
-                ],
                 [claudeBackend, [["Claude CLI admission", "): Promise<ClaudeCliExecutionSession> {"]]],
             ])});
 plugin({ name: "count-core-model-sessions", setup(build) {
-    build.onLoad({ filter: /\/(?:packages\/session-runtime\/(?:hosted-session|native-agent-turns|claude-cli\/host)|src\/shared\/session\/session)\.ts$/ }, ({path}) => {
+    build.onLoad({ filter: /\/(?:packages\/session-runtime\/(?:hosted-session|native-agent-turns|native-session|claude-cli\/host))\.ts$/ }, ({path}) => {
         const probes = signatures.get(path);
         let source = readFileSync(path, "utf8");
         if (!probes) return { contents: source, loader: "ts" };

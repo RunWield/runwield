@@ -18,7 +18,7 @@ import { getCwd } from "../../constants.ts";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
-import { buildAgentSession } from "../session/session.ts";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import {
     InteractiveSessionRuntime as SessionRuntime,

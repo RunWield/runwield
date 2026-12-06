@@ -40,7 +40,7 @@ The Workspace browser and the managed SSH Session save worker have independent e
 Bash smoke checks import the public Session Runtime binding.
 
 [Session Runtime entry](../../../packages/session-runtime/native-file-shell-tools.ts) ·
-[Application Agent setup](../../../src/shared/session/session.ts) ·
+[Native Agent setup](../../../packages/session-runtime/native-session.ts) ·
 [Bash command policy](../../../packages/parsing/bash-command-policy.ts) ·
 [Git Bash discovery](../../../packages/resources/windows-bash.ts) ·
 [Packaged Bash smoke](../../../src/cmd/package-smoke/index.ts)

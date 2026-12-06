@@ -9,7 +9,12 @@ import { createAgentHandler } from "./agent-handler.ts";
 import { readPersistedActiveAgentName, readPersistedManualModelState } from "@runwield/session-runtime/transcript";
 import { agentRegistry } from "@runwield/agents";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { ensureRootAgentSession, markRootAgentSwitch, runRootTurn, shouldReuseExistingRootSession } from "./session.ts";
+import {
+    ensureRootAgentSession,
+    markRootAgentSwitch,
+    runRootTurn,
+    shouldReuseExistingRootSession,
+} from "@runwield/session-runtime/host/native-session";
 import {
     emitHostedSessionRuntimeEvent,
     type AgentHandler,

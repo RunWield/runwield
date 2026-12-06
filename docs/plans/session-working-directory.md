@@ -127,7 +127,7 @@ pause mechanism is included. TUI, ACP, and Workspace use the same Core operation
 
 ## Reuse Opportunities
 
-- `src/tools/set-session-name.ts` — tool factory and typed text/details results.
+- `packages/session-runtime/native-tools/set-session-name.ts` — tool factory and typed text/details results.
 - `packages/agents/tool-policy.ts:UNIVERSAL_AGENT_TOOL_NAMES` and Session tool resolution — all root Agents receive the tool
   without repeating an allowlist change in each definition.
 - `src/shared/session/root-workflow-turn.ts` — typed, root-owned event handoff and old-root settlement, not parsing tool

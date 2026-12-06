@@ -15,10 +15,10 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { createTaskCompletedTool } from "../../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { createAgentHandler } from "./agent-handler.ts";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession } from "./session.ts";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import { RuntimeEventTypes, type RuntimeQueuedMessage } from "@runwield/session-runtime/events";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowEvents } from "@runwield/workflow/events";

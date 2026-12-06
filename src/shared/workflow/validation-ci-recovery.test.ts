@@ -10,7 +10,7 @@ import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fix
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession } from "../session/session.ts";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 
 import { makeValidationCheckpoint, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import {

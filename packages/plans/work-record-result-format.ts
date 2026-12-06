@@ -3,7 +3,31 @@ import type {
     WorkRecordReadResult,
     WorkRecordSearchResult,
 } from "@runwield/plans/work-records";
-import { formatWorkRecordScopeLabel } from "./list.ts";
+import { toolRegistry } from "@runwield/tools";
+
+export function formatPlannedWorkLabel(workKind: string | null | undefined) {
+    switch (toolRegistry.get("triage_report").normalizeWorkKind(workKind)) {
+        case "BUG_FIX":
+            return "Planned bug fix";
+        case "FEATURE":
+            return "Planned feature";
+        case "REFACTOR":
+            return "Planned refactor";
+        case "MAINTENANCE":
+            return "Planned maintenance";
+        case "DOCUMENTATION":
+            return "Planned documentation";
+        default:
+            return "Planned change";
+    }
+}
+
+export function formatWorkRecordScopeLabel(scope: string, workKind?: string): string {
+    if (scope === "planned_change" || scope === "feature") return formatPlannedWorkLabel(workKind);
+    if (scope === "quick_fix") return "Quick fix";
+    if (scope === "epic") return "Epic";
+    return String(scope || "unknown");
+}
 
 function formatWorkRecordSearchResult(result: WorkRecordHydratedResult) {
     const lines = [

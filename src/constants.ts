@@ -1,5 +1,3 @@
-import { toolRegistry } from "@runwield/tools";
-
 export { CLI_BIN } from "./shared/cli-name.ts";
 /**
  * @module constants
@@ -37,24 +35,6 @@ export const SNIP_FILTERS_DIR = resolveBundledResourcePath("snip-filters");
 
 /** Path to the bundled Catppuccin Mocha theme JSON. */
 export const CATPPUCCIN_MOCHA_THEME_PATH = resolveBundledResourcePath("ui", "theme", "catppuccin-mocha.json");
-
-export function formatPlannedWorkLabel(workKind: string | null | undefined) {
-    switch (toolRegistry.get("triage_report").normalizeWorkKind(workKind)) {
-        case "BUG_FIX":
-            return "Planned bug fix";
-        case "FEATURE":
-            return "Planned feature";
-        case "REFACTOR":
-            return "Planned refactor";
-        case "MAINTENANCE":
-            return "Planned maintenance";
-        case "DOCUMENTATION":
-            return "Planned documentation";
-        default:
-            return "Planned change";
-    }
-}
-
 /** Directory name where canonical Work Record markdown files are stored. */
 export const WORK_RECORDS_DIR_NAME = "docs/work-records";
 

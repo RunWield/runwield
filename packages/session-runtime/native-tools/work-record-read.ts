@@ -4,7 +4,7 @@ import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { formatWorkRecordReadResult } from "../shared/work-records/index.ts";
+import { formatWorkRecordReadResult } from "@runwield/plans/work-record-result-format";
 
 const definition = toolRegistry.get("work_record_read").definition;
 

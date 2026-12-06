@@ -1,6 +1,6 @@
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
-import { runRootTurn } from "./session.ts";
+import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import {
     workflowEvents,
     type PlanWrittenEventPayload,

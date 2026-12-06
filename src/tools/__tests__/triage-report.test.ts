@@ -4,7 +4,7 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
-import { createTriageReportTool } from "../triage-report.ts";
+import { createTriageReportTool } from "@runwield/session-runtime/host/native-tools/triage-report";
 import type { ToolParameters, TriageOutcome } from "@runwield/tools";
 import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 

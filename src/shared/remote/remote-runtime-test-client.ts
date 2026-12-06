@@ -24,7 +24,7 @@ import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submi
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes, type TutorialContext, type TutorialContextUpdate } from "@runwield/session-runtime/events";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { buildAgentSession, runRootTurn } from "../session/session.ts";
+import { buildAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createRemoteRootSessionManager, getRemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";

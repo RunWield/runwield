@@ -21,7 +21,7 @@ import {
     listInstalledMetricsExporters,
     resolveApprovedMetricsExporters,
 } from "../../shared/extensions/metrics-exporter.ts";
-import { buildAgentSession } from "../../shared/session/session.ts";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runRemoveCommand } from "../remove/index.ts";
 import {

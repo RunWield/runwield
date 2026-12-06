@@ -45,6 +45,7 @@ export interface RuntimeCommandFixtureOptions {
     providerState?: RuntimeCommandFixtureProviderState;
     /** Leave the first-run Tutorial offer pending only in tests that drive it. */
     offerTutorial?: boolean;
+    githubUnavailable?: boolean;
     reasoning?: boolean;
     contextWindow?: number;
     additionalModels?: RuntimeCommandFixtureModel[];
@@ -210,7 +211,9 @@ export async function withRuntimeCommandFixture<T>(
         const alternateRoot = join(fixtureRoot, "alternate-project");
         const runwieldDir = join(homeDir, ".wld");
         const settingsPath = join(runwieldDir, "settings.json");
-        const fixtureBinDir = await writeWorkflowBinaryFixtures(fixtureRoot);
+        const fixtureBinDir = await writeWorkflowBinaryFixtures(fixtureRoot, {
+            githubUnavailable: options.githubUnavailable,
+        });
         await Promise.all([
             fsMkdir(runwieldDir, { recursive: true }),
             fsMkdir(projectRoot, { recursive: true }),

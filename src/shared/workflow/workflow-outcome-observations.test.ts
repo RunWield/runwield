@@ -16,7 +16,7 @@ import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
-import { ensureRootAgentSession } from "../session/session.ts";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openPublication } from "@runwield/workflow/publication-runtime";

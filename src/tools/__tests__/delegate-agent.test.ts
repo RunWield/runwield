@@ -12,12 +12,12 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createDelegateAgentTool } from "../delegate-agent.ts";
+import { createDelegateAgentTool } from "@runwield/session-runtime/host/native-tools/delegate-agent";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import type { DelegateAgentDetails } from "../delegate-agent.ts";
+import type { DelegateAgentDetails } from "@runwield/session-runtime/host/native-tools/delegate-agent";
 import type { DelegatedAgentSessionOptions } from "@runwield/session-runtime/background-tasks";
 import type { DelegationMode } from "@runwield/tools";
 

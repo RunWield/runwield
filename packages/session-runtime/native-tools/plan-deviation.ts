@@ -11,11 +11,8 @@ import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import {
-    requestHostedSessionInteraction,
-    supportsHostedSessionInteraction,
-    type HostedSession,
-} from "@runwield/session-runtime/host";
+import { requestHostedSessionInteraction, supportsHostedSessionInteraction } from "../interaction-broker.ts";
+import type { HostedSession } from "../hosted-session.ts";
 import { syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
 import { formatPlanDeviationForPrompt, type PlanDeviation } from "@runwield/plans/format";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -23,7 +20,7 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/s
 const planDeviation = toolRegistry.get("record_plan_deviation");
 const { definition } = planDeviation;
 
-export type PlanDeviationDetails =
+type PlanDeviationDetails =
     | { decision: "inactive"; reason: "plan_execution_inactive" | "missing_execution_context" }
     | { decision: "canceled"; reason: "deviation_confirmation_canceled" }
     | { decision: "unsupported"; reason: "plan_deviation_confirmation_unavailable" }

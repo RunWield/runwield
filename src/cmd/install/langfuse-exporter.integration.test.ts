@@ -8,7 +8,7 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 
 import { runInstallCommand } from "./index.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { buildAgentSession } from "../../shared/session/session.ts";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import {
     listInstalledMetricsExporters,
     readMetricsExporterDeclaration,

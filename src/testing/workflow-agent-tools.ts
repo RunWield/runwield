@@ -1,7 +1,7 @@
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type ToolCall, validateToolArguments } from "@earendil-works/pi-ai";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
-import { createTaskCompletedTool } from "../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 
 export type WorkflowTestToolCall = {

@@ -1662,13 +1662,13 @@ test("Workflow checkout worker entries stay independent of Session Runtime error
     );
 });
 
-test("the native Epic gate permits the deferred builder bridge while worker and browser checks reject it", async (context) => {
+test("the native Epic gate reaches the package builder while worker and browser checks reject it", async (context) => {
     const runtime = "packages/session-runtime";
     const host = `${runtime}/runtime/epic-gate.ts`;
     const reviewer = `${runtime}/validation-reviewer.ts`;
     const turns = `${runtime}/native-agent-turns.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const builder = "src/shared/session/session.ts";
+    const builder = `${runtime}/native-session.ts`;
     const browser = "src/ui/workspace/browser/epic.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -1676,28 +1676,32 @@ test("the native Epic gate permits the deferred builder bridge while worker and 
             exports: {
                 "./epic-gate": "./runtime/epic-gate.ts",
                 "./host/native-agent-turns": "./native-agent-turns.ts",
+                "./host/native-session": "./native-session.ts",
             },
         }),
-        [host]: 'import "../validation-reviewer.ts";',
+        [host]: 'import "../validation-reviewer.ts"; import type { Builder } from "@runwield/session-runtime/host/native-session";',
         [reviewer]: 'import "@runwield/session-runtime/host/native-agent-turns";',
-        [turns]: 'function load() { return import("../../src/shared/session/session.ts"); }',
+        [turns]: 'function load() { return import("@runwield/session-runtime/host/native-session"); }',
         [worker]: 'import "../runtime/epic-gate.ts";',
-        [builder]: "export {};",
+        [builder]: "export type Builder = string;",
         [browser]: 'import "@runwield/session-runtime/epic-gate";',
     });
     const diagnostics = lintRepository();
     assert.deepEqual(
         diagnostics.filter(({ message }) => message.includes("depends on root src/")),
+        [],
+    );
+    const builderPath = [worker, host, reviewer, turns, builder].map(normalize).join(" -> ");
+    assert(diagnostics.some(({ message }) => message.includes(`native Session composition: ${builderPath}`)));
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser),
         [
             {
-                file: turns,
+                file: browser,
                 line: 1,
-                message: `@runwield/session-runtime depends on root src/: ${[worker, host, reviewer, turns, builder].map(normalize).join(" -> ")}.`,
+                message: "Epic delivery evidence and live gate composition are available only to native hosts.",
             },
         ],
-    );
-    assert(
-        diagnostics.some(({ file, message }) => file === browser && message.includes("available only to native hosts")),
     );
 });
 
@@ -1707,7 +1711,9 @@ test("Epic gate policy and native composition preserve their package boundaries"
     const host = "packages/session-runtime/runtime/epic-gate.ts";
     const turns = "packages/session-runtime/native-agent-turns.ts";
     const support = "packages/session-runtime/native-pi-prompt.ts";
-    const builder = "src/shared/session/session.ts";
+    const builder = "packages/session-runtime/native-session.ts";
+    const retiredBuilder = "src/shared/session/session.ts";
+    const nativeSession = "@runwield/session-runtime/host/native-session";
     const app = "src/legacy.ts";
     const browser = "src/ui/workspace/browser/epic.ts";
     const { lintRepository } = await makeRepository(context, {
@@ -1724,24 +1730,29 @@ test("Epic gate policy and native composition preserve their package boundaries"
             exports: {
                 "./epic-gate": "./runtime/epic-gate.ts",
                 "./host/native-agent-turns": "./native-agent-turns.ts",
+                "./host/native-session": "./native-session.ts",
             },
         }),
         [delivery]: "export {};",
         [integration]: 'import "@runwield/plans/checkout-epic-delivery"; import "@runwield/session-runtime/epic-gate";',
-        [host]: 'import "@runwield/session-runtime/host/native-agent-turns"; void import("../../../src/legacy.ts");',
+        [host]: 'import "@runwield/session-runtime/host/native-agent-turns"; void import("../../../src/legacy.ts");\nimport type { Builder } from "../native-session.ts";',
         [turns]:
             'import "./native-pi-prompt.ts";\nfunction load() { return import("../../src/shared/session/session.ts"); }\nimport "../../src/shared/session/session.ts";',
         [support]: 'void import("../../src/shared/session/session.ts");',
         [app]: "export {};",
-        [builder]: "export {};",
+        [builder]: "export type Builder = string;",
+        [retiredBuilder]: "export {};",
         [browser]:
             'import "@runwield/plans/checkout-epic-delivery";\nimport "@runwield/session-runtime/epic-gate";\nimport "@runwield/workflow/epic-integration";',
     });
     const diagnostics = lintRepository();
     assert(diagnostics.some(({ message }) => message.includes(`Session Runtime: ${integration} -> ${host}`)));
     assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${app}`)));
-    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${builder}`)));
-    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${support} -> ${builder}`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${retiredBuilder}`)));
+    assert(
+        diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${support} -> ${retiredBuilder}`)),
+    );
+    assert(diagnostics.some(({ file, message }) => file === host && message === `Import from ${nativeSession}.`));
     assert.deepEqual(
         diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
         [1, 2, 3],
@@ -2225,53 +2236,83 @@ test("native interviews stay behind the Session host entry", async (context) => 
     assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(entry)}`)));
 });
 
-test("native Agent turn callers use the host entry and the builder import stays lazy", async (context) => {
+test("native Session callers use public host entries and invocation keeps composition lazy", async (context) => {
     const runtime = "packages/session-runtime";
     const entry = `${runtime}/native-agent-turns.ts`;
+    const composition = `${runtime}/native-session.ts`;
+    const tool = `${runtime}/native-tools/see-image.ts`;
     const specifier = "@runwield/session-runtime/host/native-agent-turns";
-    const builder = "src/shared/session/session.ts";
-    const loader = 'function load() { return import("../../src/shared/session/session.ts"); }';
-    const invalidBuilder = "Native Agent turns may use one dynamic import of the application Session builders.";
+    const nativeSession = "@runwield/session-runtime/host/native-session";
+    const nativeTool = "@runwield/session-runtime/host/native-tools/see-image";
+    const loader = `function load() { return import("${nativeSession}"); }`;
     const host = "src/native-caller.ts";
     const internal = `${runtime}/internal.ts`;
     const browser = "src/ui/workspace/browser/agent.ts";
+    const worker = `${runtime}/remote/worker.ts`;
     const { lint, lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
-            exports: { "./host/native-agent-turns": "./native-agent-turns.ts" },
+            exports: {
+                "./host/native-agent-turns": "./native-agent-turns.ts",
+                "./host/native-session": "./native-session.ts",
+                "./host/native-tools/see-image": "./native-tools/see-image.ts",
+            },
         }),
         [entry]: loader,
-        [builder]: "export {};",
-        [host]: `import "${specifier}";\nimport "../${entry}";`,
-        [internal]: `await import("${specifier}");\nawait import("./native-agent-turns.ts");`,
-        [browser]: `import "${specifier}";`,
+        [composition]: 'import "./native-tools/see-image.ts";',
+        [tool]: "export {};",
+        [host]: `import "${specifier}";
+import "../${entry}";
+import "./shared/session/session.ts";
+import "../${composition}";`,
+        [internal]: `await import("${specifier}");
+await import("./native-agent-turns.ts");`,
+        [browser]: `import "${specifier}";
+import "${nativeSession}";
+import "${nativeTool}";`,
+        [worker]: `import "${nativeSession}";`,
     });
 
-    assert.deepEqual(lintRepository(), [
-        { file: host, line: 2, message: `Import from ${specifier}.` },
-        { file: internal, line: 2, message: `Import from ${specifier}.` },
-        { file: browser, line: 1, message: "Native Agent turns are available only to native Session hosts." },
-    ]);
-
-    const invalidImports = [
-        'import "../../src/shared/session/session.ts";',
-        'void import("../../src/shared/session/session.ts");',
-        loader,
-        'function duplicate() { return import("../../src/shared/session/session.ts"); }',
-        'type App = typeof import("../../src/shared/session/session.ts");',
-        'require("../../src/shared/session/session.ts");',
-        'export * from "../../src/shared/session/session.ts";',
-    ].join("\n");
+    const diagnostics = lintRepository();
     assert.deepEqual(
-        lint(invalidImports, entry).filter(({ message }) => message === invalidBuilder),
-        [1, 2, 4, 5, 6, 7].map((line) => ({ file: entry, line, message: invalidBuilder })),
+        diagnostics.filter(({ file }) => file === host || file === internal || file === browser),
+        [
+            { file: host, line: 2, message: `Import from ${specifier}.` },
+            { file: host, line: 3, message: `Import from ${nativeSession}.` },
+            { file: host, line: 4, message: `Import from ${nativeSession}.` },
+            { file: internal, line: 2, message: `Import from ${specifier}.` },
+            { file: browser, line: 1, message: "Native Agent turns are available only to native Session hosts." },
+            {
+                file: browser,
+                line: 2,
+                message: "Native Session composition is available only to native Session hosts.",
+            },
+            {
+                file: browser,
+                line: 3,
+                message: "Native Session composition is available only to native Session hosts.",
+            },
+        ],
     );
+    assert(diagnostics.some(({ message }) => message.includes(`${normalize(worker)} -> ${normalize(composition)}`)));
+    for (const source of [
+        `import "${nativeSession}";`,
+        'function load() { return import("./native-session.ts"); }',
+        `function load() { return import("${nativeTool}"); }`,
+    ]) {
+        assert(
+            lint(source, entry).some(
+                ({ message }) => message === "Native Agent turns load Session composition on invocation.",
+            ),
+        );
+    }
     assert.deepEqual(
-        lint('function load() { return import("../../src/shared/session/../session/session.ts"); }', entry),
-        [{ file: entry, line: 1, message: invalidBuilder }],
-    );
-    assert.deepEqual(
-        lint(`${loader}\nload();\nconst builders = load();`, entry),
+        lint(
+            `${loader}
+load();
+const builders = load();`,
+            entry,
+        ),
         [2, 3].map((line) => ({
             file: entry,
             line,
@@ -2287,23 +2328,31 @@ test("native prompt and backend module graphs cannot reach application code", as
     const backend = `${runtime}/execution-backend.ts`;
     const helper = `${runtime}/backend-helper.ts`;
     const app = "src/native-helper.ts";
-    const builder = "src/shared/session/session.ts";
+    const builder = `${runtime}/native-session.ts`;
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
-            exports: { "./host/native-agent-turns": "./native-agent-turns.ts" },
+            exports: {
+                "./host/native-agent-turns": "./native-agent-turns.ts",
+                "./host/native-session": "./native-session.ts",
+            },
         }),
         [entry]:
-            'function load() { return import("../../src/shared/session/session.ts"); } export type Native = string;',
+            'function load() { return import("@runwield/session-runtime/host/native-session"); } export type Native = string;',
         [prompt]: 'export type Prompt = import("../../src/native-helper.ts").Native;',
         [backend]: 'export type { Backend } from "./backend-helper.ts";',
         [helper]:
             'export type Backend = import("../../src/native-helper.ts").Native; export type { Native } from "@runwield/session-runtime/host/native-agent-turns";',
         [app]: "export type Native = string;",
-        [builder]: "export {};",
+        [builder]: 'export type Native = import("../../src/native-helper.ts").Native;',
     });
 
     assert.deepEqual(lintRepository(), [
+        {
+            file: builder,
+            line: 1,
+            message: `@runwield/session-runtime depends on root src/: ${normalize(builder)} -> ${normalize(app)}.`,
+        },
         {
             file: prompt,
             line: 1,
@@ -2315,9 +2364,47 @@ test("native prompt and backend module graphs cannot reach application code", as
             message: `@runwield/session-runtime depends on root src/: ${normalize(backend)} -> ${normalize(helper)} -> ${normalize(app)}.`,
         },
         {
-            file: entry,
+            file: builder,
             line: 1,
-            message: `@runwield/session-runtime depends on root src/: ${normalize(backend)} -> ${normalize(helper)} -> ${normalize(entry)} -> ${normalize(builder)}.`,
+            message: `@runwield/session-runtime depends on root src/: ${normalize(backend)} -> ${normalize(helper)} -> ${normalize(entry)} -> ${normalize(builder)} -> ${normalize(app)}.`,
         },
     ]);
+});
+
+test("native Session composition can reference host types without skipping executable or indirect host imports", async (context) => {
+    const runtime = "packages/session-runtime";
+    const composition = `${runtime}/native-session.ts`;
+    const hosted = `${runtime}/hosted-session.ts`;
+    const host = `${runtime}/host.ts`;
+    const executableTool = `${runtime}/native-tools/executable.ts`;
+    const indirectTool = `${runtime}/native-tools/indirect.ts`;
+    const app = "src/legacy.ts";
+    const indirectApp = "src/indirect-legacy.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: { "./host/native-session": "./native-session.ts", "./host": "./host.ts" },
+        }),
+        [composition]:
+            'import type { HostedSession } from "./hosted-session.ts"; export type BuilderHost = HostedSession;',
+        [hosted]: 'import "../../src/legacy.ts"; export class HostedSession {}',
+        [host]: 'export { HostedSession } from "./hosted-session.ts"; import "../../src/indirect-legacy.ts";',
+        [executableTool]: 'import { HostedSession } from "../hosted-session.ts"; new HostedSession();',
+        [indirectTool]: 'import type { HostedSession } from "../host.ts"; export type ToolHost = HostedSession;',
+        [app]: "export {};",
+        [indirectApp]: "export {};",
+    });
+
+    const diagnostics = lintRepository();
+    assert(!diagnostics.some(({ message }) => message.includes(`${normalize(composition)} ->`)));
+    assert(
+        diagnostics.some(({ message }) =>
+            message.includes(`${normalize(executableTool)} -> ${normalize(hosted)} -> ${normalize(app)}`),
+        ),
+    );
+    assert(
+        diagnostics.some(({ message }) =>
+            message.includes(`${normalize(indirectTool)} -> ${normalize(host)} -> ${normalize(indirectApp)}`),
+        ),
+    );
 });

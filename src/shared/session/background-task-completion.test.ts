@@ -11,7 +11,7 @@ import {
 } from "@runwield/session-runtime/services";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
-import { createTaskCompletedTool } from "../../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { createValidationSessionPort } from "../workflow/validation-session-adapter.ts";

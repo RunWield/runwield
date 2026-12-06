@@ -11,7 +11,7 @@ import { createGitPort } from "@runwield/project-runtime/git-port";
 import { git } from "../shared/git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { ensureRootAgentSession } from "../shared/session/session.ts";
+import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { findById } from "@runwield/project-runtime/test-fixtures";
 import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";

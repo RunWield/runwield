@@ -1,8 +1,8 @@
 import { prepareRequestDispatch } from "@runwield/session-runtime/request-attempts";
-import { createTaskCompletedTool } from "../../../../tools/task-completed.ts";
+import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { createPairCheckpointTool } from "@runwield/session-runtime/host/pair-checkpoint";
 import { agentRegistry } from "@runwield/agents";
-import { composeClaudeCliBridgedTools } from "../../session.ts";
+import { composeClaudeCliBridgedTools } from "@runwield/session-runtime/host/native-session";
 import { workflowEvents } from "@runwield/workflow/events";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import { defineTool, SessionManager, type ToolDefinition } from "@earendil-works
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
 import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types";
-import { createMultiFileEditTool } from "../../../../tools/multi_file_edit.ts";
+import { createMultiFileEditTool } from "@runwield/session-runtime/host/native-tools/multi-file-edit";
 import type { RuntimeEventDraft } from "@runwield/session-runtime/events";
 import { HostedSession } from "@runwield/session-runtime/host";
 

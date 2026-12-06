@@ -2,14 +2,6 @@
  * Plan storage operations. Persistence, source selection, locks and revisions
  * belong to this module; callers supply intent and observe returned revisions.
  */
-export {
-    operatePlanFile,
-    savePlanFileBatch,
-    resolvePlanFileTarget,
-    isCanonicalPlanMarkdownPath,
-    type PlanFileCommand,
-    type PlanFileResult,
-} from "./agent-files.ts";
 export { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "./imports.ts";
 export {
     onboardExternalPlan,

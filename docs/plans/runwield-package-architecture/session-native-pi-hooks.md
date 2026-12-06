@@ -54,7 +54,7 @@ executables at the worker entry in Session Runtime. The Workspace browser and ma
 entry points. The build includes the Codemode worker separately from the Session hook modules.
 
 [Host entry](../../../packages/session-runtime/native-pi-hooks.ts) ·
-[Application Agent assembly](../../../src/shared/session/session.ts) ·
+[Native Agent assembly](../../../packages/session-runtime/native-session.ts) ·
 [Workflow checkout progress](../../../packages/workflow/checkout-progress.ts) ·
 [Bun asset adapter](../../../scripts/compile-bun.ts) ·
 [Packaged Codemode smoke](../../../src/cmd/package-smoke/codemode.ts)

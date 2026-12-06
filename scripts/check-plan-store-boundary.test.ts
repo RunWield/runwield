@@ -92,12 +92,12 @@ test("only named checkout write adapters can import their assigned write operati
     const entry = "@runwield/plans/checkout-plan-writes";
     for (const [file, source] of [
         ["packages/plans/checkout-lifecycle-events.ts", `import { updatePlanFrontMatter } from "${entry}";`],
-        ["src/plan-store/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
+        ["packages/plans/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 0, source);
     }
     for (const [file, source] of [
-        ["src/plan-store/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
+        ["packages/plans/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
         ["src/ui/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
         ["src/plan-store/index.ts", `export { updatePlanFrontMatter } from "${entry}";`],
         ["packages/plans/checkout-lifecycle-events.ts", `await import("${entry}");`],
@@ -425,7 +425,7 @@ test("only the designated Plan document adapters can import the canonical docume
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
     for (const file of [
-        "src/plan-store/agent-files.ts",
+        "packages/plans/agent-files.ts",
         "src/plan-store/registered-documents.ts",
         "packages/plans/checkout-plan-documents.ts",
         "packages/plans/checkout-plan-updates.ts",

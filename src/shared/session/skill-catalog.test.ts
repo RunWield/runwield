@@ -8,7 +8,7 @@ import { fauxAssistantMessage, fauxText, getCurrentSystemPrompt, type Transcript
 import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { buildAgentSession } from "./session.ts";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { expandSkillCommand, listSkills } from "@runwield/session-runtime/native-commands";
 import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
 import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";

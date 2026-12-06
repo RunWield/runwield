@@ -7,7 +7,7 @@ affectedPaths:
     - "src/plan-store/index.ts"
     - "src/plan-store/documents.ts"
     - "src/plan-store/workflows.ts"
-    - "src/plan-store/agent-files.ts"
+    - "packages/plans/agent-files.ts"
     - "src/plan-store/managed.ts"
     - "src/shared/project-runtime-home.ts"
     - "src/agent-definitions/guide.md"

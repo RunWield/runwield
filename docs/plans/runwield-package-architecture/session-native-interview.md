@@ -26,6 +26,6 @@ The browser uses the existing [interaction contract](../../../packages/session-r
 bridge and worker for managed SSH Session saves remain independent of the interview binding.
 
 [Native binding](../../../packages/session-runtime/user-interview-tool.ts) ·
-[Agent tool setup](../../../src/shared/session/session.ts) ·
+[Agent tool setup](../../../packages/session-runtime/native-session.ts) ·
 [Tools registry](../../../packages/tools/registry.ts) ·
 [ACP interview requirements](../../prd/runwield-acp-protocol-prd.md#protocol-negotiation-and-interactions)

@@ -5,7 +5,8 @@
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
+import { emitSystemStatus } from "../event-publication.ts";
+import type { HostedSession } from "../hosted-session.ts";
 import { toolRegistry, type TriageOutcome } from "@runwield/tools";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";

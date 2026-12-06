@@ -1,5 +1,4 @@
-import { operatePlanFile, resolvePlanFileTarget } from "../plan-store/index.ts";
-export { isCanonicalPlanMarkdownPath } from "../plan-store/index.ts";
+import { operatePlanFile, resolvePlanFileTarget } from "@runwield/plans/agent-files";
 
 /** Result shape the wrapper returns for both its own guards and the wrapped tool. */
 interface PlanSafeToolResult {

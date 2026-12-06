@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, defineTool, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
-import { buildAgentSession } from "./session.ts";
+import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../mcp/integration-fixture.ts";

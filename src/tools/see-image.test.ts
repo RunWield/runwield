@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
-import { createSeeImageTool } from "./see-image.ts";
+import { createSeeImageTool } from "@runwield/session-runtime/host/native-tools/see-image";
 
 import { fauxAssistantMessage, fauxText, fauxThinking } from "@earendil-works/pi-ai";
 import { registerBuiltInApiProviders, registerFauxProvider } from "@earendil-works/pi-ai/compat";
