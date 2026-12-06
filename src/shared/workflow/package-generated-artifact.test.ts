@@ -1,9 +1,9 @@
 import { test } from "node:test";
-import { strictEqual, deepStrictEqual, rejects } from "node:assert/strict";
+import { strictEqual, deepStrictEqual, ok, rejects } from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
-import { withLocalPlanWorkflow } from "../../plan-store/index.ts";
+import { recordIntegrationNotes, withLocalPlanWorkflow } from "../../plan-store/index.ts";
 import {
     assertPackageWorkflowInput,
     recoverGeneratedManualQaArtifact,
@@ -35,6 +35,32 @@ test("generated checklist retains reviewed input and rejects later document edit
         strictEqual(await readFile(path, "utf8"), text);
         await writeFile(path, "# User changed this checklist\n");
         await rejects(() => recoverGeneratedManualQaArtifact("child"), /document changed/);
+        await rejects(() => assertPackageWorkflowInput("child", input), /documents changed/);
+    });
+});
+
+test("child review Integration Notes in the Epic keep the reviewed input publishable", async () => {
+    const root = await makeValidationProjectRoot("epic", { classification: "PROJECT", status: "draft" });
+    await makeValidationProjectRoot(
+        "child",
+        { classification: "PLANNED_CHANGE", status: "reviewed", parentPlan: "epic" },
+        "# Child",
+        root,
+    );
+    const { input, parent } = await withLocalPlanWorkflow(root, "child", async () => ({
+        input: (await selectedPackage("child")).metadata.workflow!.attempt!.input,
+        parent: await selectedPackage("epic"),
+    }));
+    const note = { check: "Strict must remove the Transition drop-in", where: "install-k8s/ssh/" };
+    const written = await withLocalPlanWorkflow(root, "epic", () =>
+        recordIntegrationNotes(root, "epic", "child", [note]),
+    );
+    strictEqual(written, "docs/plans/epic.md");
+    const epicContext = await readFile(join(parent.path, "context.md"), "utf8");
+    ok(epicContext.includes(note.check));
+    await withLocalPlanWorkflow(root, "child", async () => {
+        await assertPackageWorkflowInput("child", input);
+        await writeFile(join(parent.path, "context.md"), `${epicContext}\nUser changed the Epic.\n`);
         await rejects(() => assertPackageWorkflowInput("child", input), /documents changed/);
     });
 });

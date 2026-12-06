@@ -24,33 +24,13 @@ import type { ReviewIntegrationNote } from "../tools/review-complete.ts";
 import { isEpicPlan } from "../shared/project-plan.ts";
 import { readPlanDeviations, formatPlanDeviationForPrompt } from "../shared/plan-deviations.ts";
 import { SharedPlanLockError } from "../shared/collaboration/lock.ts";
+import { withEpicChildBlock } from "./epic-projection.ts";
 
 /** The Epic a child belongs to, and the request section that describes it. */
 export interface EpicReviewContext {
     epicPlanName: string;
     section: string;
 }
-
-interface ChildBlockSection {
-    heading: string;
-    parentHeading: string;
-    intro: string;
-    markerKind: string;
-}
-
-const NOTES_SECTION: ChildBlockSection = {
-    heading: "### Integration Notes",
-    parentHeading: "## Verification Plan",
-    intro: "Left by the reviewers of individual children for the integration review. These are places to look, not requirements.",
-    markerKind: "integration-notes",
-};
-
-const DEVIATIONS_SECTION: ChildBlockSection = {
-    heading: "### Child Plan Deviations",
-    parentHeading: "## Objective",
-    intro: "User-confirmed replacements from child Plans. Each child Plan remains the authority for its deviations.",
-    markerKind: "child-plan-deviations",
-};
 
 function hasEpicBranch(attrs: Partial<PlanFrontMatter>): boolean {
     return (
@@ -124,60 +104,11 @@ export async function loadEpicReviewContext(
     };
 }
 
-function childMarker(section: ChildBlockSection, kind: "start" | "end", childPlanName: string): string {
-    return `<!-- runwield:${section.markerKind}:${kind} child="${childPlanName.replaceAll('"', "&quot;")}" -->`;
-}
-
-/** Replace one child's block without changing other children or user-owned text. */
-function withChildBlock(markdown: string, section: ChildBlockSection, childPlanName: string, lines: string[]): string {
-    const start = childMarker(section, "start", childPlanName);
-    const end = childMarker(section, "end", childPlanName);
-    const block = lines.length ? [start, `**${childPlanName}**`, "", ...lines, end].join("\n") : "";
-    const startIndex = markdown.indexOf(start);
-    const endIndex = markdown.indexOf(end);
-    if (startIndex >= 0 && endIndex > startIndex) {
-        return markdown.slice(0, startIndex) + block + markdown.slice(endIndex + end.length);
-    }
-    if (!block) return markdown;
-
-    const bodyLines = markdown.replace(/\s+$/, "").split("\n");
-    const headingIndex = bodyLines.findIndex((line) => line.trim() === section.heading);
-    if (headingIndex >= 0) {
-        let managedEnd: string | null = null;
-        const after = bodyLines.slice(headingIndex + 1).findIndex((line) => {
-            if (managedEnd) {
-                if (line === managedEnd) managedEnd = null;
-                return false;
-            }
-            if (line.startsWith(`<!-- runwield:${section.markerKind}:start child="`)) {
-                managedEnd = line.replace(":start child=", ":end child=");
-                return false;
-            }
-            return /^#{2,3}\s/.test(line);
-        });
-        const insertAt = after < 0 ? bodyLines.length : headingIndex + 1 + after;
-        const before = bodyLines.slice(0, insertAt).join("\n").replace(/\s+$/, "");
-        const rest = bodyLines.slice(insertAt).join("\n");
-        return `${before}\n\n${block}\n${rest ? `\n${rest}\n` : ""}`;
-    }
-
-    const parentIndex = bodyLines.findIndex(
-        (line) => line.trim().toLowerCase() === section.parentHeading.toLowerCase(),
-    );
-    const content = `${section.heading}\n\n${section.intro}\n\n${block}`;
-    if (parentIndex < 0) return `${bodyLines.join("\n")}\n\n${content}\n`;
-    const after = bodyLines.slice(parentIndex + 1).findIndex((line) => /^##\s/.test(line));
-    const insertAt = after < 0 ? bodyLines.length : parentIndex + 1 + after;
-    const before = bodyLines.slice(0, insertAt).join("\n").replace(/\s+$/, "");
-    const rest = bodyLines.slice(insertAt).join("\n");
-    return `${before}\n\n${content}\n${rest ? `\n${rest}\n` : ""}`;
-}
-
 /** Place one child's notes in the Epic's managed Verification Plan subsection. */
 export function withIntegrationNotes(markdown: string, childPlanName: string, notes: ReviewIntegrationNote[]): string {
-    return withChildBlock(
+    return withEpicChildBlock(
         markdown,
-        NOTES_SECTION,
+        "integration-notes",
         childPlanName,
         notes.map((note) => `- ${note.check}${note.where ? ` (${note.where})` : ""}`),
     );
@@ -193,9 +124,9 @@ export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPla
     if (!isEpicPlan(epic.attrs)) return null;
     if (managedPlanStoreActive())
         return await projectManagedEpic(checkoutRoot, epicPlanName, childPlanName, "deviations");
-    const next = withChildBlock(
+    const next = withEpicChildBlock(
         epic.markdown,
-        DEVIATIONS_SECTION,
+        "child-plan-deviations",
         childPlanName,
         readPlanDeviations(child?.attrs.planDeviations).map((entry, index) =>
             formatPlanDeviationForPrompt(entry, index + 1),

@@ -12,6 +12,7 @@ import { currentRetainedCheckoutSource } from "./retained-source.ts";
 import { withWorkRecordOwner, withoutWorkRecordOwner } from "../shared/work-records/owner.ts";
 import { resolvePrimaryCheckoutRoot } from "../shared/project-checkout.ts";
 import { journalPackageMetadataWrite } from "./transitions.ts";
+import { differsOnlyByEpicProjections } from "./epic-projection.ts";
 /** Explicit internal package authority. A scope propagates an admitted source through existing workflow owners. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -440,17 +441,12 @@ export async function assertPackageWorkflowInput(
                     doc.hash === artifact.hash
                 )
                     return false;
-                return (
-                    !before ||
-                    (before.hash !== doc.hash &&
-                        (!equivalent ||
-                            !equivalent(
-                                new TextDecoder().decode(before.bytes),
-                                new TextDecoder().decode(doc.bytes),
-                                doc.name,
-                                plan.metadata.planId,
-                            )))
-                );
+                if (!before) return true;
+                if (before.hash === doc.hash) return false;
+                const retainedText = new TextDecoder().decode(before.bytes);
+                const liveText = new TextDecoder().decode(doc.bytes);
+                if (doc.name === "context.md" && differsOnlyByEpicProjections(retainedText, liveText)) return false;
+                return !equivalent || !equivalent(retainedText, liveText, doc.name, plan.metadata.planId);
             })
         )
             throw new Error("Required Plan documents changed; review the current input.");
