@@ -15,6 +15,8 @@ import {
     savePlanPackageDocument,
 } from "@runwield/plans/package-storage";
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
+import { listLocalArchivedPlans } from "@runwield/plans/project-plan-catalog";
+import { withPackageProject } from "@runwield/plans/project-workflow-scope";
 import { git } from "./shared/git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { addEntry, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";
@@ -645,6 +647,38 @@ for (const foreignId of [false, true])
             await f.cleanup();
         }
     });
+
+test("an archived import stays listed after its validated execution Plan document is gone", async () => {
+    const f = await execution();
+    try {
+        await updateEntry(f.root, "attempt", { status: "validated" });
+        const source = await write(
+            f.root,
+            "archived/active",
+            markdown("# Archived Plan\n", "archivedAt: '2026-01-01'\n").replace(
+                "status: implemented",
+                "status: verified",
+            ),
+        );
+        const result = await importPlanPackages(f.identity, source);
+        equal(result.kind, "committed", JSON.stringify(result));
+        // Finalization archived the execution copy, so the original checkout
+        // no longer has an active Plan document under the recorded name.
+        await fs.rm(f.source);
+        await fs.mkdir(join(f.path, "docs/plans/archived"), { recursive: true });
+        await fs.rename(join(f.path, "docs/plans/active.md"), join(f.path, "docs/plans/archived/active.md"));
+
+        const listed = await withPackageProject(f.root, f.identity, () => listLocalArchivedPlans(f.root));
+
+        const saved = await read(f.identity, "active-plan");
+        deepEqual(
+            listed.map((plan) => [plan.name, plan.attrs.status]),
+            [["active", saved.metadata.definition.status]],
+        );
+    } finally {
+        await f.cleanup();
+    }
+});
 
 test("an archived Plan keeps verified publication evidence after its execution checkout is gone", async () => {
     const f = await execution();

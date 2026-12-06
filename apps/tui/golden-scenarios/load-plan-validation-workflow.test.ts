@@ -4,6 +4,7 @@ import {
     loadPlanContinueUsesExecutionPlanAuthorityScenario,
     loadPlanImplementedFollowUpRepaintsScenario,
     loadPlanResetReviewArchiveScenario,
+    loadPlanValidateAfterLostCiRepairScenario,
     loadPlanValidateWithoutCustomChecksScenario,
 } from "./load-plan-workflow.ts";
 
@@ -12,6 +13,7 @@ const scenarios = {
     loadPlanResetReviewArchiveScenario,
     loadPlanContinueUsesExecutionPlanAuthorityScenario,
     loadPlanValidateWithoutCustomChecksScenario,
+    loadPlanValidateAfterLostCiRepairScenario,
 };
 
 for (const [exportName, scenario] of Object.entries(scenarios)) {
