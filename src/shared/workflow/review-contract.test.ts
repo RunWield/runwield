@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../testing/assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { makeToolProjectFixture } from "../../testing/workflow-metrics-fixture.ts";
-import { createReviewCompletedTool } from "../../tools/review-complete.ts";
+import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { hostedValidationAgents, sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import {

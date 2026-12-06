@@ -1060,7 +1060,7 @@ ${outcome.feedback || ""}`,
             }
             planContent = plan.markdown;
             triageMeta = plan.attrs;
-            const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../../../src/shared/workflow/validation.ts");
+            const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../validation-reviewer.ts");
             const { runWorkflowValidationToStableBoundary } =
                 await import("../../../src/shared/workflow/validation.ts");
             const { createGitPort } = await import("@runwield/project-runtime/git-port");

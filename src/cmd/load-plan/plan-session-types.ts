@@ -16,7 +16,7 @@ import type {
     RuntimeValidationOptions,
 } from "@runwield/session-runtime/services";
 import type { PlanActionRequest, PlanActionResult } from "@runwield/workflow/plan-actions";
-import type { EpicIntegrationGateResult } from "../../shared/workflow/epic-integration.ts";
+import type { EpicIntegrationGateResult } from "@runwield/workflow/epic-integration";
 
 /** Options accepted when switching the active agent. */
 export interface SwitchAgentOptions {

@@ -1662,6 +1662,92 @@ test("Workflow checkout worker entries stay independent of Session Runtime error
     );
 });
 
+test("the native Epic gate permits the deferred builder bridge while worker and browser checks reject it", async (context) => {
+    const runtime = "packages/session-runtime";
+    const host = `${runtime}/runtime/epic-gate.ts`;
+    const reviewer = `${runtime}/validation-reviewer.ts`;
+    const turns = `${runtime}/native-agent-turns.ts`;
+    const worker = `${runtime}/remote/session-save-worker.ts`;
+    const builder = "src/shared/session/session.ts";
+    const browser = "src/ui/workspace/browser/epic.ts";
+    const { lintRepository } = await makeRepository(context, {
+        [`${runtime}/package.json`]: JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./epic-gate": "./runtime/epic-gate.ts",
+                "./host/native-agent-turns": "./native-agent-turns.ts",
+            },
+        }),
+        [host]: 'import "../validation-reviewer.ts";',
+        [reviewer]: 'import "@runwield/session-runtime/host/native-agent-turns";',
+        [turns]: 'function load() { return import("../../src/shared/session/session.ts"); }',
+        [worker]: 'import "../runtime/epic-gate.ts";',
+        [builder]: "export {};",
+        [browser]: 'import "@runwield/session-runtime/epic-gate";',
+    });
+    const diagnostics = lintRepository();
+    assert.deepEqual(
+        diagnostics.filter(({ message }) => message.includes("depends on root src/")),
+        [
+            {
+                file: turns,
+                line: 1,
+                message: `@runwield/session-runtime depends on root src/: ${[worker, host, reviewer, turns, builder].map(normalize).join(" -> ")}.`,
+            },
+        ],
+    );
+    assert(
+        diagnostics.some(({ file, message }) => file === browser && message.includes("available only to native hosts")),
+    );
+});
+
+test("Epic gate policy and native composition preserve their package boundaries", async (context) => {
+    const integration = "packages/workflow/epic-integration.ts";
+    const delivery = "packages/plans/checkout-epic-delivery.ts";
+    const host = "packages/session-runtime/runtime/epic-gate.ts";
+    const turns = "packages/session-runtime/native-agent-turns.ts";
+    const support = "packages/session-runtime/native-pi-prompt.ts";
+    const builder = "src/shared/session/session.ts";
+    const app = "src/legacy.ts";
+    const browser = "src/ui/workspace/browser/epic.ts";
+    const { lintRepository } = await makeRepository(context, {
+        "packages/workflow/package.json": JSON.stringify({
+            name: "@runwield/workflow",
+            exports: { "./epic-integration": "./epic-integration.ts" },
+        }),
+        "packages/plans/package.json": JSON.stringify({
+            name: "@runwield/plans",
+            exports: { "./checkout-epic-delivery": "./checkout-epic-delivery.ts" },
+        }),
+        "packages/session-runtime/package.json": JSON.stringify({
+            name: "@runwield/session-runtime",
+            exports: {
+                "./epic-gate": "./runtime/epic-gate.ts",
+                "./host/native-agent-turns": "./native-agent-turns.ts",
+            },
+        }),
+        [delivery]: "export {};",
+        [integration]: 'import "@runwield/plans/checkout-epic-delivery"; import "@runwield/session-runtime/epic-gate";',
+        [host]: 'import "@runwield/session-runtime/host/native-agent-turns"; void import("../../../src/legacy.ts");',
+        [turns]:
+            'import "./native-pi-prompt.ts";\nfunction load() { return import("../../src/shared/session/session.ts"); }\nimport "../../src/shared/session/session.ts";',
+        [support]: 'void import("../../src/shared/session/session.ts");',
+        [app]: "export {};",
+        [builder]: "export {};",
+        [browser]:
+            'import "@runwield/plans/checkout-epic-delivery";\nimport "@runwield/session-runtime/epic-gate";\nimport "@runwield/workflow/epic-integration";',
+    });
+    const diagnostics = lintRepository();
+    assert(diagnostics.some(({ message }) => message.includes(`Session Runtime: ${integration} -> ${host}`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${app}`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${builder}`)));
+    assert(diagnostics.some(({ message }) => message.includes(`${host} -> ${turns} -> ${support} -> ${builder}`)));
+    assert.deepEqual(
+        diagnostics.filter(({ file }) => file === browser).map(({ line }) => line),
+        [1, 2, 3],
+    );
+});
+
 test("Workflow validation execution resolution stays in native hosts and independent of the application and Session Runtime", async (context) => {
     const entry = "@runwield/workflow/validation-execution-context";
     const resolver = "packages/workflow/validation-execution-context.ts";

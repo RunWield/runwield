@@ -99,9 +99,10 @@ The native turn entry loads the application builders when an isolated invocation
 a backend. Those builders still select the backend and bind eligible application tools. The Guide keeps its
 existing entry through `@runwield/session-runtime/services`. The boundary check permits one deferred import of
 the application Session builders, restricts the turn entry to declared imports, re-exports, functions, and types,
-and checks the remaining dependency graph for access to application code. A cold subprocess test checks that
-loading the host entry alone leaves the application builders unloaded. The root's installation and Workflow handler
-stay in the application.
+and checks the remaining dependency graph for access to application code. The boundary check also follows every
+runtime dependency of the native Epic gate and omits that one edge until Session Runtime owns the builders.
+A cold subprocess test checks that loading the host entry alone leaves the application builders unloaded. The
+root's installation and Workflow handler stay in the application.
 [Native turn entry](../../../packages/session-runtime/native-agent-turns.ts) ·
 [Pi prompt runner](../../../packages/session-runtime/native-pi-prompt.ts) ·
 [Application builders](../../../src/shared/session/session.ts)

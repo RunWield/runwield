@@ -57,6 +57,24 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
     );
 });
 
+const epicDeliveryEntry = "@runwield/plans/checkout-epic-delivery";
+const epicDeliveryMenu = "src/cmd/load-plan/plan-epic-flow.ts";
+const epicIntegrationWorkflow = "packages/workflow/epic-integration.ts";
+
+test("Epic delivery exposes the passive state read to the checkout menu", () => {
+    const read = `import { readEpicDeliveryState } from "${epicDeliveryEntry}";`;
+    equal(inspectPlanStoreImports(epicDeliveryMenu, read).length, 0);
+    equal(inspectPlanStoreImports(epicDeliveryMenu, `export * from "${epicDeliveryEntry}";`).length, 1);
+});
+
+for (const operation of ["observeEpicDelivery", "readEpicIntegrationReview"]) {
+    test(`Epic delivery reserves ${operation} for the integration workflow`, () => {
+        const proof = `import { ${operation} } from "${epicDeliveryEntry}";`;
+        equal(inspectPlanStoreImports(epicDeliveryMenu, proof).length, 1);
+        equal(inspectPlanStoreImports(epicIntegrationWorkflow, proof).length, 0);
+    });
+}
+
 test("checkout workflow preparation has one public Plans entry point", () => {
     const file = "src/tools/example.ts";
     const entry = "@runwield/plans/checkout-workflow-preparation";

@@ -50,7 +50,8 @@ import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
 import { openEpicGateMenuFixture } from "./epic-integration-test-fixture.ts";
-import { readEpicDeliveryState, reconcileEpicDelivery } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 
 interface ExecutionContinuationOutcome {
     kind: string;

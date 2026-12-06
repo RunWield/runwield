@@ -4,15 +4,12 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import {
     emitAssistantMessage,
     requestHostedSessionInteraction,
     type HostedSession,
 } from "@runwield/session-runtime/host";
-import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { agentRegistry } from "@runwield/agents";
-import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
 import {
     hostedValidationAgents,
     sessionValidationFeedback,
@@ -20,17 +17,14 @@ import {
 } from "@runwield/session-runtime/validation-feedback";
 import { clearValidationPosition, rememberValidationPosition } from "@runwield/session-runtime/validation-position";
 import { runFeaturePostVerificationHandoffs } from "./validation-helpers.ts";
-import {
-    runAgentUntilWorkflowEvent,
-    type IsolatedAgentSessionPort,
-} from "@runwield/session-runtime/agent-workflow-step";
+import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { getLockHostname } from "@runwield/resources/locks";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { validationAttempt } from "@runwield/workflow/validation-attempt";
-import { createReviewCompletedTool } from "../../tools/review-complete.ts";
+import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 import { createQaChecklistGeneratedTool } from "../../tools/qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
 import { releaseActiveAgent, switchActiveAgent } from "../session/agent-switching.ts";
@@ -43,11 +37,13 @@ import {
 } from "@runwield/workflow/host-contract";
 import type { LiveValidationInteractionMetadata } from "@runwield/workflow/validation-types";
 import {
-    validationRecovery,
-    type ProviderErrorKind,
-    type ValidationOperation,
-    type ValidationOperationalFailure,
-} from "@runwield/workflow/validation-recovery";
+    classifyIsolatedAgentExecutionFailure,
+    createHostedValidationReviewer,
+    readReviewerProviderFailure,
+    SYSTEM_SEMANTIC_REVIEW_PORT,
+    type SemanticReviewPort,
+} from "@runwield/session-runtime/validation-reviewer";
+
 import process from "node:process";
 
 const { isolated: isolatedAgentIds } = agentRegistry.ids;
@@ -67,95 +63,6 @@ const { isolated: isolatedAgentIds } = agentRegistry.ids;
  * separately and can never count as review feedback or repair completion.
  */
 
-export type SemanticReviewPort = IsolatedAgentSessionPort;
-
-export const SYSTEM_SEMANTIC_REVIEW_PORT: SemanticReviewPort = Object.freeze({
-    runIsolatedAgentSession,
-});
-
-type ProviderFailureIdentity = {
-    kind: ProviderErrorKind;
-    code?: string;
-};
-
-function providerFailureIdentity(error: Error): ProviderFailureIdentity {
-    if (error instanceof ClaudeCliBackendError) {
-        switch (error.kind) {
-            case "auth_failed":
-                return { kind: "authentication", code: error.kind };
-            case "bridge_disconnected":
-                return { kind: "network", code: error.kind };
-            case "bridge_startup_failed":
-                return { kind: "service_unavailable", code: error.kind };
-            case "missing_executable":
-            case "non_zero_exit":
-            case "malformed_stream":
-            case "canceled":
-                return { kind: "legacy_text", code: error.kind };
-        }
-    }
-
-    switch (error.name) {
-        case "RateLimitError":
-            return { kind: "rate_limited", code: error.name };
-        case "APIConnectionTimeoutError":
-        case "TimeoutError":
-            return { kind: "timeout", code: error.name };
-        case "APIConnectionError":
-        case "NetworkError":
-            return { kind: "network", code: error.name };
-        case "InternalServerError":
-        case "ServiceUnavailableError":
-            return { kind: "service_unavailable", code: error.name };
-        case "AuthenticationError":
-            return { kind: "authentication", code: error.name };
-        case "PermissionDeniedError":
-            return { kind: "permission_denied", code: error.name };
-        default:
-            return { kind: "legacy_text" };
-    }
-}
-
-function classifyProviderFailure(
-    operation: ValidationOperation,
-    message: string,
-    identity: ProviderFailureIdentity,
-): ValidationOperationalFailure {
-    return validationRecovery.classify({
-        source: "provider",
-        kind: identity.kind,
-        operation,
-        message,
-        code: identity.code,
-    });
-}
-
-function classifyIsolatedAgentExecutionFailure(
-    request: IsolatedAgentSessionRequest,
-    error: Error,
-): Extract<IsolatedAgentSessionOutcome, { outcome: "operational_failure" }> {
-    const operation: ValidationOperation = request.kind === "reviewer" ? "semantic_review" : "agent_session";
-    const identity = providerFailureIdentity(error);
-    return {
-        kind: request.kind,
-        outcome: "operational_failure",
-        failure: classifyProviderFailure(operation, "The model provider could not complete this operation.", identity),
-    };
-}
-
-function readReviewerProviderFailure(messages: AgentMessage[]): ValidationOperationalFailure | undefined {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index];
-        if (message.role !== "assistant") continue;
-        if (message.stopReason !== "error") return undefined;
-        return classifyProviderFailure("semantic_review", "The model provider could not complete AI review.", {
-            kind: "service_unavailable",
-            code: "provider/turn_failed",
-        });
-    }
-    return undefined;
-}
-
 /**
  * Run an isolated Agent until its accepted completion tool supplies a typed
  * outcome. Non-generic internally so the request discriminant
@@ -165,16 +72,9 @@ async function runIsolatedRequest(
     hostedSession: HostedSession,
     isolatedSessions: SemanticReviewPort,
     request: IsolatedAgentSessionRequest,
-    runReviewer: ReturnType<typeof hostedValidationAgents.reviewer.forValidationRequest>,
+    runReviewer: ReturnType<typeof createHostedValidationReviewer>,
 ): Promise<IsolatedAgentSessionOutcome> {
-    if (request.kind === "reviewer") {
-        const { outcome, messages } = await runReviewer(
-            request,
-            createReviewCompletedTool({ hostedSession, inspection: request.review.inspection, ledger: request.ledger }),
-        );
-        const failure = outcome.reviewOutcome ? undefined : readReviewerProviderFailure(messages);
-        return failure ? { kind: "reviewer", outcome: "operational_failure", failure } : outcome;
-    }
+    if (request.kind === "reviewer") return await runReviewer(request);
     if (request.kind === "manual_qa") {
         const manualQaManager = SessionManager.inMemory(request.cwd);
         const { event: qaEvent } = await runAgentUntilWorkflowEvent(
@@ -361,11 +261,7 @@ export function createValidationSessionPort(
     } = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
-    const runReviewer = hostedValidationAgents.reviewer.forValidationRequest(
-        hostedSession,
-        isolatedSessions,
-        reviewerInput,
-    );
+    const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,

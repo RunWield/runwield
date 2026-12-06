@@ -23,7 +23,7 @@ import {
     type ValidationUiRecorder,
 } from "./validation-test-helpers.ts";
 
-import type { SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
 type RepairMessages = Awaited<ReturnType<SemanticReviewPort["runIsolatedAgentSession"]>>;

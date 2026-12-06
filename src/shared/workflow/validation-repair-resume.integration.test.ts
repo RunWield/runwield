@@ -13,7 +13,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
-import { type SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { continueWorkflowValidation } from "./validation.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeStubGitPort, makeUi, makeValidationProjectRoot } from "./validation-test-helpers.ts";

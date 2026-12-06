@@ -27,7 +27,7 @@ import { startCodeReviewSurface } from "./review-launcher.ts";
 import { reviewFileContentApi } from "../workspace/routes/api/review-file-handlers.ts";
 import { type AgentMessage } from "@earendil-works/pi-agent-core";
 import { type TextContent, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { type SemanticReviewPort } from "../../shared/workflow/validation.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { type ReviewFindingInput, type ReviewOutcomeDetails } from "@runwield/tools";
 
 type ReviewSessionOptions = Parameters<SemanticReviewPort["runIsolatedAgentSession"]>[0];

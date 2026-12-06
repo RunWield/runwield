@@ -239,6 +239,7 @@ const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const workflowEpicArtifacts = "packages/plans/workflow-epic-artifacts.ts";
 const epicBranch = "packages/plans/epic-branch.ts";
 const checkoutEpicBranches = "packages/plans/checkout-epic-branches.ts";
+const checkoutEpicDelivery = "packages/plans/checkout-epic-delivery.ts";
 const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts";
 const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
@@ -576,7 +577,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [workflowEpicArtifacts]: {
         "src/plan-store/artifacts.test.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
+        "packages/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
         "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
         "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
         "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
@@ -620,7 +621,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "isSequenceEpic",
             "sameEpicTarget",
         ],
-        "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
+        [checkoutEpicDelivery]: ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
         [checkoutPlanning]: ["recoverMissingExecutionCheckoutForPlanning"],
@@ -754,6 +755,7 @@ const privateMembers = new Set([
     checkoutWorkflowPreparation,
     checkoutPlanning,
     checkoutEpicDecomposition,
+    checkoutEpicDelivery,
     decompositionChildren,
     ...privatePlanningPreparation,
     checkoutPlanUpdates,
@@ -2150,6 +2152,25 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== projectStoreSurface &&
             !(target === workRecordIndex && specifier === "@runwield/plans/work-record-index") &&
             target !== checkoutEpicDecomposition &&
+            !(
+                target === checkoutEpicDelivery &&
+                specifier === "@runwield/plans/checkout-epic-delivery" &&
+                isAllowedNamedImport(
+                    node,
+                    file === "packages/workflow/epic-integration.ts"
+                        ? [
+                              "EpicDeliveryState",
+                              "isIntegrationRepairChild",
+                              "observeEpicDelivery",
+                              "observeReviewedEpicDelivery",
+                              "readEpicIntegrationReview",
+                              "resolveEpicBranch",
+                              "resolveEpicDeliveryTarget",
+                              "reviewedEpicPublication",
+                          ]
+                        : ["readEpicDeliveryState"],
+                )
+            ) &&
             !(
                 target === checkoutEpicBranches &&
                 specifier === "@runwield/plans/checkout-epic-branches" &&

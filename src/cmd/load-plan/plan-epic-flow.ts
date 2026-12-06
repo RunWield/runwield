@@ -24,11 +24,8 @@ import { resolveWorkRecordSupersessionProposalsWithUi } from "../../shared/workf
 import { openNativeWorkRecordRecording } from "../../shared/work-records/native-recording.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
-import {
-    confirmReviewedEpicDelivery,
-    readEpicDeliveryState,
-    reconcileEpicDelivery,
-} from "../../shared/workflow/epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { confirmReviewedEpicDelivery, reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { buildPlanSummary } from "../../shared/plan-presentation.ts";

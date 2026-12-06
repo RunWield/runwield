@@ -42,6 +42,28 @@ The interactive host handles live Agent turns, Code Review surfaces, Session pro
 Saved host turns throughout validation use Workflow and the package owners of these operations.
 [Isolated publication](../../../packages/workflow/isolated-publication.ts) · [Epic continuation](../../../packages/workflow/epic-continuation.ts) · [Epic documents](../../../packages/plans/epic-review-context.ts)
 
+## Epic integration and delivery
+
+`readEpicDeliveryState(projectRoot, epicPlanName)` in `@runwield/plans/checkout-epic-delivery` reads the saved
+Epic and locally available child delivery evidence. Plans selects the family generation and checks publication
+against the owning target. A missing family or non-Git project yields no branch delivery state. Active
+reconciliation can verify independent publication targets against their upstreams.
+
+`reconcileEpicDelivery(projectRoot, epicPlanName)` in `@runwield/workflow/epic-integration` prepares admitted Plan
+documents as needed and applies lifecycle transitions. Its result distinguishes an Epic with all children settled
+from a retry that has only unstarted repair drafts outstanding. A named reload can call
+`confirmReviewedEpicDelivery(projectRoot, epicPlanName, attrs)` to confirm final publication without preparing
+child worktrees.
+
+`runEpicIntegrationGate({ projectRoot, epicPlanName, host, localCI })` checks the observed branch head in a temporary
+checkout. Results identify a pass, a saved findings report and repair child, a pause, or a reason the gate cannot
+start. The gate rechecks the branch head and Plan and controller revisions before accepting review results. Session
+Runtime supplies the existing live Reviewer, Code Review interactions, setup cancellation, and Mechanical
+Validation. The Workflow gate can mark the Epic reviewed. Delivery evidence from Plans confirms when the checked
+work reaches the final target.
+
+[Epic gate](../../../packages/workflow/epic-integration.ts) · [Delivery evidence](../../../packages/plans/checkout-epic-delivery.ts) · [Session composition](../../../packages/session-runtime/runtime/epic-gate.ts)
+
 ## Validation execution context
 
 Use `workflowValidationContext.resolve(options)` from `@runwield/workflow/validation-execution-context` before native

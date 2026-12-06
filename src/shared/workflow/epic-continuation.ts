@@ -14,7 +14,7 @@ import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { executePlan, runPlanningAgent } from "./workflow.ts";
 import { decidePostExecution, decidePostPlanning } from "@runwield/workflow/decisions";
 import { workflowPrompts } from "@runwield/workflow/prompts";
-import { SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation.ts";
+import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validation-reviewer";
 import { continueWorkflowValidation } from "./validation.ts";
 import { emitSystemStatus, type HostedSession } from "@runwield/session-runtime/host";
 import { buildPlanSummary } from "../plan-presentation.ts";

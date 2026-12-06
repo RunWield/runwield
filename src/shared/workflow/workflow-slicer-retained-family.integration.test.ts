@@ -18,7 +18,7 @@ import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { createSlicerFinalizeTool, runSlicerAgent } from "@runwield/session-runtime/slicer";
-import { readEpicDeliveryState } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import {
     checkoutFixture,
     saveEpic,

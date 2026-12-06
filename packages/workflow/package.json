@@ -9,6 +9,7 @@
         "./delivery-evidence": "./delivery-evidence.ts",
         "./delivery-report": "./delivery-report.ts",
         "./epic-child-order": "./epic-child-order.ts",
+        "./epic-integration": "./epic-integration.ts",
         "./epic-continuation": "./epic-continuation.ts",
         "./execution-preferences": "./execution-preferences.ts",
         "./execution-setup": "./execution-setup.ts",

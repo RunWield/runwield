@@ -25,7 +25,7 @@ import { sessionValidationFeedback } from "@runwield/session-runtime/validation-
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import type { RuntimeValidationOptions } from "@runwield/session-runtime/services";
-import type { SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { runMechanicalValidation as runQuickFixMechanicalValidation } from "./validation-helpers.ts";
 import type { WorkflowValidationResult } from "@runwield/workflow/host-contract";
 import type {
@@ -35,8 +35,6 @@ import type {
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 
 export { runManualQaChecklistPrompt } from "./validation-helpers.ts";
-
-export { type SemanticReviewPort, SYSTEM_SEMANTIC_REVIEW_PORT } from "./validation-session-adapter.ts";
 
 type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
 type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;

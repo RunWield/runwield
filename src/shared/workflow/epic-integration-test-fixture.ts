@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "../../testing/workflow-agent-tools.ts";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
-import type { SemanticReviewPort } from "./validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import type { ReviewFinding, ReviewAdvisory } from "@runwield/tools";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
 import { parseDiffFiles } from "@runwield/workflow/review";

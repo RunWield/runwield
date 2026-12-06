@@ -12,10 +12,11 @@ import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 import { git } from "../git-test-fixture.ts";
-import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
-import { readEpicDeliveryState, reconcileEpicDelivery, runEpicIntegrationGate } from "./epic-integration.ts";
+import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
+import { runHostedEpicIntegrationGate } from "@runwield/session-runtime/epic-gate";
+import { reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import {
     writePlan,
     childAttrs,
@@ -83,12 +84,11 @@ for (const status of ["approved", "in_progress"]) {
             await writePlan(repo, repairName, childAttrs(3, { status }), "# Started repair");
             const reconciled = await reconcileEpicDelivery(repo, "epic");
             assertEquals(reconciled.gateRetryReady, false);
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 hostedSession: gateSession().hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
                 semanticReviewPort: scriptedReviewer({ approved: true }),
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks(PASSING_CHECKS),
             });
             assertEquals(result.kind, "not_ready");
@@ -112,12 +112,11 @@ test("a passing retry closes all open repair drafts without changing their bodie
         await writePlan(repo, secondName, childAttrs(4, { status: "draft" }), "# Another repair\n");
         const second = await checkoutPlanDocuments.open(repo).load(secondName);
         const head = await git(repo, ["rev-parse", "epic/epic"]);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result, { kind: "passed", commit: head });
@@ -178,12 +177,11 @@ for (const [layout, oldFindings, verificationHeading] of [
                     return { outcome: "selected", value: "repair" };
                 },
             });
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
                 semanticReviewPort: scriptedReviewer({ approved: true }),
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "New check failure $& $` $'" }),
             });
             assertEquals(result.kind, "findings");
@@ -252,12 +250,11 @@ test("failing Epic gate retries add and refresh missing evidence in an amended r
             hostedSession.setInteractionAdapter({
                 requestInteraction: () => ({ outcome: "selected", value: "repair" }),
             });
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
                 semanticReviewPort: scriptedReviewer({ approved: true }),
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output }),
             });
             if (result.kind !== "findings") throw new Error(`Expected retry findings, got ${result.kind}.`);
@@ -298,12 +295,11 @@ test("a passing retry can close a repair draft already published on the Epic bra
             childAttrs(3, { status: "draft" }),
             `${original?.body}\nKeep my local note.\n`,
         );
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "passed");
@@ -328,12 +324,11 @@ test("preparing an anonymous repair draft preserves its assigned ID and local pr
         const before = await checkoutPlanLocations.inspect(repo, repairName);
         assertEquals(before.planningNotStarted, true);
         assertEquals(before.plan?.attrs.planId, undefined);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "passed");
@@ -369,12 +364,11 @@ test("an anonymous branch repair draft with different authored metadata blocks t
                 return { outcome: "canceled" };
             },
         });
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks(PASSING_CHECKS),
         });
         assertEquals(result.kind, "not_ready");
@@ -445,12 +439,11 @@ test("a paused retry leaves the Epic and its repair draft unchanged", async () =
     const { repo, repairName } = await epicWithOpenRepairDraft();
     return await withRetainedPlanFixture(repo, async () => {
         const before = await checkoutPlanDocuments.open(repo).load(repairName);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: scriptedChecks({ kind: "canceled", output: "Canceled" }),
         });
         assertEquals(result.kind, "paused");
@@ -464,12 +457,11 @@ test("a branch move during retry leaves the repair draft unchanged", async () =>
     return await withRetainedPlanFixture(repo, async () => {
         const before = await checkoutPlanDocuments.open(repo).load(repairName);
         const head = await git(repo, ["rev-parse", "epic/epic"]);
-        const result = await runEpicIntegrationGate({
+        const result = await runHostedEpicIntegrationGate({
             hostedSession: gateSession().hostedSession,
             projectRoot: repo,
             epicPlanName: "epic",
             semanticReviewPort: scriptedReviewer({ approved: true }),
-            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             localCIPort: {
                 run: async () => {
                     const moved = await git(repo, ["commit-tree", `${head}^{tree}`, "-p", head, "-m", "Branch moved"]);
@@ -515,12 +507,11 @@ test("a findings retry cannot refresh a repair draft replaced while the gate wai
         });
         await rejects(
             () =>
-                runEpicIntegrationGate({
+                runHostedEpicIntegrationGate({
                     hostedSession,
                     projectRoot: repo,
                     epicPlanName: "epic",
                     semanticReviewPort: scriptedReviewer({ approved: true }),
-                    workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                     localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "New check failure" }),
                 }),
             /Repair child .* changed/,
@@ -567,10 +558,9 @@ for (const replace of [false, true]) {
                 hostedSession,
                 projectRoot: repo,
                 epicPlanName: "epic",
-                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                 localCIPort: scriptedChecks(PASSING_CHECKS),
             };
-            const result = await runEpicIntegrationGate({
+            const result = await runHostedEpicIntegrationGate({
                 ...options,
                 semanticReviewPort: scriptedReviewer({ approved: true }),
             });

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { assertEquals, assertExists } from "../../../src/testing/assertions.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { HostedSession } from "@runwield/session-runtime/host";
-import type { SemanticReviewPort } from "../../../src/shared/workflow/validation-session-adapter.ts";
+import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
 import { continueWorkflowValidation } from "../../../src/shared/workflow/validation.ts";
 import { makeStubGitPort, makeValidationProjectRoot } from "../../../src/shared/workflow/validation-test-helpers.ts";
 
