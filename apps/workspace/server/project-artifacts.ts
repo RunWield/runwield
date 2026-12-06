@@ -7,8 +7,6 @@ import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ProjectRegistry } from "@runwield/projects";
 
-export { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
-
 export const PROJECT_ARTIFACT_TYPES = new Set(["work-record", "prd", "adr", "design-system", "domain-language"]);
 
 /** @param {string} markdown @param {string} fallback */

@@ -97,7 +97,11 @@ import {
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./server/owner-projects.ts";
 import { ownerProjectPlanSessionsApi } from "./server/owner-plan-sessions.ts";
 import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
-import { setAstroOwnerWorkspaceSessionContinuation, setAstroOwnerWorkspaceStore } from "./server/astro-owner-data.ts";
+import {
+    setAstroOwnerWorkspaceArtifactModules,
+    setAstroOwnerWorkspaceSessionContinuation,
+    setAstroOwnerWorkspaceStore,
+} from "./server/astro-owner-data.ts";
 import { isPublicWorkspaceAsset } from "@runwield/browser-review/server/public-workspace-assets";
 import {
     createWorkspaceRouter,
@@ -474,11 +478,10 @@ async function loadLocalAstroHandle() {
             Symbol.for("runwield.workspace.plan-adapter-module"),
             import("./server/plan-adapter.ts"),
         );
-        Reflect.set(
-            globalThis,
-            Symbol.for("runwield.workspace.project-artifacts-module"),
-            import("./server/project-artifacts.ts"),
-        );
+        setAstroOwnerWorkspaceArtifactModules({
+            project: import("./server/project-artifacts.ts"),
+            session: import("@runwield/session-runtime/read-session-artifact"),
+        });
         astroAdapterModulesBound = true;
     }
     return handle;
