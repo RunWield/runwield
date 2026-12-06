@@ -33,7 +33,7 @@ import {
 import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
 
 export interface WorkRecordCommandOptions {
-    uiAPI?: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage" | "promptSelect">;
+    uiAPI?: Pick<import("../../../apps/tui/api.ts").UiAPI, "appendSystemMessage" | "promptSelect">;
     mnemotecaPort: WorkRecordMnemotecaPort;
 }
 

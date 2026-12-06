@@ -10,7 +10,7 @@ import { hasWorktreeContext } from "./plan-recovery-worktree.ts";
 import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import type { HoldablePlan } from "./plan-hold.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 
 interface CompleteUserVerificationOptions {
     projectRoot: string;

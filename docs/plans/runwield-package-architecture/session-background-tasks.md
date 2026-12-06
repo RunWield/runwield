@@ -66,4 +66,4 @@ Explicit Stop, accepted Task Completion, and host shutdown suppress late deliver
 queued task steering and awaits cancellation before recording acceptance.
 [Runtime delivery](../../../packages/session-runtime/runtime/turns.ts) ·
 [Workspace owner retention](../../../src/ui/workspace/server/session-continuation.ts) ·
-[SSH cleanup](../../../src/shared/remote/entry.ts)
+[SSH terminal cleanup](../../../apps/tui/remote-view-entry.ts)

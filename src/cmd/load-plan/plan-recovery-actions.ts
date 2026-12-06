@@ -36,7 +36,7 @@ import { detachPlanExecution } from "@runwield/plans/checkout-recovery";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
 
 import { resetPlanExecutionMetadata } from "@runwield/plans/checkout-recovery";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { RecoveryFlowPlan, UnresolvedTransitionRecord } from "./plan-recovery-flow.ts";

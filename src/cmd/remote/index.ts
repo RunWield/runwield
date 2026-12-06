@@ -10,11 +10,12 @@ import { dirname, join } from "node:path";
 import { linuxTarget, prepareRemoteRuntime, verifyRemoteRuntimeArtifact } from "../../shared/remote/runtime.ts";
 import { fixedPythonCommand, resolveRemoteTarget } from "../../shared/remote/target.ts";
 import { assertRemoteHostReady } from "../../shared/remote/host-prerequisites.ts";
-import { type MountHeader, startLaptopSftp } from "../../shared/remote/sftp-mount.ts";
+import { startLaptopSftp } from "../../shared/remote/sftp-mount.ts";
 import { VERSION } from "../../shared/version.js";
 import { obtainReleaseRuntime } from "../../shared/remote/release-artifact.ts";
 import { obtainRemoteHelpers, prepareRemoteHelpers } from "../../shared/remote/helpers.ts";
-import { parseRemoteModelProof, type RemoteModelProof } from "../../shared/remote/model-proof-config.ts";
+import { parseRemoteModelProof } from "../../shared/remote/model-proof-config.ts";
+import type { RemoteSupervisorHeader } from "../../shared/remote/supervisor.ts";
 
 export const REMOTE_USAGE =
     "Usage: wld remote <ssh-host>[:<remote-directory>]\n" +
@@ -144,19 +145,7 @@ async function sendPrivateHeader(
     host: string,
     socket: string,
     signal: AbortSignal,
-    header: {
-        credential: string;
-        port: number;
-        reviewPort: number;
-        buildId: string;
-        protocol: number;
-        view: { host: string; cwd: string; status: string; trust: string; readiness: string };
-        mount: MountHeader;
-        remoteHome: string;
-        memoryCollection: string;
-        personalOwner: import("@runwield/projects").ProjectPersonalOwner;
-        modelProof?: RemoteModelProof;
-    },
+    header: RemoteSupervisorHeader,
 ): Promise<void> {
     const child = spawnNativeProcess("ssh", {
         cwd: getCwd(),
@@ -203,15 +192,8 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
             console.log("No saved remote Sessions.");
             return;
         }
-        const { showRemoteHistory } = await import("../../ui/tui/remote-history.ts");
-        const { initTUI, stopTUI } = await import("../../ui/tui/tui.ts");
-        const { initRunWieldTheme } = await import("../../ui/theme/theme.ts");
-        initRunWieldTheme();
-        try {
-            await showRemoteHistory(initTUI(), saved);
-        } finally {
-            stopTUI();
-        }
+        const { runRemoteHistory } = await import("../../../apps/tui/remote-history.ts");
+        await runRemoteHistory(saved);
         return;
     }
     if (args.length !== 1) throw new Error(REMOTE_USAGE);

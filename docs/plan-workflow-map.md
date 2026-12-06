@@ -4,7 +4,7 @@ This map covers routing, planning, execution, validation, publication, repair, r
 lifecycle and publication sections reflect the current implemented → reviewed → verified contract. Other paths retain
 source-level detail from the original 2026-09-07 inspection rooted at commit `a201fc19737471b1d8f57ab384bb4412d65309a2`.
 
-The [2026-09-07 transition audit](audits/2026-09-07-plan-workflow-transitions.md) preserves the original observations,
+The [2026-09-07 transition audit](https://github.com/RunWield/runwield/blob/c457a6cc1c9a2e533a31ed5c3c52a31b943d85ad/docs/audits/2026-09-07-plan-workflow-transitions.md) preserves the original observations,
 test limitations, and follow-up questions. Its audit labels below identify historical findings, not a claim that every
 finding still reproduces or has been fixed. A Plan, Work Record, prompt, or documentation claim is not evidence that a
 branch works; implementation and publication require their own checks and Git proof.
@@ -703,5 +703,4 @@ another tool in the same batch, no completion tool, wrong invocation, rejected a
 **actual state written by the adapter**. For publication, test changed remote heads and conflicts in the real repair
 checkout. Checking that a returned message contains a tool name cannot establish any of these properties.
 
-Keep current mechanics here and date-specific failures in the audit. Update the audit date/commit after source changes;
-do not mark the linked task resolved from this document alone.
+Update this map when workflow behavior changes. Record a new regression in its owner’s tests and link the fix to the affected transition.

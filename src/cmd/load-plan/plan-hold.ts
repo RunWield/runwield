@@ -15,7 +15,7 @@ import { isProjectPlan } from "@runwield/plans/format";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-snapshot";
 import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
-import { resolveWorkRecordSupersessionProposalsWithUi } from "../../ui/tui/work-record-supersession.ts";
+import { resolveWorkRecordSupersessionProposalsWithUi } from "../../../apps/tui/work-record-supersession.ts";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
@@ -30,7 +30,7 @@ import { detachPlanExecution } from "@runwield/plans/checkout-recovery";
 
 import { completeUserVerification } from "./user-verification-completion.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 
 /** A Plan the hold flow reads Front Matter from. */
@@ -137,7 +137,7 @@ export function hasRecordedWorktreeMetadata(attrs: PlanFrontMatter): boolean {
 }
 
 /**
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @param {string} message
  * @returns {Promise<boolean>}
  */
@@ -154,7 +154,7 @@ export async function confirmHoldWarning(uiAPI: UiAPI, message: string): Promise
  * @param {Object} opts
  * @param {string} opts.projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} opts.plan
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} opts.uiAPI
  * @returns {Promise<boolean>}
  */
 export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldOptions): Promise<boolean> {
@@ -204,7 +204,7 @@ export async function putPlanOnHold({ projectRoot, plan, uiAPI }: PutPlanOnHoldO
  * @param {Object} opts
  * @param {string} opts.projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} opts.plan
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} opts.uiAPI
  * @returns {Promise<boolean>}
  */
 export async function markPlanUserVerified({
@@ -284,7 +284,7 @@ export async function markPlanUserVerified({
  * @param {Object} opts
  * @param {string} opts.projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} opts.plan
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} opts.uiAPI
  * @returns {Promise<{ status: "pass" | "warn" | "fail", messages: string[] }>}
  */
 export async function runResumeCheck({
@@ -380,7 +380,7 @@ export async function runResumeCheck({
  * @param {Object} opts
  * @param {string} opts.projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} opts.plan
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} opts.uiAPI
  * @returns {Promise<boolean>}
  */
 export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHeldPlanOptions): Promise<boolean> {
@@ -478,7 +478,7 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
  * @param {Object} opts
  * @param {string} opts.projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter, body: string, markdown?: string }} opts.plan
- * @param {import('../../ui/tui/api.ts').UiAPI} opts.uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} opts.uiAPI
  * @param {PlanSessionSurface} opts.session
  * @returns {Promise<"resume" | "handled">}
  */

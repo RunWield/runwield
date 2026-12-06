@@ -4,8 +4,8 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { TuiMainScreen } from "@earendil-works/pi-tui";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { initTUIWithPair, stopTUI } from "../../ui/tui/tui.ts";
-import { VirtualTerminal } from "../../ui/tui/testing/virtual-terminal.ts";
+import { initTUIWithPair, stopTUI } from "../../../apps/tui/tui.ts";
+import { VirtualTerminal } from "../../../apps/tui/testing/virtual-terminal.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runNewCommand } from "./index.ts";
 

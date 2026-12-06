@@ -30,7 +30,7 @@ import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 
@@ -194,7 +194,7 @@ export async function pathExists(path: string | undefined): Promise<boolean> {
  * @param {string} action
  * @param {string} planName
  * @param {string} error
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  */
 export function reportInvalidRecoveryPolicy(
     action: string,
@@ -214,7 +214,7 @@ export function reportInvalidRecoveryPolicy(
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
  * @param {RecoveryWorktreeContext | null} context
  * @param {PlanSessionSurface} session
- * @param {import('../../ui/tui/api.ts').UiAPI} [uiAPI]
+ * @param {import('../../../apps/tui/api.ts').UiAPI} [uiAPI]
  * @param {string} [action]
  * @returns {Promise<RecoveryWorkflowState | null>}
  */
@@ -301,7 +301,7 @@ export async function rehydrateActiveRecoveryWorkflow(
  *
  * @param {string} projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter, body: string, markdown: string }} plan
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @param {RecoveryWorktreeContext | null} worktreeContext
  * @returns {Promise<void>}
  */
@@ -372,7 +372,7 @@ export async function appendRecoveryReport(
  * Ask for destructive baseline reset confirmation.
  *
  * @param {string} planName
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 export async function confirmBaselineReset(planName: string, uiAPI: UiAPI): Promise<boolean> {
@@ -388,7 +388,7 @@ export async function confirmBaselineReset(planName: string, uiAPI: UiAPI): Prom
 
 /**
  * @param {string} planName
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 export async function confirmMetadataOnlyRecoveryCleanup(_planName: string, uiAPI: UiAPI): Promise<boolean> {
@@ -402,7 +402,7 @@ export async function confirmMetadataOnlyRecoveryCleanup(_planName: string, uiAP
 
 /**
  * @param {string} planName
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @param {string} action
  * @returns {Promise<boolean>}
  */
@@ -417,7 +417,7 @@ export async function confirmWorktreeAction(planName: string, uiAPI: UiAPI, acti
 /**
  * @param {string} planName
  * @param {RecoveryWorktreeContext | null} worktreeContext
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 export async function confirmMissingWorktreeRecreate(
@@ -441,14 +441,14 @@ export async function confirmMissingWorktreeRecreate(
 /**
  * @param {string} planName
  * @param {RecoveryWorktreeContext | null} worktreeContext
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 /**
  * @param {string} projectRoot
  * @param {string} planName
  * @param {RecoveryWorktreeContext | null} worktreeContext
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 export async function confirmRecoveryWorktreeAvailable(

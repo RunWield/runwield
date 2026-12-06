@@ -239,7 +239,7 @@ test("direct chat startup checks the primary checkout before runtime writers", a
         writeText(
             script,
             `import { startInteractiveSession } from ${JSON.stringify(
-                moduleUrl("../../ui/tui/chat-session.ts"),
+                moduleUrl("../../../apps/tui/chat-session.ts"),
             )};\nawait startInteractiveSession(null, {});`,
         );
         writeText(join(home, ".gitignore"), "# unchanged\n");
@@ -276,9 +276,9 @@ test("real stdin closure cancels the directory selector and restores terminal re
             script,
             `
 import process from "node:process";
-import { confirmProjectDirectory } from ${JSON.stringify(moduleUrl("../../ui/tui/directory-warning.ts"))};
-import { initTUIWithPair, RunWieldTui, stopTUI } from ${JSON.stringify(moduleUrl("../../ui/tui/tui.ts"))};
-import { VirtualTerminal } from ${JSON.stringify(moduleUrl("../../ui/tui/testing/virtual-terminal.ts"))};
+import { confirmProjectDirectory } from ${JSON.stringify(moduleUrl("../../../apps/tui/directory-warning.ts"))};
+import { initTUIWithPair, RunWieldTui, stopTUI } from ${JSON.stringify(moduleUrl("../../../apps/tui/tui.ts"))};
+import { VirtualTerminal } from ${JSON.stringify(moduleUrl("../../../apps/tui/testing/virtual-terminal.ts"))};
 const terminal = new VirtualTerminal();
 const tui = new RunWieldTui(terminal);
 initTUIWithPair({ terminal, tui });
@@ -399,7 +399,7 @@ test("explicit acknowledgement covers only its inspected root and canonical alia
         writeText(
             script,
             `
-import { confirmProjectDirectory } from ${JSON.stringify(moduleUrl("../../ui/tui/directory-warning.ts"))};
+import { confirmProjectDirectory } from ${JSON.stringify(moduleUrl("../../../apps/tui/directory-warning.ts"))};
 if (!await confirmProjectDirectory(${JSON.stringify(home)}, true)) throw new Error("Acknowledgement failed");
 if (!await confirmProjectDirectory(${JSON.stringify(alias)})) throw new Error("Alias asked twice");
 try {

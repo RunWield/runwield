@@ -694,18 +694,21 @@ esac
     }
 });
 
-const goldenReleaseSourceExtensions = [
-    ["js", "js"],
-    ["ts", "js"],
-    ["ts", "ts"],
+const goldenReleaseSources = [
+    ["js", "js", "src/ui/tui"],
+    ["ts", "js", "src/ui/tui"],
+    ["ts", "ts", "src/ui/tui"],
+    ["ts", "ts", "apps/tui"],
 ];
 
-for (const [versionExtension, runnerExtension] of goldenReleaseSourceExtensions) {
-    test(`release recovery runs Golden preparation with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
+for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
+    test(`release recovery runs ${tui} with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-golden-compat-"));
         try {
             const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
             const command = stepRun(jobBlock(workflow, "golden-shards"), "Run Golden TUI release gate");
+            await fsMkdir(join(root, tui, "testing"), { recursive: true });
+            await fsMkdir(join(root, tui, "golden-scenarios"));
             await write(join(root, `scripts/write-version.${versionExtension}`), 'console.log("VERSION-PREPARED");\n');
             await write(
                 join(root, `scripts/run-tests.${runnerExtension}`),
@@ -715,7 +718,10 @@ for (const [versionExtension, runnerExtension] of goldenReleaseSourceExtensions)
             assertEquals(result.code, 0, decoder.decode(result.stderr));
             const output = decoder.decode(result.stdout);
             assertStringIncludes(output, "VERSION-PREPARED\nGOLDEN-RUN --isolated");
-            assertStringIncludes(output, "src/ui/tui/testing src/ui/tui/golden-scenarios --fail-fast");
+            assertStringIncludes(
+                output,
+                `${tui}/testing ${tui}/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json`,
+            );
         } finally {
             await fsRm(root, { recursive: true });
         }

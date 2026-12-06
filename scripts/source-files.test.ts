@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { walkSourceFiles } from "./source-files.js";
+import { walkSourceFiles } from "./source-files.ts";
 
-test("first-party package sources and tests participate in the type gate", async () => {
+test("first-party app and package sources and tests participate in the type gate", async () => {
     const files = await walkSourceFiles();
+    assert(files.includes("apps/tui/tui.ts"));
+    assert(files.includes("apps/tui/tui.test.ts"));
     assert(files.includes("packages/langfuse-exporter/exporter.ts"));
     assert(files.includes("packages/langfuse-exporter/installation.test.ts"));
     assert(!files.some((file) => file.startsWith("src/ui/workspace/")));

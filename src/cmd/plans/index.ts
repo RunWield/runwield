@@ -9,8 +9,8 @@ import { runPlansImportCommand } from "./import.ts";
  * List and manage saved Plans.
  */
 
-import { DirectoryStartupCanceled } from "../../ui/tui/directory-warning.ts";
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
+import { DirectoryStartupCanceled } from "../../../apps/tui/directory-warning.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
 import { parseArgs } from "../../shared/cli-args.ts";
 import { getCwd } from "../../constants.ts";
 import { countChildPlanProgress, groupPlanHierarchy } from "@runwield/plans/format";

@@ -1,7 +1,7 @@
 import { planDoctor, type DoctorIssue } from "@runwield/plans/maintenance";
 import { inspectWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
-import { confirmMissingManagedProjectDirectory, confirmProjectDirectory } from "../../ui/tui/directory-warning.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
+import { confirmMissingManagedProjectDirectory, confirmProjectDirectory } from "../../../apps/tui/directory-warning.ts";
 /**
  * @module cmd/plans/doctor
  * Report and safely repair Plan/worktree lifecycle drift.

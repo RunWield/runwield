@@ -5,7 +5,7 @@
 
 import { getCwd } from "../../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
+import { setTerminalTitleForName } from "../../../apps/tui/terminal-title.ts";
 
 interface NewCommandUi {
     clearMessages?(): void;

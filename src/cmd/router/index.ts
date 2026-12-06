@@ -2,7 +2,7 @@
 
 import { COMMAND_NAMES } from "../registry.ts";
 import { printCommandHelp } from "../help/index.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 
 interface RouterCommandOptions {
     sessionStartMode?: "new" | "continue";

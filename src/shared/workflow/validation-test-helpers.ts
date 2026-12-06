@@ -10,7 +10,7 @@ import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { PlanFrontMatterInput } from "@runwield/plans";
 import type { runCodeReview } from "../../ui/review/code-review.ts";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { GitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
 import {

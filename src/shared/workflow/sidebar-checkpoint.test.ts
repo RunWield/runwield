@@ -8,7 +8,7 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { HostedSession } from "@runwield/session-runtime/host";
 import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { makeValidationProjectRoot, NO_ISOLATED_AGENT_PORT } from "./validation-test-helpers.ts";
-import { tuiSessionSidebarProjection } from "../../ui/tui/session-sidebar.ts";
+import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";
 
 test("canceling Code Review settles a paused checkpoint and reopening skips finished checks", async () => {
     const root = await makeValidationProjectRoot("sample", {

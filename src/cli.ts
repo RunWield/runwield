@@ -43,7 +43,7 @@ if (
     ].includes(cliArgs[0])
 ) {
     try {
-        const { runRemoteModelProofEntry, runRemotePreflight, runRemoteView, runRemoteProjectIdentity } =
+        const { runRemoteModelProofEntry, runRemotePreflight, runRemoteProjectIdentity } =
             await import("./shared/remote/entry.ts");
         if (cliArgs.length !== (cliArgs[0] === "--remote-supervisor" ? 3 : 1)) {
             throw new Error("Unexpected remote entry arguments");
@@ -54,7 +54,10 @@ if (
             const { runRemoteSupervisor } = await import("./shared/remote/supervisor.ts");
             await runRemoteSupervisor();
         } else if (cliArgs[0] === "--remote-model-proof") await runRemoteModelProofEntry();
-        else await runRemoteView();
+        else {
+            const { runRemoteView } = await import("../apps/tui/remote-view-entry.ts");
+            await runRemoteView();
+        }
         // Private entries have no ordinary CLI or personal startup to serve.
         exit(0);
     } catch (error) {
@@ -227,7 +230,7 @@ async function main(): Promise<void> {
     }
 
     if (requiresProjectDirectoryConsent(firstPositional, normalizedArgs.slice(1))) {
-        const { confirmProjectDirectory } = await import("./ui/tui/directory-warning.ts");
+        const { confirmProjectDirectory } = await import("../apps/tui/directory-warning.ts");
         const { getCwd } = await import("./constants.ts");
         if (!(await confirmProjectDirectory(getCwd(), allowSystemDirectory))) return;
         const primaryRoot = projects.checkout.primaryRoot(getCwd());
@@ -287,12 +290,12 @@ async function main(): Promise<void> {
 try {
     await main();
 } catch (err) {
-    const { DirectoryStartupCanceled } = await import("./ui/tui/directory-warning.ts");
+    const { DirectoryStartupCanceled } = await import("../apps/tui/directory-warning.ts");
     const { ProjectRuntimeEntryRefusedError } = await import("@runwield/project-runtime/layout");
     if (err instanceof DirectoryStartupCanceled) exit(0);
     if (!isProtocolOnlyStartup(cliArgs)) {
         try {
-            const { stopTUI } = await import("./ui/tui/tui.ts");
+            const { stopTUI } = await import("../apps/tui/tui.ts");
             stopTUI();
         } catch (_error) {
             // Ignore cleanup failures during fatal error reporting.

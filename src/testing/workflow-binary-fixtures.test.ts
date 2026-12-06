@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes } from "./assertions.ts";
 import { join } from "node:path";
-import { createClipboardReader } from "../ui/tui/clipboard.ts";
+import { createClipboardReader } from "../shared/clipboard.ts";
 import { assertWorkflowBinaryCallsSupported, writeWorkflowBinaryFixtures } from "./workflow-binary-fixtures.ts";
 
 test("workflow binary fixtures execute supported external commands and preserve Git", async () => {

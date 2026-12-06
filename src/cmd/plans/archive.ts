@@ -3,7 +3,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { ArchivedPlanEntry } from "@runwield/plans/project-plan-catalog";
 
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
 import { discoverPlanDocumentRoot } from "../../plan-store/index.ts";
 
 /**
@@ -18,7 +18,7 @@ import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
     DirectoryStartupCanceled,
-} from "../../ui/tui/directory-warning.ts";
+} from "../../../apps/tui/directory-warning.ts";
 
 async function confirmArchivePlanRoot(cwd: string, name: string): Promise<void> {
     const target = await discoverPlanDocumentRoot(cwd, name);

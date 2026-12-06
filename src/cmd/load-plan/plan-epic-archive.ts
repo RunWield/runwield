@@ -17,7 +17,7 @@ import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { CheckoutPlanObservation } from "@runwield/plans/checkout-plan-locations";
 import type { PlanListEntry } from "@runwield/plans/project-plan-catalog";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 
 export interface ArchiveEpicPlanRef {
     planName: string;

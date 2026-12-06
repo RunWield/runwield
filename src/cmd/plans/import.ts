@@ -2,7 +2,7 @@ import process from "node:process";
 import { relative } from "node:path";
 import { getCwd } from "../../constants.ts";
 import { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "../../plan-store/index.ts";
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
 
 const usage = "Usage: wld plans import <file-or-folder> [--include-archived]";
 

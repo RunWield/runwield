@@ -1,6 +1,6 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { Editor, TuiAltScreen } from "@earendil-works/pi-tui";
-import { VirtualTerminal } from "../../ui/tui/testing/virtual-terminal.ts";
+import { VirtualTerminal } from "../../../apps/tui/testing/virtual-terminal.ts";
 import { getEditorTheme } from "../../ui/theme/theme.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";

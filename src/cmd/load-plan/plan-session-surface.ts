@@ -10,11 +10,11 @@ import { executionRoles } from "@runwield/workflow/decisions";
 
 import { agentRegistry } from "@runwield/agents";
 import { CLI_BIN } from "../../constants.ts";
-import { setTerminalTitleForName } from "../../ui/tui/terminal-title.ts";
+import { setTerminalTitleForName } from "../../../apps/tui/terminal-title.ts";
 import { resetTuiState as resetTuiStateFn } from "../command-helpers.ts";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
 

@@ -659,7 +659,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "src/cmd/wr/index.ts": ["workRecordCollections"],
         "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
         [workRecordSupersession]: ["workRecordCollections"],
-        "src/ui/tui/tutorial-guidance.ts": ["workRecordCollections"],
+        "apps/tui/tutorial-guidance.ts": ["workRecordCollections"],
         "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
         "src/ui/workspace/server/project-artifacts.ts": ["workRecordCollections"],
         "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
@@ -875,8 +875,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutWorkRecords]: ["withLocalProjectAction"],
     [workRecordBackfill]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [workRecordImport]: ["withLocalProjectAction"],
-    "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
-    "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
+    "apps/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
+    "apps/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
     "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
     [projectPlanCatalog]: ["readLocalHomeStore"],
     [activePlanCatalog]: ["readLocalHomeStore"],
@@ -2440,8 +2440,7 @@ export async function checkPlanStoreProductionBoundary(): Promise<PlanStoreBound
     const violations: PlanStoreBoundaryViolation[] = [];
     const sources = new Map<string, string>();
     for (const file of await listCiFiles(root)) {
-        if ((!file.startsWith("src/") && !file.startsWith("packages/")) || !/\.(?:[cm]?[jt]sx?|astro)$/.test(file))
-            continue;
+        if (!/^(?:src|packages|apps)\//.test(file) || !/\.(?:[cm]?[jt]sx?|astro)$/.test(file)) continue;
         const bytes = await readFile(resolve(root, file), "utf8");
         const source = file.endsWith(".astro")
             ? "\n" + (bytes.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/)?.[1] || "")

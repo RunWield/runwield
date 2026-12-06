@@ -13,7 +13,7 @@ import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { buildPlanSummary, type SummarisablePlan } from "@runwield/workflow/plan-summary";
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { SelectOption, UiAPI } from "../../ui/tui/api.ts";
+import type { SelectOption, UiAPI } from "../../../apps/tui/api.ts";
 
 /** Tallies used by the Epic progress views. */
 export interface EpicChildCounts {
@@ -254,7 +254,7 @@ export function formatDependencyWarning(unmetDependencies: UnmetChildDependency[
 /**
  * @param {string} projectRoot
  * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
- * @param {import('../../ui/tui/api.ts').UiAPI} uiAPI
+ * @param {import('../../../apps/tui/api.ts').UiAPI} uiAPI
  * @returns {Promise<boolean>}
  */
 export async function confirmChildFeatureDependencies(

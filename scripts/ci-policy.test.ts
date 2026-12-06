@@ -18,7 +18,7 @@ interface PackageConfig {
     scripts: Record<string, string>;
 }
 
-const GOLDEN_TUI_DIRS = ["src/ui/tui/golden-scenarios", "src/ui/tui/testing"];
+const GOLDEN_TUI_DIRS = ["apps/tui/golden-scenarios", "apps/tui/testing"];
 
 async function readPackageConfig(): Promise<PackageConfig> {
     return JSON.parse(await fsReadFile(new URL("../package.json", import.meta.url), "utf8")) as PackageConfig;

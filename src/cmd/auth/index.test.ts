@@ -15,7 +15,7 @@ import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/sess
 import {
     createInteractiveCompositionHarness,
     type InteractiveCompositionHarness,
-} from "../../ui/tui/testing/interactive-composition-fixture.ts";
+} from "../../../apps/tui/testing/interactive-composition-fixture.ts";
 
 const FIXTURE_PROVIDER = "runtime-command-fixture";
 const FIXTURE_PROVIDER_DISPLAY = "Runtime Command Fixture Provider";

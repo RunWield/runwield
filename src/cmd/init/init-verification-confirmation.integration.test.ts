@@ -10,12 +10,12 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getCwdInitState, recordInitDone } from "./init-state.ts";
 import { runInitCommand } from "./index.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 
 interface InitUi {
     messages: Array<{ message: string; error?: boolean }>;
-    uiAPI: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage">;
+    uiAPI: Pick<import("../../../apps/tui/api.ts").UiAPI, "appendSystemMessage">;
 }
 
 const UNEXPECTED_SESSION_PORT: InteractiveSessionPort = {

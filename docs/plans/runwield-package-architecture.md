@@ -143,6 +143,14 @@ over stdio, the TUI, Workspace, and Connect through their shipped entry points. 
 moving the executable and check that release packages resolve the new paths. The app move is complete when
 those checks pass and root `src/` is gone.
 
+### TUI application
+
+The [TUI](../../apps/tui/chat-session.ts) owns interactive startup, terminal rendering, prompts, and the
+[remote terminal view](../../apps/tui/remote-view-entry.ts). The shared [`wld` launcher](../../src/cli.ts)
+selects the mode. Router, Resume, and Onboard use the [interactive Session port](../../apps/tui/interactive-session-port.ts).
+Load Plan and Plans Pull can start the TUI directly and use its Session-ready callback to continue the Plan operation.
+Session Runtime owns Session state, and Workflow owns transitions. The [Golden scenarios](../../apps/tui/golden-scenarios) exercise the app through its terminal harness.
+
 ## Tools registry
 
 `@runwield/tools` exports one runtime value, `toolRegistry`. It exports `ToolRegistry`, `ToolName`, `ToolEntry<Name>`, and `ToolParameters<Name>` for typed consumers. The package also exports the results its operations produce, such as `TriageOutcome` and `PreparedInterview`. Adapters own the results of live execution, including delegate session details and Pi result envelopes. The registry owns membership of the RunWield tool set and the ordered list of bundled extension tools used for session prompts. Agent permissions, Pi-provided tools, and tools discovered through an MCP connection stay with their respective hosts. [Package entry point](../../packages/tools/index.ts) · [Registry interface](../../packages/tools/registry.ts)

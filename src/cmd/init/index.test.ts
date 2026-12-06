@@ -11,11 +11,11 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getCwdInitState } from "./init-state.ts";
 import { runInitCommand } from "./index.ts";
-import type { InteractiveSessionPort } from "../../ui/tui/interactive-session-port.ts";
+import type { InteractiveSessionPort } from "../../../apps/tui/interactive-session-port.ts";
 
 interface InitUi {
     messages: Array<{ message: string; error?: boolean }>;
-    uiAPI: Pick<import("../../ui/tui/api.ts").UiAPI, "appendSystemMessage">;
+    uiAPI: Pick<import("../../../apps/tui/api.ts").UiAPI, "appendSystemMessage">;
 }
 
 const UNEXPECTED_SESSION_PORT: InteractiveSessionPort = {

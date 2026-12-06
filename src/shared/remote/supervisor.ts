@@ -16,10 +16,18 @@ import { realpath as fsRealpath, rm as fsRm } from "node:fs/promises";
  * launcher delivers the private header through a separate non-terminal SSH
  * channel into an owned Unix socket, never through the terminal or a file. */
 
-import type { RemoteConnectionViewConfig } from "../../ui/tui/remote-connection-view.ts";
 import { type MountHeader, mountLaptopHome, type RemoteMount, validateMountHeader } from "./sftp-mount.ts";
 import { parseRemoteModelProof, type RemoteModelProof } from "./model-proof-config.ts";
 import { verifiedRemoteHelperPath } from "./helpers.ts";
+
+/** Status facts supplied by the local remote-connection supervisor. No project is opened here. */
+export interface RemoteConnectionViewConfig {
+    host: string;
+    cwd: string;
+    status: string;
+    trust: string;
+    readiness: string;
+}
 
 export interface RemoteSupervisorHeader {
     credential: string;

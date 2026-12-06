@@ -240,8 +240,8 @@ export function selectTestShard(files: string[], shard: string | undefined) {
  * Prepare shared immutable repositories when the selected suite has Golden scenarios.
  */
 export async function prepareGoldenFixtures(files: string[], sandboxRoot: string) {
-    if (!files.some((file) => file.replaceAll("\\", "/").includes("/src/ui/tui/golden-scenarios/"))) return "";
-    const { prepareGoldenRepositoryTemplates } = await import("../src/ui/tui/testing/isolated-environment.ts");
+    if (!files.some((file) => file.replaceAll("\\", "/").includes("/apps/tui/golden-scenarios/"))) return "";
+    const { prepareGoldenRepositoryTemplates } = await import("../apps/tui/testing/isolated-environment.ts");
     const root = join(sandboxRoot, "golden-fixtures");
     await prepareGoldenRepositoryTemplates(root);
     return root;
@@ -506,8 +506,8 @@ export async function main(args = process.argv.slice(2)) {
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
     const suite =
-        runnerArgs.some((arg) => arg.includes("src/ui/tui/golden-scenarios")) &&
-        !excludedPaths.some((path) => path.endsWith("src/ui/tui/golden-scenarios"))
+        runnerArgs.some((arg) => arg.includes("apps/tui/golden-scenarios")) &&
+        !excludedPaths.some((path) => path.endsWith("apps/tui/golden-scenarios"))
             ? "golden"
             : "tests";
     const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");

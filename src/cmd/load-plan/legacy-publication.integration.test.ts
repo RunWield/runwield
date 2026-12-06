@@ -27,7 +27,7 @@ import {
     recordPublicationFailure,
 } from "@runwield/workflow/publication";
 import { findById } from "@runwield/project-runtime/test-fixtures";
-import type { EditorAPI, UiAPI } from "../../ui/tui/api.ts";
+import type { EditorAPI, UiAPI } from "../../../apps/tui/api.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 

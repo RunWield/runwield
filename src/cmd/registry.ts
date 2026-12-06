@@ -5,9 +5,8 @@
 
 import { CLI_BIN, DEV_CLI_RUN } from "../constants.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import type { EditorAPI, SelectOption, TuiAPI, UiAPI } from "../ui/tui/api.ts";
-import type { NotificationResult, RunWieldEventNotifier } from "../ui/tui/system-notifications.ts";
-import { runQuitCommand } from "./quit/index.ts";
+import type { EditorAPI, SelectOption, TuiAPI, UiAPI } from "../../apps/tui/api.ts";
+import type { NotificationResult, RunWieldEventNotifier } from "../../apps/tui/system-notifications.ts";
 import { runExportCommand } from "./export/index.ts";
 import { runNewCommand } from "./new/index.ts";
 import { runVersionCommand } from "./version/index.ts";
@@ -123,6 +122,11 @@ export interface CommandDefinition {
     getArgumentCompletions?: (argumentPrefix: string, cwd: string) => Promise<CommandCompletionItem[]>;
 }
 
+async function quitInteractiveSession(argv: string[], options?: CommandContext): Promise<void> {
+    const { runQuitCommand } = await import("../../apps/tui/quit-command.ts");
+    await runQuitCommand(argv, options);
+}
+
 export const commandRegistry: Record<string, CommandDefinition> = {
     [COMMAND_NAMES.REMOTE]: {
         name: COMMAND_NAMES.REMOTE,
@@ -177,7 +181,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         execute: async (argv, options) => {
             const [{ runRouterCommand }, { SYSTEM_INTERACTIVE_SESSION_PORT }] = await Promise.all([
                 import("./router/index.ts"),
-                import("../ui/tui/interactive-session-port.ts"),
+                import("../../apps/tui/interactive-session-port.ts"),
             ]);
             await runRouterCommand(argv, { ...options, sessionPort: SYSTEM_INTERACTIVE_SESSION_PORT });
         },
@@ -196,7 +200,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         execute: async (argv, options) => {
             const [{ runOnboardCommand }, { SYSTEM_INTERACTIVE_SESSION_PORT }] = await Promise.all([
                 import("./onboard/index.ts"),
-                import("../ui/tui/interactive-session-port.ts"),
+                import("../../apps/tui/interactive-session-port.ts"),
             ]);
             await runOnboardCommand(argv, {
                 uiAPI: options?.uiAPI,
@@ -247,7 +251,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         execute: async (argv, options) => {
             const [{ runAgentsCommand }, { SYSTEM_INTERACTIVE_SESSION_PORT }] = await Promise.all([
                 import("./agents/index.ts"),
-                import("../ui/tui/interactive-session-port.ts"),
+                import("../../apps/tui/interactive-session-port.ts"),
             ]);
             return await runAgentsCommand(argv, { ...options, sessionPort: SYSTEM_INTERACTIVE_SESSION_PORT });
         },
@@ -308,7 +312,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
                 await runLoginCommand(argv, requireInteractiveCommandContext(options));
                 return;
             }
-            const { runTerminalAuthSetup } = await import("../ui/tui/terminal-auth-setup.ts");
+            const { runTerminalAuthSetup } = await import("../../apps/tui/terminal-auth-setup.ts");
             const result = await runTerminalAuthSetup(argv);
             if (result.status === "ready") return;
             console.error(result.message);
@@ -609,7 +613,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         execute: async (argv, options) => {
             const [sleep, { SYSTEM_INTERACTIVE_SESSION_PORT }] = await Promise.all([
                 import("./sleep/index.ts"),
-                import("../ui/tui/interactive-session-port.ts"),
+                import("../../apps/tui/interactive-session-port.ts"),
             ]);
             await sleep.runSleepCommand(argv, {
                 ...options,
@@ -682,7 +686,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Exit the interactive session.",
         usage: ["/quit"],
         notes: [],
-        execute: runQuitCommand,
+        execute: quitInteractiveSession,
         surfaces: ["slash"],
         slashSurfaces: ["tui"],
     },
@@ -693,7 +697,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Alias for /quit.",
         usage: ["/exit"],
         notes: [],
-        execute: runQuitCommand,
+        execute: quitInteractiveSession,
         surfaces: ["slash"],
         slashSurfaces: ["tui"],
     },
@@ -712,7 +716,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         execute: async (argv, options) => {
             const [{ runInitCommand }, { SYSTEM_INTERACTIVE_SESSION_PORT }] = await Promise.all([
                 import("./init/index.ts"),
-                import("../ui/tui/interactive-session-port.ts"),
+                import("../../apps/tui/interactive-session-port.ts"),
             ]);
             await (options?.sessionRuntime && options.sessionId
                 ? runInitCommand(argv, {

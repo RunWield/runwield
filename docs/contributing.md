@@ -160,7 +160,7 @@ Use this as an orientation map, not a directory inventory:
   layers. Project `.wld/` overrides home `~/.wld/`, which overrides these bundled defaults.
 - `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
 - `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
-- `src/ui/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.ts`, and `src/ui/review/` are
+- `apps/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.ts`, and `src/ui/review/` are
   the browser Workspace and review surfaces. Shared visual language belongs in `src/ui/design-system/` and
   `src/ui/theme/`.
 - `docs/plans/` stores durable Plan Markdown. `docs/` (outside `docs/plans/`) stores user, contributor, architecture,
@@ -210,7 +210,7 @@ all failures by default so an Agent can repair them together. Use `bun run ci --
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.
 
-Author scenarios under `src/ui/tui/golden-scenarios/` and shared harness helpers under `src/ui/tui/testing/`:
+Author scenarios under `apps/tui/golden-scenarios/` and shared harness helpers under `apps/tui/testing/`:
 
 - use hand-written scenario scripts and assertions; do not use raw Session Transcript JSONL as the scenario format;
 - drive user behavior through terminal actions or the public Golden runner, not by reaching into private TUI blocks;
@@ -250,8 +250,8 @@ code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session s
   complex types.
 - Export reusable types from the module that owns them and import them through its public surface. Avoid standalone
   shared-type modules.
-- Keep CLI entry points thin. Command behavior belongs under `src/cmd/<command>/`; shared behavior belongs under
-  `src/shared/` or the narrower center of gravity that owns it.
+- Keep the CLI dispatcher thin. Put terminal presentation and interactive startup in `apps/tui/`, shared CLI commands
+  in `src/cmd/`, and domain behavior in its owning package.
 - Resolve home and cwd through `getHomeDir()` and `getCwd()` from `src/constants.ts` in `src/`. Do not read
   `Deno.env.get("HOME")` or `Deno.cwd()` directly in source, and do not cache process-global state at module scope.
 - Wrap tests that mutate `HOME` or the working directory in `withProcessGlobalTestLock` from

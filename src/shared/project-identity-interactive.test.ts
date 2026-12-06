@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 import { Terminal, spawn as spawnPty } from "bun";
 import { Text } from "@earendil-works/pi-tui";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
-import { VirtualTerminal } from "../ui/tui/testing/virtual-terminal.ts";
-import { RunWieldTui, initTUIWithPair, stopTUI } from "../ui/tui/tui.ts";
-import { admitProjectWithIdentityChoice } from "../ui/tui/project-identity-entry.ts";
+import { VirtualTerminal } from "../../apps/tui/testing/virtual-terminal.ts";
+import { RunWieldTui, initTUIWithPair, stopTUI } from "../../apps/tui/tui.ts";
+import { admitProjectWithIdentityChoice } from "../../apps/tui/project-identity-entry.ts";
 import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
 
 const fixture = defineCommittedGitFixture();

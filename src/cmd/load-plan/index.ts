@@ -8,14 +8,14 @@ import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location"
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 
-import { admitProjectWithIdentityChoice } from "../../ui/tui/project-identity-entry.ts";
+import { admitProjectWithIdentityChoice } from "../../../apps/tui/project-identity-entry.ts";
 import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import process from "node:process";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,
     DirectoryStartupCanceled,
-} from "../../ui/tui/directory-warning.ts";
+} from "../../../apps/tui/directory-warning.ts";
 import {
     isEpicPlan,
     isProjectPlan,
@@ -71,7 +71,7 @@ import { isExecutablePlanStatus, isInValidation } from "@runwield/plans/lifecycl
 import { getPlanContentStatus } from "@runwield/workflow/validation-engine";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
-import { startInteractiveSession } from "../../ui/tui/chat-session.ts";
+import { startInteractiveSession } from "../../../apps/tui/chat-session.ts";
 import { SYSTEM_BROWSER_PORT } from "../../shared/browser-port.ts";
 import {
     discoverPlanDocumentRoot,
@@ -79,7 +79,7 @@ import {
     resumePlanPublicationCleanup,
 } from "../../plan-store/index.ts";
 import type { CommandContext } from "../registry.ts";
-import type { UiAPI } from "../../ui/tui/api.ts";
+import type { UiAPI } from "../../../apps/tui/api.ts";
 import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "@runwield/session-runtime/transcript";

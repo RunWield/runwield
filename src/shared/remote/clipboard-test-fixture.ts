@@ -70,7 +70,7 @@ import { startRemoteControlService } from ${JSON.stringify(new URL("./control.ts
 const service = startRemoteControlService(${JSON.stringify(clipboardIdentity)});
 if (${selectRemote}) {
     const { configureRemoteClipboardConnection } = await import(${JSON.stringify(
-        new URL("../../ui/tui/clipboard.ts", import.meta.url).href,
+        new URL("../../../apps/tui/clipboard.ts", import.meta.url).href,
     )});
     configureRemoteClipboardConnection({ port: 1, credential: "a".repeat(64) });
 }
