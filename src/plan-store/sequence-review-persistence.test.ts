@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import {
     checkoutPlanApproval,
     checkoutPlanReview,
@@ -198,6 +199,7 @@ for (const [failurePoint, retained] of [
                     const workflow = await openCheckoutWorkflow({ cwd, planName, planId: evidence.planId });
                     const started = await workflow.startOrResume({
                         hostedSession,
+                        executionHost: sessionExecutionPreparationHost(hostedSession),
                         executionCheckout: cwd,
                         expectedRevision: evidence.revision,
                         reviewOperationId: evidence.reviewOperationId,

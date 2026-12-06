@@ -14,7 +14,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { getRemoteSessionOwner } from "../session/file-session-store.ts";
 import { recordPlanEvent, seedPlanController } from "../testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../workflow/execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../workflow/validation-test-helpers.ts";
 import {
     assertRemoteStorageAbsent,
@@ -415,7 +415,6 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
                 planName,
                 currentStatus: "ready_for_work",
                 triageMeta: plan.attrs,
-                ports: createExecutionStartPorts(),
             });
         });
         assert(current.worktreeId && current.worktreeId !== execution.worktreeId);

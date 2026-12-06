@@ -10,7 +10,7 @@ affectedPaths:
     - "src/tools/registry.ts"
     - "src/tools/plan-written.ts"
     - "src/tools/delegate-agent.ts"
-    - "src/shared/workflow/execution-start.ts"
+    - "packages/workflow/execution-start.ts"
     - "src/cmd/load-plan/"
     - "src/ui/workspace/react/PlanReviewSurface.tsx"
     - "docs/domain-language.md"
@@ -217,7 +217,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   named commands, and one enforced rule.
 - `packages/tools/definitions/product-plan.ts` and `plan-written.ts`, `src/tools/registry.ts`, `src/tools/plan-written.ts`
   — separate product review outcomes and explicit technical submission through `withPlanSubmission`.
-- `src/cmd/load-plan/`, `src/shared/workflow/execution-start.ts`, `src/shared/attached/coordinator.ts` — route by product
+- `src/cmd/load-plan/`, `packages/workflow/execution-start.ts`, `src/shared/attached/coordinator.ts` — route by product
   phase and confirm each entry point reaches a guarded store command.
 - Session workflow event/dispatch and saved review-reference modules — continue/save, destination persistence, stale-event handling.
 - `src/ui/review/plan-review.ts`, `PlanReviewSurface.tsx`, review decision API/types — product-specific acceptance and stage display.

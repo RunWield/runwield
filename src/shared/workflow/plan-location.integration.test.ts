@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, holdPlanFixtureCatalogLock, holdPlanFixtureLock } from "../testing/plan-state-fixture.ts";
@@ -35,7 +36,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 
 import { findById, getWorktreeRegistryPath, pruneEntry } from "@runwield/project-runtime/test-fixtures";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
@@ -312,8 +313,7 @@ for (const surface of ["primary", "execution"]) {
                     planName: "demo",
                     triageMeta: initial.attrs,
                     currentStatus: initial.attrs.status,
-                    hostedSession: first,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(first),
                 });
                 const started = first.getActiveExecutionWorkflow();
                 assert(started?.executionCwd && started.worktreeId);
@@ -397,8 +397,7 @@ for (const surface of ["primary", "execution"]) {
                     planName: "demo",
                     triageMeta: next.plan.attrs,
                     currentStatus: next.plan.attrs.status,
-                    hostedSession: second,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(second),
                 });
                 const result = second.getActiveExecutionWorkflow();
                 assert(result?.executionCwd && result.worktreeId);

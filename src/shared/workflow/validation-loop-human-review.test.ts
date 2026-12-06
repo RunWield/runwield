@@ -411,7 +411,7 @@ const conversationFixture = defineGitFixture(async (root) => {
 async function makeReviewedGitConversation() {
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { recordPlanEvent } = await import("../testing/plan-state-fixture.ts");
-    const { startActiveExecutionWorkflow, createExecutionStartPorts } = await import("./execution-start.ts");
+    const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
     const root = await conversationFixture.checkout();
     await seedPlan(root, "p", "# p\n\nKeep the exported label.", {
         planId: "review-conversation",
@@ -428,7 +428,6 @@ async function makeReviewedGitConversation() {
             planName: "p",
             currentStatus: "ready_for_work",
             triageMeta: ready.attrs,
-            ports: createExecutionStartPorts(),
         });
         assert(active.executionCwd);
         await fsWriteFile(join(active.executionCwd, "review-chat.ts"), "export const label = 'first';\n");

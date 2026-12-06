@@ -4,7 +4,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../../testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "../execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 
 import { runtimeSourceArgs } from "../../../testing/runtime-source-args.ts";
 import { tmpdir } from "node:os";
@@ -122,7 +122,6 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
                 planName: "p",
                 currentStatus: "ready_for_work",
                 triageMeta: ready.attrs,
-                ports: createExecutionStartPorts(),
             });
             assert(execution.executionCwd && (options.nonGit || execution.worktreeId), JSON.stringify(execution));
             cwd = await fsRealpath(execution.executionCwd);

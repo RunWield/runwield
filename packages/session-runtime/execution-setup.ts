@@ -1,3 +1,4 @@
+import type { ExecutionPreparationHost } from "@runwield/workflow/host-contract";
 import type { ExecutionSetupInteraction } from "@runwield/workflow/execution-setup";
 import { emitSystemStatus } from "./event-publication.ts";
 import type { HostedSession } from "./hosted-session.ts";
@@ -24,5 +25,24 @@ export function sessionExecutionSetupInteraction(session: HostedSession): Execut
             session.addActiveInteraction(interactionId, { abortController });
             return () => session.removeActiveInteraction(interactionId);
         },
+    };
+}
+
+/** Bind Workflow's preparation interactions and projections to the active Session. */
+export function sessionExecutionPreparationHost(session: HostedSession): ExecutionPreparationHost {
+    return {
+        cwd: session.cwd,
+        setupInteraction: sessionExecutionSetupInteraction(session),
+        assertLive: () => session.getManagedOperationCapability()?.assertLive(),
+        getActiveWorkflow: () => session.getActiveExecutionWorkflow(),
+        setActiveWorkflow: (workflow) => session.setActiveExecutionWorkflow(workflow),
+        setWorkflowContext: (details) => session.setWorkflowExecutionContext(details),
+        recordPlanAssociation: (details) => {
+            if (session.getManagedOperationCapability()) session.recordPlanAssociation(details);
+        },
+        emitStatus: (message, level) =>
+            emitSystemStatus(session, message, { header: "RunWield", ...(level === "warning" && { level }) }),
+        requestInteraction: (request) =>
+            requestHostedSessionInteraction(session, request, undefined, session.getManagedOperationCapability()),
     };
 }

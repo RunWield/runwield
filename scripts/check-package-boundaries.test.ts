@@ -1687,7 +1687,9 @@ test("Mechanical Validation entries are native-only and the Workflow command rem
     assert(diagnostics.some(({ message }) => message.includes(`${command} -> src/validation.ts`)));
 });
 
-test("Workflow worktree setup stays independent and both setup entries stay native", async (context) => {
+test("Workflow execution preparation and setup stay independent and native", async (context) => {
+    const start = "packages/workflow/execution-start.ts";
+    const startHelper = "packages/workflow/prepare-helper.ts";
     const setup = "packages/workflow/execution-setup.ts";
     const helper = "packages/workflow/setup-helper.ts";
     const workflow = "@runwield/workflow/execution-setup";
@@ -1696,27 +1698,37 @@ test("Workflow worktree setup stays independent and both setup entries stay nati
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
-            exports: { "./execution-setup": "./execution-setup.ts" },
+            exports: { "./execution-setup": "./execution-setup.ts", "./execution-start": "./execution-start.ts" },
         }),
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
             exports: { "./execution-setup": "./execution-setup.ts" },
         }),
+        [start]: 'import "./execution-setup.ts"; import "./prepare-helper.ts";',
+        [startHelper]: 'import "../../src/start.ts";',
         [setup]:
             'import "../../src/setup.ts"; import type { SetupHost } from "./setup-helper.ts"; export interface Options {}',
         [helper]: `export type { SetupHost } from "${runtime}";`,
         "packages/session-runtime/execution-setup.ts": "export type SetupHost = string;",
         "src/setup.ts": "export {};",
-        [browser]: `import type { Options } from "${workflow}";\nimport "${workflow}";\nimport "${runtime}";`,
+        "src/start.ts": "export {};",
+        [browser]: `import type { Options } from "${workflow}";\nimport "${workflow}";\nimport "${runtime}";\nimport "@runwield/workflow/execution-start";`,
     });
     const diagnostics = lintRepository();
-    const message = "Worktree setup and its Session interaction are available only to native hosts.";
+    const message = "Checkout execution preparation and its Session interactions are available only to native hosts.";
     assert.deepEqual(
         diagnostics.filter(({ file }) => file === browser),
         [
             { file: browser, line: 2, message },
             { file: browser, line: 3, message },
+            { file: browser, line: 4, message },
         ],
+    );
+    assert(
+        diagnostics.some(
+            ({ file, message }) =>
+                file === startHelper && message.includes(`${start} -> ${startHelper} -> src/start.ts`),
+        ),
     );
     assert(diagnostics.some(({ file, message }) => file === setup && message.includes(`${setup} -> src/setup.ts`)));
     assert(

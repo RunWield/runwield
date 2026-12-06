@@ -10,6 +10,7 @@
         "./delivery-report": "./delivery-report.ts",
         "./execution-preferences": "./execution-preferences.ts",
         "./execution-setup": "./execution-setup.ts",
+        "./execution-start": "./execution-start.ts",
         "./events": "./events.ts",
         "./host-contract": "./host-contract.ts",
         "./interactions": "./interactions.ts",

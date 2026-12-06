@@ -958,32 +958,53 @@ preference remains readable and writable. Confirmed publication still settles it
 Plans owns archive retention and the Plan import’s one-time choice. Workflow commits that answer with its delivery setting in the same Project file, so an interrupted import can recover the choice. Review and validation command
 settings retain their existing owners. [Workflow execution preferences](../../packages/workflow/execution-preferences.ts)
 
+### Checkout execution preparation
+
+`Workflow.startOrResume` binds an attempt through the admitted Project or a retained checkout. Both paths
+use `startActiveExecutionWorkflow` from `@runwield/workflow/execution-start` for execution admission, worktree
+and target selection, Plan materialization, setup, baseline capture, and verification. Workflow asks Plans
+to authorize and record Plan transitions and Project Runtime to create or reopen a worktree and checkpoint it.
+Session Runtime also uses `reconcileExecutionPreparationLocation` to repair an interrupted start before reopening
+saved approval evidence. [Execution preparation](../../packages/workflow/execution-start.ts)
+
+A native Session binds the following host operations with `sessionExecutionPreparationHost(session)`. An attached
+or headless start supplies a checkout and can proceed with saved consent and configured setup. A non-Git
+headless start without saved consent still throws `TypeError` and leaves a ready Plan ready for work. It now
+reports the missing interactive host explicitly in place of the earlier JavaScript runtime error text.
+
+| Host capability                                                 | Contract                                                                                                             |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `cwd` and `assertLive()`                                        | Supply the Session launch checkout when needed and uphold the managed operation's authority before new effects.      |
+| `getActiveWorkflow()`                                           | Read the live workflow for same-attempt continuation. Workflow checks it against the recorded checkout and baseline. |
+| `setWorkflowContext(details)` and `setActiveWorkflow(workflow)` | Update the Session's Plan context during preparation and publish the active attempt after preparation settles.       |
+| `recordPlanAssociation(details)`                                | Save the Plan and retained review-attempt association when the Session has a managed operation.                      |
+| `requestInteraction(request)`                                   | Ask whether to proceed in place when Git is unavailable and the Project has no saved consent.                        |
+| `emitStatus(message, level)`                                    | Present execution preparation progress and warnings.                                                                 |
+| `setupInteraction`                                              | Prompt for the worktree setup command, report its output, and register cancellation with the Session's Stop action.  |
+
 ### Worktree setup
 
 Workflow owns command selection and approval, setup effects, and the receipt for the selected execution checkout.
-The native execution coordinator calls `workflowExecutionSetup` through `@runwield/workflow/execution-setup`.
-It supplies the checkout and the paths of the materialized Plans. A host with a live Session can bind
-`sessionExecutionSetupInteraction(session)` through `@runwield/session-runtime/execution-setup`. The adapter
-presents the text prompt and command status through the existing Session events and registers the operation with Stop.
-A host without a Session can run configured setup. An unconfigured hook prerequisite or an uncompleted attempt
-that still needs confirmation pauses execution.
+Execution preparation supplies `workflowExecutionSetup` with the checkout and materialized Plan paths. A configured
+command can run headlessly. An unconfigured hook prerequisite or an uncompleted attempt that needs confirmation
+pauses execution.
 
-| Operation | When the execution coordinator calls it | Result |
-| --- | --- | --- |
-| `readStatus(cwd)` | When checking whether a failed start left setup work in a newly created checkout | `pending`, `ready`, `prepared`, or `null` when there is no receipt |
-| `reconcileRetry(cwd)` | Before reconciling or writing a retained checkout's Plan | Finishes the recorded settings write if interrupted, checks checkout and commit evidence, and returns the resulting setup status |
-| `prepare(cwd, options)` | After materializing the Plan and before lifecycle changes or Git commit hooks | Runs the configured or approved command and records successful setup |
-| `recordLifecycle(cwd, path, updates)` | Before applying the native checkout Plan's lifecycle update | Saves the expected Plan bytes using Plans' document evidence operation |
-| `recordCheckpoint(cwd, materializedPlanPaths)` | Before asking Project Runtime to commit preparation | Saves the tree and returns the preparation token to include in the commit when setup has a receipt |
-| `complete(cwd)` | After the execution preparation transition commits | Marks the existing receipt prepared |
+| Operation                                      | When the execution coordinator calls it                                          | Result                                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `readStatus(cwd)`                              | When checking whether a failed start left setup work in a newly created checkout | `pending`, `ready`, `prepared`, or `null` when there is no receipt                                                               |
+| `reconcileRetry(cwd)`                          | Before reconciling or writing a retained checkout's Plan                         | Finishes the recorded settings write if interrupted, checks checkout and commit evidence, and returns the resulting setup status |
+| `prepare(cwd, options)`                        | After materializing the Plan and before lifecycle changes or Git commit hooks    | Runs the configured or approved command and records successful setup                                                             |
+| `recordLifecycle(cwd, path, updates)`          | Before applying the native checkout Plan's lifecycle update                      | Saves the expected Plan bytes using Plans' document evidence operation                                                           |
+| `recordCheckpoint(cwd, materializedPlanPaths)` | Before asking Project Runtime to commit preparation                              | Saves the tree and returns the preparation token to include in the commit when setup has a receipt                               |
+| `complete(cwd)`                                | After the execution preparation transition commits                               | Marks the existing receipt prepared                                                                                              |
 
 The private `execution-setup.json` receipt stays in the selected checkout's internal runtime storage and retains its
 existing fields. Workflow records settings intent before updating the primary and execution checkout settings. It
 checks saved working tree, Plan, index, and HEAD evidence before retrying setup. A preparation commit can settle an
 interrupted receipt when the saved token, parent, and changed paths establish ownership. Git hooks may format the
 owned paths. Project Runtime commits preparation and records its worktree evidence. Resources runs the existing
-foreground shell and captures bounded output. The import check follows Workflow setup through its dependencies
-and rejects references into root application code or Session Runtime. Both setup entries are restricted to native hosts.
+foreground shell and captures bounded output. The import check follows execution preparation and setup through their dependencies and rejects references into root
+application code or Session Runtime. The execution, setup, and Session interaction entries are available to native hosts.
 [Workflow setup](../../packages/workflow/execution-setup.ts) · [Session interaction](../../packages/session-runtime/execution-setup.ts)
 · [Execution start and recovery tests](../../src/shared/workflow/execution-setup.test.ts)
 

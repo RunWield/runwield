@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { codingAgent } from "@runwield/pi-ai/coding-agent";
 import { resizeImage, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { Buffer } from "node:buffer";
@@ -516,6 +517,7 @@ try {
         const workflow = await openCheckoutWorkflow({ cwd, planName: evidence.planName, planId: evidence.planId });
         const attempt = await workflow.startOrResume({
             hostedSession: fresh,
+            executionHost: sessionExecutionPreparationHost(fresh),
             executionCheckout: cwd,
             expectedRevision: evidence.revision,
             reviewOperationId: evidence.reviewOperationId,

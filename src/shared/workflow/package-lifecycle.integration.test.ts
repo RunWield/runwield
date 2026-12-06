@@ -39,7 +39,7 @@ import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { capturePlanFixtureInput } from "../testing/plan-state-fixture.ts";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../git-test-fixture.ts";
 
 test("readPlanActionCandidate reports absent canonical Plans without recovering blocked packages", async () => {
@@ -510,7 +510,6 @@ test("live ID relationships survive rename and unrelated sibling edits without s
                     planName: "one",
                     triageMeta: ready.attrs,
                     currentStatus: "ready_for_work",
-                    ports: createExecutionStartPorts(),
                 });
                 executionCwd = execution.executionCwd;
                 equal((await loadPackageWorkflowPlan("one")).attrs.targetBranch, "epic/renamed-parent");

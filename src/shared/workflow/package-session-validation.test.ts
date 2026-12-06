@@ -12,7 +12,7 @@ import { create, read } from "../testing/plan-package-fixture.ts";
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { continueWorkflowValidation } from "./validation.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
@@ -48,7 +48,6 @@ test("session validation resumes the exact non-Git package attempt outside its o
                     planName: "one",
                     currentStatus: "ready_for_work",
                     triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-                    ports: createExecutionStartPorts(),
                 });
             },
         );

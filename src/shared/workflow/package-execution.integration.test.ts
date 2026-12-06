@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import {
     type PackageExecutionContinuation,
     checkoutWorkflowPreparation,
@@ -45,7 +46,7 @@ import { create, read, packageFixture, startDriver } from "../testing/plan-packa
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
-import { startActiveExecutionWorkflow, createExecutionStartPorts } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
 import { git } from "../git-test-fixture.ts";
 import { openEpicGateMenuFixture } from "./epic-integration-test-fixture.ts";
@@ -238,7 +239,6 @@ for (const optsOut of [false, true]) {
                         planName: child.metadata.name,
                         triageMeta: plan.attrs,
                         currentStatus: "ready_for_work",
-                        ports: createExecutionStartPorts(),
                     });
                 },
             );
@@ -346,8 +346,7 @@ for (const [branchChoice, epicBranch, authoredTarget] of [
                         cwd: root,
                         planName: repair.name,
                         expectedPlanId: repair.attrs.planId,
-                        hostedSession,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(hostedSession),
                     });
                     const executionCwd = workflow.executionCwd;
                     ok(executionCwd);
@@ -446,8 +445,7 @@ async function publishEpicFixtureChild(
             cwd: root,
             planName: name,
             expectedPlanId: planId,
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
         ok(workflow.executionCwd);
         equal(workflow.worktreeBaseBranch, branch);
@@ -1105,7 +1103,6 @@ test("attempt authority rejects owner, repository and Plan substitution while a 
                     planName: "one",
                     triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
                     currentStatus: "ready_for_work",
-                    ports: createExecutionStartPorts(),
                 });
                 const original = (await read(f.identity)).metadata.workflow!;
                 for (const override of [{ personalOwner: "foreign" }, { repositoryId: crypto.randomUUID() }]) {
@@ -1177,7 +1174,6 @@ for (const scenario of ["default-target", "reset-abandoned"] as const) {
                             planName: "one",
                             triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
                             currentStatus: "ready_for_work",
-                            ports: createExecutionStartPorts(),
                         });
                         deepEqual(workflow.packageInput!.inputs, retained.inputs);
                         equal((await read(f.identity)).metadata.definition.targetBranch, "main");

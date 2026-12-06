@@ -26,7 +26,7 @@ import { packageFixture, create, read } from "../testing/plan-package-fixture.ts
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { runValidationAttempt } from "./validation-supervisor.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { git } from "../git-test-fixture.ts";
@@ -85,7 +85,6 @@ for (const remote of [false, true])
                             planName: "one",
                             currentStatus: "ready_for_work",
                             triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-                            ports: createExecutionStartPorts(),
                         });
                         execution = workflow.executionCwd!;
                         await fs.writeFile(join(execution, "result.txt"), "delivered implementation\n");
@@ -314,7 +313,6 @@ for (const [child, failRecording, historical] of [
                     planName: "one",
                     currentStatus: "ready_for_work",
                     triageMeta: (await loadPackageWorkflowPlan("one")).attrs,
-                    ports: createExecutionStartPorts(),
                 });
                 equal(workflow.executionMode, "non_git_in_place");
                 await fs.writeFile(join(root, "result.txt"), "in-place work\n");

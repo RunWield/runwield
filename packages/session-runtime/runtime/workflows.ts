@@ -321,7 +321,7 @@ export class RuntimeWorkflows {
                 let current = await loadPlanActionEvidence(session.cwd, planId);
                 if (reserved && reserved === admission?.reviewAttemptId && current.kind === "recovery_required") {
                     const { reconcileExecutionPreparationLocation } =
-                        await import("../../../src/shared/workflow/execution-start.ts");
+                        await import("@runwield/workflow/execution-start");
                     await reconcileExecutionPreparationLocation(session.cwd, planName, { expectedPlanId: planId });
                     current = await loadPlanActionEvidence(session.cwd, planId);
                 }

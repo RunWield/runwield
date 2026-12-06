@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import type { LoadedPlan } from "@runwield/plans/project-plan-catalog";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
@@ -26,7 +27,7 @@ import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/
 import { openEpicGateMenuFixture } from "./epic-integration-test-fixture.ts";
 import { readEpicDeliveryState } from "./epic-integration.ts";
 import { workflowExecutionSetup } from "@runwield/workflow/execution-setup";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { makeUi, attachRecorder, NO_ISOLATED_AGENT_PORT, runValidationLoop } from "./validation-test-helpers.ts";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
@@ -161,8 +162,7 @@ for (const targetChoice of [
                 cwd: root,
                 planName: name,
                 expectedPlanId: opened.plan.attrs.planId,
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             assert(workflow.executionCwd);
             assertEquals((await listEntries(root))[0]?.baseCommit, childTarget);
@@ -376,7 +376,6 @@ for (const targetChoice of ["named", "default"] as const) {
                     cwd: root,
                     planName: name,
                     expectedPlanId: created.metadata.planId,
-                    ports: createExecutionStartPorts(),
                 }),
                 /different or unverified Plan ID/,
             );
@@ -426,8 +425,7 @@ test("an interrupted independent setup reuses its frozen default without accepti
                 cwd: root,
                 planName: name,
                 expectedPlanId: local.attrs.planId,
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
         await rejects(start, /expected-setup-failure/);
         const [attempt] = await listEntries(root);

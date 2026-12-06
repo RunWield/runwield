@@ -1,10 +1,9 @@
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../testing/assertions.ts";
-import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
+import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { defaultPlanBranchName, ensurePlanBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
 
 const repo = defineCommittedGitFixture();
 
@@ -76,7 +75,8 @@ test("Plan Branch uses origin's default and explicit remote sources", async () =
 });
 
 test("only standalone Planned Changes without an authored Plan Branch adopt one", async () => {
-    await withRuntimeCommandFixture("plan-adoption-gate-", async ({ projectRoot }) => {
+    const projectRoot = await repo.checkout();
+    try {
         assertEquals(shouldAdoptPlanBranch(projectRoot, { classification: "PLANNED_CHANGE" }), true);
         assertEquals(shouldAdoptPlanBranch(projectRoot, { classification: "PLANNED_CHANGE" }), true);
         assertEquals(shouldAdoptPlanBranch(projectRoot, { classification: "PROJECT" }), false);
@@ -91,5 +91,7 @@ test("only standalone Planned Changes without an authored Plan Branch adopt one"
         );
         await setCustomSetting("plans", { autoMergeIntoTargetBranch: true }, "project", projectRoot);
         assertEquals(shouldAdoptPlanBranch(projectRoot, { classification: "PLANNED_CHANGE" }), false);
-    });
+    } finally {
+        await fsRm(projectRoot, { recursive: true });
+    }
 });

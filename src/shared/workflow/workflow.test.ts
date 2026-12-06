@@ -1,8 +1,10 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { plans } from "@runwield/plans";
 import { projects } from "@runwield/projects";
 import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import process from "node:process";
 import { planFixtureJournalDirectory, seedPlan, seedPlanController } from "../testing/plan-state-fixture.ts";
@@ -33,7 +35,7 @@ import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-r
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
 
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
@@ -175,8 +177,7 @@ test("startActiveExecutionWorkflow continues an existing in-progress worktree", 
             planName: "continued-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, worktreeId: recorded.id },
             currentStatus: "in_progress",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         assertEquals(workflow.worktreeId, recorded.id);
@@ -216,8 +217,7 @@ writeFileSync(process.env.RUNWIELD_CYMBAL_MARKER, realpathSync(process.cwd()) + 
                     planName: "indexed-plan",
                     triageMeta: { planId: PLAN_UNDER_TEST, classification: "PLANNED_CHANGE" },
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 });
 
                 const marker = (await fsReadFile(markerPath, "utf8")).trim().split("\n");
@@ -260,8 +260,7 @@ test("startActiveExecutionWorkflow bases the execution worktree on the requested
             planName: "targeted-plan",
             triageMeta: { planId: "plan-under-test", targetBranch: " feature-base " },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         // Asserted through Git rather than through the arguments handed to a fake: the
@@ -328,8 +327,7 @@ test("startActiveExecutionWorkflow uses the latest uncommitted Plan revision ins
                 planName: "revised-before-execution",
                 triageMeta: { planId: PLAN_UNDER_TEST, classification: "PLANNED_CHANGE" },
                 currentStatus: "ready_for_work",
-                hostedSession,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(hostedSession),
             });
             executionCwd = result.executionCwd;
             assertExists(executionCwd);
@@ -368,8 +366,7 @@ test("startActiveExecutionWorkflow captures baseline after first Plan materializ
             planName: "p",
             triageMeta: { planId: PLAN_UNDER_TEST },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         // The ordering used to be asserted by spying on the Plan restore and the baseline
@@ -398,8 +395,7 @@ test("startActiveExecutionWorkflow rejects an unsafe canonical source before wor
                     planName: "p",
                     triageMeta: { planId: PLAN_UNDER_TEST, worktreeId: "wt-recorded" },
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 }),
             Error,
             "docs/plans/p.md",
@@ -440,8 +436,7 @@ test("startActiveExecutionWorkflow preserves a malformed derived Plan and blocks
                         planName: "p",
                         triageMeta: { planId: PLAN_UNDER_TEST, worktreeId: reused.id },
                         currentStatus: "ready_for_work",
-                        hostedSession,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(hostedSession),
                     }),
                 Error,
                 "could not be parsed",
@@ -494,8 +489,7 @@ test("startActiveExecutionWorkflow rolls back a worktree that fails before execu
                         planName: "p",
                         triageMeta: { planId: PLAN_UNDER_TEST, targetBranch: "docs-as-file" },
                         currentStatus: "ready_for_work",
-                        hostedSession,
-                        ports: createExecutionStartPorts(),
+                        host: sessionExecutionPreparationHost(hostedSession),
                     }),
                 Error,
                 "no Agent work began",
@@ -518,8 +512,7 @@ test("startActiveExecutionWorkflow bases untargeted plans on the repository defa
             planName: "untargeted-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, worktreeStatus: "completed" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         assertExists(result.worktreeId);
@@ -552,8 +545,7 @@ test("startActiveExecutionWorkflow resolves implicit current branch before reusi
             planName: "untargeted-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, worktreeId: recorded.id },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         // Reused, not recreated: same attempt, and the Plan never targeted a branch, so the
@@ -589,8 +581,7 @@ test("startActiveExecutionWorkflow rejects reusable worktree target mismatches",
                     planName: "targeted-plan",
                     triageMeta: selected.attrs,
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 }),
             Error,
             "Existing execution worktree targets main, but plan targets feature-base",
@@ -624,8 +615,7 @@ test("startActiveExecutionWorkflow matches explicit remote target to recorded lo
             planName: "targeted-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, worktreeId: recorded.id, targetBranch: "origin/feature-base" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         // `origin/feature-base` and the recorded local `feature-base` are the same target, so
@@ -660,8 +650,7 @@ test("startActiveExecutionWorkflow ignores an unregistered cached attempt and us
             planName: "targeted-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, targetBranch: "stale-target" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
         assertEquals(started.worktreeId === "wt4", false);
         assertEquals(started.worktreeBaseBranch, "feature-base");
@@ -688,8 +677,7 @@ test("startActiveExecutionWorkflow prompts once and uses CWD for non-Git in-plac
             planName: "non-git-plan",
             triageMeta: { planId: "plan-under-test", classification: "PLANNED_CHANGE" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         assertEquals(prompts, ["consent"]);
@@ -708,6 +696,18 @@ test("startActiveExecutionWorkflow prompts once and uses CWD for non-Git in-plac
 test("startActiveExecutionWorkflow cancels non-Git execution without consent", async () => {
     const projectRoot = await makeWorkflowProject([{ name: "non-git-plan", status: "ready_for_work" }], true);
     return await withRetainedPlanFixture(projectRoot, async () => {
+        const before = await checkoutPlanDocuments.open(projectRoot).load("non-git-plan");
+        assertExists(before);
+        const original = await fsReadFile(before.path, "utf8");
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName: "non-git-plan" });
+        await assertRejects(
+            () => workflow.startOrResume({ executionCheckout: projectRoot }),
+            TypeError,
+            "Starting a non-Git Plan without saved consent requires an interactive host.",
+        );
+        assertEquals(await fsReadFile(before.path, "utf8"), original);
+        assertEquals(await listWorktreeRegistryEntries(projectRoot), []);
+
         const hostedSession = makeHostedSession("non-git-feature-cancel-workflow", projectRoot);
         hostedSession.setInteractionAdapter({
             requestInteraction: () => {
@@ -720,8 +720,7 @@ test("startActiveExecutionWorkflow cancels non-Git execution without consent", a
                     planName: "non-git-plan",
                     triageMeta: { planId: PLAN_UNDER_TEST, classification: "PLANNED_CHANGE" },
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 }),
             Error,
             "in-place execution was not approved",
@@ -754,8 +753,7 @@ test("startActiveExecutionWorkflow does not activate Frontend Engineer before no
                         executionAgent: "frontend-engineer",
                     },
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 }),
             Error,
             "in-place execution was not approved",
@@ -945,8 +943,7 @@ test("finalizePlanImplementation restores a Plan deleted and committed by the En
                 summary: "Keep the execution Plan durable.",
             },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
         const worktreePath = executionContext.executionCwd;
         assertExists(worktreePath);
@@ -1075,8 +1072,7 @@ test("implementation completion refuses a concurrent metadata edit while restori
                 planName,
                 triageMeta: { classification: "PLANNED_CHANGE", planId: PLAN_UNDER_TEST },
                 currentStatus: "ready_for_work",
-                hostedSession: makeHostedSession("concurrent-execution-plan", projectRoot),
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(makeHostedSession("concurrent-execution-plan", projectRoot)),
             });
             assertExists(execution.executionCwd);
             assertExists(execution.worktreeId);
@@ -1266,8 +1262,8 @@ test("startActiveExecutionWorkflow records attempt timestamp only after executio
             planName: "clock-plan",
             triageMeta: { planId: "plan-under-test", classification: "PLANNED_CHANGE" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: { ...createExecutionStartPorts(), now: () => 4242 },
+            host: sessionExecutionPreparationHost(hostedSession),
+            now: () => 4242,
         });
 
         assertEquals(result.executionStarted, true);
@@ -1294,8 +1290,7 @@ test("execution preparation ignores Plan body edits the user owns", async () => 
             planName: "body-plan",
             triageMeta: { planId: PLAN_UNDER_TEST, classification: "PLANNED_CHANGE" },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         assertEquals(result.planName, "body-plan");
@@ -1306,58 +1301,24 @@ test("execution preparation ignores Plan body edits the user owns", async () => 
     });
 });
 
-test("execution preparation still refuses when lifecycle front matter drifts", async () => {
-    const projectRoot = await workflowRepo.checkout({ prefix: "runwield-exec-fm-" });
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        try {
-            await seedPlan(projectRoot, "fm-plan", "# FM Plan\n", {
-                planId: "plan-fm",
-                classification: "PLANNED_CHANGE",
-                status: "ready_for_work",
-                summary: "s",
-                affectedPaths: [],
-            });
-            const stored = await checkoutPlanDocuments.open(projectRoot).load("fm-plan");
-            assertExists(stored);
-            const hostedSession = makeHostedSession("exec-fm", projectRoot);
+test("execution preparation refuses a Plan whose lifecycle changed after approval", async () => {
+    const planName = "fm-plan";
+    const projectRoot = await makeWorkflowProject([{ name: planName, status: "ready_for_work" }]);
+    await withRetainedPlanFixture(projectRoot, async () => {
+        const approved = await checkoutPlanDocuments.open(projectRoot).load(planName);
+        assertExists(approved);
 
-            await assertRejects(
-                () =>
-                    startActiveExecutionWorkflow({
-                        planName: "fm-plan",
-                        triageMeta: { planId: "plan-fm", classification: "PLANNED_CHANGE" },
-                        currentStatus: "ready_for_work",
-                        hostedSession,
-                        ports: {
-                            ...createExecutionStartPorts(),
-                            probeGitRepository: () => Promise.resolve({ ok: true, state: "work_tree", cwd: "" }),
-                            resolveCurrentCheckoutBranch: () => Promise.resolve("main"),
-                            findReusableWorktree: () => Promise.resolve(null),
-                            // Front matter drifted on disk between the locked read and the
-                            // read that materializes the Plan. Drift it in the markdown, the
-                            // way a real edit would: attrs are derived from those bytes, so a
-                            // fixture that changes attrs alone cannot happen in practice.
-                            loadCanonicalExecutionPlanSource: () =>
-                                Promise.resolve(
-                                    /** @type {any} */ {
-                                        kind: "loaded",
-                                        path: stored?.path,
-                                        relativePath: "docs/plans/fm-plan.md",
-                                        markdown: String(stored?.markdown).replace(
-                                            'status: "ready_for_work"',
-                                            'status: "on_hold"',
-                                        ),
-                                        attrs: { ...stored?.attrs, status: "on_hold" },
-                                    },
-                                ),
-                        },
-                    }),
-                Error,
-                "front matter change",
-            );
-        } finally {
-            await fsRm(projectRoot, { recursive: true }).catch(() => {});
-        }
+        const changed = mergeFrontMatterText(approved.markdown, { status: "on_hold" });
+        await fsWriteFile(approved.path, changed);
+
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId: PLAN_UNDER_TEST });
+        await assertRejects(
+            () => workflow.startOrResume({ executionCheckout: projectRoot, expectedRevision: approved.revision }),
+            Error,
+            "Plan revision changed after approval",
+        );
+        assertEquals(await fsReadFile(approved.path, "utf8"), changed);
+        assertEquals(await listWorktreeRegistryEntries(projectRoot), []);
     });
 });
 
@@ -1442,45 +1403,18 @@ test("startActiveExecutionWorkflow captures baseline after first Plan materializ
             worktreeBranch: "worktree/retired",
             worktreeBaseBranch: "main",
         });
-        /** @type {string[]} */
-        const order: string[] = [];
-        /** @type {any[]} */
-        let planFileMaterialized: boolean | undefined;
+        await setCustomSetting("workflowMetrics", true, "project", projectRoot);
 
         const result = await startActiveExecutionWorkflow({
             planName: "p",
             triageMeta: { planId: PLAN_UNDER_TEST },
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: {
-                ...createExecutionStartPorts(),
-                loadCanonicalExecutionPlanSource: (root, name) => {
-                    // Observe the ordering, then read the real Plan: a synthetic source
-                    // disagrees with the file on disk and trips the front-matter guard.
-                    order.push("load-source");
-                    return checkoutExecutionDocuments.inspect(root, name);
-                },
-                recordWorkflowMetric: async (metric, cwd) => {
-                    const saved = await createExecutionStartPorts().recordWorkflowMetric(metric, cwd);
-                    const details = saved.details;
-                    planFileMaterialized = Boolean(
-                        details &&
-                        typeof details === "object" &&
-                        !Array.isArray(details) &&
-                        details.planFileMaterialized === true,
-                    );
-                    return saved;
-                },
-            },
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
-        assertEquals(order, ["load-source", "load-source", "load-source"]);
-        assertEquals(planFileMaterialized, true);
-        // The ordering used to be asserted by spying on the Plan restore and the baseline
-        // capture. It did not need to be: a baseline that contains the restored Plan can
-        // only have been captured after the restore, and a stale baseline recorded on the
-        // session proves it was recomputed. The evidence below says both, without making
-        // either step replaceable.
+        const journal = await fsReadFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
+        assertStringIncludes(journal, '"event":"worktree_prepared"');
+        assertStringIncludes(journal, '"planFileMaterialized":true');
         assertEquals(result.baselineTree !== "stale-tree-without-plan", true);
         assertExists(result.executionCwd);
         assertExists(result.baselineTree);

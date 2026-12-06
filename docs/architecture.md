@@ -887,12 +887,11 @@ flowchart TD
 
 ### Worktree ownership
 
-`startActiveExecutionWorkflow()` creates or reuses a worktree, captures its baseline tree, records the target branch,
-stores the live workflow on the hosted session, updates `.wld/internal/worktrees.json`, and records `execution_started`
-in the Plan.
+Workflow prepares or reopens the execution checkout, verifies the baseline and target, and coordinates Plan
+lifecycle and registry updates through Plans and Project Runtime. Session Runtime presents progress and approvals,
+records the Session association, and stores the resulting active workflow. [Checkout execution preparation](plans/runwield-package-architecture.md#checkout-execution-preparation)
 
-`worktree.ts` owns branch resolution, worktree creation, dirty-path risk checks, committing execution changes, and
-cleanup. `isolated-publication.ts` assembles and publishes the target in a separate clone. `publication-machine.ts` owns
+Project Runtime owns branch resolution, worktree creation, dirty-path risk checks, commits, and cleanup. `isolated-publication.ts` assembles and publishes the target in a separate clone. `publication-machine.ts` owns
 the monotonic publication record and reconciles it with Git after restart. The worktree registry lock and
 compare-and-swap revision serialize its writes. Plan Front Matter does not own publication progress or merge-repair
 location.

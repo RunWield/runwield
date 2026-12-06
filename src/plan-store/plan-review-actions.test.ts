@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, legacyPlanFixturePath, seedPlanController } from "../shared/testing/plan-state-fixture.ts";
@@ -23,7 +24,7 @@ import {
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "../shared/workflow/execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 
 import { listEntries, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { findReusableWorktree } from "@runwield/project-runtime/test-fixtures";
@@ -159,8 +160,7 @@ for (const { status, reopenFirst } of [
                     planName: "plan",
                     triageMeta: approved.attrs,
                     currentStatus: "ready_for_work",
-                    hostedSession,
-                    ports: createExecutionStartPorts(),
+                    host: sessionExecutionPreparationHost(hostedSession),
                 });
                 assertEquals(workflow.worktreeId, "wt-prior");
                 assertEquals(workflow.executionCwd, executionDir);

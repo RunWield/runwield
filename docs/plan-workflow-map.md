@@ -228,7 +228,7 @@ Execution runners and the managed semantic-repair continuation still await root-
 Some also acknowledge before the next durable checkpoint. See audit A2 and A4; do not copy that order into new paths.
 
 Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
-[execution start](../src/shared/workflow/execution-start.ts),
+[execution start](../packages/workflow/execution-start.ts),
 [execution runner](../src/shared/workflow/engineer-runner.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
 [task_completed](../src/tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),

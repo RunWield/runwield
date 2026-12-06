@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../testing/plan-state-fixture.ts";
@@ -40,7 +41,7 @@ import { continueWorkflowValidation } from "./validation.ts";
 import { openPublication, PUBLICATION_REVALIDATION_MESSAGE } from "@runwield/workflow/publication-runtime";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import {
     attachRecorder,
     makeRecordedSession,
@@ -604,8 +605,7 @@ test("startActiveExecutionWorkflow seeds footer workflow context from Plan front
             planName: "footer-plan",
             triageMeta: plan?.attrs || {},
             currentStatus: "ready_for_work",
-            hostedSession,
-            ports: createExecutionStartPorts(),
+            host: sessionExecutionPreparationHost(hostedSession),
         });
 
         const workflowContext = hostedSession.getWorkflowContext();

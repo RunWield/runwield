@@ -692,7 +692,7 @@ const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
 };
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
-    "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
+    "packages/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
     "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
     "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
@@ -1956,7 +1956,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             const documents = target === checkoutExecutionDocuments;
             const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
             const members = documents
-                ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult"]
+                ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult", "LoadedCanonicalExecutionPlanSource"]
                 : [
                       "checkoutImplementation",
                       "CheckoutImplementationExecution",

@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan as savePlan, seedPlanState } from "../testing/plan-state-fixture.ts";
@@ -297,7 +298,11 @@ test("a reopened Engineer stops before a turn with an unverified report and can 
             await approvePlanForExecution(projectRoot, planName);
             workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
             const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
-            const attempt = await plan.startOrResume({ executionCheckout: projectRoot, hostedSession: resumed });
+            const attempt = await plan.startOrResume({
+                executionCheckout: projectRoot,
+                hostedSession: resumed,
+                executionHost: sessionExecutionPreparationHost(resumed),
+            });
             assertExists(attempt.state.packageAttemptId);
             await handler("Continue the independently approved implementation.", [], sessionManager);
             assertEquals(modelTurns, 1);

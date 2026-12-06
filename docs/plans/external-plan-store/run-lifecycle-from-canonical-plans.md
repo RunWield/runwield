@@ -10,7 +10,7 @@ affectedPaths:
     - "src/shared/workflow/controller-registry.ts"
     - "src/shared/workflow/state-transition.ts"
     - "src/shared/workflow/plan-review-actions.ts"
-    - "src/shared/workflow/execution-start.ts"
+    - "packages/workflow/execution-start.ts"
     - "src/shared/worktree-registry.js"
     - "src/cmd/load-plan/"
     - "src/shared/epic-artifacts.ts"
@@ -171,7 +171,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   revision guards, shared locks and restart reconciliation.
 - `src/shared/workflow/plan-review-actions.ts`, `plan-executor.ts` and `sequence-review.ts` — coherent review/readiness
   inputs and existing approval policy, including group review when a Sequence is explicitly selected.
-- `src/shared/workflow/execution-start.ts`, `execution-setup.ts`, `execution-plan-file.js`, `session-planning-worktree.ts`
+- `packages/workflow/execution-start.ts`, `execution-setup.ts`, `execution-plan-file.js`, `session-planning-worktree.ts`
   and `planning-worktree.ts` — keep code preparation while bypassing package document worktrees and Plan seeding.
 - `src/shared/worktree-registry.js`, `src/shared/worktree.js` and `src/shared/project-runtime-home.ts` — bind physical
   attempts to the owner-wide package guard, with journals/locks resolved through the shared layout owner.

@@ -1,3 +1,4 @@
+import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { recordPlanEvent, seedPlanState, seedPlan } from "../testing/plan-state-fixture.ts";
@@ -26,7 +27,7 @@ import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createExecutionStartPorts, startActiveExecutionWorkflow } from "./execution-start.ts";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { findCompletionSiblings, prepareCompletionSiblings } from "@runwield/plans/checkout-completion-family";
 
@@ -396,8 +397,7 @@ test("execution startup uses the live successor despite a cached retired Session
                 planName: "demo",
                 triageMeta: plan.attrs,
                 currentStatus: plan.attrs.status,
-                hostedSession: session,
-                ports: createExecutionStartPorts(),
+                host: sessionExecutionPreparationHost(session),
             });
             const started = session.getActiveExecutionWorkflow();
             assert(started?.executionCwd);
