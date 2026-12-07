@@ -8,7 +8,7 @@ import { readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { WORKTREE_REGISTRY_FILE } from "@runwield/project-runtime/legacy-paths";
 
 import { assertEquals } from "../../testing/assertions.ts";

@@ -2,7 +2,7 @@ import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** Boot summary printed at the top of an interactive session. */
 
 import { getCwd, getHomeDir } from "../../src/constants.ts";
-import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../../src/cmd/init/init-state.ts";
+import { recordSnipMissingWarningShown, shouldShowSnipMissingWarning } from "../cli/cmd/init/init-state.ts";
 import { hasSnipBinary } from "@runwield/resources/runtime-binaries";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { getSettingsManager } from "@runwield/pi-ai/settings";

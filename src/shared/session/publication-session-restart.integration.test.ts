@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { ok as assert, rejects } from "node:assert/strict";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { makeManagedSessionFixture } from "../../testing/managed-session-fixture.ts";
 import { configureFixtureIdentity, defineGitFixture, git } from "../git-test-fixture.ts";
@@ -31,7 +31,7 @@ import {
     resolveSessionContinuation,
     SESSION_CHECKOUT_UNAVAILABLE,
 } from "@runwield/session-runtime/services";
-import { runResumeCommand } from "../../cmd/resume/index.ts";
+import { runResumeCommand } from "../../../apps/cli/cmd/resume/index.ts";
 
 const planId = "11111111-1111-4111-8111-111111111111";
 const repository = defineGitFixture((root) =>

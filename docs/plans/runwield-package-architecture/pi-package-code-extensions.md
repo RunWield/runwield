@@ -24,5 +24,5 @@ its existing native code restrictions. The Workspace browser uses native host op
 
 [Package resources](../../../packages/pi-ai/package-resources.ts) ·
 [Native Session](../../../packages/session-runtime/native-session.ts) ·
-[Install command](../../../src/cmd/install/index.ts) ·
+[Install command](../../../apps/cli/cmd/install/index.ts) ·
 [Package boundary check](../../../scripts/check-package-boundaries.ts)

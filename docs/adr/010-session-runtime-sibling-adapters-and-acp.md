@@ -125,7 +125,7 @@ transitions. The adapter owns rendering and the review surface.
   the underlying Agent Session prompt settles; different Hosted Sessions remain
   independently promptable.
 - Production modules under `src/shared` and `src/tools` keep their dependencies
-  independent of `apps/tui`, `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `src/cmd/acp`.
+  independent of `apps/tui`, `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `apps/cli/cmd/acp`.
 - TUI composition, terminal integration helpers, and their tests live under
   `apps/tui`. The `src/shared` tree is reserved for reusable runtime, session,
   model, workflow, Plan, tool-support, and platform policy.

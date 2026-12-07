@@ -44,7 +44,7 @@ The missing `getDeviceId` option affects the **new OpenAI login path**, not the 
 RunWield's API-key picker excludes all OAuth-capable providers; OpenAI now belongs to that set.
 
 Sources: [RunWield login adapter](../../packages/pi-ai/model-registry.ts), `loginProvider`;
-[provider picker](../../src/cmd/auth/index.ts), `getLoginProviderOptions`;
+[provider picker](../../apps/cli/cmd/auth/index.ts), `getLoginProviderOptions`;
 [release notes](https://pi.dev/changelog/releases/0.99.0).
 
 **Inference:** Preserve working Codex credentials and model selections. Correct the API-key picker regression and make

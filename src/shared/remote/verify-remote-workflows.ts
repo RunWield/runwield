@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { collectProcessOutput } from "../../testing/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";

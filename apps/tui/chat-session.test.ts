@@ -22,12 +22,12 @@ import {
     getSettingsManager,
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
-import { recordInitOffered } from "../../src/cmd/init/init-state.ts";
+import { recordInitOffered } from "../cli/cmd/init/init-state.ts";
 import { ONBOARDING_TUTORIAL_REQUEST, ONBOARDING_WARNING } from "./onboarding-content.ts";
 import { persistThinkingLevel, setActiveModel } from "./chat-session.ts";
 
@@ -632,7 +632,7 @@ test("continued home suppresses automatic offers without persisting decisions an
         async ({ homeDir }) => {
             process.chdir(homeDir);
             const before = getCustomSetting(ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY, "global", homeDir);
-            const { isInitOffered } = await import("../../src/cmd/init/init-state.ts");
+            const { isInitOffered } = await import("../cli/cmd/init/init-state.ts");
             const offeredBefore = await isInitOffered();
             const terminal = new VirtualTerminal({ columns: 100, rows: 30 });
             const prompts: string[] = [];

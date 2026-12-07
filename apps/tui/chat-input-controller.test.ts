@@ -22,7 +22,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../src/tes
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";

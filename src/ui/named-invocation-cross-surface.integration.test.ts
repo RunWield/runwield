@@ -14,7 +14,7 @@ import { manifestPath } from "@runwield/session-files";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { listPersistedRootSessions } from "@runwield/session-runtime/persistence/host";
 import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
@@ -28,7 +28,7 @@ import { createUiApi } from "../../apps/tui/api.ts";
 import { SpinnerBlock } from "../../apps/tui/blocks.ts";
 import { initRunWieldTheme } from "./theme/theme.ts";
 import { runScopedSubmitHandoffLoop } from "../../apps/tui/chat-session.ts";
-import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
+import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
 
 interface NamedInvocationProfile {
     agentName?: string;

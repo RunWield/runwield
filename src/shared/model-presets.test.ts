@@ -17,7 +17,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import {

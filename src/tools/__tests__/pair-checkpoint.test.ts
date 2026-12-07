@@ -10,7 +10,7 @@ import { readCurrentPairCheckpoint, restorePairExecutionState } from "@runwield/
 import { createPairCheckpointTool, type PairCheckpointDetails } from "@runwield/session-runtime/host/pair-checkpoint";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runPrompt } from "@runwield/session-runtime/host/native-agent-turns";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { readExecutionWorkflowSnapshot } from "@runwield/session-runtime/transcript";
 import {

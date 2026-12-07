@@ -166,7 +166,7 @@ test("golden composition cleans up partial startup failure", async () => {
         try {
             for (const [key, value] of Object.entries(env.env)) process.env[key] = value;
             process.chdir(env.projectRoot);
-            const { _setTestStatePath } = await import("../../../src/cmd/init/init-state.ts");
+            const { _setTestStatePath } = await import("../../cli/cmd/init/init-state.ts");
             _setTestStatePath(join(env.runwieldDir, "init-state.json"));
             const { createInteractiveTuiComposition } = await import("../interactive-tui-composition.ts");
             await assertRejects(

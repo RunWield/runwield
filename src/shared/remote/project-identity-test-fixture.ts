@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 /** Run the command supplied to SSH in the fixture account, including its actual private CLI flag. */
 export async function writeProjectIdentitySshFixture(bin: string, remoteHome: string, trace?: string): Promise<void> {
-    const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+    const cli = fileURLToPath(new URL("../../../apps/cli/cli.ts", import.meta.url));
     await writeFile(
         join(remoteHome, "wld"),
         `#!/usr/bin/env python3

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { cp, readFile, writeFile, mkdir, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { captureCheckoutIdentity, captureConfiguration, fixtureHash } from "./configuration.ts";
 import { defineGitFixture } from "../../src/shared/git-test-fixture.ts";
 import { setExactProjectCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";

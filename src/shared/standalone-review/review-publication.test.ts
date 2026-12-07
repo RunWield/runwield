@@ -3,7 +3,7 @@ import { makeTempDirectory } from "../../testing/temp-file.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { defineGitFixture, git } from "../git-test-fixture.ts";
 import { resolveReviewTarget } from "./review-target.ts";
 import { runStandaloneReview } from "./review-loop.ts";

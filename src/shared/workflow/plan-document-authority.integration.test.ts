@@ -28,7 +28,7 @@ import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import { getCwd } from "../../constants.ts";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
-import { runPlansArchiveCommand } from "../../cmd/plans/archive.ts";
+import { runPlansArchiveCommand } from "../../../apps/cli/cmd/plans/archive.ts";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n" });
 

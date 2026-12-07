@@ -28,7 +28,7 @@ import {
     commandRegistry,
     getCommandInvocationNames,
     getSlashCommandDefinitions,
-} from "../../src/cmd/registry.ts";
+} from "../cli/cmd/registry.ts";
 import { agentRegistry } from "@runwield/agents";
 import { getCwd } from "../../src/constants.ts";
 import {
@@ -49,8 +49,8 @@ import {
     isInitDone as isInitDoneFn,
     isInitOffered as isInitOfferedFn,
     recordInitOffered as recordInitOfferedFn,
-} from "../../src/cmd/init/init-state.ts";
-import { isProjectInitComplete } from "../../src/cmd/init/init-completion.ts";
+} from "../cli/cmd/init/init-state.ts";
+import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setActiveSessionModel } from "../../src/shared/session/model-selection.ts";
 import { remotePersonalResourcesActive } from "../../src/shared/remote/personal-resources.ts";

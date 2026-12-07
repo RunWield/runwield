@@ -1,7 +1,7 @@
 import { assertEquals } from "../../testing/assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { HostedSession, recordExecutionWorkflowSnapshot } from "@runwield/session-runtime/host";
 import { restoreExecutionWorkflow } from "@runwield/session-runtime/workflow-recovery";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";

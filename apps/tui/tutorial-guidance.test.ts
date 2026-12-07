@@ -14,7 +14,7 @@ import { assertEquals, assertStringIncludes } from "../../src/testing/assertions
 import {
     withRuntimeCommandFixture as withRuntimeFixture,
     type RuntimeCommandFixture,
-} from "../../src/cmd/testing/runtime-command-fixture.ts";
+} from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import type { PlanFrontMatter } from "@runwield/plans/format";
 import {

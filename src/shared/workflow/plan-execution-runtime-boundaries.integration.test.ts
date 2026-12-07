@@ -27,7 +27,7 @@ import {
     type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { git } from "../git-test-fixture.ts";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";

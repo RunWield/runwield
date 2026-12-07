@@ -6,7 +6,7 @@ import {
     notStrictEqual as assertNotStrictEquals,
     strictEqual as assertStrictEquals,
 } from "node:assert/strict";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,

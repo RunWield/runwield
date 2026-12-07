@@ -22,7 +22,7 @@ import {
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
 import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "../server/owner-projects.ts";
-import { getSlashCommandDefinition } from "../../../cmd/registry.ts";
+import { getSlashCommandDefinition } from "../../../../apps/cli/cmd/registry.ts";
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type { CatalogDiagnostic } from "@runwield/session-runtime/persistence";

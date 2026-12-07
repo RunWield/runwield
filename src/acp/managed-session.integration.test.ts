@@ -6,9 +6,9 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { makeManagedSessionFixture, readTranscriptEvidence } from "../testing/managed-session-fixture.ts";
-import { startRunWieldAcpServer } from "../cmd/acp/server.ts";
+import { startRunWieldAcpServer } from "../../apps/cli/cmd/acp/server.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

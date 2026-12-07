@@ -1,4 +1,4 @@
-import { withRuntimeCommandFixture } from "../../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../cli/cmd/testing/runtime-command-fixture.ts";
 import { SessionHost, type HostedSession } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";

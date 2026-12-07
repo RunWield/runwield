@@ -24,7 +24,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import {
     buildAgentSession,
     ensureRootAgentSession,

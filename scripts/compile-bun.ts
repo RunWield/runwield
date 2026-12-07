@@ -62,7 +62,7 @@ export const PASSIVE_PATHS = [
     "packages/agents/definitions",
     "src/prompt-templates",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
-    "src/cmd/sleep/prompt.md",
+    "apps/cli/cmd/sleep/prompt.md",
     "src/skills",
     "src/snip-filters",
     "src/ui/theme/catppuccin-mocha.json",
@@ -106,7 +106,7 @@ export async function compileBun(
     target?: string,
     runtime?: string,
     expectedBuildId?: string,
-    entrypoint = "src/cli.ts",
+    entrypoint = "apps/cli/cli.ts",
 ): Promise<void> {
     requireSupportedBun();
     const entry = resolve(ROOT, entrypoint);
@@ -257,6 +257,7 @@ export async function compileBun(
                 ...(target ? { target } : {}),
                 ...(runtime ? { executablePath: resolve(runtime) } : {}),
                 assets: [
+                    join(staging, "apps"),
                     join(staging, "src"),
                     join(staging, "packages"),
                     join(staging, "brand"),

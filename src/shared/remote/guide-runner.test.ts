@@ -2,10 +2,10 @@ import process from "node:process";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { runRemoteGuideCommand } from "./guide-runner.ts";
-import type { GuidedReviewUsage } from "../../cmd/guided-review/protocol.ts";
+import type { GuidedReviewUsage } from "../../../apps/cli/cmd/guided-review/protocol.ts";
 
 // The model is the external boundary. Agent admission and Session ownership stay real.
 test("in-process guide returns model output and usage without creating a managed Session", async () => {

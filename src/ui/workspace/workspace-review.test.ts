@@ -1,4 +1,4 @@
-import type { GuidedReviewUsage } from "../../cmd/guided-review/protocol.ts";
+import type { GuidedReviewUsage } from "../../../apps/cli/cmd/guided-review/protocol.ts";
 import type { GuideCostTotals } from "./routes/api/review-agent-handlers.ts";
 import type { ReviewServerOutput } from "@runwield/session-runtime/interactions";
 
@@ -17,7 +17,7 @@ import process from "node:process";
 import { defineGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { encodeGuidedReviewMetadata } from "../../cmd/guided-review/protocol.ts";
+import { encodeGuidedReviewMetadata } from "../../../apps/cli/cmd/guided-review/protocol.ts";
 
 import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
 import "./server/plan-adapter.ts";

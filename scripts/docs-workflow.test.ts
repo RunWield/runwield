@@ -728,6 +728,41 @@ for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
     });
 }
 
+for (const [runnerExtension, loadPlan] of [
+    ["js", "src/cmd/load-plan"],
+    ["ts", "src/cmd/load-plan"],
+    ["ts", "apps/cli/cmd/load-plan"],
+]) {
+    test(`Windows release qualifies the ${loadPlan} tests with the ${runnerExtension} runner`, async () => {
+        const root = await fsMkdtemp(join(tmpdir(), "runwield-windows-release-compat-"));
+        try {
+            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-windows.yml"), "utf8");
+            const name = "Qualify native locking, process trees and compiled identity";
+            assertStringIncludes(stepBlock(workflow, name), "shell: bash");
+            const command = stepRun(workflow, name);
+            await fsMkdir(join(root, loadPlan), { recursive: true });
+            await write(
+                join(root, `scripts/run-tests.${runnerExtension}`),
+                "console.log(JSON.stringify(process.argv.slice(2)));\n",
+            );
+            const result = await runShell(command, {}, root);
+            assertEquals(result.code, 0, decoder.decode(result.stderr));
+            const paths: string[] = JSON.parse(decoder.decode(result.stdout));
+            assertEquals(
+                paths.filter((path) => path.includes("/load-plan/")),
+                [
+                    "reopen-plan-review-worktree.integration.test.ts",
+                    "primary-plan-recovery.test.ts",
+                    "plan-authority.integration.test.ts",
+                    "legacy-validation.integration.test.ts",
+                ].map((file) => `${loadPlan}/${file}`),
+            );
+        } finally {
+            await fsRm(root, { recursive: true });
+        }
+    });
+}
+
 for (const extension of ["js", "ts"]) {
     test(`release recovery builds container bundles from ${extension} product source`, async () => {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-container-compat-"));

@@ -24,7 +24,7 @@ import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { defineCommittedGitFixture, git } from "../shared/git-test-fixture.ts";

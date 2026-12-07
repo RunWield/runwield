@@ -10,7 +10,7 @@ import {
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createManualQaCompletedTool } from "@runwield/session-runtime/host/qa-checklist";
 
 import { HostedSession } from "@runwield/session-runtime/host";

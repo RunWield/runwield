@@ -15,7 +15,7 @@ import {
     type NewSessionResponse,
 } from "@agentclientprotocol/sdk/unstable";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
-import { withRuntimeCommandFixture } from "../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { startRemoteControlService } from "../shared/remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";

@@ -1,6 +1,6 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
-import type { RuntimeCommandFixture as VisionFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import type { RuntimeCommandFixture as VisionFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import type { MeasurementAvailability, ModelUsageObservation } from "@runwield/session-runtime/execution-recording";
 import type { RequestDispatchKind } from "@runwield/session-runtime/request-attempts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -16,7 +16,7 @@ import {
     fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-ai/compat";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { getModelRuntime } from "@runwield/pi-ai/models";
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";

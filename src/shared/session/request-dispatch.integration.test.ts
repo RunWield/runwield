@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";

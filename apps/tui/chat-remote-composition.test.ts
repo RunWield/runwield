@@ -10,7 +10,7 @@ import { stat as fsStat } from "node:fs/promises";
 import { readdirSync } from "node:fs";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { delimiter, join } from "node:path";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
 import { listProjectsFromDisk, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";

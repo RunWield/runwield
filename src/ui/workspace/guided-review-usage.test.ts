@@ -1,6 +1,6 @@
 import type { MeasurementAvailability } from "@runwield/session-runtime/execution-recording";
 import type { WorkflowMetricFixtureRecord } from "../../testing/workflow-metrics-fixture.ts";
-import type { GuidedReviewUsage } from "../../cmd/guided-review/protocol.ts";
+import type { GuidedReviewUsage } from "../../../apps/cli/cmd/guided-review/protocol.ts";
 import process from "node:process";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";

@@ -9,7 +9,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openFileSessionStore } from "./file-session-store.ts";
 import { SessionHost } from "@runwield/session-runtime/host";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { assertEquals } from "../../testing/assertions.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import {

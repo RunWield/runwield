@@ -31,7 +31,7 @@ import {
 
 import { createWorkspaceApp } from "./server.ts";
 import { COLLABORATION_STATE_REMOTE_CANONICAL } from "@runwield/plans/format";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { createWorkRecordMnemotecaFixture } from "../../shared/work-records/test-fixtures/mnemoteca-port.ts";
 

@@ -1,6 +1,6 @@
 # Native workflow invocations
 
-TUI, Workspace, ACP, and load-plan start work through `SessionRuntime` services. The runtime binds the live Session, its writer, and the current generation before running the native workflow. Service options can carry saved or in-memory triage data. The runtime checks required fields before invoking the typed host entry. [Services](../../../packages/session-runtime/services.ts) · [Runtime options](../../../packages/session-runtime/runtime/workflow-options.ts) · [Load-plan adapter](../../../src/cmd/load-plan/plan-session-types.ts)
+TUI, Workspace, ACP, and load-plan start work through `SessionRuntime` services. The runtime binds the live Session, its writer, and the current generation before running the native workflow. Service options can carry saved or in-memory triage data. The runtime checks required fields before invoking the typed host entry. [Services](../../../packages/session-runtime/services.ts) · [Runtime options](../../../packages/session-runtime/runtime/workflow-options.ts) · [Load-plan adapter](../../../apps/cli/cmd/load-plan/plan-session-types.ts)
 
 | Session operation | Required inputs and behavior |
 | --- | --- |

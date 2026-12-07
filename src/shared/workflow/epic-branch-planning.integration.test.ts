@@ -18,18 +18,18 @@ import {
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { unsharePlan } from "../../cmd/plans/unshare.ts";
-import { pushPlanRevision } from "../../cmd/plans/push.ts";
-import { sharePlanForReview } from "../../cmd/plans/share.ts";
+import { unsharePlan } from "../../../apps/cli/cmd/plans/unshare.ts";
+import { pushPlanRevision } from "../../../apps/cli/cmd/plans/push.ts";
+import { sharePlanForReview } from "../../../apps/cli/cmd/plans/share.ts";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../testing/assertions.ts";
 import { dirname, join } from "node:path";
 import { updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
 
-import { runLoadPlanCommand } from "../../cmd/load-plan/index.ts";
+import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
 import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineGitFixture, git } from "../git-test-fixture.ts";

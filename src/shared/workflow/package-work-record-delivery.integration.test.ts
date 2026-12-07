@@ -53,7 +53,7 @@ for (const policy of [
 }
 
 test("ordinary Recorder shares retained preparation and canonical settlement", async () => {
-    const { withRuntimeCommandFixture } = await import("../../cmd/testing/runtime-command-fixture.ts");
+    const { withRuntimeCommandFixture } = await import("../../../apps/cli/cmd/testing/runtime-command-fixture.ts");
     await withRuntimeCommandFixture("package-ordinary-recorder-", async ({ setModelResponseFactories }) => {
         const { fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai");
         const { HostedSession } = await import("@runwield/session-runtime/host");

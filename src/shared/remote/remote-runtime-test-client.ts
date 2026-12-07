@@ -9,7 +9,7 @@ import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import type { MemoryParams } from "@runwield/tools";
 import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/native-system-prompt";
 import { agentRegistry } from "@runwield/agents";
-import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../cmd/sleep/index.ts";
+import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../../apps/cli/cmd/sleep/index.ts";
 import { startInteractiveSession } from "../../../apps/tui/chat-session.ts";
 import { stdinStream } from "../../testing/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
@@ -39,7 +39,7 @@ import {
     recordNormalizedWorkflowContext,
     recordTutorialContext,
 } from "@runwield/session-runtime/transcript";
-import { runResumeCommand } from "../../cmd/resume/index.ts";
+import { runResumeCommand } from "../../../apps/cli/cmd/resume/index.ts";
 import { requestLocalReviewInteraction } from "../session/local-review-interactions.ts";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";

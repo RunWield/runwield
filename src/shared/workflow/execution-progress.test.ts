@@ -20,7 +20,7 @@ import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts"
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { defineCommittedGitFixture, git } from "../git-test-fixture.ts";
@@ -34,7 +34,7 @@ import { updateEntry as updateWorktreeRegistryEntry } from "@runwield/project-ru
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { captureWorktreeTree } from "@runwield/project-runtime/git-snapshot";
-import { runInitCommand } from "../../cmd/init/index.ts";
+import { runInitCommand } from "../../../apps/cli/cmd/init/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { recordTutorialContext } from "@runwield/session-runtime/transcript";
 import { createInitialTutorialContext } from "../../../apps/tui/onboarding-content.ts";

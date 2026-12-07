@@ -14,7 +14,7 @@ test("serialized judgement CSV retains human corrections and Router disagreement
                     requestText: "add version command",
                     routingIntent: "QUICK_FIX",
                     summary: "add version output",
-                    affectedPaths: ["src/cmd/version/index.js"],
+                    affectedPaths: ["apps/cli/cmd/version/index.js"],
                 },
             ],
             [{ decisionId: "d1", humanJudgement: "PLANNED_CHANGE", humanNotes: "manual correction" }],
@@ -27,7 +27,7 @@ test("serialized judgement CSV retains human corrections and Router disagreement
     assertEquals(row.routerDistanceFromHuman, "1");
     assertEquals(row.routerDisagreementKind, "scope_underestimated");
     assertEquals(row.routerSummary, "add version output");
-    assertEquals(row.routerAffectedPaths, "src/cmd/version/index.js");
+    assertEquals(row.routerAffectedPaths, "apps/cli/cmd/version/index.js");
 });
 
 test("buildJudgementCsv preserves existing human judgement cells", () => {

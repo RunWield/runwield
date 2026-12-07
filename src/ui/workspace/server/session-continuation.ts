@@ -956,7 +956,7 @@ export class WorkspaceSessionContinuationService {
         const defaultThinkingLevel = thinkingLevel || "default";
         const [{ templates, skills }, commandRegistry] = await Promise.all([
             commands(),
-            import("../../../cmd/registry.ts"),
+            import("../../../../apps/cli/cmd/registry.ts"),
         ]);
         const builtins = commandRegistry.getSlashCommandDefinitions("workspace");
         // Options load infrequently, unlike animation renders. Refresh settings

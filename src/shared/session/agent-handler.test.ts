@@ -14,7 +14,7 @@ import { assertEquals, assertExists, assertRejects } from "../../testing/asserti
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 import { type ExtensionToolContext, SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { createAgentHandler } from "@runwield/session-runtime/host/active-agent";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";

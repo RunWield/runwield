@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 import { createChatView } from "./chat-view.ts";

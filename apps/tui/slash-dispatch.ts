@@ -50,7 +50,7 @@ export interface SlashContext {
     generationGuard: GenerationGuard;
 }
 
-type CommandRegistry = typeof import("../../src/cmd/registry.ts").commandRegistry;
+type CommandRegistry = typeof import("../cli/cmd/registry.ts").commandRegistry;
 
 function isNotificationEventName(eventName: string): eventName is NotificationEventName {
     return (
@@ -79,7 +79,7 @@ export async function handleSlashCommand(ctx: SlashContext): Promise<boolean> {
     const [rawCommand, ...args] = userRequest.slice(1).split(" ");
     const command = rawCommand.trim();
     const thisGen = ctx.generationGuard.bump();
-    const registryModule = await import("../../src/cmd/registry.ts");
+    const registryModule = await import("../cli/cmd/registry.ts");
     const builtinCommand = registryModule.getSlashCommandDefinition(command);
 
     if (builtinCommand?.name === "init" && !ctx.initCommandAvailable) {

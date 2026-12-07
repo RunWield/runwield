@@ -22,8 +22,8 @@ import { makePublicationOutcomeFixture } from "../shared/workflow/testing/public
 import { runValidationPhase } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, UNEXPECTED_VALIDATION_PORTS } from "../shared/workflow/validation-test-helpers.ts";
-import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../cmd/load-plan/plan-recovery-flow.ts";
-import { createPlanSessionSurface } from "../cmd/load-plan/plan-session-surface.ts";
+import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../apps/cli/cmd/load-plan/plan-recovery-flow.ts";
+import { createPlanSessionSurface } from "../../apps/cli/cmd/load-plan/plan-session-surface.ts";
 
 /** Real failed CI, Agent repair using real tools, rerun, publication and idempotent cleanup. */
 export async function runJourneyPublication(

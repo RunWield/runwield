@@ -143,10 +143,18 @@ over stdio, the TUI, Workspace, and Connect through their shipped entry points. 
 moving the executable and check that release packages resolve the new paths. The app move is complete when
 those checks pass and root `src/` is gone.
 
+### CLI application
+
+[`apps/cli/cli.ts`](../../apps/cli/cli.ts) selects how `wld` runs. It handles private process entry points,
+selects ACP stdio for `wld --mode acp`, and dispatches positional commands or starts the interactive Router.
+The [command registry](../../apps/cli/cmd/registry.ts) declares which commands each surface can use. The TUI and
+Workspace also use the registry for slash commands. The [ACP command](../../apps/cli/cmd/acp/index.ts)
+connects stdin and stdout to the ACP server. The command names, arguments, and executable name stay the same.
+
 ### TUI application
 
 The [TUI](../../apps/tui/chat-session.ts) owns interactive startup, terminal rendering, prompts, and the
-[remote terminal view](../../apps/tui/remote-view-entry.ts). The shared [`wld` launcher](../../src/cli.ts)
+[remote terminal view](../../apps/tui/remote-view-entry.ts). The [`wld` dispatcher](../../apps/cli/cli.ts)
 selects the mode. Router, Resume, and Onboard use the [interactive Session port](../../apps/tui/interactive-session-port.ts).
 Load Plan and Plans Pull can start the TUI directly and use its Session-ready callback to continue the Plan operation.
 Session Runtime owns Session state, and Workflow owns transitions. The [Golden scenarios](../../apps/tui/golden-scenarios) exercise the app through its terminal harness.
@@ -726,7 +734,7 @@ The filesystem collection uses one Markdown format and case-insensitive ID looku
 opens the personal owner without a selected Plan. The caller supplies the selected file or directory and the Mnemoteca
 process port. Relative paths resolve from the checkout. With an existing owner scope, the selected checkout must
 match that scope. A home registration without a checkout cannot import. The CLI owns arguments and prints the returned paths and
-warnings. [Checkout interface](../../packages/plans/checkout-work-records.ts) · [CLI](../../src/cmd/wr/index.ts)
+warnings. [Checkout interface](../../packages/plans/checkout-work-records.ts) · [CLI](../../apps/cli/cmd/wr/index.ts)
 
 Plans accepts regular Markdown files and rejects symlinks, including symlinks in the selected path's ancestors.
 It preserves the input bytes, identity, and status. A retry reuses identical canonical content and repairs missing
@@ -1390,7 +1398,7 @@ and Sessions. The caller remains responsible for the Runtime. [Server binding](.
 The `wld --mode acp` app owns stdin, stdout, stderr diagnostics, process signals, and the lifetime of local resources.
 Its host binding opens and closes the file Session store and interactive Runtime, and supplies CLI command, model,
 authentication, Project admission, and browser review services. This keeps the binding usable with byte streams and
-host services chosen by another caller. [Stdio entry](../../src/cmd/acp/index.ts) · [Local host binding](../../src/cmd/acp/server.ts)
+host services chosen by another caller. [Stdio entry](../../apps/cli/cmd/acp/index.ts) · [Local host binding](../../apps/cli/cmd/acp/server.ts)
 
 Package tests cover wire schemas, codecs, Session mapping, events, and interactions. The app's wire suite covers
 Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host

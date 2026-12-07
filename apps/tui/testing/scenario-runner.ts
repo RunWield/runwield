@@ -1356,7 +1356,7 @@ async function runComposedTuiScenarioInScope(
         const runwieldDir = env?.runwieldDir || process.env["RUNWIELD_HOME"] || null;
         const initStatePath = runwieldDir ? join(runwieldDir, "init-state.json") : null;
         if (initStatePath) {
-            const { _setTestStatePath } = await import("../../../src/cmd/init/init-state.ts");
+            const { _setTestStatePath } = await import("../../cli/cmd/init/init-state.ts");
             _setTestStatePath(initStatePath);
         }
         for (const fixture of scenario.initialProjectFiles || []) {

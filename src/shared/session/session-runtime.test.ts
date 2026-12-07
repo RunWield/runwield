@@ -71,7 +71,7 @@ import {
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../../cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";

@@ -204,7 +204,7 @@ appendFileSync(${JSON.stringify(join(this.root, "shim-argv.jsonl"))},JSON.string
 const env=${JSON.stringify(this.coreEnv)};
 // The plugin root is supplied by Claude for the installed artifact, never a bundled substitute.
 if(process.env.RUNWIELD_ATTACHED_PLUGIN_ROOT) env.RUNWIELD_ATTACHED_PLUGIN_ROOT=process.env.RUNWIELD_ATTACHED_PLUGIN_ROOT;
-const child=spawnSync(${JSON.stringify(process.execPath)},["--no-env-file",${JSON.stringify(join(this.checkout, "src/cli.ts"))},...args],{env,stdio:"inherit"});
+const child=spawnSync(${JSON.stringify(process.execPath)},["--no-env-file",${JSON.stringify(join(this.checkout, "apps/cli/cli.ts"))},...args],{env,stdio:"inherit"});
 process.exit(child.status ?? 1);
 `,
             { mode: 0o755 },

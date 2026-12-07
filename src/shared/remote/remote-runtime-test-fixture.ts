@@ -30,7 +30,7 @@ import {
     type RuntimeCommandFixture,
     type RuntimeCommandFixtureOptions,
     withRuntimeCommandFixture,
-} from "../../cmd/testing/runtime-command-fixture.ts";
+} from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { openFileSessionStore } from "../session/file-session-store.ts";
 import { startRemoteControlService } from "./control.ts";

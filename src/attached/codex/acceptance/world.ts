@@ -110,7 +110,7 @@ const args=process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(this.root, "shim-argv.jsonl"))},JSON.stringify(args)+"\\n");
 const env=${JSON.stringify(this.coreEnv)};
 if(process.env.RUNWIELD_ATTACHED_PLUGIN_ROOT)env.RUNWIELD_ATTACHED_PLUGIN_ROOT=process.env.RUNWIELD_ATTACHED_PLUGIN_ROOT;
-const child=spawn(${JSON.stringify(process.execPath)},["--no-env-file",${JSON.stringify(join(this.checkout, "src/cli.ts"))},...args],{env,stdio:["pipe","pipe","pipe"]});
+const child=spawn(${JSON.stringify(process.execPath)},["--no-env-file",${JSON.stringify(join(this.checkout, "apps/cli/cli.ts"))},...args],{env,stdio:["pipe","pipe","pipe"]});
 let buffer="";
 process.stdin.on("data",bytes=>{
  buffer+=bytes.toString();let newline;

@@ -44,9 +44,9 @@ const checkoutPlanSubmissionHosts = new Set([
     "src/plan-store/checkout-plan-store.test.ts",
 ]);
 const checkoutPlanStoreHosts = new Set([
-    "src/cmd/load-plan/index.integration.test.ts",
-    "src/cmd/load-plan/index.ts",
-    "src/cmd/plans/history.ts",
+    "apps/cli/cmd/load-plan/index.integration.test.ts",
+    "apps/cli/cmd/load-plan/index.ts",
+    "apps/cli/cmd/plans/history.ts",
     "src/plan-store-passive-reads.test.ts",
     "src/plan-store/artifacts.test.ts",
     "src/plan-store/checkout-plan-store.test.ts",
@@ -147,7 +147,7 @@ const planMaintenance = "packages/plans/maintenance.ts";
 const planningTarget = "packages/plans/planning-target.ts";
 const retainedPlanningFixture = "packages/plans/testing/retained-planning.ts";
 const retainedPlanningFixtureTests = new Set([
-    "src/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
+    "apps/cli/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
     "src/shared/workflow/epic-branch-planning.integration.test.ts",
     "src/shared/workflow/planning-worktree.test.ts",
 ]);
@@ -323,8 +323,8 @@ const workRecordFileTypes = [
 const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [projectWorkflowScope]: ["withWorkRecordOwner", "withoutWorkRecordOwner"],
     [checkoutPublication]: ["workRecordFiles"],
-    "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
-    "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
+    "apps/cli/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
+    "apps/cli/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
     "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     [projectStoreCollections]: [
         "ownedWorkRecordFiles",
@@ -514,7 +514,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [planningTarget]: ["isPrimaryTargetCheckout", "readTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
         [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
-        "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
+        "apps/cli/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
         "src/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
         "src/plan-store-display-catalog.test.ts": [
             "findTargetBranchPlansByParent",
@@ -636,8 +636,8 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
         [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
-        "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
-        "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
+        "apps/cli/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
+        "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
         "packages/workflow/plan-actions.ts": ["PlanningNotStartedError"],
         "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
@@ -656,7 +656,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [workRecordIndexStorage]: ["workRecordCollections"],
         [workRecordSearch]: ["workRecordCollections"],
         "packages/workflow/publication-revalidation.ts": ["workRecordCollections"],
-        "src/cmd/wr/index.ts": ["workRecordCollections"],
+        "apps/cli/cmd/wr/index.ts": ["workRecordCollections"],
         "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
         [workRecordSupersession]: ["workRecordCollections"],
         "apps/tui/tutorial-guidance.ts": ["workRecordCollections"],
@@ -696,12 +696,12 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store.ts": ["writePlanDocumentAndController"],
     "packages/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
     "packages/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
-    "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
-    "src/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
+    "apps/cli/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
+    "apps/cli/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
     "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
     "src/shared/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
     "src/shared/workflow/state-transition.test.ts": [
@@ -835,9 +835,9 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanStore]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
     "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
-    "src/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
-    "src/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
-    "src/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
+    "apps/cli/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
+    "apps/cli/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
+    "apps/cli/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
     "src/plan-store/operations.test.ts": ["authorCheckoutPlan"],
     "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
     "src/shared/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
@@ -854,8 +854,8 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
     [checkoutPlanStore]: ["withLocalProjectAction"],
-    "src/cmd/wr/index.test.ts": ["withLocalProjectAction"],
-    "src/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
+    "apps/cli/cmd/wr/index.test.ts": ["withLocalProjectAction"],
+    "apps/cli/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkflowAccess]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [checkoutPlanLocations]: ["inspectLocalHomeStore"],
     [planningSiblingScopes]: ["inspectLocalHomeStore"],
@@ -881,9 +881,9 @@ const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
     [projectPlanCatalog]: ["readLocalHomeStore"],
     [activePlanCatalog]: ["readLocalHomeStore"],
     [checkoutPlanRead]: ["readLocalHomeStore"],
-    "src/cmd/plans/archive.ts": ["readLocalHomeStore"],
-    "src/cmd/plans/index.ts": ["readLocalHomeStore"],
-    "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/archive.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/index.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
     [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
     [retentionOperations]: ["readLocalHomeStore"],
     [planSessionArtifacts]: ["readLocalHomeStore"],
@@ -903,7 +903,7 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/registered-documents.ts": ["projectPlanDocuments"],
 };
 const collaborationBypassCallers = new Set([
-    "src/cmd/plans/collaboration-commands.integration.test.ts",
+    "apps/cli/cmd/plans/collaboration-commands.integration.test.ts",
     "src/plan-store.test.ts",
     "src/plan-store.ts",
     "src/plan-store/collaboration/operation-state.ts",
@@ -1227,7 +1227,7 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     const name = (member.propertyName ?? member.name).text;
     return (
         name === "TargetBranchSnapshotUnavailableError" &&
-        (file === "src/cmd/load-plan/plan-epic-flow.ts" ||
+        (file === "apps/cli/cmd/load-plan/plan-epic-flow.ts" ||
             file === "src/shared/workflow/planning-worktree-inspection.test.ts")
     );
 }
@@ -1887,7 +1887,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (
             ["packages/workflow/validation-supervisor.ts", "packages/workflow/validation-attempt.ts"].includes(file) &&
-            target === "src/cmd/plans/doctor.ts"
+            target === "apps/cli/cmd/plans/doctor.ts"
         ) {
             violations.push({
                 file,
@@ -2133,7 +2133,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file !== checkoutPublication &&
                     file !== recording &&
                     file !== recordingAuthority) ||
-                (!ownerMember(file) && !isTestCaller(file) && file !== "src/cmd/load-plan/plan-recovery-flow.ts") ||
+                (!ownerMember(file) &&
+                    !isTestCaller(file) &&
+                    file !== "apps/cli/cmd/load-plan/plan-recovery-flow.ts") ||
                 !isAllowedNamedImport(node, ["planPublicationRecovery"])
             )
                 violations.push({

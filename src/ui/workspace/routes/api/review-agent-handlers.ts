@@ -11,7 +11,7 @@ import {
     GUIDED_REVIEW_USAGE_VERSION,
     parseGuidedReviewMetadataLine,
     parseGuidedReviewUsageEventLine,
-} from "../../../../cmd/guided-review/protocol.ts";
+} from "../../../../../apps/cli/cmd/guided-review/protocol.ts";
 import {
     buildGuidedReviewPrompt,
     validateGuidedReviewExplainer,
@@ -901,7 +901,7 @@ async function resolveRunWieldJobCommand(cwd: string, subcommand: ReviewJobComma
     if (await commandExists("wld")) return { command: "wld", args: [subcommand] };
     return {
         command: process.execPath,
-        args: isStandaloneExecutable() ? [subcommand] : ["run", ...[], "src/cli.ts", subcommand],
+        args: isStandaloneExecutable() ? [subcommand] : ["run", ...[], "apps/cli/cli.ts", subcommand],
         cwd,
     };
 }

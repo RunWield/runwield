@@ -8,7 +8,7 @@
  * editor, TUI, session), plus the project root that scopes settings.
  */
 
-import { COMMAND_NAMES, commandRegistry } from "../../src/cmd/registry.ts";
+import { COMMAND_NAMES, commandRegistry } from "../cli/cmd/registry.ts";
 import {
     detectModelAvailability,
     getConfiguredModelAvailability,

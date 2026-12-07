@@ -109,7 +109,13 @@ async function snapshotTree(root: string): Promise<string[]> {
 async function invokePassiveCli(root: string, home: string, args: string[]): Promise<string> {
     const child = spawn(
         process.execPath,
-        ["--no-env-file", "--no-install", fileURLToPath(new URL("../cli.ts", import.meta.url)), "plans", ...args],
+        [
+            "--no-env-file",
+            "--no-install",
+            fileURLToPath(new URL("../../apps/cli/cli.ts", import.meta.url)),
+            "plans",
+            ...args,
+        ],
         {
             cwd: root,
             env: { ...process.env, HOME: home, USERPROFILE: home, WLD_TEST_SANDBOX_HOME: home },

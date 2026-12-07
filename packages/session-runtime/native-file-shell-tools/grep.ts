@@ -1,6 +1,6 @@
 /**
  * Wraps the pi-coding-agent `grep` tool so agents can use shell-shaped path
- * arguments such as "src/shared/session src/cmd" without those paths being
+ * arguments such as "src/shared/session apps/cli/cmd" without those paths being
  * treated as one literal filesystem path.
  */
 

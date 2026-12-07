@@ -74,15 +74,15 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Verify legacy share attempt recovery, receipt matching, and the locked callback lifetime.",
         modules: ["packages/plans/share-attempt-journal.ts"],
     },
-    "src/cmd/plans/collaboration-commands.integration.test.ts": {
+    "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": {
         reason: "Arrange remote-canonical Plan state before exercising public collaboration commands.",
         modules: ["packages/plans/collaboration-lock.ts"],
     },
-    "src/cmd/load-plan/missing-directory-recovery.integration.test.ts": {
+    "apps/cli/cmd/load-plan/missing-directory-recovery.integration.test.ts": {
         reason: "Compare exact imported package bytes before/after public missing-checkout recovery, including deliberately replaced registry identity.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/cmd/plans/doctor.test.ts": {
+    "apps/cli/cmd/plans/doctor.test.ts": {
         reason: "Arrange a real transition interrupted after its registry effect; assert public doctor reconciles the journal without changing the attempt.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
@@ -395,7 +395,7 @@ export const PLAN_TEST_SUPPORT = new Set([
     "src/shared/remote/managed-store-client.ts",
     "src/shared/remote/managed-store-non-git-client.ts",
     "src/shared/remote/managed-store-reconnect-client.ts",
-    "src/cmd/load-plan/publication-cleanup-test-helpers.ts",
+    "apps/cli/cmd/load-plan/publication-cleanup-test-helpers.ts",
     "src/shared/attached/attached-test-fixture.ts",
     "src/shared/attached/delivery-recovery-test-fixture.ts",
     "src/shared/attached/delivery-test-fixture.ts",

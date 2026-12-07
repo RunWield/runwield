@@ -164,7 +164,7 @@ function shellQuote(value: string): string {
 async function qualifySourceCli(root: string, includeGolden: boolean, brokenWorkspaceUrl?: string) {
     const temp = join(root, "qualification");
     const commands: string[] = [];
-    const sourceCli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const sourceCli = fileURLToPath(new URL("../apps/cli/cli.ts", import.meta.url));
     const version = (await import("../src/shared/version.js")).VERSION;
     const options = parseReleaseCheckOptions([
         "--runtime",

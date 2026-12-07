@@ -1,5 +1,5 @@
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
-import { runLoadPlanCommand } from "../../cmd/load-plan/index.ts";
+import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
 import type { SelectOption } from "../../../apps/tui/api.ts";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";

@@ -6,7 +6,7 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
 import { startRemoteControlService } from "../../src/shared/remote/control.ts";
