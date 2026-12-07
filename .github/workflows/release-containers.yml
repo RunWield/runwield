@@ -167,6 +167,8 @@ jobs:
               run: docker compose -f compose.yml config --quiet
             - name: Build the Bun remote test image
               run: docker build --build-arg "BUN_VERSION=$BUN_VERSION" -f Containerfile -t runwield-plan-server:ci .
+            - name: Install frozen Bun graphs for the qualification script
+              run: bun run install:locked
             - name: Qualify startup, assets, persistence and container protections
               run: bun scripts/check-remote-container.ts docker runwield-plan-server:ci
 
