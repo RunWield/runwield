@@ -10,7 +10,7 @@ import {
 } from "../../src/shared/session/session-sidebar.ts";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 import type { LiveValidationProgress } from "@runwield/workflow-presentation";
-import { theme } from "../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 
 export interface TuiSessionSidebarSnapshot {
     name?: string | null;

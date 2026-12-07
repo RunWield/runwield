@@ -54,10 +54,10 @@ plan_written
 **UI structure — a component tree,** carrying the file, the state hooks, and the module boundaries that matter:
 
 ```tsx
-<PlanView> (src/ui/workspace/PlanView.jsx)
+<PlanView> (apps/workspace/PlanView.jsx)
   usePlanEvents()
   <PlanToolbar>
-    <ApproveButton> (src/ui/design-system)
+    <ApproveButton> (packages/design-system)
 ```
 
 **File ownership, or a refactor that moves things — a shallow file tree** with one clause per entry:

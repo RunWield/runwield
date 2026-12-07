@@ -15,7 +15,7 @@ import { assertEquals, assertStringIncludes } from "../../../../src/testing/asse
 import { join } from "node:path";
 import { __resetSettingsForTests, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { DEFAULT_THEME_NAME, getAvailableThemes, initRunWieldTheme, theme } from "../../../../src/ui/theme/theme.ts";
+import { DEFAULT_THEME_NAME, getAvailableThemes, initRunWieldTheme, theme } from "@runwield/terminal-theme";
 import { runThemeCommand } from "./index.ts";
 
 const FIXTURE_THEME_NAME = "fixture-command-theme";

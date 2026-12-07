@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../../../../src/shared/testing/plan-state-fixture.ts";
 
-import { readReviewPagePayload } from "../../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
 
 import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
 import { test } from "node:test";

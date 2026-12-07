@@ -5,7 +5,7 @@ import {
     generateInMemoryGuide,
 } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { encodeGuidedReviewMetadata, encodeGuidedReviewUsageEvent, type GuidedReviewUsage } from "./protocol.ts";
+import { encodeGuidedReviewMetadata, encodeGuidedReviewUsageEvent, type GuidedReviewUsage } from "@runwield/browser-review/guided-review-protocol";
 
 export interface GuidedReviewCommandIo {
     readStdin: () => Promise<string>;

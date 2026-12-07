@@ -1,9 +1,9 @@
 /** @module cmd/workspace/pair */
 
 import { CLI_BIN } from "../../../../src/constants.ts";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
-import { normalizePairingCode } from "../../../../src/shared/owner-coordination/crypto.ts";
-import { stripTerminalControlCharacters } from "../../../../src/shared/owner-coordination/pairing.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { normalizePairingCode } from "@runwield/owner-coordination/crypto";
+import { stripTerminalControlCharacters } from "@runwield/owner-coordination/pairing";
 
 export function printWorkspacePairHelp(): void {
     console.log(`Usage: ${CLI_BIN} workspace pair <code>`);

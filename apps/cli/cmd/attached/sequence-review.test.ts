@@ -19,8 +19,8 @@ import { test } from "node:test";
 
 import { createPlanReviewSubmission } from "@runwield/plans/retained-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import type { ReviewDecision } from "../../../../src/ui/workspace/routes/api/review-handlers.ts";
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { create, packageFixture, read } from "../../../../src/shared/testing/plan-package-fixture.ts";

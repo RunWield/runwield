@@ -20,7 +20,7 @@ import {
 } from "../../src/shared/session/model-readiness.ts";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { Editor, TUI } from "@earendil-works/pi-tui";
-import { theme } from "../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import { runSharedModelSetup } from "./model-setup.ts";
 import type { UiAPI } from "./api.ts";
 

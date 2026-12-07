@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { join } from "node:path";
-import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";

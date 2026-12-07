@@ -71,8 +71,8 @@ correct choice obvious:
 
 ## Usage reports
 
-`src/ui/design-system/usage.css` owns the compact Usage report layout, scrollable tables, and semantic trend styles.
-`src/ui/design-system/components/react/UsageTrend.tsx` renders a daily token trend without a charting dependency. Its
+`packages/design-system/usage.css` owns the compact Usage report layout, scrollable tables, and semantic trend styles.
+`packages/design-system/components/react/UsageTrend.tsx` renders a daily token trend without a charting dependency. Its
 input uses `null` for a gap and `0` for a covered zero: gaps split line segments and have no numeric point; known zero
 has a baseline point. The SVG has a readable description and each point has a date/value title.
 
@@ -84,7 +84,7 @@ the host time zone and recorded-through marker visible.
 
 Usage settings keeps each destination's identity, endpoint, approval, and compact delivery summary visible above its
 **Approved Projects**, **Credentials**, **Delivery status**, and **Destination** tabs. Use `RunWieldTabs` from
-`src/ui/design-system/components/react/RunWieldPrimitives.tsx` with `variant="underline"` to reuse
+`packages/design-system/components/react/RunWieldPrimitives.tsx` with `variant="underline"` to reuse
 `.rw-underline-tabs`. Keep panels mounted with a controlled value so switching tabs preserves unsaved input. Each
 destination has its own tab state and a distinct accessible label. On phones, the tab rail scrolls within the card.
 
@@ -100,7 +100,7 @@ links with readable labels; do not add raw event-ID lists.
 
 ### Printed documents
 
-`src/ui/design-system/print.css` owns the paper layout shared by Plan Review and the Markdown artifact reader, in
+`packages/design-system/print.css` owns the paper layout shared by Plan Review and the Markdown artifact reader, in
 standalone and Workspace views. Printing expands scrolling panes into normal document flow and omits navigation, review
 controls, and annotations. Use `--rw-print-*` tokens for white paper, dark text, subtle code/table backgrounds, and
 readable Mermaid shapes, labels, and arrows. `useDocumentPrintMode` restores diagram zoom after printing;
@@ -110,25 +110,25 @@ without saving pending edits. Printing must not change the saved screen theme.
 
 Use the current review interfaces as the primary visual reference:
 
-- Plan Review: `src/ui/workspace/react/PlanReviewSurface.tsx` and the `/dev/plan-review` fixture;
-- Code Review: `src/ui/workspace/react/CodeReviewSurface.tsx` and the `/dev/code-review` fixture;
-- review layout and overrides: `src/ui/workspace/react/plannotator.css`;
-- compact shared controls: `.rw-toolbar-button` and `.rw-segmented-toggle` in `src/ui/design-system/components.css`.
+- Plan Review: `packages/browser-review/react/PlanReviewSurface.tsx` and the `/dev/plan-review` fixture;
+- Code Review: `packages/browser-review/react/CodeReviewSurface.tsx` and the `/dev/code-review` fixture;
+- review layout and overrides: `packages/browser-review/react/plannotator.css`;
+- compact shared controls: `.rw-toolbar-button` and `.rw-segmented-toggle` in `packages/design-system/components.css`.
 
 The rest of Workspace should reuse that language through these implementation layers:
 
-- CSS baseline: `src/ui/design-system/tokens.css`, `src/ui/design-system/components.css`, and
-  `src/ui/workspace/static/workspace.css` (ordered entry point for `static/workspace-styles/`; each section stays below
+- CSS baseline: `packages/design-system/tokens.css`, `packages/design-system/components.css`, and
+  `packages/browser-review/static/workspace.css` (ordered entry point for `static/workspace-styles/`; each section stays below
   1,000 lines). Keep import order stable to preserve overrides. Development loads the sections directly; the Workspace
   server and Plan Server packaging use `readWorkspaceStyles` to provide one complete production stylesheet.
-- browser colors: `src/ui/design-system/themes/dark.ts`
-- theme bridge: `src/ui/design-system/theme-bridge.ts`
-- bundled website fonts: `src/ui/design-system/fonts.css`
-- shell and navigation: `src/ui/workspace/layouts/WorkspaceLayout.astro`
-- shared Plan Board page composition: `src/ui/workspace/components/PlanBoardPage.astro`
-- board patterns: `src/ui/workspace/components/BoardColumn.tsx`, `PlanCard.tsx`, and `EpicCard.tsx`
-- detail patterns: `src/ui/workspace/components/PlanDetail.tsx`
-- editor and action islands: `src/ui/workspace/islands/`
+- browser colors: `packages/design-system/themes/dark.ts`
+- theme bridge: `packages/design-system/theme-bridge.ts`
+- bundled website fonts: `packages/design-system/fonts.css`
+- shell and navigation: `apps/workspace/layouts/WorkspaceLayout.astro`
+- shared Plan Board page composition: `apps/workspace/components/PlanBoardPage.astro`
+- board patterns: `apps/workspace/components/BoardColumn.tsx`, `PlanCard.tsx`, and `EpicCard.tsx`
+- detail patterns: `apps/workspace/components/PlanDetail.tsx`
+- editor and action islands: `apps/workspace/islands/`
 
 When documentation and implementation disagree, inspect Plan Review and Code Review first, then update the shared system
 and Workspace so they agree again.
@@ -172,10 +172,10 @@ network, Workspace server, and Tailscale when applicable. Its Try again button r
 installed icon uses the existing W. brand mark, with safe padding for masked home-screen icons.
 
 RunWield owns its browser UI components. Shared design-system CSS and primitives should live under
-`src/ui/design-system/` so Workspace, Plannotator, and future browser surfaces can consume the same visual language. For
-Workspace under `src/ui/workspace/`, the supported endpoint is Astro SSR, React islands, and Tailwind 4. Fresh, Preact,
+`packages/design-system/` so Workspace, Plannotator, and future browser surfaces can consume the same visual language. For
+Workspace under `apps/workspace/`, the supported endpoint is Astro SSR, React islands, and Tailwind 4. Fresh, Preact,
 and UnoCSS runtime code is retired for Workspace; remaining Preact/Zag components under
-`src/ui/design-system/components/*.tsx` are legacy non-Workspace primitives until a dedicated design-system migration
+`packages/design-system/components/*.tsx` are legacy non-Workspace primitives until a dedicated design-system migration
 replaces them.
 
 Workspace surfaces must use RunWield semantic tokens for color, radius, spacing, and status intent. Tailwind utilities
@@ -183,7 +183,7 @@ and framework primitives are implementation tools; they should not introduce a c
 `--rw-*` tokens.
 
 RunWield components should preserve the compact review-surface aesthetic. React primitives may be added under explicit
-React paths such as `src/ui/design-system/components/react/`, but RunWield still owns the shell, workflow vocabulary,
+React paths such as `packages/design-system/components/react/`, but RunWield still owns the shell, workflow vocabulary,
 variants, and token bridge around them.
 
 Primitive visual components such as buttons, cards, badges, notices, tabs, inputs, and textareas should be
@@ -279,7 +279,7 @@ appears before JavaScript finishes loading. Workspace also shows it while fetchi
 
 Workspace startup uses a plain `LoadingSurface` labeled “Workspace loading”, without a card or explanatory copy.
 
-The shared `.rw-thinking-glyph` mask in `src/ui/design-system/components.css` is the single browser animation; static
+The shared `.rw-thinking-glyph` mask in `packages/design-system/components.css` is the single browser animation; static
 server HTML and the plain browser shell use that same class. Imported review spinners (`.animate-spin`), including
 portals, and image-loading skeletons receive this artwork through the shared stylesheet. Do not introduce another
 spinner, pulsing dots, or animated loading skeleton. Reduced-motion mode shows a still frame. Labels use
@@ -290,7 +290,7 @@ spinner, pulsing dots, or animated loading skeleton. Reduced-motion mode shows a
 The Core `mascot` setting hides the mascot on both TUI and Workspace surfaces when set to `false`.
 
 `RunWieldMascot` adds the approved one-bit W character beside Workspace's composer Agent controls. TUI uses the same
-source in `src/ui/mascot/frames.ts`, rendered as Unicode half blocks above the footer Agent identity in a reserved right
+source in `packages/bundled-assets/mascot/frames.ts`, rendered as Unicode half blocks above the footer Agent identity in a reserved right
 column. Full artwork is 20 × 18 pixels (20 columns × 9 terminal rows); short or narrow terminals use a static two-row
 face. Workspace uses 60 × 54 pixels, or 40 × 36 on phones. Use `--rw-text` as the single foreground color.
 
@@ -465,7 +465,7 @@ Use `RunWieldPanelIcon` for sidebar open and close controls on all browser surfa
 with a vertical divider on the sidebar edge: left for navigation, Contents, and files; right for context, Workflow, and
 annotations. Keep the same icon in both states. Do not use directional arrows. `RunWieldPanelToggle` supplies this icon
 with state labels and ARIA attributes. The imperative Workspace shell uses the same paths from
-`src/ui/design-system/panel-icon.ts`. Keep the current control sizes, semantic colors, and focus styles.
+`packages/design-system/panel-icon.ts`. Keep the current control sizes, semantic colors, and focus styles.
 
 **Sidebar motion**
 
@@ -535,7 +535,7 @@ and Workspace navigation rows use 44px touch targets on phones.
 Browser surfaces currently use the approved dark identity from `brand/` and the sibling `../runwield.dev/` website,
 regardless of OS color preference or the selected TUI theme. TUI settings and appearance remain independent.
 
-`src/ui/design-system/themes/dark.ts` exports `DARK_BROWSER_THEME` with `name`, `colorScheme`, and semantic `colors`.
+`packages/design-system/themes/dark.ts` exports `DARK_BROWSER_THEME` with `name`, `colorScheme`, and semantic `colors`.
 `renderRunWieldThemeCss(theme = DARK_BROWSER_THEME)` in `theme-bridge.ts` is a pure browser renderer. It keeps the Radix
 and Plannotator aliases without reading TUI settings. Both browser `/theme.css` endpoints call it without arguments. The
 old `loadRunWieldThemeCss` loader and unused Workspace `server/theme-css.js` module are removed.
@@ -697,7 +697,7 @@ preferences disable the transition. Selection and tool behavior update immediate
 ### Action controls
 
 Use `.primary-action`, `.secondary-action`, and `.danger-action` for ordinary actions across Workspace and review
-surfaces. These classes are defined only in `src/ui/design-system/components.css`; feature stylesheets may add layout
+surfaces. These classes are defined only in `packages/design-system/components.css`; feature stylesheets may add layout
 classes but must not redefine their shape, color, type, hover, or focus behavior. Do not introduce reversed aliases such
 as `.action-primary`; one vocabulary keeps markup and visual behavior searchable.
 
@@ -708,7 +708,7 @@ anchor into a button handler or use placeholder fragment URLs for actions that d
 ### Toolbar controls
 
 Use `.rw-toolbar-button` for compact actions inside Workspace toolbars. This class is shared in
-`src/ui/design-system/components.css` so related actions keep the same size, border, text color, hover state, and
+`packages/design-system/components.css` so related actions keep the same size, border, text color, hover state, and
 disabled state. Use it for toolbar actions that open side panels, switch helper views, or add comments. Do not make
 one-off local button styles for those actions.
 
@@ -830,7 +830,7 @@ workflow-critical changes.
 
 ### Dialogs
 
-`RunWieldDialog` in `src/ui/design-system/components/react/RunWieldDialog.tsx` is the shared modal primitive for focused
+`RunWieldDialog` in `packages/design-system/components/react/RunWieldDialog.tsx` is the shared modal primitive for focused
 confirmation, short forms, or blocking workflow decisions. It uses installed Radix Dialog behavior and the semantic
 `.rw-dialog-*` styles in `components.css`. Supply a trigger, title, description, optional body, footer, controlled open
 state, and a busy flag. The title labels the dialog; focus is trapped and returns to the trigger on dismissal. Escape
@@ -940,7 +940,7 @@ The global Search action uses the compact rectangular control language and stays
 Enter opens it, and Escape closes the dialog and restores focus. Project and content-type filters, Refresh, and View all
 results remain normal touch-capable controls.
 
-Quick search and the full Search page use the `.rw-workspace-search-*` pattern in `src/ui/design-system/components.css`
+Quick search and the full Search page use the `.rw-workspace-search-*` pattern in `packages/design-system/components.css`
 for one result list. Each result has one title, a content-type badge, Project name, and a short current-source excerpt.
 Selected rows use a surface change, not color alone. Loading uses `RunWieldThinkingDots`. Blank input gives a query
 prompt; no-match and Project indexing failures keep the query and filters visible. At phone widths, filters wrap and use
@@ -1025,7 +1025,7 @@ still frame.
 
 ### Terminal adaptation
 
-Use `src/ui/theme/theme.ts` and its semantic theme helpers for terminal colors and Markdown, selection, and editor
+Use `packages/terminal-theme/theme.ts` and its semantic theme helpers for terminal colors and Markdown, selection, and editor
 styling. Preserve the user's selected terminal theme; do not impose browser hex colors or CSS variables on ANSI output.
 See [Themes](user-documentation/themes.md). Shared intent does not require identical color values across renderers.
 
@@ -1074,7 +1074,7 @@ automated score does not establish visual acceptance.
 
 ## Plannotator component reuse exception
 
-Workspace may host imported upstream Plannotator React/TypeScript components under `src/ui/workspace/` while RunWield
+Workspace may host imported upstream Plannotator React/TypeScript components under `apps/workspace/` while RunWield
 validates deeper collaboration with the Plannotator ecosystem. RunWield source uses TypeScript throughout.
 
 When imported Plannotator components are used:
@@ -1141,7 +1141,7 @@ Put the core behavior first, its consequences next, and incidental changes last.
 and keep tests with their implementation. Prose blocks form each chapter overview; the optional `sectionNotes` slot
 preserves RunWield callouts, diagrams, checkpoints, and widgets below it. Every changed file appears once, with an
 **Everything else** chapter for files the guide did not place. File chips reveal their diff, including in a collapsed
-chapter. Shared `.rw-guide-*` block styles live in `src/ui/design-system/components.css` and use RunWield tokens.
+chapter. Shared `.rw-guide-*` block styles live in `packages/design-system/components.css` and use RunWield tokens.
 
 - **Prose** is the default block and should use normal readable line height.
 - **Callouts** are bordered cards for definitions, edge cases, risks, or reviewer checkpoints. Do not use color alone to

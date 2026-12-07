@@ -15,11 +15,11 @@ const SOURCE_ROOTS = ["src", "apps", "scripts", "packages", "test-support/integr
 /**
  * Directories that are not ours to check: vendored code, build output, and caches.
  *
- * Workspace and the Plan Server browser UI use Astro's type checker and tsconfig.
+ * Workspace and the shared browser UI use Astro's type checker and tsconfig.
  */
 const SKIP_DIRS = new Set([".astro", ".vite", "_fresh", "coverage", "dist", "node_modules"]);
 
-const SKIP_PATHS = new Set(["src/ui/workspace", "apps/plan-server/react"]);
+const SKIP_PATHS = new Set(["apps/workspace", "apps/plan-server/react", "packages/browser-review/react"]);
 
 const SOURCE_FILE_PATTERN = /\.(?:jsx?|tsx?|mjs|mts)$/;
 

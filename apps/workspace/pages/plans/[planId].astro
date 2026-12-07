@@ -1,0 +1,29 @@
+---
+import { getCwd } from "../../../../src/constants.ts";
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import { PlanDetail } from "../../components/PlanDetail.tsx";
+import { loadCanonicalWorkspaceDetail, serializeCanonicalPlanError } from "../../server/astro-canonical-data.ts";
+
+const workspaceCwd = Astro.request.headers.get("x-runwield-workspace-cwd") || getCwd();
+const planId = Astro.params.planId ?? "";
+const editIntent = Astro.url.searchParams.get("edit") === "body";
+let plan = null;
+let error = null;
+try {
+    plan = await loadCanonicalWorkspaceDetail(workspaceCwd, planId, { documentName: planId === "document" ? Astro.url.searchParams.get("name") || undefined : undefined });
+} catch (caught) {
+    error = await serializeCanonicalPlanError(caught);
+    Astro.response.status = error.error.includes("not found") || error.error.includes("Plan not found") ? 404 : 409;
+}
+---
+<ReviewLayout title={plan ? `${plan.planName} · RunWield Workspace` : "Plan Detail · RunWield Workspace"}>
+    {error ? (
+        <section class="error-panel">
+            <h2>Plan lookup failed</h2>
+            <p>{error.error}</p>
+            <p>{error.repair}</p>
+        </section>
+    ) : (
+        <PlanDetail plan={plan!} url={Astro.url.href} editIntent={editIntent} client:load />
+    )}
+</ReviewLayout>

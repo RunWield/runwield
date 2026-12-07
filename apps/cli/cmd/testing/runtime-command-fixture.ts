@@ -14,7 +14,7 @@ import { __resetSettingsForTests, ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY 
 import { getModelRuntime } from "@runwield/pi-ai/models";
 import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
 import { writeUpdateCheckCache } from "../../../../src/shared/update-check.ts";
-import { initRunWieldTheme } from "../../../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import {
     assertWorkflowBinaryCallsSupported,
     writeWorkflowBinaryFixtures,

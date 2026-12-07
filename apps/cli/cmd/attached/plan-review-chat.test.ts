@@ -20,7 +20,7 @@ import {
 import { conversation, pendingChat, reply, reviewApi, sendChat, status } from "./review-chat-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 test("Plan page chat queues in order, replies through the saved source, and still accepts a structured decision", async () => {
     await withProject(async (root) => {

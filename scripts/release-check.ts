@@ -42,7 +42,7 @@ const REQUIRED_BUNDLED_BINARY_ASSET_INCLUDES = Object.freeze([
     "src/prompt-templates/",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
     "src/skills/",
-    "src/ui/theme/catppuccin-mocha.json",
+    "packages/terminal-theme/catppuccin-mocha.json",
 ]);
 
 export type RunResult = ScriptProcessTextOutput;

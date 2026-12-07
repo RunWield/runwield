@@ -17,7 +17,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 import { agentRegistry } from "@runwield/agents";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     resolveSessionContinuation,

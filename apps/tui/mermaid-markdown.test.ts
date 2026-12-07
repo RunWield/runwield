@@ -4,10 +4,10 @@ import { assertEquals, assertStringIncludes } from "../../src/testing/assertions
 import { getCapabilities, Markdown, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 initRunWieldTheme();
 
-import { getMarkdownTheme } from "../../src/ui/theme/theme.ts";
+import { getMarkdownTheme } from "@runwield/terminal-theme";
 import { MermaidMarkdown } from "./mermaid-markdown.ts";
 import type { MermaidMarkdownOptions } from "./mermaid-markdown.ts";
 

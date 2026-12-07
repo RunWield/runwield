@@ -6,7 +6,7 @@ import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/str
 import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 

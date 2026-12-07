@@ -12,7 +12,7 @@ import {
 import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-ai/compat";
 import { assertEquals } from "./assertions.ts";
 import { writeRuntimeExecutableFixture } from "./runtime-executable-fixture.ts";
-import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createRootSessionManager } from "@runwield/session-runtime/persistence/host";
 import { openClaudeCliExecutionSession } from "@runwield/session-runtime/host/claude-cli";
@@ -21,9 +21,9 @@ import {
     cleanupReviewAgentState,
     createReviewAgentState,
     reviewAgentApi,
-} from "../ui/workspace/routes/api/review-agent-handlers.ts";
-import { createOwnerWorkspaceApp } from "../ui/workspace/server.ts";
-import type { OwnerUsageReport } from "../ui/workspace/server/owner-usage.ts";
+} from "@runwield/browser-review/routes/api/review-agent-handlers";
+import { createOwnerWorkspaceApp } from "../../apps/workspace/server.ts";
+import type { OwnerUsageReport } from "../../apps/workspace/server/owner-usage.ts";
 
 export const PRIVATE_TEXT = "journey-private-prompt-and-code";
 export const JOURNEY_PERIOD = { start: "2026-09-01", end: "2026-09-04" };

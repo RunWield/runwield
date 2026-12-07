@@ -18,7 +18,7 @@ videos/
 .pi/
 .kiro/
 .astro/
-src/ui/workspace/.astro/
+apps/workspace/.astro/
 .agents/
 !/.agents/
 /.agents/*

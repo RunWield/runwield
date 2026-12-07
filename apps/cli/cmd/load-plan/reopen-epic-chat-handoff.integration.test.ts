@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-ai";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
 import { type ReviewConversation, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

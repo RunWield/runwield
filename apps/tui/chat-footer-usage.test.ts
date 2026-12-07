@@ -4,7 +4,7 @@ import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import { type RuntimeUsage } from "@runwield/session-runtime/events";
 import { createChatFooterController } from "./chat-footer.ts";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 
 initRunWieldTheme();
 

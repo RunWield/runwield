@@ -12,13 +12,13 @@ import {
 } from "@earendil-works/pi-tui";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { WORKFLOW_TOOL_NAMES } from "../../src/ui/workflow-tool-presentation.ts";
-import { imageTheme } from "../../src/ui/theme/theme.ts";
+import { imageTheme } from "@runwield/terminal-theme";
 import type {
     RuntimeKeyboardHelpPayload,
     RuntimeManagedSyncStateEvent,
     RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
-import type { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
+import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import {
     AgentMessageBlock,
     type EngineerReport,

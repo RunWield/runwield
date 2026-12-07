@@ -15,7 +15,7 @@ import {
 } from "./build-metadata.ts";
 import { resolveBuildVersion, writeBuildIdentityFile, writeVersionFile } from "./write-version.ts";
 
-import { SIDEBAR_MOTION_SOURCE } from "../src/ui/workspace/server/public-workspace-assets.ts";
+import { SIDEBAR_MOTION_SOURCE } from "@runwield/browser-review/server/public-workspace-assets";
 
 interface LoadedSource {
     contents: string;
@@ -59,11 +59,11 @@ interface BunBuildRuntime {
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PASSIVE_PATHS = [
-    "src/ui/workspace/static",
-    "src/ui/design-system/tokens.css",
-    "src/ui/design-system/components.css",
+    "packages/browser-review/static",
+    "packages/design-system/tokens.css",
+    "packages/design-system/components.css",
     SIDEBAR_MOTION_SOURCE,
-    "src/ui/design-system/panel-icon.ts",
+    "packages/design-system/panel-icon.ts",
     "brand/logo.svg",
     "packages/agents/definitions",
     "src/prompt-templates",
@@ -71,7 +71,7 @@ export const PASSIVE_PATHS = [
     "apps/cli/cmd/sleep/prompt.md",
     "src/skills",
     "src/snip-filters",
-    "src/ui/theme/catppuccin-mocha.json",
+    "packages/terminal-theme/catppuccin-mocha.json",
 ];
 
 /** Stable content manifest covers every passive embedded byte, including generated CSS/JS/WASM. */

@@ -6,8 +6,8 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { getCapabilities, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
-import { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import { AgentMessageBlock, SystemMessageBlock, ToolExecutionBlock, UserPromptBlock } from "./blocks.ts";
 
 initRunWieldTheme();

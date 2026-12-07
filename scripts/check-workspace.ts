@@ -11,7 +11,7 @@ const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const { values } = parseArgs({
     args,
-    options: { root: { type: "string", default: resolve(repositoryRoot, "src/ui/workspace") } },
+    options: { root: { type: "string", default: resolve(repositoryRoot, "apps/workspace") } },
     strict: false,
     allowPositionals: true,
 });

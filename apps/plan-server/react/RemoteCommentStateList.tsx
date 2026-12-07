@@ -1,4 +1,4 @@
-import { RunWieldThinkingDots } from "../../../src/ui/design-system/components/react/RunWieldPrimitives.tsx";
+import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import type { RemoteCommentRecord } from "./remote-review-payload.ts";
 

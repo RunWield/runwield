@@ -62,7 +62,7 @@ Six failures are Bun-version problems:
 | `scripts/release-check.test.ts` (4 tests)                                  | fixture writes `.bun-version` = `1.4.3`, but the test "binary" runs on the local Bun, so `assertBunRuntimeIdentity` rejects it |
 | `src/shared/runtime-supervisor.test.ts` (2 tests)                          | Bun 1.4.4 changed how it fails at the open-file limit (see below)                                                              |
 
-The seventh failure, `src/ui/review/plan-review.test.ts` › "accepts approval after Markdown body formatting", comes from
+The seventh failure, `packages/browser-review/plan-review.test.ts` › "accepts approval after Markdown body formatting", comes from
 uncommitted in-progress work in this checkout (the `marked` → `quikdown` change in
 `packages/plans/checkout-plan-review.ts`). It is not a Bun problem and is out of scope for this Plan.
 
@@ -231,7 +231,7 @@ bun scripts/run-tests.ts scripts/reviewer-benchmark scripts/release-check.test.t
 Expected: all pass.
 
 Then run the full gate on Bun 1.4.4: `bun run ci`. Expected: every test file passes except
-`src/ui/review/plan-review.test.ts` if the unrelated uncommitted `quikdown` work is still present. Report that one
+`packages/browser-review/plan-review.test.ts` if the unrelated uncommitted `quikdown` work is still present. Report that one
 result separately; it is not a Bun failure.
 
 The GitHub PR checks now run on Bun 1.4.4 through `.bun-version`. They must all pass.

@@ -17,7 +17,7 @@ import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 
-import { readReviewPagePayload } from "../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 import type {
     AttachedJsonObject,
@@ -40,7 +40,7 @@ plugin({ name: "guard-cold-attached-imports", setup(build) {
         appendFileSync(${JSON.stringify(loads)}, "mcp\n");
         return { contents: readFileSync(path, "utf8"), loader: "ts" };
     });
-    const forbidden = /\/(?:src\/ui\/review\/review-launcher\.ts|packages\/session-runtime\/(?:hosted-session|native-session|native-agent-turns|claude-cli\/host)\.ts|node_modules\/@earendil-works\/(?:pi-coding-agent|pi-agent-core)\/.*\.js)$/;
+    const forbidden = /\/(?:packages\/browser-review\/review-launcher\.ts|packages\/session-runtime\/(?:hosted-session|native-session|native-agent-turns|claude-cli\/host)\.ts|node_modules\/@earendil-works\/(?:pi-coding-agent|pi-agent-core)\/.*\.js)$/;
     build.onLoad({ filter: forbidden }, ({ path }) => {
         appendFileSync(${JSON.stringify(loads)}, path + "\n");
         throw new Error("Cold Attached MCP loaded " + path);

@@ -10,7 +10,7 @@ import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
 
 import { PlanNotFoundError } from "@runwield/plans/store";
 import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
-import { startArtifactReadSurface } from "../../../../src/ui/review/review-launcher.ts";
+import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 interface ResolvedPlanReadArtifact {
     title: string;

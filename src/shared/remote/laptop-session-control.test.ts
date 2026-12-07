@@ -2,7 +2,7 @@ import { projects } from "@runwield/projects";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
-import { renderSessionExportHtml } from "../../ui/session-export/session-export-html.ts";
+import { renderSessionExportHtml } from "@runwield/design-system/session-export-html";
 import { strict as assert } from "node:assert";
 import { writeFileSync, statSync, existsSync } from "node:fs";
 import { rm as fsRm } from "node:fs/promises";

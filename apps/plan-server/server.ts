@@ -1,6 +1,6 @@
-import { loadAstroHandle, workspaceBuildUnavailable } from "../../src/ui/workspace/server/astro-renderer.ts";
-import { createWorkspaceRouter } from "../../src/ui/workspace/server/router.ts";
-import { registerStaticRoutes } from "../../src/ui/workspace/server/static-assets.ts";
+import { loadAstroHandle, workspaceBuildUnavailable } from "@runwield/browser-review/server/astro-renderer";
+import { createWorkspaceRouter } from "@runwield/browser-review/server/router";
+import { registerStaticRoutes } from "@runwield/browser-review/server/static-assets";
 import { registerRemoteApiRoutes, type RemoteApiState } from "./routes/remote-api.ts";
 import { openRemoteWorkspaceAdapter, type RemoteWorkspaceAdapter } from "./server/remote-adapter.ts";
 

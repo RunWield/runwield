@@ -5,7 +5,7 @@
 
 import { toolRegistry } from "@runwield/tools";
 import { setTerminalTitleForName } from "../../../tui/terminal-title.ts";
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 
 interface NameCommandUi {

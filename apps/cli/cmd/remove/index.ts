@@ -9,7 +9,7 @@ import { getCwd } from "../../../../src/constants.ts";
 import { removeMetricsExporterApprovals } from "../../../../src/shared/extensions/metrics-exporter.ts";
 import { resolveConfiguredUserPackageSource } from "@runwield/pi-ai/package-resources";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
-import { discoverAndRegisterThemes, getAvailableThemes, setTheme } from "../../../../src/ui/theme/theme.ts";
+import { discoverAndRegisterThemes, getAvailableThemes, setTheme } from "@runwield/terminal-theme";
 
 const DEFAULT_THEME = "catppuccin-mocha";
 

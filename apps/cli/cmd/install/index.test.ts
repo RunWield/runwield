@@ -31,7 +31,7 @@ import {
 } from "@runwield/pi-ai/package-resources";
 import { __resetSettingsForTests, getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { discoverAndRegisterThemes, getAvailableThemes, initRunWieldTheme } from "../../../../src/ui/theme/theme.ts";
+import { discoverAndRegisterThemes, getAvailableThemes, initRunWieldTheme } from "@runwield/terminal-theme";
 import { runInstallCommand } from "./index.ts";
 
 type ExtensionKind = "none" | "compatible" | "incompatible";

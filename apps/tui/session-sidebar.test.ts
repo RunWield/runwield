@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import stripAnsi from "strip-ansi";
 import { composePinnedSessionSidebar, TuiSessionSidebar, tuiSessionSidebarProjection } from "./session-sidebar.ts";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 
 initRunWieldTheme();
 

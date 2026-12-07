@@ -5,7 +5,7 @@ affectedPaths:
     - "packages/"
     - "packages/agents/definitions/"
     - "src/tools/"
-    - "src/shared/owner-coordination/"
+    - "packages/owner-coordination/"
     - "src/plan-store.ts"
     - "packages/workflow/"
     - "packages/workflow-presentation/"

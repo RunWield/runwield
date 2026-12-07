@@ -32,7 +32,7 @@ import {
     getAvailableThemes,
     initRunWieldTheme,
     setTheme,
-} from "../../../../src/ui/theme/theme.ts";
+} from "@runwield/terminal-theme";
 import { runRemoveCommand } from "./index.ts";
 
 interface RemoveCommandFixture {

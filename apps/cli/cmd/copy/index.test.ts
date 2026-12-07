@@ -2,7 +2,7 @@ import { assertEquals } from "../../../../src/testing/assertions.ts";
 import { test } from "node:test";
 import { runCopyCommand } from "./index.ts";
 import type { UiAPI } from "../../../tui/api.ts";
-import { initRunWieldTheme } from "../../../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 
 initRunWieldTheme();
 

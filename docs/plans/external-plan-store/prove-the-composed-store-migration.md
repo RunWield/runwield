@@ -9,7 +9,7 @@ affectedPaths:
     - "test-support/integration/workflow/"
     - "src/shared/session/"
     - "src/shared/remote/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "src/shared/project-runtime-layout.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
@@ -85,7 +85,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `scripts/bun-test-files.json` — register each new bounded TypeScript test in the isolated runner
 - `src/shared/session/` — post-delivery rename/resume evidence
 - `src/shared/remote/` — composed owner-mode evidence
-- `src/ui/workspace/` — real Project surface continuation checks
+- `apps/workspace/` — real Project surface continuation checks
 - `src/shared/project-runtime-layout.ts` — audit remaining old runtime writers
 - `docs/prd/runwield-core-prd.md` — cross-capability delivered journeys
 - `docs/prd/runwield-workspace-prd.md` — surface journey consistency

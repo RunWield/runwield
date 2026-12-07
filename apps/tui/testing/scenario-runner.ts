@@ -562,8 +562,8 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
-import { submitPlanForReview } from "../../../src/ui/review/plan-review.ts";
-import { createScriptedReviewBrowser } from "../../../src/ui/review/review-test-fixture.ts";
+import { submitPlanForReview } from "@runwield/browser-review/plan-review";
+import { createScriptedReviewBrowser } from "../../../test-support/browser-review/scripted-review-browser.ts";
 import { createFauxMessageForTurn, GoldenPlanIdentity, GoldenScenarioActor } from "./scenario-actor.ts";
 import {
     createGoldenIsolatedEnvironment,

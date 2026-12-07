@@ -141,7 +141,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 Use the Bun version in the checkout’s root `.bun-version` and run `./scripts/with-bun.sh run install:locked` before checks. Existing focused regression command:
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts packages/projects/directory.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts src/shared/remote/personal-resources.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts packages/projects/directory.test.ts packages/projects/registration.test.ts packages/owner-coordination/projects.test.ts src/shared/remote/personal-resources.test.ts
 ```
 
 Add and run these focused behavior tests (new files, not an existing passing inventory):

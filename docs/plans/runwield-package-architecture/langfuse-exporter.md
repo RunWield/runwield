@@ -38,7 +38,7 @@ structural contract so a copied installation can load independently of the host 
   configuration status. The worker gets that destination's credential values for the current request. Replacing or
   clearing keys changes the credential revision. Code approval, consent, and credential storage serve separate controls.
   [Credential storage](../../../packages/workflow/metrics-journal/metrics-export-storage.ts) ·
-  [Workspace settings](../../../src/ui/workspace/server/owner-usage-settings.ts)
+  [Workspace settings](../../../apps/workspace/server/owner-usage-settings.ts)
 - Workflow owns journal eligibility, pseudonymous references, positions, the delivery ledger, and recovery after a
   process loses its send lock. Journal conversion keeps overlapping alternative measurements local. The host authorizes
   and dispatches each worker request and determines the next action from the driver's response. The scheduler and Workspace
@@ -194,4 +194,4 @@ shared fixture. [Wire fixture](../../../test-support/langfuse-exporter-fixture.t
 [Installer test](../../../apps/cli/cmd/install/langfuse-exporter.integration.test.ts) ·
 [Journal test](../../../test-support/integration/workflow/metrics-export-record-langfuse.integration.test.ts) ·
 [Claude test](../../../src/shared/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
-[Workspace test](../../../src/ui/workspace/usage-export-journey.integration.test.ts)
+[Workspace test](../../../apps/workspace/usage-export-journey.integration.test.ts)

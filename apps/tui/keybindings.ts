@@ -9,7 +9,7 @@ import { type Container, type Editor, Image, Key, matchesKey, type TUI } from "@
 import { stopTUI } from "./tui.ts";
 import { cleanupAgentBrowserSessionSync } from "../../src/shared/agent-browser-session.ts";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
-import { imageTheme } from "../../src/ui/theme/theme.ts";
+import { imageTheme } from "@runwield/terminal-theme";
 import type { GenerationGuard } from "./generation-guard.ts";
 import type { UiAPI } from "./api.ts";
 

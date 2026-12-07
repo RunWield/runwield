@@ -17,7 +17,7 @@ import {
 } from "./server/remote-adapter.ts";
 import { REMOTE_SCHEMA_V1_SQL, REMOTE_SCHEMA_V2_SQL, REMOTE_SCHEMA_VERSION } from "./server/remote-schema.ts";
 
-import { jsonRequest, readJsonResponse } from "../../src/ui/workspace/workspace-test-helpers.ts";
+import { jsonRequest, readJsonResponse } from "../workspace/workspace-test-helpers.ts";
 
 function createSpaceRequest<Body>(body: Body, requestId: string = crypto.randomUUID()) {
     return new Request("http://localhost/api/spaces/replay", {

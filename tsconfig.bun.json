@@ -47,7 +47,7 @@
             "@plannotator/core/feedback-templates": ["./third_party/plannotator/packages/core/feedback-templates.ts"],
             "@plannotator/shared/*": ["./third_party/plannotator/packages/shared/*"],
             "@plannotator/ai/*": ["./third_party/plannotator/packages/ai/*"],
-            "@pierre/diffs/worker/worker.js": ["./src/ui/workspace/react/pierre-diffs-worker-shim.ts"],
+            "@pierre/diffs/worker/worker.js": ["./apps/workspace/react/pierre-diffs-worker-shim.ts"],
             "@modelcontextprotocol/sdk/client/stdio": [
                 "./node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.d.ts"
             ]
@@ -97,7 +97,7 @@
         "src/shared/git-evidence-cache.test.ts",
         "src/shared/git-test-fixture.ts",
         "scripts/check-bun-provider.ts",
-        "src/ui/workspace/react/code-review-edit-suggestions.test.ts",
-        "src/ui/workspace/routes/api/review-file-handlers.test.ts"
+        "packages/browser-review/react/code-review-edit-suggestions.test.ts",
+        "packages/browser-review/routes/api/review-file-handlers.test.ts"
     ]
 }

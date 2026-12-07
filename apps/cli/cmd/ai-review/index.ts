@@ -7,7 +7,7 @@ import {
     encodeGuidedReviewMetadata,
     encodeGuidedReviewUsageEvent,
     type GuidedReviewUsage,
-} from "../guided-review/protocol.ts";
+} from "@runwield/browser-review/guided-review-protocol";
 
 export interface AiReviewCommandIo {
     readStdin: () => Promise<string>;

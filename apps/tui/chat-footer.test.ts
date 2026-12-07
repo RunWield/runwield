@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
 import {
     buildFooterContextStat,
     buildFooterLocationText,

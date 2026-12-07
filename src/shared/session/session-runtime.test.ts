@@ -93,7 +93,7 @@ import {
 } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "./file-session-store.ts";
 
-import { openOwnerCoordinationStore } from "../owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { withProcessGlobalTestLock } from "../../testing/process-global-lock.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 

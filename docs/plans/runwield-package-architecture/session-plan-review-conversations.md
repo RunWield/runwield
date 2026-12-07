@@ -27,7 +27,7 @@ Plan revision re-arm the existing conversation while the current writer is activ
 verified Plan evidence out of the review operation and starts execution after that writer settles. Direct
 `load-plan` uses the same review flow in its selected checkout and keeps its menu and terminal presentation.
 
-The [review launcher](../../../src/ui/review/review-launcher.ts) registers the close operation before opening a browser.
+The [review launcher](../../../packages/browser-review/review-launcher.ts) registers the close operation before opening a browser.
 It keeps the same URL for compatible rounds and stops its server on the final answer. Session disposal awaits the
 shutdown of any retained surfaces, including one whose browser is still opening. A failed close does not interrupt
 other Session cleanup. Headless Sessions and workers can load conversation state without loading the browser.
@@ -39,13 +39,13 @@ text-only reply re-arms the same review. Agent errors remain visible in the conv
 pending turn. Workspace and ACP continue to use the existing interactions and decision paths.
 
 Plans owns persisted document revisions and lifecycle transitions. The
-[terminal review consumer](../../../src/ui/review/plan-review.ts) binds a submission to the displayed revision and
+[terminal review consumer](../../../packages/browser-review/plan-review.ts) binds a submission to the displayed revision and
 applies the checked answer through Plans. The
-[Workspace continuation service](../../../src/ui/workspace/server/session-continuation.ts) validates and submits
+[Workspace continuation service](../../../apps/workspace/server/session-continuation.ts) validates and submits
 answers from its owner routes. A stale tab must refresh before approving. Chat text and conversation decisions
 cannot approve a Plan or trigger publication.
 
 Terminal and Workspace own review presentation, including opening and closing their review surfaces. The
 [local browser integration test](../../../apps/cli/cmd/load-plan/plan-review-conversation.integration.test.ts) covers
 rearming, persisted revisions, stale approval, and refresh. The
-[launcher tests](../../../src/ui/review/review-launcher.test.ts) cover URL reuse and shutdown across Sessions.
+[launcher tests](../../../apps/tui/review-launcher.test.ts) cover URL reuse and shutdown across Sessions.

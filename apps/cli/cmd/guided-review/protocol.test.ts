@@ -5,7 +5,7 @@ import {
     GUIDED_REVIEW_EVENT_PREFIX,
     type GuidedReviewUsage,
     parseGuidedReviewUsageEventLine,
-} from "./protocol.ts";
+} from "@runwield/browser-review/guided-review-protocol";
 
 const usage: GuidedReviewUsage = {
     inputTokens: 12,

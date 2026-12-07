@@ -10,6 +10,6 @@ test("first-party app and package sources and tests participate in the type gate
     assert(files.includes("apps/tui/tui.test.ts"));
     assert(files.includes("packages/langfuse-exporter/exporter.ts"));
     assert(files.includes("packages/langfuse-exporter/installation.test.ts"));
-    assert(!files.some((file) => file.startsWith("src/ui/workspace/")));
+    assert(!files.some((file) => file.startsWith("apps/workspace/")));
     assert(!files.some((file) => file.startsWith("apps/plan-server/react/")));
 });

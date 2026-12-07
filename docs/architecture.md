@@ -348,12 +348,12 @@ flowchart LR
     Broker --> Core
 
     Adapter --> TuiPrompts["TUI prompts"]
-    Adapter --> Review["src/ui/review browser surfaces"]
+    Adapter --> Review["packages/browser-review browser surfaces"]
     Adapter --> AcpElicit["ACP elicitation"]
 ```
 
 Core review logic lives in workflow modules and knows only the semantic request and response. Browser-aware plan/code
-review implementations live under `src/ui/review/`. The TUI maps interactions in
+review implementations live under `packages/browser-review/`. The TUI maps interactions in
 `apps/tui/runtime-interaction-adapter.ts`; ACP maps them in `packages/acp/interaction-mapper.ts`.
 
 ## Root cause of the duplicated TUI blocks
@@ -1050,11 +1050,20 @@ validation and mapping only; it does not own agent, workflow, or persistence sta
 
 ### Workspace and review adapters
 
+The Workspace build produces one Astro renderer for personal Workspace pages, standalone reviews, and Plan Server Share
+pages. Source runs load `dist/workspace-bun`. The portable Plan Server bundle loads the same renderer from
+`dist/workspace-runtime`.
+
+The Workspace and Plan Server HTTP servers share the public manifest, connection fallback, service worker, browser
+connection script, and icons. Personal Workspace owner pages register the worker and subscribe to the authenticated
+`/api/owner/notifications/stream` for Session alerts. Plan Server Share pages leave the public assets available and
+render without registering the worker or subscribing to owner notifications.
+
 The Workspace is not currently a `SessionRuntime` client. Its server-only Plan adapter calls the Plan store, lifecycle,
 and worktree inspection services directly, then projects domain records into board/detail HTTP shapes. Lifecycle writes
 still pass through `recordPlanEvent()`, and body saves use Plan body hashes.
 
-Plan and code review browser servers are launched by the consumer interaction implementation under `src/ui/review/`. The
+Plan and code review browser servers are launched by the consumer interaction implementation under `packages/browser-review/`. The
 launcher returns a URL, a decision promise, and a stop function. Core workflow code owns the semantic request and what
 the normalized decision means; the browser surface owns rendering and human input.
 
@@ -1095,7 +1104,7 @@ The current layout is:
 | `packages/workflow-presentation/`   | Shared workflow summaries and labels for TUI and Workspace | Reads workflow facts and returns display data                |
 | `apps/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
 | `packages/acp/`                      | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
-| `src/ui/review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
+| `packages/browser-review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
 | `apps/cli/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
 
 `src/shared/session/architecture-boundary.test.ts` makes these rules executable in CI. It scans production files and
@@ -1136,7 +1145,7 @@ Git behavior.
 | Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`             | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
 | Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                         | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
 | Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests               | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
-| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `src/ui/review/plan-review.test.ts`, `src/tools/__tests__/plan-written.test.ts`       | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
+| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `packages/browser-review/plan-review.test.ts`, `src/tools/__tests__/plan-written.test.ts`       | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
 | Execution and validation     | `workflow.test.ts`, `validation.test.js`, `git-snapshot.test.ts`                                                                      | Worktree setup, completion gate, CI/review/repair/merge paths, lifecycle evidence               |
 | Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.ts`                                                                        | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
 | Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts` | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
@@ -1178,7 +1187,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions       |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                 |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`   |
-| Workspace Plan adapter                    | `src/ui/workspace/server/plan-adapter.ts`                                     |
-| Review consumer surface                   | `src/ui/review/review-launcher.ts`, `src/review-workspace-server.ts`          |
+| Workspace Plan adapter                    | `apps/workspace/server/plan-adapter.ts`                                     |
+| Review consumer surface                   | `packages/browser-review/review-launcher.ts`, `packages/browser-review/server/review-server.ts`          |
 
 [Mnemoteca]: https://github.com/gandazgul/mnemoteca

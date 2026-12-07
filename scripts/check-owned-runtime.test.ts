@@ -77,9 +77,9 @@ test("maintained mascot tools execute with Bun and an empty executable search pa
         "brand/mascot/readme/build.ts",
         "brand/runwield-tui.png",
         "brand/runwield-tui-triage.png",
-        "src/ui/mascot/frames.ts",
-        "src/ui/design-system/theme-bridge.ts",
-        "src/ui/design-system/themes/dark.ts",
+        "packages/bundled-assets/mascot/frames.ts",
+        "packages/design-system/theme-bridge.ts",
+        "packages/design-system/themes/dark.ts",
     ];
     try {
         for (const file of files) {

@@ -31,7 +31,7 @@ import {
 } from "@runwield/workflow/attached-operations";
 import { type HostedAttachedReview } from "../review-host.ts";
 
-import { readReviewPagePayload } from "../../../../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
 
 import process from "node:process";
 

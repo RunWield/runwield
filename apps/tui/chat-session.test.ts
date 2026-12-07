@@ -14,7 +14,7 @@ import {
     SESSION_CHECKOUT_UNAVAILABLE,
 } from "@runwield/session-runtime/services";
 
-import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import {
     setCustomSetting,

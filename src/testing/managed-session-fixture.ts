@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
-import { openOwnerCoordinationStore } from "../shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 

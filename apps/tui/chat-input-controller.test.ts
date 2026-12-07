@@ -23,12 +23,12 @@ import { Type } from "typebox";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { openOwnerCoordinationStore } from "../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { readReviewPagePayload } from "../../src/ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../test-support/browser-review/scripted-review-browser.ts";
 import { createInteractiveTuiComposition, type InteractiveTuiComposition } from "./interactive-tui-composition.ts";
 
 import { createInteractiveCompositionHarness } from "./testing/interactive-composition-fixture.ts";

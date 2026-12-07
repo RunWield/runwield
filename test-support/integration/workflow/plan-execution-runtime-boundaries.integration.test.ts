@@ -33,7 +33,7 @@ import { git } from "../../../src/shared/git-test-fixture.ts";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { openOwnerCoordinationStore } from "../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { executePlan, executePreparedPlanSegmentHandoff } from "@runwield/session-runtime/host/interactive-workflow";

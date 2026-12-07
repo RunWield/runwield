@@ -3,9 +3,9 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
-import type { ReviewSurface } from "../../../../src/ui/review/review-launcher.ts";
+import type { ReviewSurface } from "@runwield/browser-review/review-launcher";
 import type { ReviewConversation, ReviewConversationEvent } from "@runwield/session-runtime/interactions";
-import type { ReviewDecision } from "../../../../src/ui/workspace/routes/api/review-handlers.ts";
+import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
 import {
     readStatus,
     applyAttachedReviewDecision,
@@ -223,7 +223,7 @@ async function ensureReviewHostedInScope(
                 throw error;
             }
         };
-        const { startPlanReviewSurface } = await import("../../../../src/ui/review/review-launcher.ts");
+        const { startPlanReviewSurface } = await import("@runwield/browser-review/review-launcher");
         const surface = await startPlanReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             cwd: basis.documentRoot,
@@ -309,7 +309,7 @@ async function ensureCodeReviewHosted(
     const task = (async () => {
         const meta = action.request.interaction._meta;
         const conversation = await conversationFor(projectRoot, workflow, "code", browser, hostId);
-        const { startCodeReviewSurface } = await import("../../../../src/ui/review/review-launcher.ts");
+        const { startCodeReviewSurface } = await import("@runwield/browser-review/review-launcher");
         const surface = await startCodeReviewSurface<ReviewDecision>({
             reviewConversation: conversation,
             rawPatch: String(meta?.diffText || ""),

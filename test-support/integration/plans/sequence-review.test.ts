@@ -293,8 +293,8 @@ test("Sequence browser transport preserves the full decision for the workflow ow
     try {
         const documents = await prepareSequenceReviewPresentation(cwd, "sequence");
         const displayedVersion = await prepareSequenceReviewVersion(cwd, "sequence", documents);
-        const { createScriptedReviewBrowser } = await import("../../../src/ui/review/review-test-fixture.ts");
-        const { submitPlanForReview } = await import("../../../src/ui/review/plan-review.ts");
+        const { createScriptedReviewBrowser } = await import("../../browser-review/scripted-review-browser.ts");
+        const { submitPlanForReview } = await import("@runwield/browser-review/plan-review");
         const scripted = createScriptedReviewBrowser("decision", {
             approved: true,
             approvalAction: "run",

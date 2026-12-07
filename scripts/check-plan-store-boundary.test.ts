@@ -98,7 +98,7 @@ test("only named checkout write adapters can import their assigned write operati
     }
     for (const [file, source] of [
         ["packages/plans/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
-        ["src/ui/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
+        ["apps/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
         ["src/plan-store/index.ts", `export { updatePlanFrontMatter } from "${entry}";`],
         ["packages/plans/checkout-lifecycle-events.ts", `await import("${entry}");`],
         [
@@ -124,7 +124,7 @@ test("checkout transaction hosts only import their named effects and qualificati
     }
     for (const [file, source] of [
         ["packages/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
-        ["src/ui/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        ["apps/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
         ["packages/workflow/execution-start.ts", `await import("${entry}");`],
         ["src/plan-store/index.ts", `export { runRecoveryTransition } from "${entry}";`],
         ["src/tools/example.ts", `import { runPlanFrontMatterTransition } from "${qualification}";`],
@@ -443,7 +443,7 @@ test("the package composes bound artifacts and legacy workflow callers use the n
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", appBinder).length, 1);
     equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", workflow).length, 0);
     equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", appBinder).length, 1);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", workflow).length, 1);
+    equal(inspectPlanStoreImports("apps/workspace/example.ts", workflow).length, 1);
     deepEqual(Object.keys(await import("@runwield/plans/workflow-epic-artifacts")), ["workflowEpicArtifacts"]);
 });
 
@@ -586,8 +586,8 @@ test("only collaboration operations and qualified fixtures can import the shared
     const entry = "@runwield/plans/collaboration-lock";
     const bypass = `import { COLLABORATION_LOCK_BYPASS as bypass } from "${entry}";`;
     const check = `import { assertSharedPlanWriteAllowed } from "${entry}";`;
-    const review = "src/ui/review/plan-review.ts";
-    const workspace = "src/ui/workspace/server/plan-adapter.ts";
+    const review = "packages/browser-review/plan-review.ts";
+    const workspace = "apps/workspace/server/plan-adapter.ts";
     const share = "packages/plans/collaboration/share.ts";
     equal(inspectPlanStoreImports(share, bypass).length, 0);
     equal(inspectPlanStoreImports("apps/cli/cmd/plans/collaboration-commands.integration.test.ts", bypass).length, 0);
@@ -619,11 +619,12 @@ test("only collaboration operations and qualified fixtures can import the shared
         `import * as lock from "${entry}";`,
         `await import("${entry}");`,
         `export { COLLABORATION_LOCK_BYPASS } from "${entry}";`,
-        'export * from "../../../packages/plans/collaboration-lock.ts";',
     ]) {
         equal(inspectPlanStoreImports(review, source).length, 1, source);
         equal(inspectPlanStoreImports(share, source).length, 1, source);
     }
+    equal(inspectPlanStoreImports(review, 'export * from "../plans/collaboration-lock.ts";').length, 1);
+    equal(inspectPlanStoreImports(share, 'export * from "../../../packages/plans/collaboration-lock.ts";').length, 1);
 });
 
 test("the public Project Plan store excludes driver values", async () => {
@@ -654,7 +655,7 @@ test("only named checkout hosts can import the grouped checkout Plan store", asy
     const host = "packages/plans/checkout-plan-presentation.ts";
     equal(inspectPlanStoreImports(host, source).length, 0);
     equal(inspectPlanStoreImports("apps/cli/cmd/plans/history.ts", source).length, 0);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", source).length, 1);
+    equal(inspectPlanStoreImports("apps/workspace/example.ts", source).length, 1);
     equal(inspectPlanStoreImports("packages/plans/store.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(host, source.replace(entry, "../../packages/plans/checkout-plan-store.ts")).length,
@@ -1045,14 +1046,14 @@ test("retained execution evidence can inspect Plan documents while writes stay u
 });
 
 test("checkout document readers use the admitted catalog and keep explicit file readers in the host", async () => {
-    const consumer = "src/ui/workspace/example.ts";
+    const consumer = "apps/workspace/example.ts";
     const entry = 'import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";';
     const files = 'import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";';
     equal(inspectPlanStoreImports(consumer, entry).length, 0);
     equal(inspectPlanStoreImports(consumer, entry.replace("import", "export")).length, 1);
     const privatePath = entry.replace(
         "@runwield/plans/checkout-plan-documents",
-        "../../../packages/plans/checkout-plan-documents.ts",
+        "../../packages/plans/checkout-plan-documents.ts",
     );
     equal(inspectPlanStoreImports(consumer, privatePath).length, 1);
     equal(inspectPlanStoreImports(consumer, files).length, 1);
@@ -1162,8 +1163,8 @@ test("checkout planning can persist legacy routing through the private retained 
 });
 
 test("Workspace consumers import moved checkout document types from the Plans owner", () => {
-    const consumer = "src/ui/workspace/islands/PlanBodyEditor.tsx";
-    const oldEntry = "../../../plan-store/index.ts";
+    const consumer = "apps/workspace/islands/PlanBodyEditor.tsx";
+    const oldEntry = "../../../src/plan-store/index.ts";
     for (const source of [
         `import type { PlanBodyResource as Body } from "${oldEntry}";`,
         `import { type PlanBodyResource, readPlanDocuments } from "${oldEntry}";`,
@@ -1173,8 +1174,8 @@ test("Workspace consumers import moved checkout document types from the Plans ow
         `import { readPlanDocuments, PlanDocumentIdentity } from "${oldEntry}";`,
         `export { savePlanProse } from "${oldEntry}";`,
         `const { readPlanSessionArtifact } = await import("${oldEntry}");`,
-        `import * as resources from "../../../plan-store/resources.ts";`,
-        `type Registration = import("../../../plan-store/session-artifacts.ts").RegisteredPlanSessionProject;`,
+        `import * as resources from "../../../src/plan-store/resources.ts";`,
+        `type Registration = import("../../../src/plan-store/session-artifacts.ts").RegisteredPlanSessionProject;`,
     ]) {
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
     }
@@ -1188,7 +1189,7 @@ test("Workspace consumers import moved checkout document types from the Plans ow
             consumer,
             artifactEntry.replace(
                 "@runwield/plans/session-artifacts",
-                "../../../../packages/plans/session-artifacts.ts",
+                "../../../packages/plans/session-artifacts.ts",
             ),
         ).length,
         1,
@@ -1199,7 +1200,7 @@ test("private Session review restoration is qualified by caller and operation", 
     const connection = "packages/session-runtime/live/connection.ts";
     const source = 'import { restorePlanReviewVersion } from "@runwield/plans/retained-plan-review";';
     equal(inspectPlanStoreImports(connection, source).length, 0);
-    equal(inspectPlanStoreImports("src/ui/workspace/server/session-continuation.ts", source).length, 1);
+    equal(inspectPlanStoreImports("apps/workspace/server/session-continuation.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(
             connection,
@@ -1217,7 +1218,7 @@ test("private Session review restoration is qualified by caller and operation", 
 });
 
 test("Plan review presentation uses the owner entry and keeps raw source private", () => {
-    const browserHost = "src/ui/workspace/server/session-continuation.ts";
+    const browserHost = "apps/workspace/server/session-continuation.ts";
     const entry = "@runwield/plans/retained-plan-review";
     equal(
         inspectPlanStoreImports(
@@ -1237,7 +1238,7 @@ test("Plan review presentation uses the owner entry and keeps raw source private
     for (const source of [
         `import * as review from "${entry}";`,
         `import { getPlanReviewOperationReference, preparePlanReviewVersion } from "${entry}";`,
-        'import { preparePlanReviewDocument } from "../../../../packages/plans/review-snapshots.ts";',
+        'import { preparePlanReviewDocument } from "../../../packages/plans/review-snapshots.ts";',
         'import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";',
     ]) {
         equal(inspectPlanStoreImports(browserHost, source).length, 1, source);
@@ -1372,7 +1373,7 @@ test("only Workflow checkout adapters resolve the Plan binding", () => {
 });
 
 test("checkout Plan review exposes decisions and approval checks through one Plans entry point", async () => {
-    const consumer = "src/ui/workspace/server/session-continuation.ts";
+    const consumer = "apps/workspace/server/session-continuation.ts";
     const entry = "@runwield/plans/checkout-plan-review";
     const grouped = `import { checkoutPlanReview, checkoutPlanApproval, RetainedPlanReviewWriteInterruptedError, type AcceptedPlanReview } from "${entry}";`;
     equal(inspectPlanStoreImports(consumer, grouped).length, 0);
@@ -1398,13 +1399,13 @@ test("checkout Plan review exposes decisions and approval checks through one Pla
         equal(inspectPlanStoreImports(consumer, typeImport.replace("import type", "import")).length, 1, surface);
     }
     for (const source of [
-        grouped.replace(entry, "../../../../packages/plans/checkout-plan-review.ts"),
+        grouped.replace(entry, "../../../packages/plans/checkout-plan-review.ts"),
         grouped.replace("import", "export"),
         `import { applyProjectPlanReviewEvent } from "${entry}";`,
-        'import { commitSequenceReview } from "../../../../packages/plans/sequence-review.ts";',
-        'import { applySharedPlanReviewDecision } from "../../../../packages/plans/individual-review.ts";',
-        'import { finishAcceptedIndividualPlanReadiness } from "../../../../packages/plans/approval-readiness.ts";',
-        'import { recoverPlanReviewResult } from "../../../plan-store/lifecycle-review.ts";',
+        'import { commitSequenceReview } from "../../../packages/plans/sequence-review.ts";',
+        'import { applySharedPlanReviewDecision } from "../../../packages/plans/individual-review.ts";',
+        'import { finishAcceptedIndividualPlanReadiness } from "../../../packages/plans/approval-readiness.ts";',
+        'import { recoverPlanReviewResult } from "../../../src/plan-store/lifecycle-review.ts";',
         'import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";',
     ])
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);

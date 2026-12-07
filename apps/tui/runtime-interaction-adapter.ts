@@ -9,9 +9,9 @@ import {
     RuntimeInteractionOutcomes,
     RuntimeInteractionTypes,
 } from "@runwield/session-runtime/interactions";
-import { runCodeReview } from "../../src/ui/review/code-review.ts";
-import { submitPlanForReview } from "../../src/ui/review/plan-review.ts";
-import { startArtifactReadSurface } from "../../src/ui/review/review-launcher.ts";
+import { runCodeReview } from "@runwield/browser-review/code-review";
+import { submitPlanForReview } from "@runwield/browser-review/plan-review";
+import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 import type { BrowserPort } from "../../src/shared/browser-port.ts";
 import type { RuntimeInteractionAdapter } from "@runwield/session-runtime/interactions";

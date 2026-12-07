@@ -470,8 +470,8 @@ test("Session Runtime production code uses its persistence contracts without imp
     const operations = `${runtime}/runtime/managed-operations.ts`;
     const lifecycle = `${runtime}/runtime/lifecycle.ts`;
     const current = `${runtime}/runtime/persistence-contracts.ts`;
-    const activationAdapter = "src/shared/owner-coordination/session-activations.ts";
-    const catalogAdapter = "src/shared/owner-coordination/sessions.ts";
+    const activationAdapter = "packages/owner-coordination/session-activations.ts";
+    const catalogAdapter = "packages/owner-coordination/sessions.ts";
     const diagnostic = "Session Runtime must use its persistence contracts without importing owner coordination.";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -488,9 +488,9 @@ test("Session Runtime production code uses its persistence contracts without imp
             "export type CatalogedSession = { id: string };",
         ].join("\n"),
         [operations]:
-            'export type Proof = import("../../../src/shared/owner-coordination/session-activations.ts").ActivationProof;',
+            'export type Proof = import("../../../packages/owner-coordination/session-activations.ts").ActivationProof;',
         [lifecycle]:
-            'export type Session = import("../../../src/shared/owner-coordination/sessions.ts").CatalogedSession;',
+            'export type Session = import("../../../packages/owner-coordination/sessions.ts").CatalogedSession;',
         [current]: [
             'import type { CatalogedSession, FileActivationProof } from "@runwield/session-runtime/persistence";',
             "export type OwnedContract = { session: CatalogedSession; proof: FileActivationProof };",
@@ -508,16 +508,6 @@ test("Session Runtime production code uses its persistence contracts without imp
     assert.deepEqual(lintRepository(), [
         { file: operations, line: 1, message: diagnostic },
         { file: lifecycle, line: 1, message: diagnostic },
-        {
-            file: operations,
-            line: 1,
-            message: `@runwield/session-runtime depends on root src/: ${operations} -> ${activationAdapter}.`,
-        },
-        {
-            file: lifecycle,
-            line: 1,
-            message: `@runwield/session-runtime depends on root src/: ${lifecycle} -> ${catalogAdapter}.`,
-        },
     ]);
 });
 
@@ -855,10 +845,10 @@ test("production callers cannot use raw worktree test drivers", async (context) 
 test("Session live transport stays in the package and off Workspace browser code", async (context) => {
     const runtime = "packages/session-runtime";
     const host = `${runtime}/live/host.ts`;
-    const island = "src/ui/workspace/islands/SessionSurface.tsx";
-    const browser = "src/ui/workspace/browser/session-commands.ts";
-    const react = "src/ui/workspace/react/Session.tsx";
-    const server = "src/ui/workspace/server/session-continuation.ts";
+    const island = "apps/workspace/islands/SessionSurface.tsx";
+    const browser = "apps/workspace/browser/session-commands.ts";
+    const react = "apps/workspace/react/Session.tsx";
+    const server = "apps/workspace/server/session-continuation.ts";
     const hostImport = 'import "@runwield/session-runtime/live/host";';
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -882,7 +872,7 @@ test("Session live transport stays in the package and off Workspace browser code
             'import "@runwield/session-runtime/live/host?raw";',
             'import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/live/messages";',
         ].join("\n"),
-        [react]: 'import "../../../../packages/session-runtime/live/host.ts";',
+        [react]: 'import "../../../packages/session-runtime/live/host.ts";',
         [server]: hostImport,
     });
 
@@ -904,9 +894,9 @@ test("Session live transport stays in the package and off Workspace browser code
 test("managed SSH save isolates the worker and exposes only the native host entry", async (context) => {
     const remote = "packages/session-runtime/remote";
     const worker = `${remote}/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/session-commands.ts";
-    const island = "src/ui/workspace/islands/SessionSurface.tsx";
-    const react = "src/ui/workspace/react/Session.tsx";
+    const browser = "apps/workspace/browser/session-commands.ts";
+    const island = "apps/workspace/islands/SessionSurface.tsx";
+    const react = "apps/workspace/react/Session.tsx";
     const native = "apps/cli/cmd/package-smoke/remote-session-save.ts";
     const save = 'import { RemoteSessionSaveBridge } from "@runwield/session-runtime/remote/save";';
     const { lint, lintRepository } = await makeRepository(context, {
@@ -925,7 +915,7 @@ test("managed SSH save isolates the worker and exposes only the native host entr
         "src/format-reader.ts": "export {};",
         "src/host-shim.ts": "export {};",
         [native]: save,
-        [browser]: 'import "../../../../packages/session-runtime/remote/save.ts?raw";',
+        [browser]: 'import "../../../packages/session-runtime/remote/save.ts?raw";',
         [island]: save,
         [react]: save,
     });
@@ -957,7 +947,7 @@ test("managed SSH save isolates the worker and exposes only the native host entr
 });
 
 test("the Workspace browser graph follows Astro scripts, hydration and Session island helpers", async (context) => {
-    const workspace = "src/ui/workspace";
+    const workspace = "apps/workspace";
     const runtime = "packages/session-runtime";
     const layout = `${workspace}/layouts/WorkspaceLayout.astro`;
     const availability = `${workspace}/project-availability.ts`;
@@ -1000,7 +990,7 @@ test("the Workspace browser graph follows Astro scripts, hydration and Session i
             `import { type SaveOptions } from "${save}";`,
             `type Live = import("${host}").LiveHost;`,
         ].join("\n"),
-        [availability]: 'import "../../shared/availability-relay.ts";',
+        [availability]: 'import "../../src/shared/availability-relay.ts";',
         "src/shared/availability-relay.ts": [
             `void import(\`${host}\`);`,
             'import "../../packages/session-runtime/remote/save.ts";',
@@ -1009,7 +999,7 @@ test("the Workspace browser graph follows Astro scripts, hydration and Session i
         [widget]: `import "${save}"; export const Widget = () => null;`,
         [`${workspace}/components/SsrWidget.tsx`]: `import "${save}"; export default () => null;`,
         [`${workspace}/server/ssr-only.ts`]: `import "${host}"; export type SsrContract = string;`,
-        [`${workspace}/integrations/react-client.ts`]: 'import "../../../shared/react-browser-helper.ts";',
+        [`${workspace}/integrations/react-client.ts`]: 'import "../../../src/shared/react-browser-helper.ts";',
         [rendererHelper]: `import "${save}";`,
     });
     const saveMessage = "Managed SSH Session saves are available only to native hosts.";
@@ -1026,7 +1016,7 @@ test("the Workspace browser graph follows Astro scripts, hydration and Session i
 });
 
 test("the Workspace browser graph follows a named Astro component's runtime imports", async (context) => {
-    const workspace = "src/ui/workspace";
+    const workspace = "apps/workspace";
     const save = "@runwield/session-runtime/remote/save";
     const helper = "src/shared/session-question-helper.ts";
     const { lintRepository } = await makeRepository(context, {
@@ -1044,7 +1034,7 @@ test("the Workspace browser graph follows a named Astro component's runtime impo
             "<SsrQuestionDetails />",
         ].join("\n"),
         [`${workspace}/components/SessionQuestionForm.tsx`]: [
-            'import "../../../shared/session-question-helper.ts";',
+            'import "../../../src/shared/session-question-helper.ts";',
             'import type { QuestionDetails } from "./SsrQuestionDetails.tsx";',
             "export const SessionQuestionForm = (_props: QuestionDetails) => null;",
         ].join("\n"),
@@ -1061,7 +1051,7 @@ test("the Workspace browser graph follows a named Astro component's runtime impo
 });
 
 test("Session MCP admission stays outside the executable Workspace browser graph and root src/", async (context) => {
-    const workspace = "src/ui/workspace";
+    const workspace = "apps/workspace";
     const mcp = "packages/session-runtime/mcp";
     const host = `${mcp}/host.ts`;
     const helper = "packages/session-runtime/mcp-relay-helper.ts";
@@ -1083,7 +1073,7 @@ test("Session MCP admission stays outside the executable Workspace browser graph
         [helper]: 'export type { Connection } from "../../src/connection.ts";',
         "src/connection.ts": "export type Connection = string;",
         [native]: [useHost, 'import "@runwield/session-runtime/mcp-relay-helper.ts";'].join("\n"),
-        [browser]: [useHost, 'import "../../../shared/session-mcp-browser-helper.ts";'].join("\n"),
+        [browser]: [useHost, 'import "../../../src/shared/session-mcp-browser-helper.ts";'].join("\n"),
         [browserHelper]: 'void import("../../packages/session-runtime/mcp/host.ts");',
         [route]: [
             "---",
@@ -1133,7 +1123,7 @@ test("Session MCP turns reject retired paths and stay outside the browser and SS
     const session = "packages/session-runtime";
     const bridge = `${session}/mcp/turn/host.ts`;
     const entry = "@runwield/session-runtime/mcp/turn";
-    const browser = "src/ui/workspace/browser/tool-test.ts";
+    const browser = "apps/workspace/browser/tool-test.ts";
     const browserHelper = "src/shared/tool-test.ts";
     const worker = `${session}/remote/session-save-worker.ts`;
     const workerHelper = `${session}/worker-tool-helper.ts`;
@@ -1144,9 +1134,9 @@ test("Session MCP turns reject retired paths and stay outside the browser and SS
             exports: { "./mcp/turn": "./mcp/turn/host.ts" },
         }),
         [bridge]: "export const sessionMcpTurn = {}; export type Turn = string;",
-        [browser]: 'import "../../../shared/tool-test.ts";',
+        [browser]: 'import "../../../src/shared/tool-test.ts";',
         [browserHelper]: `void import("${entry}");`,
-        ["src/ui/workspace/browser/only-types.ts"]: `import type { Turn } from "${entry}";`,
+        ["apps/workspace/browser/only-types.ts"]: `import type { Turn } from "${entry}";`,
         [worker]: 'import "../worker-tool-helper.ts";',
         [workerHelper]: 'import "./mcp/turn/host.ts";',
         [retired]: [
@@ -1181,7 +1171,7 @@ test("Claude CLI execution keeps its parser private and stays outside browser an
     const host = `${claude}/host.ts`;
     const parser = `${claude}/stream-parser.ts`;
     const app = "src/shared/session/caller.ts";
-    const browser = "src/ui/workspace/browser/claude.ts";
+    const browser = "apps/workspace/browser/claude.ts";
     const worker = `${session}/remote/session-save-worker.ts`;
     const { lintRepository } = await makeRepository(context, {
         [`${session}/package.json`]: JSON.stringify({
@@ -1223,7 +1213,7 @@ test("Claude CLI execution keeps its parser private and stays outside browser an
 test("Workflow Plan actions stay native and independent of application and Session Runtime", async (context) => {
     const action = "packages/workflow/plan-actions.ts";
     const dependencies = "packages/workflow/action-observation.ts";
-    const browser = "src/ui/workspace/islands/example.tsx";
+    const browser = "apps/workspace/islands/example.tsx";
     const entry = "@runwield/workflow/plan-actions";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
@@ -1329,7 +1319,7 @@ for (const owner of ["validation-attempt", "validation-host-composition", "valid
 test("Workflow validation recovery stays with native Workflow and its host contract", async (context) => {
     const recovery = "packages/workflow/validation-recovery.ts";
     const settings = "packages/workflow/retry-settings.ts";
-    const browser = "src/ui/workspace/browser/workflow.ts";
+    const browser = "apps/workspace/browser/workflow.ts";
     const entry = "@runwield/workflow/validation-recovery";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
@@ -1360,7 +1350,7 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
     const helper = "packages/session-runtime/recovery-helper.ts";
     const checkout = "packages/workflow/checkout.ts";
     const projectHost = "packages/workflow/project-host.ts";
-    const browser = "src/ui/workspace/browser/workflow.ts";
+    const browser = "apps/workspace/browser/workflow.ts";
     const restore = "@runwield/session-runtime/workflow-recovery";
     const open = "@runwield/workflow/checkout";
     const { lintRepository } = await makeRepository(context, {
@@ -1393,7 +1383,7 @@ test("checkout Workflow recovery stays native and cannot reach app helpers", asy
 test("native Workflow segment handoffs reject root host and Session Runtime dependencies", async (context) => {
     const entry = "@runwield/workflow/segment-handoff";
     const handoff = "packages/workflow/segment-handoff.ts";
-    const browser = "src/ui/workspace/browser/handoff.ts";
+    const browser = "apps/workspace/browser/handoff.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1419,7 +1409,7 @@ test("native Workflow segment handoffs reject root host and Session Runtime depe
 test("execution recovery evidence stays independent of root hosts and out of the Workspace browser", async (context) => {
     const entry = "@runwield/plans/execution-recovery-evidence";
     const recovery = "packages/plans/execution-recovery-evidence.ts";
-    const browser = "src/ui/workspace/browser/execution-recovery.ts";
+    const browser = "apps/workspace/browser/execution-recovery.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/plans/package.json": JSON.stringify({
             name: "@runwield/plans",
@@ -1438,7 +1428,7 @@ test("native Session transcript rollover is independent of application code and 
     const entry = "@runwield/session-runtime/transcript/host";
     const rollover = "packages/session-runtime/segment-rollover.ts";
     const helper = "packages/session-runtime/rollover-helper.ts";
-    const browser = "src/ui/workspace/browser/rollover.ts";
+    const browser = "apps/workspace/browser/rollover.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1505,7 +1495,7 @@ test("native Pi request guards stay out of the browser and independent of applic
     const entry = "@runwield/session-runtime/host/native-request-guards";
     const guards = "packages/session-runtime/native-request-guards.ts";
     const earlySteering = "packages/session-runtime/native-request-guards/early-steering.ts";
-    const browser = "src/ui/workspace/browser/request-guards.ts";
+    const browser = "apps/workspace/browser/request-guards.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1528,7 +1518,7 @@ test("native Pi prompt compaction stays independent of application code and out 
     const entry = "@runwield/session-runtime/host/native-prompt-compaction";
     const compaction = "packages/session-runtime/native-prompt-compaction.ts";
     const policy = "packages/session-runtime/compaction-policy.ts";
-    const browser = "src/ui/workspace/browser/prompt-compaction.ts";
+    const browser = "apps/workspace/browser/prompt-compaction.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1551,7 +1541,7 @@ import "${entry}";`,
 test("native system prompt assembly and remote Memory stay out of the Workspace browser graph", async (context) => {
     const entry = "@runwield/session-runtime/host/native-system-prompt";
     const memory = "@runwield/session-runtime/remote/memory";
-    const browser = "src/ui/workspace/browser/system-prompt.ts";
+    const browser = "apps/workspace/browser/system-prompt.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1580,10 +1570,10 @@ test("native Session command discovery does not depend on root host or enter the
     const settings = "@runwield/pi-ai/settings";
     const catalog = "packages/session-runtime/native-commands.ts";
     const discovery = "packages/session-runtime/native-commands/prompts.ts";
-    const native = "src/ui/workspace/server/session-commands.ts";
-    const browser = "src/ui/workspace/browser/session-commands.ts";
+    const native = "apps/workspace/server/session-commands.ts";
+    const browser = "apps/workspace/browser/session-commands.ts";
     const helper = "src/shared/workspace-command-helper.ts";
-    const typeOnly = "src/ui/workspace/react/command-types.ts";
+    const typeOnly = "apps/workspace/react/command-types.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/session-runtime/package.json": JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1598,7 +1588,7 @@ test("native Session command discovery does not depend on root host or enter the
         [discovery]: 'import "../../../src/host.ts"; export function list() {}',
         "src/host.ts": "export {};",
         [native]: `import { list } from "${entry}"; import { loadSettings } from "${settings}";`,
-        [browser]: `import { list } from "${entry}";\nimport "../../../shared/workspace-command-helper.ts";`,
+        [browser]: `import { list } from "${entry}";\nimport "../../../src/shared/workspace-command-helper.ts";`,
         [helper]: `void import("${settings}");`,
         [typeOnly]: `import type { Command } from "${entry}";`,
     });
@@ -1617,7 +1607,7 @@ test("native Session command discovery does not depend on root host or enter the
 test("executable Pi package resource discovery uses the native package entry", async (context) => {
     const entry = "@runwield/pi-ai/package-resources";
     const owner = "packages/pi-ai/package-resources.ts";
-    const browser = "src/ui/workspace/browser/package-extensions.ts";
+    const browser = "apps/workspace/browser/package-extensions.ts";
     const host = "src/package-extensions.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/pi-ai/package.json": JSON.stringify({
@@ -1748,7 +1738,7 @@ test("Workflow metrics stay independent through private storage modules and out 
     const entry = "@runwield/workflow/metrics";
     const metrics = "packages/workflow/metrics.ts";
     const journal = "packages/workflow/metrics-journal.ts";
-    const browser = "src/ui/workspace/browser/usage.ts";
+    const browser = "apps/workspace/browser/usage.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1775,7 +1765,7 @@ test("Workflow validation execution and its tests stay outside application and S
     const testFile = "packages/workflow/phase.test.ts";
     const app = "src/workflow.ts";
     const session = "packages/session-runtime/index.ts";
-    const browser = "src/ui/workspace/browser/validation.ts";
+    const browser = "apps/workspace/browser/validation.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1841,7 +1831,7 @@ test("the native Epic gate reaches the package builder while worker and browser 
     const turns = `${runtime}/native-agent-turns.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
     const builder = `${runtime}/native-session.ts`;
-    const browser = "src/ui/workspace/browser/epic.ts";
+    const browser = "apps/workspace/browser/epic.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
@@ -1887,7 +1877,7 @@ test("Epic gate policy and native composition preserve their package boundaries"
     const retiredBuilder = "src/shared/session/session.ts";
     const nativeSession = "@runwield/session-runtime/host/native-session";
     const app = "src/legacy.ts";
-    const browser = "src/ui/workspace/browser/epic.ts";
+    const browser = "apps/workspace/browser/epic.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1936,7 +1926,7 @@ test("Workflow validation execution resolution stays in native hosts and indepen
     const resolver = "packages/workflow/validation-execution-context.ts";
     const recovery = "packages/workflow/recovery.ts";
     const session = "packages/session-runtime/index.ts";
-    const browser = "src/ui/workspace/browser/validation.ts";
+    const browser = "apps/workspace/browser/validation.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1973,7 +1963,7 @@ test("Workflow validation execution resolution stays in native hosts and indepen
 test("Workflow execution preferences are independent and stay in native hosts", async (context) => {
     const entry = "@runwield/workflow/execution-preferences";
     const preferences = "packages/workflow/execution-preferences.ts";
-    const browser = "src/ui/workspace/browser/preferences.ts";
+    const browser = "apps/workspace/browser/preferences.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -1995,7 +1985,7 @@ test("Workflow execution preferences are independent and stay in native hosts", 
 test("Mechanical Validation entries are native-only and the Workflow command remains independent", async (context) => {
     const workflow = "@runwield/workflow/validation-command";
     const runtime = "@runwield/session-runtime/mechanical-validation";
-    const browser = "src/ui/workspace/browser/validation.ts";
+    const browser = "apps/workspace/browser/validation.ts";
     const command = "packages/workflow/validation-command.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
@@ -2031,7 +2021,7 @@ test("Workflow execution preparation and setup stay independent and native", asy
     const helper = "packages/workflow/setup-helper.ts";
     const workflow = "@runwield/workflow/execution-setup";
     const runtime = "@runwield/session-runtime/execution-setup";
-    const browser = "src/ui/workspace/browser/setup.ts";
+    const browser = "apps/workspace/browser/setup.ts";
     const { lintRepository } = await makeRepository(context, {
         "packages/workflow/package.json": JSON.stringify({
             name: "@runwield/workflow",
@@ -2082,7 +2072,7 @@ test("native Recorder owns its tool gate outside the root application and Worksp
     const recorder = `${runtime}/work-record-recorder.ts`;
     const step = `${runtime}/agent-workflow-step.ts`;
     const helper = `${runtime}/recorder-helper.ts`;
-    const browser = "src/ui/workspace/browser/recorder.ts";
+    const browser = "apps/workspace/browser/recorder.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
             name: "@runwield/session-runtime",
@@ -2120,7 +2110,7 @@ test("native capability and Memory adapters stay in the Session host", async (co
     const memory = `${runtime}/native-memory.ts`;
     const implementation = `${runtime}/native-capabilities/mnemoteca/operations.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/capabilities.ts";
+    const browser = "apps/workspace/browser/capabilities.ts";
     const host = "src/native-capability-host.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -2163,7 +2153,7 @@ test("built-in Pi hooks stay in the native Session host", async (context) => {
     const entry = `${runtime}/native-pi-hooks.ts`;
     const helper = `${runtime}/native-pi-hooks/re-anchor.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/pi-hooks.ts";
+    const browser = "apps/workspace/browser/pi-hooks.ts";
     const host = "src/agent-host.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -2201,8 +2191,8 @@ test("file and Bash tool bindings stay in the native Session host", async (conte
     const discovery = "@runwield/resources/windows-bash";
     const discoveryFile = "packages/resources/windows-bash.ts";
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/native-tools.ts";
-    const browserHelper = "src/ui/workspace/shared/indirect-tools.ts";
+    const browser = "apps/workspace/browser/native-tools.ts";
+    const browserHelper = "apps/workspace/shared/indirect-tools.ts";
     const host = "src/agent-host.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -2272,7 +2262,7 @@ test("Plan submission uses the native Session host entry and keeps its helpers p
     const sequence = `${runtime}/plan-written-tool/sequence-review-handoff.ts`;
     const settings = `${runtime}/plan-written-tool/planned-verification-command.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/plan-submission.ts";
+    const browser = "apps/workspace/browser/plan-submission.ts";
     const host = "src/agent-host.ts";
     const { lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({
@@ -2377,7 +2367,7 @@ test("native interviews stay behind the Session host entry", async (context) => 
     const specifier = "@runwield/session-runtime/host/user-interview";
     const entry = `${runtime}/user-interview-tool.ts`;
     const worker = `${runtime}/remote/session-save-worker.ts`;
-    const browser = "src/ui/workspace/browser/interview.ts";
+    const browser = "apps/workspace/browser/interview.ts";
     const host = "src/interview-host.ts";
     const rootTypes = "src/interview-types.ts";
     const { lintRepository } = await makeRepository(context, {
@@ -2419,7 +2409,7 @@ test("native Session callers use public host entries and invocation keeps compos
     const loader = `function load() { return import("${nativeSession}"); }`;
     const host = "src/native-caller.ts";
     const internal = `${runtime}/internal.ts`;
-    const browser = "src/ui/workspace/browser/agent.ts";
+    const browser = "apps/workspace/browser/agent.ts";
     const worker = `${runtime}/remote/worker.ts`;
     const { lint, lintRepository } = await makeRepository(context, {
         [`${runtime}/package.json`]: JSON.stringify({

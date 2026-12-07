@@ -23,8 +23,8 @@ test("assertPlanServerImageFileList rejects repository source state and secret a
     const result = assertPlanServerImageFileList(
         [
             ...REQUIRED_IMAGE_FILES.filter((file) => file !== "/app/brand/logo.svg"),
-            "/app/src/ui/workspace/server.ts",
-            "/app/src/ui/workspace/workspace.test.js",
+            "/app/apps/workspace/server.ts",
+            "/app/apps/workspace/workspace.test.js",
             "/app/docs/plans/example.md",
             "/app/.wld/collaboration-secrets.json",
             "/app/.git/config",
@@ -40,12 +40,12 @@ test("assertPlanServerImageFileList rejects repository source state and secret a
     assertEquals(result.prohibited, [
         "/app/.git/config",
         "/app/.wld/collaboration-secrets.json",
+        "/app/apps/workspace/server.ts",
+        "/app/apps/workspace/workspace.test.js",
         "/app/data/runwield.sqlite",
         "/app/deno.json",
         "/app/docs/plans/example.md",
         "/app/sessions/session.jsonl",
-        "/app/src/ui/workspace/server.ts",
-        "/app/src/ui/workspace/workspace.test.js",
     ]);
 });
 
@@ -57,11 +57,11 @@ test("image admission permits passive assets but rejects executable or unlisted 
             "/app/apps/plan-server/pages/shared-space.astro",
             "/app/packages/agents/definitions/router.md",
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
-            "/app/src/ui/design-system/tokens.css",
-            "/app/src/ui/theme/catppuccin-mocha.json",
+            "/app/packages/design-system/tokens.css",
+            "/app/packages/terminal-theme/catppuccin-mocha.json",
             "/app/packages/plans/collaboration/secrets.ts",
             "/app/test-support/integration/plans/testing/review-contention.ts",
-            "/app/src/ui/theme/unlisted-theme.json",
+            "/app/packages/terminal-theme/unlisted-theme.json",
         ],
         [...REQUIRED_IMAGE_DIRECTORIES],
     );
@@ -73,7 +73,7 @@ test("image admission permits passive assets but rejects executable or unlisted 
             "/app/apps/plan-server/remote-server.ts",
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
             "/app/packages/plans/collaboration/secrets.ts",
-            "/app/src/ui/theme/unlisted-theme.json",
+            "/app/packages/terminal-theme/unlisted-theme.json",
             "/app/test-support/integration/plans/testing/review-contention.ts",
         ],
     });

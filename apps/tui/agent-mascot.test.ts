@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { install } from "@sinonjs/fake-timers";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { TuiAgentMascot, type TuiMascotState } from "./agent-mascot.ts";
-import { mascotForAgent } from "../../src/ui/mascot/mascot.ts";
+import { mascotForAgent } from "@runwield/bundled-assets/mascot/mascot";
 
 test("mascot centers on its stable drawing width across poses and compact widths", () => {
     const renderer = new TuiAgentMascot(() => {});

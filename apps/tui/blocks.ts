@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type { ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { SelectItem, SelectListLayoutOptions, SelectListTheme } from "@earendil-works/pi-tui";
-import { getMarkdownTheme, getSelectListTheme, imageTheme, theme } from "../../src/ui/theme/theme.ts";
+import { getMarkdownTheme, getSelectListTheme, imageTheme, theme } from "@runwield/terminal-theme";
 import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/live/messages";
 import {
     validationProgressCheckSummary,
@@ -25,7 +25,7 @@ import type {
     RuntimeKeyboardHelpPayload,
     RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
-import type { DocumentLinkHost } from "../../src/ui/review/document-link-host.ts";
+import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import type { ManagedSyncStatus, RunningTask, UiAPI } from "./api.ts";
 
 export interface ToolDisplayImage {

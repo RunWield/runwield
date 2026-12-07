@@ -12,7 +12,7 @@ const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 async function fixture() {
     const root = await mkdtemp(join(tmpdir(), "runwield-workspace-check-"));
     await mkdir(join(root, "scripts"));
-    await mkdir(join(root, "src/ui/workspace"), { recursive: true });
+    await mkdir(join(root, "apps/workspace"), { recursive: true });
     for (const name of ["check-workspace.ts", "check-bun-runtime.ts", "script-process.ts"]) {
         await copyFile(join(repositoryRoot, "scripts", name), join(root, "scripts", name));
     }
@@ -28,7 +28,7 @@ async function fixture() {
     );
     await writeFile(
         join(root, "tsconfig.json"),
-        JSON.stringify({ compilerOptions: { strict: true, skipLibCheck: true }, include: ["src/**/*.astro"] }),
+        JSON.stringify({ compilerOptions: { strict: true, skipLibCheck: true }, include: ["apps/workspace/**/*.astro"] }),
     );
     return root;
 }
@@ -40,7 +40,7 @@ async function run(root: string) {
             "workspace:check",
             "--noSync",
             "--root",
-            "src/ui/workspace",
+            "apps/workspace",
             "--tsconfig",
             join(root, "tsconfig.json"),
         ],
@@ -91,7 +91,7 @@ test("workspace:check actually diagnoses Astro types with a relative project roo
             join(root, "node_modules"),
             process.platform === "win32" ? "junction" : "dir",
         );
-        const page = join(root, "src/ui/workspace/control.astro");
+        const page = join(root, "apps/workspace/control.astro");
         await writeFile(
             page,
             '---\nconst auditNegativeControl: number = "must fail type checking";\n---\n<div>{auditNegativeControl}</div>\n',

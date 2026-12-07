@@ -17,10 +17,10 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { openOwnerCoordinationStore } from "../../../../src/shared/owner-coordination/index.ts";
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { createOwnerWorkspaceApp } from "../../../../src/ui/workspace/server.ts";
+import { createOwnerWorkspaceApp } from "../../../workspace/server.ts";
 
 type OwnerApp = ReturnType<typeof createOwnerWorkspaceApp> & { close(): Promise<void> };
 
@@ -52,7 +52,7 @@ test("a Session reopens the current saved Plan after its pending review process 
                 import.meta.resolve("@runwield/session-runtime/services"),
             )};
             import { openOwnerCoordinationStore } from ${JSON.stringify(
-                import.meta.resolve("../../../../src/shared/owner-coordination/index.ts"),
+                import.meta.resolve("../../../../packages/owner-coordination/index.ts"),
             )};
             import { RuntimeInteractionTypes } from ${JSON.stringify(
                 import.meta.resolve("@runwield/session-runtime/interactions"),
@@ -210,7 +210,7 @@ test("Workspace opens and approves a saved Plan review after its owner is SIGKIL
                 import.meta.resolve("@runwield/session-runtime/services"),
             )};
             import { openOwnerCoordinationStore } from ${JSON.stringify(
-                import.meta.resolve("../../../../src/shared/owner-coordination/index.ts"),
+                import.meta.resolve("../../../../packages/owner-coordination/index.ts"),
             )};
             import { RuntimeInteractionTypes } from ${JSON.stringify(
                 import.meta.resolve("@runwield/session-runtime/interactions"),

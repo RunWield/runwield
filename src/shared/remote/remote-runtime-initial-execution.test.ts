@@ -23,7 +23,7 @@ import {
     prepareDelivery,
     prepareDeliveryProject,
 } from "./remote-runtime-workflows-fixture.ts";
-import { readReviewPagePayload } from "../../ui/review/review-test-fixture.ts";
+import { readReviewPagePayload } from "../../../test-support/browser-review/scripted-review-browser.ts";
 
 for (const planSource of ["mounted-store", "retained-checkout"] as const) {
     for (const agentName of ["planner", "router"]) {

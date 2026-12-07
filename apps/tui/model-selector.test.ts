@@ -5,7 +5,7 @@ import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fi
 import { getModelRegistry } from "@runwield/pi-ai";
 import { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { getEditorTheme, initRunWieldTheme } from "../../src/ui/theme/theme.ts";
+import { getEditorTheme, initRunWieldTheme } from "@runwield/terminal-theme";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { RunWieldModelSelectorComponent } from "./model-selector.ts";
 

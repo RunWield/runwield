@@ -3,7 +3,7 @@
  * Implementation of the reload command.
  */
 
-import { discoverAndRegisterThemes, setTheme } from "../../../../src/ui/theme/theme.ts";
+import { discoverAndRegisterThemes, setTheme } from "@runwield/terminal-theme";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import type { CommandContext } from "../registry.ts";
 

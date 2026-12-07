@@ -1,5 +1,5 @@
 import { chmod, mkdtemp, writeFile } from "node:fs/promises";
-import { renderSessionExportHtml } from "../../../../src/ui/session-export/session-export-html.ts";
+import { renderSessionExportHtml } from "@runwield/design-system/session-export-html";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { getCwd } from "../../../../src/constants.ts";
@@ -10,7 +10,7 @@ import { rm as fsRm } from "node:fs/promises";
  * Share the complete Session as HTML and JSON in one secret GitHub Gist.
  */
 
-import { theme } from "../../../../src/ui/theme/theme.ts";
+import { theme } from "@runwield/terminal-theme";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 
 interface CommandResult {

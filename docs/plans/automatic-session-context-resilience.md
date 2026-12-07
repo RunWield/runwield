@@ -33,7 +33,7 @@ affectedPaths:
     - "src/ui/tui/runtime-adapter.test.ts"
     - "packages/acp/event-mapper.ts"
     - "src/acp/server.test.ts"
-    - "src/ui/workspace/components/SessionTimeline.tsx"
+    - "apps/workspace/components/SessionTimeline.tsx"
     - "src/shared/session/session-transcript-projection.ts"
     - "docs/sessions.md"
     - "docs/prd/runwield-core-prd.md"
@@ -343,7 +343,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/ui/tui/runtime-adapter.test.ts` — verify each user-visible context outcome renders once.
 - `packages/acp/event-mapper.ts` — map the same semantic event to ACP text plus structured `_meta` status/reason fields.
 - `src/acp/server.test.ts` — verify ACP receives equivalent outcomes without Session content or TUI-specific semantics.
-- `src/ui/workspace/components/SessionTimeline.tsx` and Session history/event projection tests — render the new event
+- `apps/workspace/components/SessionTimeline.tsx` and Session history/event projection tests — render the new event
   once with the existing system-event row, in both live and saved history. Reuse `docs/design-system.md` patterns and
   `--rw-*` tokens; no redesign is in scope.
 - `src/shared/session/session-transcript-projection.ts` and the existing live-event persistence path — preserve semantic
@@ -462,7 +462,7 @@ src/shared/session/agent-handler.test.ts packages/session-runtime/request-attemp
 src/shared/session/background-tasks.test.ts src/shared/session/background-tasks-extra.test.ts
 src/shared/session/segment-rollover.test.ts src/shared/session/session-transcript-projection.test.ts
 src/tools/__tests__/delegate-agent.test.ts src/cmd/compact/index.test.ts
-src/ui/tui/runtime-adapter.test.ts src/acp/server.test.ts src/ui/workspace/workspace-session-ux.test.tsx`.
+src/ui/tui/runtime-adapter.test.ts src/acp/server.test.ts apps/workspace/workspace-session-ux.test.tsx`.
   Include new focused integration suites through the same runner. Never use direct `deno test`.
 - Existing coverage: preserve manual/resume compaction, automatic-disabled behavior, image and Named Invocation context,
   completed tool persistence, active-Agent identity, genuine backend failure recovery, steering transfer, Pair

@@ -17,7 +17,7 @@ import {
     resolveConfiguredUserPackageSource,
 } from "@runwield/pi-ai/package-resources";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
-import { discoverAndRegisterThemes } from "../../../../src/ui/theme/theme.ts";
+import { discoverAndRegisterThemes } from "@runwield/terminal-theme";
 
 type CommandLog = (message?: string) => void;
 

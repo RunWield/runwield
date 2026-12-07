@@ -48,7 +48,7 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 2. [ ] **Needs Plan — Respect browser Pair decisions.** Stop and revision feedback must never become permission to
        continue autonomously. Check the real Workspace checkpoint experience against TUI behavior. Evidence:
        [Pair checkpoint](packages/session-runtime/pair-checkpoint-tool.ts),
-       [browser interaction](src/ui/workspace/components/SessionTimeline.tsx).
+       [browser interaction](apps/workspace/components/SessionTimeline.tsx).
 
 3. [ ] **Needs Plan — Require consent before enabling package extensions.** Interrupted or failed theme-package
        installation must not leave executable extensions enabled without consent. Evidence:
@@ -105,7 +105,7 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 14. [ ] **Quick win — Restore the visible theme when preview is cancelled.** If the saved theme is missing, cancelling a
         preview must return to the previous usable theme, not leave the preview active. Keep the saved choice unchanged.
-        Evidence: [theme selection](apps/cli/cmd/theme/index.ts), [theme registry](src/ui/theme/theme-registry.ts).
+        Evidence: [theme selection](apps/cli/cmd/theme/index.ts), [theme registry](packages/terminal-theme/theme-registry.ts).
 
 Order favors restoring today's broken retrieval, honoring user control, and protecting workflow completion before
 context and polish. Quick wins can ship independently; the order is a priority recommendation, not a dependency chain.

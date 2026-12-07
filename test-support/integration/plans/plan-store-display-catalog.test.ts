@@ -18,7 +18,7 @@ import {
     findTargetBranchPlansByParent,
     readTargetBranchPlanCatalogByParent,
 } from "@runwield/plans/project-plan-catalog";
-import { loadBoard, loadPlanSummaries, loadPlanSummaryCatalog } from "../../../src/ui/workspace/server/plan-adapter.ts";
+import { loadBoard, loadPlanSummaries, loadPlanSummaryCatalog } from "../../../apps/workspace/server/plan-adapter.ts";
 
 const broken = "---\naffectedPaths: - src/a.ts\n  status: draft\n---\n# Broken\n";
 function document(id: string, extra = "") {
@@ -294,7 +294,7 @@ test("development Board carries the same safe catalog warnings through its cache
             await put(root, "broken", broken);
             const built = await Bun.build({
                 entrypoints: [
-                    new URL("../../../src/ui/workspace/server/astro-canonical-data.ts", import.meta.url).pathname,
+                    new URL("../../../apps/workspace/server/astro-canonical-data.ts", import.meta.url).pathname,
                 ],
                 outdir: output,
                 target: "bun",

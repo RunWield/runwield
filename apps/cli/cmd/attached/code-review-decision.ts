@@ -1,6 +1,6 @@
 import { acceptAttachedCodeReview, type AttachedCodeReviewReceipt } from "@runwield/connect";
-import { normalizeCodeReviewDecision } from "../../../../src/ui/review/code-review.ts";
-import type { ReviewDecision } from "../../../../src/ui/workspace/routes/api/review-handlers.ts";
+import { normalizeCodeReviewDecision } from "@runwield/browser-review/code-review";
+import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
 
 export async function applyAttachedCodeReviewDecision(
     projectRoot: string,

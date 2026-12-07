@@ -728,10 +728,10 @@ for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
     });
 }
 
-for (const [runnerExtension, loadPlan] of [
-    ["js", "src/cmd/load-plan"],
-    ["ts", "src/cmd/load-plan"],
-    ["ts", "apps/cli/cmd/load-plan"],
+for (const [runnerExtension, loadPlan, ownerDatabase] of [
+    ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
+    ["ts", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
+    ["ts", "apps/cli/cmd/load-plan", "packages/owner-coordination/database.test.ts"],
 ]) {
     test(`Windows release qualifies the ${loadPlan} tests with the ${runnerExtension} runner`, async () => {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-windows-release-compat-"));
@@ -741,6 +741,7 @@ for (const [runnerExtension, loadPlan] of [
             assertStringIncludes(stepBlock(workflow, name), "shell: bash");
             const command = stepRun(workflow, name);
             await fsMkdir(join(root, loadPlan), { recursive: true });
+            await write(join(root, ownerDatabase), "export {};\n");
             await write(
                 join(root, `scripts/run-tests.${runnerExtension}`),
                 "console.log(JSON.stringify(process.argv.slice(2)));\n",
@@ -749,6 +750,10 @@ for (const [runnerExtension, loadPlan] of [
             assertEquals(result.code, 0, decoder.decode(result.stderr));
             const paths: string[] = JSON.parse(decoder.decode(result.stdout));
             assertEquals(
+                paths.filter((path) => path.includes("/owner-coordination/")),
+                [ownerDatabase],
+            );
+            assertEquals(
                 paths.filter((path) => path.includes("/load-plan/")),
                 [
                     "reopen-plan-review-worktree.integration.test.ts",
@@ -756,6 +761,29 @@ for (const [runnerExtension, loadPlan] of [
                     "plan-authority.integration.test.ts",
                     "legacy-validation.integration.test.ts",
                 ].map((file) => `${loadPlan}/${file}`),
+            );
+        } finally {
+            await fsRm(root, { recursive: true });
+        }
+    });
+}
+
+for (const workspace of ["src/ui/workspace", "apps/workspace"]) {
+    test(`the container release qualifies Astro development from ${workspace}`, async () => {
+        const root = await fsMkdtemp(join(tmpdir(), "runwield-container-source-"));
+        try {
+            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-containers.yml"), "utf8");
+            const command = stepRun(workflow, "Qualify migrated tooling and Astro development without Deno");
+            const workspaceTest = `${workspace}/workspace-dev-imports.integration.test.ts`;
+            await write(join(root, workspaceTest), "export {};\n");
+            await write(join(root, "package.json"), JSON.stringify({ scripts: { "test:suite": "bun runner.ts" } }));
+            await write(join(root, "runner.ts"), "console.log(JSON.stringify(process.argv.slice(2)));\n");
+            const result = await runShell(command, {}, root);
+            assertEquals(result.code, 0, decoder.decode(result.stderr));
+            const paths: string[] = JSON.parse(decoder.decode(result.stdout));
+            assertEquals(
+                paths.filter((path) => path.endsWith("/workspace-dev-imports.integration.test.ts")),
+                [workspaceTest],
             );
         } finally {
             await fsRm(root, { recursive: true });
