@@ -8,7 +8,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";

@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import {
     GUIDED_REVIEW_EVENT_PREFIX,

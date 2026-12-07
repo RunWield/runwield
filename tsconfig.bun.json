@@ -71,7 +71,7 @@
         "packages/session-runtime/persistence/file-session-storage.ts",
         "packages/session-runtime/persistence/file-session-storage.test.ts",
         "packages/resources/linux-process-group.ts",
-        "src/shared/remote/process-group.test.ts",
+        "apps/cli/cmd/remote/process-group.test.ts",
         "src/shared/native-file-lock.ts",
         "src/shared/native-file-lock.test.ts",
         "packages/resources/foreground-process.ts",

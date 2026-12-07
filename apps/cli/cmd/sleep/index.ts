@@ -10,7 +10,7 @@ import { parseArgs } from "../../../../src/shared/cli-args.ts";
 import { dirname, join, resolve } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { RUNWIELD_ROOT } from "../../../../runtime-root.ts";
-import { remotePersonalResourcesActive } from "../../../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
 import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { printCommandHelp } from "../help/index.ts";

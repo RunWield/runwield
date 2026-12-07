@@ -44,14 +44,14 @@ if (
 ) {
     try {
         const { runRemoteModelProofEntry, runRemotePreflight, runRemoteProjectIdentity } =
-            await import("../../src/shared/remote/entry.ts");
+            await import("./cmd/remote/entry.ts");
         if (cliArgs.length !== (cliArgs[0] === "--remote-supervisor" ? 3 : 1)) {
             throw new Error("Unexpected remote entry arguments");
         }
         if (cliArgs[0] === "--remote-preflight") await runRemotePreflight();
         else if (cliArgs[0] === "--remote-project-identity") await runRemoteProjectIdentity();
         else if (cliArgs[0] === "--remote-supervisor") {
-            const { runRemoteSupervisor } = await import("../../src/shared/remote/supervisor.ts");
+            const { runRemoteSupervisor } = await import("./cmd/remote/supervisor.ts");
             await runRemoteSupervisor();
         } else if (cliArgs[0] === "--remote-model-proof") await runRemoteModelProofEntry();
         else {

@@ -14,7 +14,7 @@ import {
     normalizeNotificationPolicy,
     type NotificationEventName,
     type NotificationSettingsRecord,
-} from "../../src/shared/session/notification-content.ts";
+} from "@runwield/session-runtime/notification-content";
 import { formatSessionTerminalTitle } from "../../src/shared/session-name.ts";
 import { getCurrentTerminalFocusState, type TerminalFocusState } from "./terminal-focus-state.ts";
 

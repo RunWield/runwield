@@ -52,12 +52,13 @@ import {
 } from "../cli/cmd/init/init-state.ts";
 import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { setActiveSessionModel } from "../../src/shared/session/model-selection.ts";
-import { remotePersonalResourcesActive } from "../../src/shared/remote/personal-resources.ts";
+import { setActiveSessionModel } from "@runwield/session-runtime/model-selection";
+import { remotePersonalResourcesActive } from "../cli/cmd/remote/personal-resources.ts";
 import { startMetricsExportScheduler } from "../cli/metrics-export/metrics-export-scheduler.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { renderBootBanner } from "./boot-banner.ts";
-import { getSelectedDefaultModelAvailability, maybeShowModelWelcome } from "./model-welcome.ts";
+import { getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
+import { maybeShowModelWelcome } from "./model-welcome.ts";
 import { createChatFooterController } from "./chat-footer.ts";
 import { createChatView } from "./chat-view.ts";
 import { type ChatInputController, createChatInputController } from "./chat-input-controller.ts";
@@ -107,8 +108,6 @@ export interface ScopedSubmitHandoffLoopArgs {
     initialRequest: string;
     initialImages: ImageAttachment[];
 }
-
-export { setActiveSessionModel as setActiveModel };
 
 export function shouldReplaySessionHistory(sessionStartMode: "new" | "continue" | undefined): boolean {
     return sessionStartMode === "continue";

@@ -13,7 +13,7 @@ import {
     metricsExporterStillApproved,
     resolveApprovedMetricsExporters,
 } from "../../../src/shared/extensions/metrics-exporter.ts";
-import { remotePersonalResourcesActive } from "../../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../cmd/remote/personal-resources.ts";
 import { isStandaloneExecutable } from "../../../src/shared/runtime-identity.ts";
 import {
     grantMatchesExporter,

@@ -477,7 +477,7 @@ test("remote CLI help and invalid arity do not contact SSH", async () => {
 test("source remote help works without a generated identity and connection explains the build step", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
-        for (const path of ["apps/cli/cmd/remote", "src/shared/remote", "scripts", "packaging/remote"]) {
+        for (const path of ["apps/cli/cmd/remote", "src/shared", "scripts", "packaging/remote"]) {
             await fsMkdir(join(root, path), { recursive: true });
         }
         for (const path of [
@@ -485,15 +485,15 @@ test("source remote help works without a generated identity and connection expla
             "src/shared/native-file-lock.ts",
             "src/shared/socket-listener.ts",
             "src/shared/stdin-stream.ts",
-            "src/shared/remote/runtime.ts",
-            "src/shared/remote/target.ts",
-            "src/shared/remote/host-prerequisites.ts",
-            "src/shared/remote/control.ts",
-            "src/shared/remote/release-artifact.ts",
-            "src/shared/remote/helpers.ts",
+            "apps/cli/cmd/remote/runtime.ts",
+            "apps/cli/cmd/remote/target.ts",
+            "apps/cli/cmd/remote/host-prerequisites.ts",
+            "apps/cli/cmd/remote/control.ts",
+            "apps/cli/cmd/remote/release-artifact.ts",
+            "apps/cli/cmd/remote/helpers.ts",
             "packaging/remote/tested-dependencies.json",
-            "src/shared/remote/sftp-mount.ts",
-            "src/shared/remote/model-proof-config.ts",
+            "apps/cli/cmd/remote/sftp-mount.ts",
+            "apps/cli/cmd/remote/model-proof-config.ts",
             "src/constants.ts",
             "src/shared/cli-name.ts",
             "runtime-root.ts",

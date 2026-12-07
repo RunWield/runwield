@@ -407,6 +407,28 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     );
 });
 
+test("Windows portability selects the current checkout, live Session, and SSH test suites", async () => {
+    const steps = (await readGate("release-windows")).jobs.native.steps || [];
+    const script = steps.find((step) => step.run?.includes("checkout_test="))?.run || "";
+    assertStringIncludes(
+        script,
+        'checkout_test=$(test_path packages/projects/checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")',
+    );
+    assertStringIncludes(script, '"$checkout_test"');
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path apps/cli/cmd/remote/entry-isolation.test.ts src/shared/remote/entry-isolation.test.ts)",
+    );
+});
+
 test("Windows source jobs reuse architecture-specific Snip binaries without installing Go on cache hits", async () => {
     const steps = (await readGate("release-windows")).jobs.native.steps || [];
     const cache = steps.find((step) => step.with?.key?.startsWith("snip-"));

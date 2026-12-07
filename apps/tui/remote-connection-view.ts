@@ -1,5 +1,5 @@
 import { Key, matchesKey, Text, type TUI } from "@earendil-works/pi-tui";
-import type { RemoteConnectionViewConfig } from "../../src/shared/remote/supervisor.ts";
+import type { RemoteConnectionViewConfig } from "../cli/cmd/remote/supervisor.ts";
 
 function safeLine(value: string): string {
     // The supervisor receives these strings from a remote host. Never render

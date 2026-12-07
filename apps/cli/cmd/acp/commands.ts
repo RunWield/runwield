@@ -12,7 +12,7 @@ import {
     applyUserModelSelection,
     listUserModelOptions,
     parseUserModelSelection,
-} from "../../../../src/shared/session/user-selection.ts";
+} from "@runwield/session-runtime/user-selection";
 
 interface AcpCommandUiOptions {
     runtime: InteractiveSessionRuntime;

@@ -347,7 +347,7 @@ test("raw database keeps the unset HOME fallback while Workspace and Session sto
     const script = `
         import assert from "node:assert/strict";
         import { openOwnerCoordinationDatabase } from ${JSON.stringify(import.meta.resolve("@runwield/resources/owner-database"))};
-        import { openFileSessionStore } from ${JSON.stringify(new URL("../../src/shared/session/file-session-store.ts", import.meta.url).href)};
+        import { openFileSessionStore } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/persistence/file-store"))};
         import { projects } from ${JSON.stringify(import.meta.resolve("@runwield/projects"))};
         import { openOwnerCoordinationStore } from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};
         const required = /Explicit Project owner and execution account home are required/;

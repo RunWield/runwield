@@ -23,7 +23,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { DatabaseSync } from "../../src/shared/sqlite.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 
 function countRows(database: DatabaseSync, table: string) {

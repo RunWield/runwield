@@ -3,7 +3,7 @@ import {
     getConfiguredModelAvailability,
     getConfiguredProviderAvailability,
     getSelectedDefaultModelAvailability,
-} from "../../src/shared/session/model-readiness.ts";
+} from "@runwield/pi-ai/model-readiness";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { UiAPI } from "./api.ts";
 

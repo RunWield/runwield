@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { withRemoteSubmitFixture } from "./testing/remote-submit-fixture.ts";
-import { assertRemoteStorageAbsent } from "../../src/shared/remote/remote-runtime-test-fixture.ts";
+import { assertRemoteStorageAbsent } from "../cli/cmd/remote/testing/remote-runtime-test-fixture.ts";
 
 test("normal remote TUI resumes through the actual selector and submits with saved context", async () => {
     await withRemoteSubmitFixture(async (f) => {

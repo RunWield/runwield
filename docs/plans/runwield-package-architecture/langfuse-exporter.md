@@ -193,5 +193,5 @@ that its loaded extensions and loader diagnostics exclude the approved exporter.
 shared fixture. [Wire fixture](../../../test-support/langfuse-exporter-fixture.ts) ·
 [Installer test](../../../apps/cli/cmd/install/langfuse-exporter.integration.test.ts) ·
 [Journal test](../../../test-support/integration/workflow/metrics-export-record-langfuse.integration.test.ts) ·
-[Claude test](../../../src/shared/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
+[Claude test](../../../test-support/integration/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
 [Workspace test](../../../apps/workspace/usage-export-journey.integration.test.ts)

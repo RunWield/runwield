@@ -12,7 +12,7 @@ import {
     assertPersonalResourcePath,
     personalPackageRoots,
     remotePersonalResourcesActive,
-} from "../remote/personal-resources.ts";
+} from "../../../apps/cli/cmd/remote/personal-resources.ts";
 
 export type MetricsExporterCredentialField = {
     key: string;

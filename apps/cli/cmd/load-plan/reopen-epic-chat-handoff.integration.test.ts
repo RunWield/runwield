@@ -14,7 +14,7 @@ import {
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
+import { requestLocalReviewInteraction } from "../../session-interactions/local-review-interactions.ts";
 import { type ReviewConversation, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 

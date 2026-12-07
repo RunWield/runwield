@@ -39,7 +39,7 @@ worktree reads the same collection as its registered checkout. Managed SSH reads
 the Memory read. Memory data remains with the existing Mnemoteca owner.
 
 [Native adapter](../../../packages/session-runtime/native-system-prompt.ts) ·
-[Prompt and attribution tests](../../../src/shared/session/session-prompt.test.ts) ·
-[Claude CLI tests](../../../src/shared/session/backends/claude-cli/claude-cli-backend.test.ts) ·
-[Bounded remote model tests](../../../src/shared/remote/bounded-model-session.test.ts) ·
-[Managed SSH Memory tests](../../../src/shared/remote/remote-memory.test.ts)
+[Prompt and attribution tests](../../../test-support/integration/session/session-prompt.test.ts) ·
+[Claude CLI tests](../../../test-support/integration/session/backends/claude-cli/claude-cli-backend.test.ts) ·
+[Bounded remote model tests](../../../apps/cli/cmd/remote/bounded-model-session.test.ts) ·
+[Managed SSH Memory tests](../../../apps/cli/cmd/remote/remote-memory.test.ts)

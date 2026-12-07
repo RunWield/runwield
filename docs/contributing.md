@@ -150,7 +150,7 @@ Use this as an orientation map, not a directory inventory:
   registered from `apps/cli/cmd/`.
 - `apps/cli/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
   and install/update helpers.
-- `src/shared/session/` is the live Session runtime center of gravity: hosted sessions, agent construction, transcript
+- `packages/session-runtime/` owns the live Session runtime: hosted sessions, agent construction, transcript
   segments, adapter-neutral events, and continuation control.
 - `packages/workflow/` owns routing, execution preparation, validation, repair, publication, and usage reporting.
   `packages/workflow-presentation/` supplies the workflow summary and validation labels used by TUI and Workspace.

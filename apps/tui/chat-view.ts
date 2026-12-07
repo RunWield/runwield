@@ -1,6 +1,6 @@
 import { RunWieldTui } from "./tui.ts";
 import { getCwd } from "../../src/constants.ts";
-import { remotePersonalResourcesActive } from "../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../cli/cmd/remote/personal-resources.ts";
 import { isMascotEnabled } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
@@ -53,7 +53,7 @@ import {
     TuiSessionSidebar,
     type TuiSessionSidebarSnapshot,
 } from "./session-sidebar.ts";
-import { readSessionArtifact } from "../../src/shared/session/read-session-artifact.ts";
+import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
 import { type BrowserPort } from "../../src/shared/browser-port.ts";
 import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 

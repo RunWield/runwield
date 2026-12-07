@@ -11,15 +11,15 @@ import {
     linuxTarget,
     prepareRemoteRuntime,
     verifyRemoteRuntimeArtifact,
-} from "../../../../src/shared/remote/runtime.ts";
-import { fixedPythonCommand, resolveRemoteTarget } from "../../../../src/shared/remote/target.ts";
-import { assertRemoteHostReady } from "../../../../src/shared/remote/host-prerequisites.ts";
-import { startLaptopSftp } from "../../../../src/shared/remote/sftp-mount.ts";
+} from "./runtime.ts";
+import { fixedPythonCommand, resolveRemoteTarget } from "./target.ts";
+import { assertRemoteHostReady } from "./host-prerequisites.ts";
+import { startLaptopSftp } from "./sftp-mount.ts";
 import { VERSION } from "@runwield/resources/version";
-import { obtainReleaseRuntime } from "../../../../src/shared/remote/release-artifact.ts";
-import { obtainRemoteHelpers, prepareRemoteHelpers } from "../../../../src/shared/remote/helpers.ts";
-import { parseRemoteModelProof } from "../../../../src/shared/remote/model-proof-config.ts";
-import type { RemoteSupervisorHeader } from "../../../../src/shared/remote/supervisor.ts";
+import { obtainReleaseRuntime } from "./release-artifact.ts";
+import { obtainRemoteHelpers, prepareRemoteHelpers } from "./helpers.ts";
+import { parseRemoteModelProof } from "./model-proof-config.ts";
+import type { RemoteSupervisorHeader } from "./supervisor.ts";
 
 export const REMOTE_USAGE =
     "Usage: wld remote <ssh-host>[:<remote-directory>]\n" +
@@ -190,7 +190,7 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
         return;
     }
     if (args.length === 1 && args[0] === "sessions") {
-        const { listSavedRemoteSessions } = await import("../../../../src/shared/remote/laptop-session-control.ts");
+        const { listSavedRemoteSessions } = await import("./laptop-session-control.ts");
         const saved = listSavedRemoteSessions();
         if (saved.length === 0) {
             console.log("No saved remote Sessions.");
@@ -274,11 +274,11 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
     // path generated from the known identity and the local verified checksum.
     const expected = `${target.home}/.cache/runwield/runtime/${BUILD_ID}/${triple}/${metadata.sha256}/wld`;
     if (executable !== expected) throw new Error("Remote runtime returned an unexpected cache path");
-    const { confirmRemoteHost } = await import("../../../../src/shared/remote/host-confirmation.ts");
+    const { confirmRemoteHost } = await import("./host-confirmation.ts");
     target = confirmRemoteHost(target);
-    const { bindRemoteMemory } = await import("../../../../src/shared/remote/memory-binding.ts");
+    const { bindRemoteMemory } = await import("./memory-binding.ts");
     const memoryCollection = await bindRemoteMemory(target);
-    const { startRemoteControlService } = await import("../../../../src/shared/remote/control.ts");
+    const { startRemoteControlService } = await import("./control.ts");
     const reservation = serveHttp({ hostname: "127.0.0.1", port: 0 }, () => new Response(null, { status: 404 }));
     const reviewPort = reservation.addr.port;
     await reservation.shutdown();

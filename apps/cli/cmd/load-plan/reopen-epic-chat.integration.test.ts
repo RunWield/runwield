@@ -7,7 +7,7 @@ import { assertEquals, assertStringIncludes } from "../../../../src/testing/asse
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { requestLocalReviewInteraction } from "../../../../src/shared/session/local-review-interactions.ts";
+import { requestLocalReviewInteraction } from "../../session-interactions/local-review-interactions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 
 async function decide(url: string, route: "deny" | "decision", body: Record<string, string | boolean>) {

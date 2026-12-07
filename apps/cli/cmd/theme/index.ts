@@ -5,7 +5,7 @@ import process from "node:process";
  */
 
 import { setCustomSetting, getSettingsManager } from "@runwield/pi-ai/settings";
-import { remotePersonalResourcesActive } from "../../../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import {
     DEFAULT_THEME_NAME,
     discoverAndRegisterThemes,

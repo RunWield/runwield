@@ -7,9 +7,9 @@ import { readdirSync } from "node:fs";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
-import { startRemoteControlService } from "../../src/shared/remote/control.ts";
+import { startRemoteControlService } from "../cli/cmd/remote/control.ts";
 import process from "node:process";
 
 test("production remote bootstrap uses the laptop catalog and mounted settings, then waits for TUI lifetime", async () => {

@@ -3,10 +3,12 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./session-sidebar": "./session-sidebar.ts",
         ".": "./workflow-presentation.ts",
         "./validation-progress": "./validation-progress-presentation.ts"
     },
     "dependencies": {
+        "@runwield/session-runtime": "workspace:*",
         "@runwield/workflow": "workspace:*"
     }
 }

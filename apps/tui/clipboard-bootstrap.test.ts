@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { openFileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
-import { startRemoteControlService } from "../../src/shared/remote/control.ts";
-import { laptopClipboardFixture } from "../../src/shared/remote/clipboard-test-fixture.ts";
+import { startRemoteControlService } from "../cli/cmd/remote/control.ts";
+import { laptopClipboardFixture } from "../cli/cmd/remote/testing/clipboard-test-fixture.ts";
 import process from "node:process";
 
 test(

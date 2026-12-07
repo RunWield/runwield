@@ -2,7 +2,7 @@ import {
     type BrowserNotificationPolicy,
     buildSharedNotificationTitle,
     getNotificationBaseMessage,
-} from "../../../src/shared/session/notification-content.ts";
+} from "@runwield/session-runtime/notification-content";
 
 type BrowserAttentionEvent = {
     type?: string;
@@ -39,9 +39,8 @@ export function createSessionTabNotificationController(): SessionTabNotification
             if (typeof NotificationConstructor !== "function" || NotificationConstructor.permission !== "granted") {
                 return;
             }
-            if (
-                policy?.suppressWhenFocused !== false && document.visibilityState === "visible" && document.hasFocus()
-            ) return;
+            if (policy?.suppressWhenFocused !== false && document.visibilityState === "visible" && document.hasFocus())
+                return;
 
             try {
                 const title = buildSharedNotificationTitle(
@@ -103,12 +102,18 @@ export function canNotifyAgentStopped(
     event: BrowserAttentionEvent,
     policy: BrowserNotificationPolicy | null | undefined,
 ): boolean {
-    return event.type === "attention_requested" && event.reason === "agentStopped" &&
-        (!event.notificationSurface || event.notificationSurface === "workspace") && policy?.enabled !== false &&
-        policy?.events?.agentStopped !== false;
+    return (
+        event.type === "attention_requested" &&
+        event.reason === "agentStopped" &&
+        (!event.notificationSurface || event.notificationSurface === "workspace") &&
+        policy?.enabled !== false &&
+        policy?.events?.agentStopped !== false
+    );
 }
 
 function normalizedSessionName(value: string | undefined): string {
-    const normalized = String(value || "").replace(/\s+/g, " ").trim();
+    const normalized = String(value || "")
+        .replace(/\s+/g, " ")
+        .trim();
     return normalized || DEFAULT_SESSION_NAME;
 }

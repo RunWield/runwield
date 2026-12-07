@@ -5,9 +5,9 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { openFileSessionStore } from "../../../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
-import { startRemoteControlService } from "../../../../src/shared/remote/control.ts";
+import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import process from "node:process";
 

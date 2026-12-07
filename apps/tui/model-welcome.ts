@@ -9,28 +9,12 @@
  */
 
 import { COMMAND_NAMES, commandRegistry } from "../cli/cmd/registry.ts";
-import {
-    detectModelAvailability,
-    getConfiguredModelAvailability,
-    getConfiguredProviderAvailability,
-    getSelectedDefaultModelAvailability,
-    type ModelAvailability,
-    type ModelAvailabilitySource,
-    type ModelSummary,
-} from "../../src/shared/session/model-readiness.ts";
+import { getConfiguredModelAvailability, getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { Editor, TUI } from "@earendil-works/pi-tui";
 import { theme } from "@runwield/terminal-theme";
 import { runSharedModelSetup } from "./model-setup.ts";
 import type { UiAPI } from "./api.ts";
-
-export {
-    detectModelAvailability,
-    getConfiguredModelAvailability,
-    getConfiguredProviderAvailability,
-    getSelectedDefaultModelAvailability,
-};
-export type { ModelAvailability, ModelAvailabilitySource, ModelSummary };
 
 export interface MaybeShowModelWelcomeOptions {
     uiAPI: UiAPI;

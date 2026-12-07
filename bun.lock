@@ -156,6 +156,7 @@
         "@runwield/session-runtime": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "@runwield/workflow-presentation": "workspace:*",
         "mermaid": "12.0.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -342,6 +343,7 @@
     "packages/workflow-presentation": {
       "name": "@runwield/workflow-presentation",
       "dependencies": {
+        "@runwield/session-runtime": "workspace:*",
         "@runwield/workflow": "workspace:*",
       },
     },

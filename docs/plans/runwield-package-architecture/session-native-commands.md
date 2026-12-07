@@ -29,7 +29,7 @@ differs from the Agent that owns unfinished planning or execution, the turn asks
 cancel. A host that cannot show the choice tells the user to open a new Session for the command. The existing workflow
 stays available for resume.
 [Prompt Template settings](../../../packages/session-runtime/native-commands/prompt-template-settings.ts) ·
-[Prompt Template integration tests](../../../src/shared/session/prompt-template-settings.integration.test.ts)
+[Prompt Template integration tests](../../../test-support/integration/session/prompt-template-settings.integration.test.ts)
 
 A saved Session's command options use its active
 execution checkout or the verified checkout recorded by its committed Session generation. Listing commands reads the

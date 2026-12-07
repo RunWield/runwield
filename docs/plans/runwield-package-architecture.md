@@ -119,8 +119,8 @@ at code reachable from public Session Runtime entry points.
 Native persistence keeps its full transitive check. Moving the native host implementations will let the check
 follow the remaining production imports.
 [Segment persistence](../../packages/session-runtime/segment-persistence.test.ts) ·
-[Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
-[SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
+[Managed rollover](../../test-support/integration/session/segment-rollover.test.ts) ·
+[SSH records and reconnect](../../apps/cli/cmd/remote/remote-runtime-workflows-records-reads.test.ts)
 
 Workflow owns command observations, outcome identity, observation redaction, the local write queue, the Project
 metrics journal, its recording and history boundaries, and durable export bookkeeping through
@@ -1116,7 +1116,7 @@ without Session state, a transcript, or status events. Both paths await each obs
 Project recording queue before returning the successful selection or throwing the original selection error.
 [Hosted model selection](../../packages/session-runtime/invocation-model-host.ts) ·
 [Workflow recording](runwield-package-architecture/langfuse-exporter.md#workflow-metrics) ·
-[Bounded SSH recording test](../../src/shared/remote/see-image-usage.test.ts)
+[Bounded SSH recording test](../../apps/cli/cmd/remote/see-image-usage.test.ts)
 
 Moving hosted invocation model selection and Prompt Template settings into Session Runtime removed three of its
 direct production references to root `src/` after the [December 5 checkpoint](#migration-status).
@@ -1425,7 +1425,7 @@ Package tests cover wire schemas, codecs, Session mapping, events, and interacti
 Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host
 fixtures. Keep ACP out of the transitive independence check until the Session Runtime dependencies close. The root
 and services types are reached through public Runtime entries that still reference local Session construction and
-storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../src/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
+storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../apps/cli/cmd/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
 [Runtime entry](../../packages/session-runtime/index.ts) · [Runtime services](../../packages/session-runtime/services.ts) ·
 [Runtime events](../../packages/session-runtime/events.ts) · [Runtime interactions](../../packages/session-runtime/interactions.ts)
 

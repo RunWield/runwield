@@ -7,7 +7,7 @@ import {
     type InstalledMetricsExporter,
     resolveApprovedMetricsExporters,
 } from "../../../src/shared/extensions/metrics-exporter.ts";
-import { remotePersonalResourcesActive } from "../../../src/shared/remote/personal-resources.ts";
+import { remotePersonalResourcesActive } from "../cmd/remote/personal-resources.ts";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 
 export type MetricsExportProjectStart = {

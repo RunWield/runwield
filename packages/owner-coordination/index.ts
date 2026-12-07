@@ -20,7 +20,7 @@ import {
 } from "@runwield/resources/owner-database";
 import type { ProjectRegistry } from "@runwield/projects";
 import { openProjectOwnerCoordination } from "@runwield/projects/owner-coordination";
-import { openFileSessionStore, type FileSessionStore } from "../../src/shared/session/file-session-store.ts";
+import { openFileSessionStore, type FileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { listDevices, revokeDevice, verifyDeviceCredential, verifyDeviceCsrf } from "./devices.ts";
 import {

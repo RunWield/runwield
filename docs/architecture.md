@@ -1107,28 +1107,28 @@ The current layout is:
 | `packages/browser-review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
 | `apps/cli/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
 
-`src/shared/session/architecture-boundary.test.ts` makes these rules executable in CI. It scans production files and
+`scripts/check-package-boundaries.test.ts` makes these rules executable in CI. It scans production files and
 fails on consumer vocabulary/imports in Core, internal session imports in consumers, host/object escape hatches,
 consumer event publication, and removed compatibility files returning.
 
-A future physical split into `src/core/` and `src/adapters/` could make the layout even more obvious, but it must be a
-real move with no compatibility re-exports. It is not the enforcement mechanism. The private Runtime surface and the CI
-dependency guard are what prevent this seam from silently returning.
+The SSH launcher, laptop control service, and installation helpers live in `apps/cli/cmd/remote/`. They
+use the ordinary mounted Plan store and Session Runtime persistence contracts. ACP process handlers live in
+`apps/cli/cmd/acp/`, with wire adapters in `packages/acp/`.
 
 ## Verification map
 
 | Invariant                                              | Principal coverage                                                                  |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Core knows no consumers; consumers use only Runtime    | `src/shared/session/architecture-boundary.test.ts`                                  |
-| Opaque IDs and private internals                       | `src/shared/session/session-runtime.test.ts`                                        |
-| One ordered turn lifecycle and error settlement        | `src/shared/session/session-runtime.test.ts`                                        |
+| Core knows no consumers; consumers use only Runtime    | `scripts/check-package-boundaries.test.ts`                                  |
+| Opaque IDs and private internals                       | `test-support/integration/session/session-runtime.test.ts`                                        |
+| One ordered turn lifecycle and error settlement        | `test-support/integration/session/session-runtime.test.ts`                                        |
 | One Pi text/thinking/tool translation                  | `packages/session-runtime/native-session-events.test.ts`                                    |
-| Consumer-ready event identity, usage, and tool data    | `src/shared/session/session-runtime-events.test.ts`                                 |
+| Consumer-ready event identity, usage, and tool data    | `test-support/integration/session/session-runtime-events.test.ts`                                 |
 | One shared tool title and semantic-kind implementation | `packages/session-runtime/tool-event-title.test.ts`                                  |
 | TUI and ACP consume the same transcript                | `apps/tui/runtime-adapter.test.ts`, `packages/acp/event-mapper.test.ts`                |
 | Duplicate TUI adapter attachment fails until disposal  | `apps/tui/runtime-adapter.test.ts`                                                |
-| Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.ts` |
-| Semantic interactions and cancellation                 | `src/shared/session/session-runtime.test.ts`, adapter interaction tests             |
+| Local shell is Runtime-owned                           | `test-support/integration/session/session-runtime.test.ts` |
+| Semantic interactions and cancellation                 | `test-support/integration/session/session-runtime.test.ts`, adapter interaction tests             |
 | Workflow tools emit messages/events without UI ports   | tool tests under `src/tools/__tests__/`                                             |
 | CI, system status, errors, reviews, repair, merge      | `test-support/integration/workflow/validation-loop-core.test.ts`                                            |
 | Routing, planning, slicing, execution                  | `test-support/integration/workflow/orchestrator.test.ts`, `test-support/integration/workflow/workflow.test.ts`  |
@@ -1150,7 +1150,7 @@ Git behavior.
 | Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.ts`                                                                        | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
 | Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts` | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
 | Collaboration primitives     | Tests under `src/shared/collaboration/`                                                                                               | Crypto, capabilities, protocol normalization, locks, secrets, client behavior                   |
-| Adapter/boundary conformance | `src/shared/session/architecture-boundary.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests                             | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
+| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests                             | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
 
 The highest-value cross-boundary paths for later confidence analysis are visible in the diagrams above:
 
