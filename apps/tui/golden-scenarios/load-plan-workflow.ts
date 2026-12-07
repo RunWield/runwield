@@ -880,6 +880,62 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
     ],
 };
 
+export const loadPlanValidateAfterLostCiRepairScenario = {
+    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
+    name: "load-plan-validate-after-lost-ci-repair-reruns-ci",
+    composedTui: true,
+    initialAgentName: "guide",
+    terminal: { columns: 100, rows: 30 },
+    timeoutMs: 120000,
+    coverage: ["workflow:load-plan", "recovery:workflow-validation"],
+    committedProjectFiles: [
+        { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
+        {
+            path: "docs/plans/lost-ci-repair.md",
+            text: "---\nplanId: lost-ci-repair-plan\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Validation after a lost CI repair\naffectedPaths: []\nstatus: draft\n---\n# Validate after a lost CI repair\n",
+        },
+    ],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
+    actions: [
+        // The process that dispatched the CI repair ended before the repair
+        // reported back, so the checkpoint still waits for that repair.
+        {
+            type: "seedActiveWorktree",
+            planName: "lost-ci-repair",
+            status: "implemented",
+            rememberedValidationPhase: "mechanical",
+            interruptedCiRepair: true,
+            attrs: { executionMode: "worktree" },
+        },
+        {
+            type: "setPrimaryPlanStatus",
+            planName: "lost-ci-repair",
+            status: "ready_for_work",
+            clearPrimaryWorktreeEvidence: true,
+        },
+        { type: "type", text: "/load-plan lost-ci-repair" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForScreen", text: "Status: implemented", timeoutMs: 30000 },
+        { type: "waitForScreen", text: "Tests and CI passed.", timeoutMs: 90000 },
+        { type: "waitForIdle", timeoutMs: 90000 },
+        { type: "captureProjectState", planNames: ["lost-ci-repair"] },
+    ],
+    assertions: [
+        assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
+            const transcript = `${result.scrollbackText || ""}\n${result.screenText}`;
+            assertEventIncludes(result, "terminal:type:/load-plan lost-ci-repair");
+            assertScreenIncludes(result, "Tests and CI passed.");
+            assert(!transcript.includes("The check stopped. Your work is safe. Try again."));
+        }),
+        assertsGoldenCoverage("recovery:workflow-validation", (result: GoldenScenarioResult) => {
+            const plan = projectState(result).plans?.find((entry) => entry.name === "lost-ci-repair");
+            assert(plan?.attrs?.status === "implemented");
+            assert(String(plan?.attrs?.failureReason || "").includes("No implementation changes detected"));
+        }),
+    ],
+};
+
 export const loadPlanDirectReviewScenario = {
     retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-direct-review-from-draft",
@@ -1024,4 +1080,5 @@ export const loadPlanWorkflowScenarios = [
     loadPlanContinueUsesExecutionPlanAuthorityScenario,
     loadPlanMalformedFrontMatterScenario,
     loadPlanValidateWithoutCustomChecksScenario,
+    loadPlanValidateAfterLostCiRepairScenario,
 ];
