@@ -20,6 +20,7 @@ async function fixture() {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     for (const dir of [
         "src/shared",
+        "apps/plan-server",
         "apps/cli/cmd/sleep",
         "apps/tui",
         "scripts",
@@ -83,6 +84,7 @@ test("common identity changes for dirty included source and resources, not gener
         assertNotEquals(await identity(), changedSource);
         for (const file of [
             "apps/cli/cmd/sleep/prompt.md",
+            "apps/plan-server/server.ts",
             "apps/tui/tui.ts",
             "packages/acp/index.ts",
             "packages/agents/definitions/router.md",

@@ -34,6 +34,7 @@ export async function captureCoreSource(checkout: string): Promise<CoreSource> {
     for (const path of [
         "src",
         "apps/cli",
+        "apps/plan-server",
         "scripts",
         ".claude-plugin",
         "runtime-root.ts",

@@ -9,6 +9,7 @@ import { argv } from "node:process";
 import bunAdapter from "./integrations/bun-adapter.ts";
 import react from "./integrations/deno-react.ts";
 import tailwindcss from "@tailwindcss/vite";
+import { planServerRoutes } from "../../../apps/plan-server/astro-routes.ts";
 import { reviewCollapseStatePlugin } from "./integrations/review-collapse-state.ts";
 
 const WORKSPACE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ export default defineConfig({
         port: 5173,
     },
     adapter: bunAdapter(),
-    integrations: [react()],
+    integrations: [react(), planServerRoutes()],
     image: {
         service: passthroughImageService(),
     },

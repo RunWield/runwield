@@ -1,4 +1,4 @@
-/** @module ui/workspace/server/remote-schema */
+/** @module apps/plan-server/server/remote-schema */
 
 export const REMOTE_SCHEMA_VERSION = 3;
 

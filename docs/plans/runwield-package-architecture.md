@@ -151,6 +151,17 @@ The [command registry](../../apps/cli/cmd/registry.ts) declares which commands e
 Workspace also use the registry for slash commands. The [ACP command](../../apps/cli/cmd/acp/index.ts)
 connects stdin and stdout to the ACP server. The command names, arguments, and executable name stay the same.
 
+### Self-hosted Plan Server
+
+The [Plan Server](../../apps/plan-server/remote-server.ts) serves encrypted Shared Spaces. It owns the
+[HTTP routes](../../apps/plan-server/routes/remote-api.ts), [SQLite storage](../../apps/plan-server/server/remote-db.ts),
+and [browser review](../../apps/plan-server/react/RemotePlanReview.tsx). CLI and desktop clients can use the
+[Plans collaboration protocol](../../packages/plans/plan-server.ts). The server stores encrypted revisions and
+capability hashes. Reviewers open `/p/<spaceId>`; their browser reads the capability and decryption key from the link fragment.
+
+The [runtime build](../../scripts/build-plan-server-runtime.ts) packages the server with the shared Astro renderer and
+browser assets in `dist/plan-server/`. The server can run with the existing SQLite database and share URLs.
+
 ### TUI application
 
 The [TUI](../../apps/tui/chat-session.ts) owns interactive startup, terminal rendering, prompts, and the

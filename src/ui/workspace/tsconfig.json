@@ -14,11 +14,15 @@
         },
         "types": ["astro/client", "vite/client", "bun"]
     },
-    "include": ["./**/*", "../../../third_party/plannotator/packages/ui/components/RenderedMarkdown.tsx"],
+    "include": [
+        "./**/*",
+        "../../../apps/plan-server/pages/**/*",
+        "../../../apps/plan-server/react/**/*",
+        "../../../third_party/plannotator/packages/ui/components/RenderedMarkdown.tsx"
+    ],
     "exclude": [
         "./node_modules",
         "./.astro",
-        "./remote-server.ts",
         "./dashboard-test-dom.ts",
         "./**/*.test.ts",
         "./**/*.test.tsx",

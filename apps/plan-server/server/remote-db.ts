@@ -1,6 +1,6 @@
-/** @module ui/workspace/server/remote-db */
+/** @module apps/plan-server/server/remote-db */
 
-import { DatabaseSync } from "../../../shared/sqlite.ts";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 import {
     REMOTE_SCHEMA_V1_SQL,
     REMOTE_SCHEMA_V2_SQL,

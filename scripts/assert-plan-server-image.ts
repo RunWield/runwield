@@ -72,6 +72,7 @@ export function isProhibitedImageFile(file: string): boolean {
         file.endsWith(".db") ||
         file.includes(".db-") ||
         file.includes(".test.") ||
+        file.startsWith("/app/apps/") ||
         file.startsWith("/app/src/") ||
         file.startsWith("/app/packages/") ||
         file === "/app/deno.json" ||

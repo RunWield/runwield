@@ -40,7 +40,7 @@ const AGENT_DEFINITION_ASSETS = [
 ];
 
 async function writeRuntimeInputs(root: string): Promise<void> {
-    await writeFile(join(root, "src/ui/workspace/remote-server.ts"), "console.log('remote');\n");
+    await writeFile(join(root, "apps/plan-server/remote-server.ts"), "console.log('remote');\n");
     await writeFile(join(root, "dist/workspace-runtime/server.mjs"), "export default {};\n");
     await writeFile(join(root, "dist/workspace-runtime/client/_astro/app.js.asset"), "browser");
     await writeFile(join(root, "brand/logo.svg"), "<svg></svg>\n");
@@ -59,7 +59,6 @@ test("buildPlanServerRuntime creates a minimal runtime root", async () => {
         const commands: RuntimeBuildCommand[] = [];
         await buildPlanServerRuntime(
             {
-                remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
                 workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                 runtimeDir: join(root, "dist/plan-server"),
             },
@@ -82,7 +81,7 @@ test("buildPlanServerRuntime creates a minimal runtime root", async () => {
                     "--minify",
                     "--outfile",
                     join(root, "dist/plan-server/remote-server.js"),
-                    join(root, "src/ui/workspace/remote-server.ts"),
+                    "apps/plan-server/remote-server.ts",
                 ],
             },
         ]);
@@ -122,7 +121,7 @@ test("buildPlanServerRuntime removes stale output", async () => {
         );
         await buildPlanServerRuntime(
             {
-                remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                 workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                 runtimeDir: join(root, "dist/plan-server"),
             },
@@ -148,7 +147,7 @@ test("buildPlanServerRuntime fails when required inputs are missing", async () =
             () =>
                 buildPlanServerRuntime(
                     {
-                        remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                        remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                         workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                         runtimeDir: join(root, "dist/plan-server"),
                     },
@@ -175,7 +174,7 @@ test("buildPlanServerRuntime fails clearly when Workspace runtime output lacks s
             () =>
                 buildPlanServerRuntime(
                     {
-                        remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                        remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                         workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                         runtimeDir: join(root, "dist/plan-server"),
                     },
@@ -201,6 +200,7 @@ test("findProhibitedRuntimeFiles rejects broad source and state copies", () => {
             "remote-server.js",
             "dist/workspace-runtime/server.mjs",
             "src/ui/workspace/static/styles.css",
+            "apps/plan-server/pages/shared-space.astro",
             "src/ui/workspace/server.ts",
             "docs/plans/example.md",
             ".wld/collaboration-secrets.json",
@@ -209,6 +209,7 @@ test("findProhibitedRuntimeFiles rejects broad source and state copies", () => {
             "src/ui/workspace/workspace.test.js",
         ]),
         [
+            "apps/plan-server/pages/shared-space.astro",
             "src/ui/workspace/server.ts",
             "docs/plans/example.md",
             ".wld/collaboration-secrets.json",

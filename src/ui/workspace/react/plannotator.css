@@ -4,6 +4,7 @@
 
 @source "./";
 @source "../components";
+@source "../../../../apps/plan-server/react";
 @source "../../../../third_party/plannotator/packages/ui";
 @source "../../../../third_party/plannotator/packages/review-editor";
 @source "../../../../third_party/plannotator/packages/guide-viewer";

@@ -10,6 +10,7 @@ WORKDIR /app
 
 COPY .bun-version bunfig.toml package.json bun.lock runtime-root.ts tsconfig*.json ./
 COPY apps/cli ./apps/cli
+COPY apps/plan-server ./apps/plan-server
 COPY apps/tui ./apps/tui
 COPY packages/acp ./packages/acp
 COPY packages/agents ./packages/agents

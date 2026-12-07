@@ -146,6 +146,26 @@ test("original compound task names preserve argument boundaries and prerequisite
             },
         },
         {
+            task: "workspace:remote",
+            args: [],
+            last: { path: "apps/plan-server/remote-server.ts", args: [] },
+        },
+        {
+            task: "workspace:test",
+            args: ["--filter", "remote"],
+            last: {
+                path: "scripts/run-tests.ts",
+                args: [
+                    "--isolated",
+                    "src/ui/workspace",
+                    "apps/plan-server",
+                    "apps/cli/cmd/plans/ui.test.ts",
+                    "--filter",
+                    "remote",
+                ],
+            },
+        },
+        {
             task: "docs:build",
             args: ["--outDir", "a directory"],
             last: { path: "docs-site/node_modules/astro/bin/astro.mjs", args: ["build", "--outDir", "a directory"] },

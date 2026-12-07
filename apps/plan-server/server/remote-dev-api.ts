@@ -4,7 +4,7 @@ import process from "node:process";
 import { DEFAULT_REMOTE_MAX_REQUEST_BYTES, registerRemoteApiRoutes } from "../routes/remote-api.ts";
 import { openRemoteWorkspaceAdapter } from "./remote-adapter.ts";
 import { isRemoteDevelopmentModeEnabled } from "./remote-mode.ts";
-import { isAstroDevelopmentMode } from "./astro-dev-mode.ts";
+import { isAstroDevelopmentMode } from "../../../src/ui/workspace/server/astro-dev-mode.ts";
 
 const REMOTE_DEV_APP_KEY = Symbol.for("runwield.workspace.remote-dev-app");
 const REMOTE_DEV_DB_PATH_KEY = Symbol.for("runwield.workspace.remote-dev-db-path");

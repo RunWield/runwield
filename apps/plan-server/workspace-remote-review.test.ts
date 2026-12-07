@@ -2,14 +2,12 @@ import { versions } from "node:process";
 import { mkdir as fsMkdir, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import "./server/plan-adapter.ts";
-
-import { createWorkspaceApp } from "./server.ts";
+import { createRemoteWorkspaceApp } from "./server.ts";
 
 import {
     buildRemoteCommentPayload,
@@ -231,14 +229,14 @@ test("remote review comment payload helper rejects tampered or unsupported paylo
 
 test("remote Workspace wrapper serves built Astro client assets", async () => {
     const assetDir = new URL(
-        `../../../dist/${versions.bun ? "workspace-bun" : "workspace"}/client/_astro/`,
+        `../../dist/${versions.bun ? "workspace-bun" : "workspace"}/client/_astro/`,
         import.meta.url,
     );
     const assetPath = new URL("remote-review-test.js", assetDir);
     await fsMkdir(assetDir, { recursive: true });
     await fsWriteFile(assetPath, "console.log('remote review asset');");
     try {
-        const app = createWorkspaceApp({ mode: "remote" }).handler();
+        const app = createRemoteWorkspaceApp({ mode: "remote" }).handler();
         const response = await app(new Request("http://localhost/_astro/remote-review-test.js"));
         assertEquals(response.status, 200);
         assertEquals(response.headers.get("content-type"), "text/javascript; charset=utf-8");

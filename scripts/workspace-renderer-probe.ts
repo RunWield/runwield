@@ -41,8 +41,13 @@ try {
     await fsCopyFile(join(sourceRoot, "runtime-root.ts"), join(root, "runtime-root.ts"));
     await mirror("src", ["ui"]);
     await mirror("src/ui", ["workspace"]);
-    await mirror("src/ui/workspace", ["server.ts"]);
+    await mirror("src/ui/workspace", ["server.ts", "server"]);
+    await mirror("src/ui/workspace/server", ["astro-renderer.ts"]);
     await fsCopyFile(join(sourceRoot, "src/ui/workspace/server.ts"), join(root, "src/ui/workspace/server.ts"));
+    await fsCopyFile(
+        join(sourceRoot, "src/ui/workspace/server/astro-renderer.ts"),
+        join(root, "src/ui/workspace/server/astro-renderer.ts"),
+    );
     const source = join(
         root,
         process.versions.bun ? "dist/workspace-bun/server/entry.mjs" : "dist/workspace/server/entry.mjs",

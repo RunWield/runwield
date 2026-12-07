@@ -53,6 +53,8 @@ test("image admission permits passive assets but rejects executable or unlisted 
     const result = assertPlanServerImageFileList(
         [
             ...REQUIRED_IMAGE_FILES,
+            "/app/apps/plan-server/remote-server.ts",
+            "/app/apps/plan-server/pages/shared-space.astro",
             "/app/packages/agents/definitions/router.md",
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
             "/app/src/ui/design-system/tokens.css",
@@ -66,6 +68,8 @@ test("image admission permits passive assets but rejects executable or unlisted 
         missingRequired: [],
         missingRequiredDirectories: [],
         prohibited: [
+            "/app/apps/plan-server/pages/shared-space.astro",
+            "/app/apps/plan-server/remote-server.ts",
             "/app/packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
             "/app/src/shared/collaboration/secrets.ts",
             "/app/src/ui/theme/unlisted-theme.json",

@@ -1,6 +1,6 @@
 import { serveHttp, type HttpHandler } from "@runwield/resources/http-server";
-import { createRemoteWorkspaceApp } from "../../../../src/ui/workspace/server.ts";
-import { createRemoteWorkspaceAdapter } from "../../../../src/ui/workspace/server/remote-adapter.ts";
+import { createRemoteWorkspaceApp } from "../../../../apps/plan-server/server.ts";
+import { createRemoteWorkspaceAdapter } from "../../../../apps/plan-server/server/remote-adapter.ts";
 
 type RemoteWorkspaceAdapter = ReturnType<typeof createRemoteWorkspaceAdapter>;
 
