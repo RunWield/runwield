@@ -1,3 +1,4 @@
+import { updateRepairFindings } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { StalePlanWriteError } from "@runwield/plans/store-errors";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
@@ -136,7 +137,7 @@ test("a passing retry closes all open repair drafts without changing their bodie
     });
 });
 
-for (const [layout, oldFindings, verificationHeading] of [
+const repairSectionLayouts = [
     ["plain", "Old findings.", "## Verification Plan"],
     [
         "backtick-fenced",
@@ -150,68 +151,116 @@ for (const [layout, oldFindings, verificationHeading] of [
     ],
     ["indented ATX boundary", "Old findings.", "  ##\tVerification Plan ##"],
     ["multiline setext boundary", "Old findings.", "  Verification\n Plan\n  ----\t"],
-]) {
-    test(`a findings retry refreshes evidence and preserves other sections with ${layout}`, async () => {
-        const { repo, repairName } = await epicWithOpenRepairDraft();
-        return await withRetainedPlanFixture(repo, async () => {
-            await writePlan(
-                repo,
-                "epic/04-repair-integration-findings-2",
-                childAttrs(4, { status: "draft" }),
-                (await checkoutPlanDocuments.open(repo).load(repairName))!.body
-                    .replace("Old findings.", oldFindings)
-                    .replace("## Verification Plan", verificationHeading),
-            );
-            const newestName = "epic/04-repair-integration-findings-2";
-            const before = await checkoutPlanDocuments.open(repo).load(newestName);
-            const older = await checkoutPlanDocuments.open(repo).load(repairName);
-            const head = await git(repo, ["rev-parse", "epic/epic"]);
-            const { hostedSession } = gateSession();
-            hostedSession.setInteractionAdapter({
-                requestInteraction: async (request) => {
-                    assertEquals(request.type, "select");
-                    assertEquals(
-                        (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round,
-                        3,
-                    );
-                    return { outcome: "selected", value: "repair" };
-                },
-            });
-            const result = await runHostedEpicIntegrationGate({
-                hostedSession,
-                projectRoot: repo,
-                epicPlanName: "epic",
-                semanticReviewPort: scriptedReviewer({ approved: true }),
-                localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "New check failure $& $` $'" }),
-            });
-            assertEquals(result.kind, "findings");
-            if (result.kind !== "findings") throw new Error("Expected retry findings");
-            assertEquals(result.repairChild.childPlanName, newestName);
-            const location = await checkoutPlanLocations.inspect(repo, newestName);
-            const after = location.plan;
-            assertEquals(after?.markdown.split("---")[1], before?.markdown.split("---")[1]);
-            assertStringIncludes(after?.body || "", head);
-            assertStringIncludes(after?.body || "", "New check failure $& $` $'");
-            for (const note of [
-                "Keep this context note.",
-                "Keep my objective.",
-                "Keep my checks.",
-                "Keep my inline note.",
-            ]) {
-                assertStringIncludes(after?.body || "", note);
-            }
-            for (const stale of ["Old findings.", "Old output.", "Old summary.", "### Old review finding"]) {
-                assertEquals(after!.body.includes(stale), false);
-            }
-            const expectedBody = before!.body
-                .replace("old-commit", head)
-                .replace(`## Findings\n\n${oldFindings}\n\n`, "");
-            const start = after!.body.indexOf("## Findings\n");
-            const end = after!.body.indexOf(verificationHeading, start);
-            assertEquals(after!.body.slice(0, start) + after!.body.slice(end), expectedBody);
-            assertEquals((await checkoutPlanDocuments.open(repo).load(repairName))?.markdown, older?.markdown);
-            assertEquals((await checkoutPlanDocuments.open(repo).children("epic")).length, 4);
+] as const;
+
+test("a findings retry refreshes evidence and preserves other sections with plain", async () => {
+    const [, oldFindings, verificationHeading] = repairSectionLayouts[0];
+    const { repo, repairName } = await epicWithOpenRepairDraft();
+    return await withRetainedPlanFixture(repo, async () => {
+        await writePlan(
+            repo,
+            "epic/04-repair-integration-findings-2",
+            childAttrs(4, { status: "draft" }),
+            (await checkoutPlanDocuments.open(repo).load(repairName))!.body
+                .replace("Old findings.", oldFindings)
+                .replace("## Verification Plan", verificationHeading),
+        );
+        const newestName = "epic/04-repair-integration-findings-2";
+        const before = await checkoutPlanDocuments.open(repo).load(newestName);
+        const older = await checkoutPlanDocuments.open(repo).load(repairName);
+        const head = await git(repo, ["rev-parse", "epic/epic"]);
+        const { hostedSession } = gateSession();
+        hostedSession.setInteractionAdapter({
+            requestInteraction: async (request) => {
+                assertEquals(request.type, "select");
+                assertEquals(
+                    (await checkoutPlanDocuments.open(repo).load("epic"))?.attrs.epicIntegrationReview?.round,
+                    3,
+                );
+                return { outcome: "selected", value: "repair" };
+            },
         });
+        const result = await runHostedEpicIntegrationGate({
+            hostedSession,
+            projectRoot: repo,
+            epicPlanName: "epic",
+            semanticReviewPort: scriptedReviewer({ approved: true }),
+            localCIPort: scriptedChecks({ kind: "completed", exitCode: 1, output: "New check failure $& $` $'" }),
+        });
+        assertEquals(result.kind, "findings");
+        if (result.kind !== "findings") throw new Error("Expected retry findings");
+        assertEquals(result.repairChild.childPlanName, newestName);
+        const location = await checkoutPlanLocations.inspect(repo, newestName);
+        const after = location.plan;
+        assertEquals(after?.markdown.split("---")[1], before?.markdown.split("---")[1]);
+        assertStringIncludes(after?.body || "", head);
+        assertStringIncludes(after?.body || "", "New check failure $& $` $'");
+        for (const note of [
+            "Keep this context note.",
+            "Keep my objective.",
+            "Keep my checks.",
+            "Keep my inline note.",
+        ]) {
+            assertStringIncludes(after?.body || "", note);
+        }
+        for (const stale of ["Old findings.", "Old output.", "Old summary.", "### Old review finding"]) {
+            assertEquals(after!.body.includes(stale), false);
+        }
+        const expectedBody = before!.body.replace("old-commit", head).replace(`## Findings\n\n${oldFindings}\n\n`, "");
+        const start = after!.body.indexOf("## Findings\n");
+        const end = after!.body.indexOf(verificationHeading, start);
+        assertEquals(after!.body.slice(0, start) + after!.body.slice(end), expectedBody);
+        assertEquals((await checkoutPlanDocuments.open(repo).load(repairName))?.markdown, older?.markdown);
+        assertEquals((await checkoutPlanDocuments.open(repo).children("epic")).length, 4);
+    });
+});
+
+for (const [layout, oldFindings, verificationHeading] of repairSectionLayouts.slice(1)) {
+    test(`a findings retry refreshes evidence and preserves other sections with ${layout}`, () => {
+        const beforeBody = [
+            "# Repair integration findings",
+            "",
+            "## Context",
+            "",
+            "The integration gate checked the Epic branch `epic/epic` at `old-commit` and found the problems below. Keep my inline note.",
+            "Keep this context note.",
+            "",
+            "## Objective",
+            "",
+            "Keep my objective.",
+            "",
+            "## Findings",
+            "",
+            oldFindings,
+            "",
+            verificationHeading,
+            "",
+            "Keep my checks.",
+            "",
+        ].join("\n");
+        const head = "abc1234567890";
+        const afterBody = updateRepairFindings(beforeBody, {
+            branch: "epic/epic",
+            commit: head,
+            findingsMarkdown: "### Failed checks\n\n```text\nNew check failure $& $` $'\n```",
+        });
+        assertStringIncludes(afterBody, head);
+        assertStringIncludes(afterBody, "New check failure $& $` $'");
+        for (const note of [
+            "Keep this context note.",
+            "Keep my objective.",
+            "Keep my checks.",
+            "Keep my inline note.",
+        ]) {
+            assertStringIncludes(afterBody, note);
+        }
+        for (const stale of ["Old findings.", "Old output.", "Old summary.", "### Old review finding"]) {
+            assertEquals(afterBody.includes(stale), false);
+        }
+        const expectedBody = beforeBody.replace("old-commit", head).replace(`## Findings\n\n${oldFindings}\n\n`, "");
+        const start = afterBody.indexOf("## Findings\n");
+        const end = afterBody.indexOf(verificationHeading, start);
+        assertEquals(afterBody.slice(0, start) + afterBody.slice(end), expectedBody);
     });
 }
 

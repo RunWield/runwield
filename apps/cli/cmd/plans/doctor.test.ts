@@ -1632,7 +1632,11 @@ test("Doctor check reports missing local target and publication evidence without
                     );
                 }
                 const trace = await fsReadFile(tracePath, "utf8");
-                assertEquals(trace.includes("rev-parse"), true, "real Git inspection was traced");
+                assertEquals(
+                    /\b(?:for-each-ref|rev-parse|show-ref|merge-base)\b/.test(trace),
+                    true,
+                    `real Git inspection was traced:\n${trace}`,
+                );
                 assertEquals(
                     /\b(?:fetch|clone|update-ref|checkout|switch)\b|worktree (?:add|remove)/.test(trace),
                     false,
@@ -1654,7 +1658,8 @@ for (const conflict of ["candidate", "target", "live-attempt"]) {
         const cwd = await ancestryRepo.checkout();
         return await withRetainedPlanReadFixture(cwd, async () => {
             try {
-                const { seedPlanController } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
+                const { seedPlanController } =
+                    await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                 const receipt = {
                     validatedCommit: "a".repeat(40),
                     publishedCommit: "b".repeat(40),

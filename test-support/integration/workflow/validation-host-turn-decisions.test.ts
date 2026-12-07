@@ -117,10 +117,10 @@ test("round-limit stop preserves passing tests and findings like the Session ans
     try {
         await pastReviewLimit(host);
         await pastReviewLimit(core);
-        const decision = hostRequest(await host.processTurn(), "decision");
-        assertEquals(hostRequest(await host.processTurn(), "decision").identity, decision.identity);
+        const decision = hostRequest(await host.turn(), "decision");
+        assertEquals(hostRequest(await host.turn(), "decision").identity, decision.identity);
         const before = (await host.plan()).attrs.validationCheckpoint?.reviewState;
-        const result = await host.processTurn({
+        const result = await host.turn({
             kind: "decision",
             identity: decision.identity,
             answer: { outcome: "selected", value: "stop" },
@@ -138,10 +138,10 @@ test("round-limit stop preserves passing tests and findings like the Session ans
         );
         assertEquals(await host.ciCount(), 0);
         assertEquals(await core.ciCount(), 0);
-        const nextDecision = hostRequest(await host.processTurn(), "decision");
+        const nextDecision = hostRequest(await host.turn(), "decision");
         assertNotEquals(nextDecision.identity, decision.identity);
         const reviewer = hostRequest(
-            await host.processTurn({
+            await host.turn({
                 kind: "decision",
                 identity: nextDecision.identity,
                 answer: { outcome: "selected", value: "continue" },
@@ -154,7 +154,7 @@ test("round-limit stop preserves passing tests and findings like the Session ans
         };
         assertEquals(
             (
-                await host.processTurn({
+                await host.turn({
                     kind: "reviewer",
                     identity: reviewer.identity,
                     coverage: coverage(reviewer),
@@ -230,7 +230,7 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
         const host = await hostFixture({ attrs: { validationCiAttempts: CI_REPAIR_CYCLES } });
         const core = await hostFixture({ attrs: { validationCiAttempts: CI_REPAIR_CYCLES } });
         try {
-            const decision = hostRequest(await host.processTurn(), "decision");
+            const decision = hostRequest(await host.turn(), "decision");
             const checkpoint = (await host.plan()).attrs.validationCheckpoint;
             assertExists(checkpoint?.pendingCiDecision);
             assertEquals(checkpoint.pendingCiDecision.ciAttempts, CI_REPAIR_CYCLES);
@@ -244,7 +244,7 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
                 identity: decision.identity,
                 answer: { outcome: "selected", value: answer },
             };
-            let result = await host.processTurn(response);
+            let result = await host.turn(response);
             let selection = 0;
             const sessionPrompts: string[] = [];
             const session = await sessionScript(core, {
@@ -264,7 +264,7 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
             if (answer === "engineer_follow_up") {
                 const text = hostRequest(result, "decision");
                 assertEquals(text.interaction.type, "text");
-                result = await host.processTurn({
+                result = await host.turn({
                     kind: "decision",
                     identity: text.identity,
                     answer: { outcome: "text", value: "Fix the new value." },
@@ -278,7 +278,7 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
                 const bytes = await host.checkpointBytes();
                 assertEquals(
                     (
-                        await host.processTurn({
+                        await host.turn({
                             kind: "task_completed",
                             identity: { ...repair.identity, repairGeneration: "wrong" },
                             report: "wrong",
@@ -288,15 +288,15 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
                 );
                 assertEquals(await host.checkpointBytes(), bytes);
                 const count = await host.ciCount();
-                const repeated = hostRequest(await host.processTurn(), "repair");
+                const repeated = hostRequest(await host.turn(), "repair");
                 assertEquals(repeated.identity, repair.identity);
                 assertEquals(await host.ciCount(), count);
                 // A completed follow-up reruns CI once. Repeating its receipt runs nothing.
                 await fsWriteFile(join(host.cwd, "marker"), "fixed");
-                const afterRepair = hostRequest(await host.processTurn(complete(repair)), "reviewer");
+                const afterRepair = hostRequest(await host.turn(complete(repair)), "reviewer");
                 assertEquals(await host.ciCount(), count + 1);
                 const evidence = await host.evidence();
-                const afterRepeat = hostRequest(await host.processTurn(complete(repair)), "reviewer");
+                const afterRepeat = hostRequest(await host.turn(complete(repair)), "reviewer");
                 assertEquals(afterRepeat.identity, afterRepair.identity);
                 assertEquals(await host.ciCount(), count + 1);
                 assertEquals(await host.evidence(), evidence);
@@ -314,15 +314,15 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
             if (answer === "stop") {
                 const pausedCheckpoint = await host.checkpointBytes();
                 const pausedEvidence = await host.evidence();
-                assertEquals(await host.processTurn(response), result);
+                assertEquals(await host.turn(response), result);
                 assertEquals(await host.checkpointBytes(), pausedCheckpoint);
                 assertEquals(await host.evidence(), pausedEvidence);
                 assertEquals(await host.ciCount(), before);
 
-                const refreshed = hostRequest(await host.processTurn(), "decision");
+                const refreshed = hostRequest(await host.turn(), "decision");
                 assertNotEquals(refreshed.identity, decision.identity);
                 assertEquals((await host.evidence()).filter((entry) => entry.kind === "ci").length, before + 1);
-                assertEquals(await host.processTurn(response), result);
+                assertEquals(await host.turn(response), result);
                 assertEquals(await host.ciCount(), before + 1);
             }
         } finally {
@@ -335,7 +335,7 @@ for (const answer of ["retry", "engineer_follow_up", "stop"] as const) {
 test("replaying Close preserves the Code Review pause until a fresh advance", async () => {
     const host = await hostFixture({ attrs: { status: "reviewed", humanReviewMode: "ask" } });
     try {
-        const prompt = hostRequest(await host.processTurn(), "decision");
+        const prompt = hostRequest(await host.turn(), "decision");
         assertEquals(
             prompt.interaction.options?.some((option) => option.value === "close"),
             true,
@@ -345,12 +345,12 @@ test("replaying Close preserves the Code Review pause until a fresh advance", as
             identity: prompt.identity,
             answer: { outcome: "selected", value: "close" },
         };
-        const paused = await host.processTurn(response);
+        const paused = await host.turn(response);
         assertEquals(paused.kind, "paused");
         const checkpoint = await host.checkpointBytes();
-        assertEquals(await host.processTurn(response), paused);
+        assertEquals(await host.turn(response), paused);
         assertEquals(await host.checkpointBytes(), checkpoint);
-        const refreshed = hostRequest(await host.processTurn(), "decision");
+        const refreshed = hostRequest(await host.turn(), "decision");
         assertNotEquals(refreshed.identity, prompt.identity);
         assertEquals(await host.ciCount(), 0);
     } finally {
@@ -362,8 +362,8 @@ test("round-limit human takeover stops at reviewed without a human or publicatio
     const fixture = await hostFixture();
     try {
         await pastReviewLimit(fixture);
-        const decision = hostRequest(await fixture.processTurn(), "decision");
-        const result = await fixture.processTurn({
+        const decision = hostRequest(await fixture.turn(), "decision");
+        const result = await fixture.turn({
             kind: "decision",
             identity: decision.identity,
             answer: { outcome: "selected", value: "code_review" },
@@ -394,7 +394,7 @@ test("round-limit human takeover stops at reviewed without a human or publicatio
                 expectedRevision: plan.revision,
             },
         );
-        const stale = await fixture.processTurn({
+        const stale = await fixture.turn({
             kind: "decision",
             identity: review.identity,
             answer: { outcome: "approved" },
@@ -409,9 +409,9 @@ test("round-limit Engineer follow-up keeps the ledger and consumes task completi
     const fixture = await hostFixture();
     try {
         await pastReviewLimit(fixture);
-        const decision = hostRequest(await fixture.processTurn(), "decision");
+        const decision = hostRequest(await fixture.turn(), "decision");
         const text = hostRequest(
-            await fixture.processTurn({
+            await fixture.turn({
                 kind: "decision",
                 identity: decision.identity,
                 answer: { outcome: "selected", value: "engineer_follow_up" },
@@ -419,7 +419,7 @@ test("round-limit Engineer follow-up keeps the ledger and consumes task completi
             "decision",
         );
         const repair = hostRequest(
-            await fixture.processTurn({
+            await fixture.turn({
                 kind: "decision",
                 identity: text.identity,
                 answer: { outcome: "text", value: "Keep the existing finding and fix the value." },
@@ -435,7 +435,7 @@ test("round-limit Engineer follow-up keeps the ledger and consumes task completi
         const bytes = await fixture.checkpointBytes();
         assertEquals(
             (
-                await fixture.processTurn({
+                await fixture.turn({
                     kind: "task_completed",
                     identity: { ...repair.identity, repairGeneration: "wrong" },
                     report: "wrong",
@@ -445,17 +445,14 @@ test("round-limit Engineer follow-up keeps the ledger and consumes task completi
         );
         assertEquals(await fixture.checkpointBytes(), bytes);
         await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 2; // follow-up repair\n");
-        const nextDecision = hostRequest(await fixture.processTurn(complete(repair)), "decision");
+        const nextDecision = hostRequest(await fixture.turn(complete(repair)), "decision");
         assertEquals(await fixture.ciCount(), 1);
         assertEquals(
             (await fixture.plan()).attrs.validationCheckpoint?.reviewState?.reviewLedger.items[0].status,
             "fix_claimed",
         );
         const evidence = await fixture.evidence();
-        assertEquals(
-            hostRequest(await fixture.processTurn(complete(repair)), "decision").identity,
-            nextDecision.identity,
-        );
+        assertEquals(hostRequest(await fixture.turn(complete(repair)), "decision").identity, nextDecision.identity);
         assertEquals(await fixture.ciCount(), 1);
         assertEquals(await fixture.evidence(), evidence);
     } finally {
@@ -465,9 +462,9 @@ test("round-limit Engineer follow-up keeps the ledger and consumes task completi
 test("CI exhaustion without an answer reruns CI rather than replaying the old decision", async () => {
     const fixture = await hostFixture({ attrs: { validationCiAttempts: CI_REPAIR_CYCLES } });
     try {
-        hostRequest(await fixture.processTurn(), "decision");
+        hostRequest(await fixture.turn(), "decision");
         assertEquals(await fixture.ciCount(), 1);
-        hostRequest(await fixture.processTurn(), "decision");
+        hostRequest(await fixture.turn(), "decision");
         assertEquals(await fixture.ciCount(), 2);
         assertEquals((await fixture.evidence()).filter((entry) => entry.kind === "ci").length, 2);
     } finally {
@@ -478,13 +475,13 @@ test("CI exhaustion without an answer reruns CI rather than replaying the old de
 test("Retry followed by the same CI failure rejects the old decision without effects", async () => {
     const fixture = await hostFixture({ attrs: { validationCiAttempts: CI_REPAIR_CYCLES } });
     try {
-        const first = hostRequest(await fixture.processTurn(), "decision");
+        const first = hostRequest(await fixture.turn(), "decision");
         const retry = {
             kind: "decision" as const,
             identity: first.identity,
             answer: { outcome: "selected" as const, value: "retry" },
         };
-        const next = hostRequest(await fixture.processTurn(retry), "decision");
+        const next = hostRequest(await fixture.turn(retry), "decision");
         assertNotEquals(validationLogPath(next.interaction.prompt), validationLogPath(first.interaction.prompt));
         assertEquals(
             { ...next.interaction, prompt: await promptWithLogPlaceholder(next.interaction.prompt) },
@@ -494,7 +491,7 @@ test("Retry followed by the same CI failure rejects the old decision without eff
         const checkpoint = await fixture.checkpointBytes();
         const evidence = await fixture.evidence();
         const metrics = await fixture.metrics();
-        assertEquals((await fixture.processTurn(retry)).kind, "failed");
+        assertEquals((await fixture.turn(retry)).kind, "failed");
         const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
         const attempt = await workflow.resumeAttempt();
         assertEquals(await attempt.answerInteraction(retry, { recover: true }), {
@@ -507,7 +504,7 @@ test("Retry followed by the same CI failure rejects the old decision without eff
         assertEquals(await fixture.ciCount(), 2);
         assertNotEquals(next.identity, first.identity);
         const text = hostRequest(
-            await fixture.processTurn({
+            await fixture.turn({
                 kind: "decision",
                 identity: next.identity,
                 answer: { outcome: "selected", value: "engineer_follow_up" },
@@ -516,7 +513,7 @@ test("Retry followed by the same CI failure rejects the old decision without eff
         );
         assertEquals(
             hostRequest(
-                await fixture.processTurn({
+                await fixture.turn({
                     kind: "decision",
                     identity: text.identity,
                     answer: { outcome: "text", value: "Fix it." },
@@ -538,11 +535,11 @@ test("CI follow-up retains the latest failed run and candidate beside custom use
             join(fixture.cwd, "verify.sh"),
             "#!/bin/sh\nprintf 'ci\\n' >> ci-count\nprintf 'FAILURE-RUN-%s\\n' \"$(wc -l < ci-count | tr -d ' ')\"\nexit 1\n",
         );
-        let result = await fixture.processTurn();
+        let result = await fixture.turn();
         for (let cycle = 0; cycle < CI_REPAIR_CYCLES; cycle++) {
             const repair = hostRequest(result, "repair");
             await fsWriteFile(join(fixture.cwd, "implementation.ts"), `export const value = ${cycle + 2};\n`);
-            result = await fixture.processTurn(complete(repair));
+            result = await fixture.turn(complete(repair));
         }
         const decision = hostRequest(result, "decision");
         const pending = (await fixture.plan()).attrs.validationCheckpoint?.pendingCiDecision;
@@ -562,7 +559,7 @@ test("CI follow-up retains the latest failed run and candidate beside custom use
         assertStringIncludes(receipt.detail, pending.evidence.runId);
         assertStringIncludes(receipt.detail, pending.evidence.candidateIdentity);
         const text = hostRequest(
-            await fixture.processTurn({
+            await fixture.turn({
                 kind: "decision",
                 identity: decision.identity,
                 answer: { outcome: "selected", value: "engineer_follow_up" },
@@ -570,7 +567,7 @@ test("CI follow-up retains the latest failed run and candidate beside custom use
             "decision",
         );
         const followUp = hostRequest(
-            await fixture.processTurn({
+            await fixture.turn({
                 kind: "decision",
                 identity: text.identity,
                 answer: { outcome: "text", value: "Investigate publication observation timing." },
@@ -584,7 +581,7 @@ test("CI follow-up retains the latest failed run and candidate beside custom use
         assertStringIncludes(followUp.prompt, pending.evidence.runId);
         assertStringIncludes(followUp.prompt, pending.evidence.candidateIdentity);
         assertEquals(await fixture.ciCount(), CI_REPAIR_CYCLES + 1);
-        assertEquals(hostRequest(await fixture.processTurn(), "repair"), followUp);
+        assertEquals(hostRequest(await fixture.turn(), "repair"), followUp);
         assertEquals(await fixture.ciCount(), CI_REPAIR_CYCLES + 1);
     } finally {
         await fixture.close();

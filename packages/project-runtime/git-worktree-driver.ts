@@ -462,12 +462,21 @@ async function gitRefExists(projectRoot: string, ref: string): Promise<boolean> 
     return result.code === 0;
 }
 
+function isUnambiguouslyValidBranchName(branch: string): boolean {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)) return false;
+    if (branch.includes("..") || branch.includes("//") || branch.includes("@{")) return false;
+    if (branch.endsWith("/") || branch.endsWith(".") || branch.endsWith(".lock")) return false;
+    const segments = branch.split("/");
+    return segments.every((segment) => segment.length > 0 && !segment.startsWith(".") && !segment.endsWith(".lock"));
+}
+
 async function assertValidTargetBranchName(projectRoot: string, branch: string) {
     if (!branch || branch === "HEAD") throw new Error("Target branch must be a branch name, not HEAD.");
     if (branch.startsWith("refs/")) throw new Error(`Target branch must not be a full ref: ${branch}`);
     if (branch.startsWith(WORKTREE_BRANCH_PREFIX)) {
         throw new Error(`Target branch cannot use reserved execution prefix: ${WORKTREE_BRANCH_PREFIX}`);
     }
+    if (isUnambiguouslyValidBranchName(branch)) return;
     const result = await runGitResult(projectRoot, ["check-ref-format", "--branch", branch]);
     if (result.code !== 0) throw new Error(`Invalid target branch name: ${branch}`);
 }
@@ -525,14 +534,12 @@ export async function resolveTargetBranchName(projectRoot: string, branch: strin
     await assertGitRepository(projectRoot, "Resolving an execution target branch");
     const target = typeof branch === "string" ? branch.trim() : "";
     await assertValidTargetBranchName(projectRoot, target);
-    if (await gitRefExists(projectRoot, `refs/heads/${target}`)) return target;
-
     if (target.startsWith("origin/")) {
+        if (await gitRefExists(projectRoot, `refs/heads/${target}`)) return target;
         const localBranch = target.slice("origin/".length);
         await assertValidTargetBranchName(projectRoot, localBranch);
         return localBranch;
     }
-
     return target;
 }
 

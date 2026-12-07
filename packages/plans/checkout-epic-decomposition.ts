@@ -439,7 +439,7 @@ async function finalize(
     return { status: "ready_for_work", ...family, branch };
 }
 
-interface EpicRepairDraftRequest {
+export interface EpicRepairDraftRequest {
     branch: string;
     commit: string;
     reportPath: string;
@@ -560,14 +560,17 @@ async function closeRepairDrafts(
     }
 }
 
-function repairCheckLead(request: EpicRepairDraftRequest): string {
+function repairCheckLead(request: Pick<EpicRepairDraftRequest, "branch" | "commit">): string {
     return `The integration gate checked the Epic branch \`${request.branch}\` at \`${request.commit}\``;
 }
 
 const repairFindingsEnd = "<!-- End integration gate findings -->";
 
 /** Refresh the gate's evidence, adding it to amended drafts that lack the generated layout. */
-function updateRepairFindings(markdown: string, request: EpicRepairDraftRequest): string {
+export function updateRepairFindings(
+    markdown: string,
+    request: Pick<EpicRepairDraftRequest, "branch" | "commit" | "findingsMarkdown">,
+): string {
     const blocks = fromMarkdown(markdown).children;
     const findings = blocks.findIndex(
         (block) =>

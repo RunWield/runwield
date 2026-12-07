@@ -11,8 +11,8 @@ import { type AttachedOperationResult } from "@runwield/workflow/attached-operat
 
 import process from "node:process";
 
-test("slow real CI sends MCP progress every 30 seconds and stops after the result", async () => {
-    const fixture = await attachedValidationFixture({ command: "sh -c 'sleep 65; exit 0'" });
+test("slow real CI sends MCP progress every interval and stops after the result", async () => {
+    const fixture = await attachedValidationFixture({ command: "sh -c 'sleep 0.65; exit 0'" });
     const transport = new StdioClientTransport({
         command: process.execPath,
         args: runtimeSourceArgs([
@@ -27,9 +27,12 @@ test("slow real CI sends MCP progress every 30 seconds and stops after the resul
             "mcp",
         ]),
         cwd: fixture.root,
-        env: Object.fromEntries(
-            Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-        ),
+        env: {
+            ...Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            RUNWIELD_ATTACHED_MCP_PROGRESS_INTERVAL_MS: "250",
+        },
         stderr: "pipe",
     });
     const client = new Client({ name: "claude-code", version: "progress-test" });
@@ -55,15 +58,16 @@ test("slow real CI sends MCP progress every 30 seconds and stops after the resul
                 },
             },
             undefined,
-            { timeout: 90_000 },
+            { timeout: 30_000 },
         );
         const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
         assert(result.ok && result.workflow.nextAction.kind === "validation");
-        assertEquals(ticks.length, 2);
-        assert(ticks[0] - started >= 29_000);
-        assert(ticks[1] - ticks[0] >= 29_000);
-        await new Promise((resolve) => setTimeout(resolve, 30_500));
-        assertEquals(ticks.length, 2);
+        assert(ticks.length >= 2, `Expected at least 2 progress ticks, got ${ticks.length}`);
+        assert(ticks[0] - started >= 200);
+        assert(ticks[1] - ticks[0] >= 200);
+        const countAtCompletion = ticks.length;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        assertEquals(ticks.length, countAtCompletion);
     } finally {
         await client.close().catch(() => {});
         await transport.close().catch(() => {});

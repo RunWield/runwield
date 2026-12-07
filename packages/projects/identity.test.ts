@@ -671,3 +671,111 @@ test("identity config parsing is reused only while its exact file contents remai
         }
     });
 });
+
+async function traceRevParseStarts(tracePath: string): Promise<number> {
+    const events: IdentityGitTraceEvent[] = (await readFile(tracePath, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    return events.filter((event) => event.event === "start" && event.argv?.includes("rev-parse")).length;
+}
+
+test("standard primary, linked worktree, and nested subdirectories inspect without rev-parse subprocesses", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const f = await environment();
+        const linked = `${f.root}-linked`;
+        const plain = join(f.home, "plain", "nested");
+        const previousTrace = process.env.GIT_TRACE2_EVENT;
+        try {
+            const primary = admitted(await projects.checkout.admit(f.root, { context: f.context }));
+            await git(f.root, ["worktree", "add", "-b", "linked", linked]);
+            const secondary = admitted(await projects.checkout.admit(linked, { context: f.context }));
+            const primaryNested = join(f.root, "a", "b");
+            const linkedNested = join(linked, "c", "d");
+            await mkdir(primaryNested, { recursive: true });
+            await mkdir(linkedNested, { recursive: true });
+            await mkdir(plain, { recursive: true });
+
+            const trace = join(f.home, "identity-rev-parse-trace.jsonl");
+            await writeFile(trace, "");
+            process.env.GIT_TRACE2_EVENT = trace;
+
+            for (const target of [f.root, primaryNested]) {
+                const inspected = admitted(projects.checkout.inspect(target, { context: f.context }));
+                equal(inspected.projectId, primary.projectId);
+                equal(inspected.repositoryId, primary.repositoryId);
+                equal(inspected.checkoutId, primary.checkoutId);
+            }
+            for (const target of [linked, linkedNested]) {
+                const inspected = admitted(projects.checkout.inspect(target, { context: f.context }));
+                equal(inspected.projectId, secondary.projectId);
+                equal(inspected.repositoryId, secondary.repositoryId);
+                equal(inspected.checkoutId, secondary.checkoutId);
+            }
+            equal(projects.checkout.inspect(plain, { context: f.context }).kind, "fresh");
+            equal(await traceRevParseStarts(trace), 0);
+
+            const replacementCheckoutId = randomUUID();
+            const linkedAdmin = realpath(join(f.root, ".git", "worktrees", basename(linked)));
+            await writeFile(join(await linkedAdmin, "runwield-checkout-id"), `${replacementCheckoutId}\n`);
+            const updated = admitted(projects.checkout.inspect(linked, { context: f.context }));
+            equal(updated.checkoutId, replacementCheckoutId);
+            equal(await traceRevParseStarts(trace), 0);
+        } finally {
+            if (previousTrace === undefined) delete process.env.GIT_TRACE2_EVENT;
+            else process.env.GIT_TRACE2_EVENT = previousTrace;
+            await rm(linked, { recursive: true, force: true });
+            await f.close();
+        }
+    });
+});
+
+test("non-standard Git layouts and environment overrides fall back to Git cleanly", async () => {
+    await withProcessGlobalTestLock(async () => {
+        const f = await environment();
+        const target = await fixture.checkout();
+        const previousTrace = process.env.GIT_TRACE2_EVENT;
+        const previousGitDir = process.env.GIT_DIR;
+        try {
+            const primary = admitted(await projects.checkout.admit(f.root, { context: f.context }));
+            const other = admitted(await projects.checkout.admit(target, { context: f.context }));
+            const trace = join(f.home, "identity-fallback-trace.jsonl");
+            await writeFile(trace, "");
+            process.env.GIT_TRACE2_EVENT = trace;
+
+            process.env.GIT_DIR = join(target, ".git");
+            equal(admitted(projects.checkout.inspect(f.root, { context: f.context })).projectId, other.projectId);
+            ok((await traceRevParseStarts(trace)) > 0);
+            delete process.env.GIT_DIR;
+
+            const includeCountBefore = await traceRevParseStarts(trace);
+            const included = join(f.home, "extra.gitconfig");
+            await writeFile(included, "[user]\nname = Included\n");
+            await git(f.root, ["config", "include.path", included]);
+            equal(admitted(projects.checkout.inspect(f.root, { context: f.context })).projectId, primary.projectId);
+            ok((await traceRevParseStarts(trace)) > includeCountBefore);
+
+            const headCountBefore = await traceRevParseStarts(trace);
+            await rm(join(target, ".git", "HEAD"));
+            equal(projects.checkout.inspect(target, { context: f.context }).kind, "fresh");
+            ok((await traceRevParseStarts(trace)) > headCountBefore);
+
+            const symlinkRepo = join(f.home, "symlink-git");
+            await mkdir(symlinkRepo);
+            await symlink(join(f.root, ".git"), join(symlinkRepo, ".git"));
+            const symlinkCountBefore = await traceRevParseStarts(trace);
+            equal(
+                admitted(projects.checkout.inspect(symlinkRepo, { context: f.context })).projectId,
+                primary.projectId,
+            );
+            ok((await traceRevParseStarts(trace)) > symlinkCountBefore);
+        } finally {
+            if (previousGitDir === undefined) delete process.env.GIT_DIR;
+            else process.env.GIT_DIR = previousGitDir;
+            if (previousTrace === undefined) delete process.env.GIT_TRACE2_EVENT;
+            else process.env.GIT_TRACE2_EVENT = previousTrace;
+            await rm(target, { recursive: true, force: true });
+            await f.close();
+        }
+    });
+});

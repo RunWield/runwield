@@ -407,6 +407,11 @@ test("runtime read scope retries failed validation after the evidence is repaire
 test("one passive runtime inspection resolves its selected checkout identity once", async () => {
     await withTracedProject(async ({ root, identityQueries }) => {
         assertEquals((await inspectProjectRuntimeReadAccess(root)).kind, "ready");
+        assertEquals(await identityQueries(), 0);
+        const included = join(root, "extra.gitconfig");
+        await fsWriteFile(included, "[user]\nname = Included\n");
+        await git(root, ["config", "include.path", included]);
+        assertEquals((await inspectProjectRuntimeReadAccess(root)).kind, "ready");
         assertEquals(await identityQueries(), 1);
     });
 });

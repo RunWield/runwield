@@ -166,7 +166,7 @@ const payloads: Record<AttachedLifecycleOperationName, AttachedJsonObject> = {
     status: {},
 };
 
-for (const refusal of [
+const refusals = [
     { reason: "an unsupported host", code: "unsupported_host", evidence: { ...EVIDENCE, host: "opencode" } },
     { reason: "a stale contract", code: "incompatible_adapter", evidence: { ...EVIDENCE, adapterContract: 0 } },
     {
@@ -174,7 +174,9 @@ for (const refusal of [
         code: "unsupported_host_version",
         evidence: { ...EVIDENCE, hostVersion: "2.1.302" },
     },
-]) {
+] as const;
+
+for (const refusal of refusals) {
     for (const name of ["get_instructions", "get_artifact", "get_pending_chat"] as const) {
         test(`${name} rejects ${refusal.reason} without returning content or changing the record`, async () => {
             await withProject(async (root) => {
@@ -237,42 +239,54 @@ for (const refusal of [
             await fixture.close();
         }
     });
-    for (const operation of ATTACHED_OPERATIONS.filter((entry) => entry.inputSchema.required.includes("evidence"))) {
-        if (isAttachedReadOperation(operation.name) || operation.name === "get_role_instructions") continue;
-        const name = operation.name;
-        test(`${operation.name} rejects ${refusal.reason} before changing workflow, Plan, worktree, or registry`, async () => {
-            const fixture = await attachedValidationFixture();
-            try {
-                const location = locateAttachedWorkflows(fixture.root);
-                const recordPath = join(location.workflowsDir, `${fixture.workflowId}.json`);
-                const paths = [
-                    recordPath,
-                    (await fixture.plan()).path,
-                    join(dirname((await fixture.plan()).path), "plan.wld.json"),
-                    join(fixture.cwd, "implementation.ts"),
-                    getWorktreeRegistryPath(fixture.root),
-                ];
-                const before = await Promise.all(paths.map((path) => readFile(path, "utf8")));
-                const workflowFiles = await readdir(location.workflowsDir);
-                const input: AttachedJsonObject = {
-                    operationId: `stale-${operation.name}`,
-                    evidence: refusal.evidence,
-                    payload: payloads[name],
-                    ...(operation.name !== "activate" && { workflowId: fixture.workflowId, expectedRevision: 2 }),
-                };
-                const result = await runOperation(operation.name, fixture.root, input);
-                assert(!result.ok);
-                assertEquals(result.rejection.code, refusal.code);
-                assertEquals(await Promise.all(paths.map((path) => readFile(path, "utf8"))), before);
-                assertEquals(await readdir(location.workflowsDir), workflowFiles);
-                const status = await runOperation("status", fixture.root, { workflowId: fixture.workflowId });
-                assert(status.ok);
-            } finally {
-                await fixture.close();
-            }
-        });
-    }
 }
+
+test("mutating operations reject incompatible host, contract, and floor before changing workflow, Plan, worktree, or registry", async (t) => {
+    const fixture = await attachedValidationFixture();
+    try {
+        const location = locateAttachedWorkflows(fixture.root);
+        const recordPath = join(location.workflowsDir, `${fixture.workflowId}.json`);
+        const paths = [
+            recordPath,
+            (await fixture.plan()).path,
+            join(dirname((await fixture.plan()).path), "plan.wld.json"),
+            join(fixture.cwd, "implementation.ts"),
+            getWorktreeRegistryPath(fixture.root),
+        ];
+        const operations = ATTACHED_OPERATIONS.filter((entry) => entry.inputSchema.required.includes("evidence"));
+        for (const refusal of refusals) {
+            for (const operation of operations) {
+                if (isAttachedReadOperation(operation.name) || operation.name === "get_role_instructions") continue;
+                const name = operation.name;
+                await t.test(
+                    `${operation.name} rejects ${refusal.reason} before changing workflow, Plan, worktree, or registry`,
+                    async () => {
+                        const before = await Promise.all(paths.map((path) => readFile(path, "utf8")));
+                        const workflowFiles = await readdir(location.workflowsDir);
+                        const input: AttachedJsonObject = {
+                            operationId: `stale-${operation.name}`,
+                            evidence: refusal.evidence,
+                            payload: payloads[name],
+                            ...(operation.name !== "activate" && {
+                                workflowId: fixture.workflowId,
+                                expectedRevision: 2,
+                            }),
+                        };
+                        const result = await runOperation(operation.name, fixture.root, input);
+                        assert(!result.ok);
+                        assertEquals(result.rejection.code, refusal.code);
+                        assertEquals(await Promise.all(paths.map((path) => readFile(path, "utf8"))), before);
+                        assertEquals(await readdir(location.workflowsDir), workflowFiles);
+                        const status = await runOperation("status", fixture.root, { workflowId: fixture.workflowId });
+                        assert(status.ok);
+                    },
+                );
+            }
+        }
+    } finally {
+        await fixture.close();
+    }
+});
 
 test("compatibility checks host identity before adapter and version support", () => {
     assertEquals(

@@ -12,7 +12,7 @@ import { type AttachedOperationResult } from "@runwield/workflow/attached-operat
 import process from "node:process";
 
 test("slow CI without a progress token sends no progress notifications", async () => {
-    const fixture = await attachedValidationFixture({ command: "sh -c 'sleep 35; exit 0'" });
+    const fixture = await attachedValidationFixture({ command: "sh -c 'sleep 0.65; exit 0'" });
     const transport = new StdioClientTransport({
         command: process.execPath,
         args: runtimeSourceArgs([
@@ -27,9 +27,12 @@ test("slow CI without a progress token sends no progress notifications", async (
             "mcp",
         ]),
         cwd: fixture.root,
-        env: Object.fromEntries(
-            Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-        ),
+        env: {
+            ...Object.fromEntries(
+                Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+            ),
+            RUNWIELD_ATTACHED_MCP_PROGRESS_INTERVAL_MS: "250",
+        },
         stderr: "pipe",
     });
     const client = new Client({ name: "claude-code", version: "no-progress-test" });
@@ -51,7 +54,7 @@ test("slow CI without a progress token sends no progress notifications", async (
                 },
             },
             undefined,
-            { timeout: 90_000 },
+            { timeout: 30_000 },
         );
         const result: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
         assert(result.ok && result.workflow.nextAction.kind === "validation");

@@ -39,6 +39,14 @@ export interface AttachedAdapterManifest {
 
 const MAX_STATUS_WAIT_MS = 30_000;
 const STATUS_POLL_INTERVAL_MS = 200;
+const DEFAULT_PROGRESS_INTERVAL_MS = 30_000;
+
+function resolveProgressIntervalMs(): number {
+    const raw = process.env["RUNWIELD_ATTACHED_MCP_PROGRESS_INTERVAL_MS"];
+    if (!raw) return DEFAULT_PROGRESS_INTERVAL_MS;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_PROGRESS_INTERVAL_MS;
+}
 
 /** Serve coordinator operations over stdio until the host disconnects or signals shutdown. */
 export async function runAttachedMcpServer(
@@ -145,6 +153,7 @@ export async function runAttachedMcpServer(
             const inspection = operation.name === "status" && statusArguments.inspectOnly === true;
             const progressToken = request.params._meta?.progressToken;
             let progress = 0;
+            const progressIntervalMs = resolveProgressIntervalMs();
             const timer = setInterval(() => {
                 if (closing) return;
                 const message =
@@ -157,7 +166,7 @@ export async function runAttachedMcpServer(
                           })
                         : server.sendLoggingMessage({ level: "info", logger: "runwield", data: message });
                 void notification.catch(() => {});
-            }, 30_000);
+            }, progressIntervalMs);
             let coordinated;
             try {
                 coordinated = await runAttachedOperation(operation.name, projectRoot, inputText, {

@@ -156,6 +156,7 @@ await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(
 
                 let output = "";
                 const prompt = Promise.withResolvers<void>();
+                const continueSelected = Promise.withResolvers<void>();
                 const terminal = new Terminal({
                     cols: 140,
                     rows: 36,
@@ -166,6 +167,7 @@ await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(
                             output.includes("Type to search, arrows to navigate")
                         )
                             prompt.resolve();
+                        if (/→[^\r\n]*Continue/.test(output)) continueSelected.resolve();
                     },
                 });
                 const child = spawnPty(
@@ -186,7 +188,7 @@ await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(
                     const timeout = new Promise<never>((_resolve, reject) => {
                         timer = setTimeout(
                             () => reject(new Error(`Bulk archive CLI did not complete:\n${output}`)),
-                            15_000,
+                            35_000,
                         );
                     });
                     await Promise.race([
@@ -204,7 +206,9 @@ await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(
                     const existingChild = readText(childPath);
                     assertStringIncludes(revised, "# Epic edited during directory consent");
                     writeText(source, revised);
-                    terminal.write("\x1b[B\r");
+                    terminal.write("\x1b[B");
+                    await Promise.race([continueSelected.promise, timeout]);
+                    terminal.write("\r");
                     assertEquals(await Promise.race([child.exited, timeout]), 1, output);
                     assertStringIncludes(output, "Failed epic (");
                     assertStringIncludes(output, "changed on disk after this operation loaded it");

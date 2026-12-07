@@ -2,7 +2,7 @@ import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
 import { isNonterminalWorktreeStatus } from "@runwield/project-runtime/registry-inspection";
 import { extractYaml } from "@runwield/parsing/front-matter";
-import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstream";
+import { resolvePublicationRemoteLookup } from "@runwield/project-runtime/git-upstream";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { projects } from "@runwield/projects";
@@ -68,43 +68,56 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
     return stdout;
 }
 
-async function gitRefExists(projectRoot: string, ref: string): Promise<boolean> {
-    const result = await captureForegroundProcess("git", {
-        cwd: projectRoot,
-        env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["rev-parse", "--verify", "--quiet", ref],
-    });
-    if (result.success) return true;
-    if (result.code === 1) return false;
-    throw new TargetBranchSnapshotUnavailableError(ref);
-}
-
 /** Preserve cached origin history for read-only lookups without overriding an explicit local remote. */
 async function cachedTargetRemote(projectRoot: string, branch: string): Promise<string | undefined> {
-    const upstream = await resolvePublicationUpstream(projectRoot, branch);
-    if (upstream) return upstream.remote;
-    const configured = await captureForegroundProcess("git", {
+    const lookup = await resolvePublicationRemoteLookup(projectRoot, branch);
+    if (lookup.kind === "upstream") return lookup.upstream.remote;
+    return lookup.kind === "no_remote" ? "origin" : undefined;
+}
+
+interface TargetRefEntry {
+    type: string;
+    object: string;
+}
+
+/** Read only locally available target evidence without repeating branch-name validation. */
+async function resolveLocalTargetSnapshot(projectRoot: string, branch: string, targetLabel: string) {
+    const remote = await cachedTargetRemote(projectRoot, branch);
+    const remoteRef = remote ? `refs/remotes/${remote}/${branch}` : "";
+    const refs = remoteRef ? [remoteRef, `refs/heads/${branch}`] : [`refs/heads/${branch}`];
+    const listed = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
-        args: ["config", "--get", `branch.${branch}.remote`],
+        args: ["for-each-ref", "--format=%(refname)%00%(objecttype)%00%(objectname)", ...refs],
     });
-    return configured.code === 1 ? "origin" : undefined;
+    if (!listed.success) throw new TargetBranchSnapshotUnavailableError(targetLabel);
+    const entries = new Map<string, TargetRefEntry>();
+    for (const line of new TextDecoder().decode(listed.stdout).split("\n")) {
+        if (!line) continue;
+        const [refname = "", type = "", object = ""] = line.split("\0");
+        if (refname && object) entries.set(refname, { type, object });
+    }
+    const baseRef =
+        remoteRef && entries.has(remoteRef)
+            ? remoteRef
+            : entries.has(`refs/heads/${branch}`)
+              ? `refs/heads/${branch}`
+              : "";
+    if (!baseRef) return undefined;
+    const entry = entries.get(baseRef);
+    const commit =
+        entry?.type === "commit"
+            ? entry.object
+            : (await runGit(projectRoot, ["rev-parse", `${baseRef}^{commit}`])).trim();
+    return { baseRef: commit, baseBranch: branch, targetRef: baseRef };
 }
 
 /** Read only locally available target evidence. */
 export async function resolveExistingTargetSnapshot(projectRoot: string, targetBranch: string) {
     const branch = await resolveTargetBranchName(projectRoot, targetBranch);
-    const remote = await cachedTargetRemote(projectRoot, branch);
-    const remoteRef = remote ? `refs/remotes/${remote}/${branch}` : "";
-    const baseRef =
-        remoteRef && (await gitRefExists(projectRoot, remoteRef))
-            ? remoteRef
-            : (await gitRefExists(projectRoot, `refs/heads/${branch}`))
-              ? `refs/heads/${branch}`
-              : "";
-    if (!baseRef) throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
-    const commit = (await runGit(projectRoot, ["rev-parse", `${baseRef}^{commit}`])).trim();
-    return { baseRef: commit, baseBranch: branch, targetRef: baseRef };
+    const snapshot = await resolveLocalTargetSnapshot(projectRoot, branch, targetBranch);
+    if (!snapshot) throw new TargetBranchSnapshotUnavailableError(targetBranch, "missing_ref");
+    return snapshot;
 }
 
 /** Whether this checkout is currently on the resolved target branch. */
@@ -304,14 +317,11 @@ export async function findTargetBranchPlan(cwd: string, targetBranch: string, pl
         return await readSelectedPlan(projectRoot, canonicalizeStoredPlanName(planName).name);
     }
     // Lookup uses the known snapshot. Only session preparation fetches into project refs.
-    const remote = await cachedTargetRemote(projectRoot, branch);
-    const remoteRef = remote ? `refs/remotes/${remote}/${branch}` : `refs/heads/${branch}`;
-    const ref = (await gitRefExists(projectRoot, remoteRef)) ? remoteRef : `refs/heads/${branch}`;
     // Undefined means this checkout has not fetched the branch; null means the
     // known branch has no document at this path.
-    if (!(await gitRefExists(projectRoot, ref))) return undefined;
-    const commit = (await runGit(projectRoot, ["rev-parse", `${ref}^{commit}`])).trim();
-    return await loadTargetPlan(projectRoot, canonicalizeStoredPlanName(planName).name, commit);
+    const snapshot = await resolveLocalTargetSnapshot(projectRoot, branch, targetBranch);
+    if (!snapshot) return undefined;
+    return await loadTargetPlan(projectRoot, canonicalizeStoredPlanName(planName).name, snapshot.baseRef);
 }
 
 /** Inspect committed target children using local evidence only. */
