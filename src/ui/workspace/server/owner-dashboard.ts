@@ -3,7 +3,7 @@ import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwi
 import type { ProjectId, ProjectRegistry, RegisteredProject } from "@runwield/projects";
 import { plans as planDomain, type PlanId } from "@runwield/plans";
 import { publicationPhaseAtLeast } from "@runwield/workflow/publication";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 /** @module ui/workspace/server/owner-dashboard */
 
 import { compareChildPlansByOrder, isSequencePlan } from "@runwield/plans/format";

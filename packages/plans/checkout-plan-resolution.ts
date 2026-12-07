@@ -1,0 +1,187 @@
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments, type ResolvedCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
+import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
+import { projects } from "@runwield/projects";
+import { checkoutPlanAccess, type PlanAccess, type PlanDocumentTarget } from "@runwield/plans/checkout-access";
+import { importLocalPlanReference } from "./checkout-plan-import.ts";
+
+import { listControllerDocumentWorktrees } from "@runwield/plans/workflow-controller";
+
+import { realpath as fsRealpath } from "node:fs/promises";
+import { updatePlanFrontMatter } from "@runwield/plans/checkout-plan-writes";
+import { canonicalizeStoredPlanName, canonicalPlanStatus, getDeclaredPlanStatus } from "@runwield/plans/format";
+
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
+
+function isPlanIdArgument(value: string): boolean {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim());
+}
+
+export interface LoadPlanResolution {
+    plan: ResolvedCheckoutPlan;
+    recoveredStatus?: { from: string; to: string };
+}
+
+async function canonicalFilePath(path: string): Promise<string> {
+    try {
+        return await fsRealpath(path);
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        const parent = dirname(path);
+        return parent === path ? path : resolve(await canonicalFilePath(parent), basename(path));
+    }
+}
+
+async function normalizePlanArgument(projectRoot: string, planArg: string): Promise<string> {
+    const pathArgument = await canonicalFilePath(resolve(projectRoot, planArg));
+    // A path into this project's Plan directory is the same resource as its name,
+    // even when that primary file is absent. Only genuinely external files bypass
+    // controller selection.
+    for (const root of [projectRoot, projects.checkout.primaryRoot(projectRoot)]) {
+        const storedPath = relative(await canonicalFilePath(resolve(root, "docs/plans")), pathArgument).replaceAll(
+            "\\",
+            "/",
+        );
+        if (!isAbsolute(storedPath) && storedPath !== ".." && !storedPath.startsWith("../")) {
+            planArg = storedPath;
+            break;
+        }
+    }
+    return planArg;
+}
+
+async function repairRetiredPlanStatus(
+    documentRoot: string,
+    planName: string,
+    plan: ResolvedCheckoutPlan,
+): Promise<Pick<LoadPlanResolution, "plan" | "recoveredStatus">> {
+    const declaredStatus = getDeclaredPlanStatus(plan.markdown);
+    const canonicalStatus = canonicalPlanStatus(declaredStatus);
+    if (!declaredStatus || !canonicalStatus || declaredStatus === canonicalStatus) return { plan };
+
+    await updatePlanFrontMatter(
+        documentRoot,
+        planName,
+        { status: canonicalStatus },
+        {},
+        {
+            expectedRevision: plan.revision,
+        },
+    );
+    const repaired = await checkoutPlanDocuments.open(documentRoot).load(planName);
+    if (!repaired) throw new Error(`Plan not found after repairing its retired status: ${planName}`);
+    return {
+        plan: { ...repaired, planName },
+        recoveredStatus: { from: declaredStatus, to: canonicalStatus },
+    };
+}
+
+/** Match the retained attempt even when its Plan directory has already been removed. */
+export async function readPlanPublicationCleanupTarget(projectRoot: string, planArg: string) {
+    await prepareWorktreeRegistry(projectRoot);
+    const registryRoot = projects.checkout.primaryRoot(projectRoot);
+    const planName = canonicalizeStoredPlanName(await normalizePlanArgument(projectRoot, planArg)).name;
+    const entries = (await readCheckoutWorktrees(registryRoot)).filter(
+        (entry) => entry.status !== "abandoned" && entry.planName === planName,
+    );
+    if (entries.some((entry) => entries.filter((candidate) => candidate.planName === entry.planName).length > 1)) {
+        throw new Error(
+            "More than one execution attempt owns this Plan. Inspect the saved worktree records before cleanup.",
+        );
+    }
+    return { registryRoot, entries };
+}
+
+/**
+ * Execution owns its document. A missing or edited primary copy is irrelevant.
+ */
+export async function resolvePlanWithPrimaryRecovery(
+    projectRoot: string,
+    planArg: string,
+    packageSelection?: PlanAccess,
+): Promise<LoadPlanResolution> {
+    if (!packageSelection && !currentPackageSelection()) {
+        await prepareWorktreeRegistry(projectRoot);
+        const local = await importLocalPlanReference(projectRoot, planArg);
+        if (local) return await resolvePlanWithPrimaryRecovery(projectRoot, local.name, local.access);
+    }
+    if (packageSelection)
+        return await checkoutPlanAccess.withAccess(
+            projectRoot,
+            packageSelection,
+            () => resolvePlanWithPrimaryRecovery(projectRoot, planArg),
+            planArg,
+        );
+    if (currentPackageSelection()) {
+        const location = await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planArg);
+        if (!location.plan) throw new Error("Canonical package Plan is unavailable.");
+        return { plan: { ...location.plan, planName: planArg } };
+    }
+    await prepareWorktreeRegistry(projectRoot);
+    if (isPlanIdArgument(planArg)) {
+        const selected = await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg);
+        if (!selected) throw new Error("Plan not found.");
+        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, selected.planName);
+        return {
+            plan: await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg),
+        };
+    }
+    planArg = await normalizePlanArgument(projectRoot, planArg);
+    let name: string;
+    try {
+        name = canonicalizeStoredPlanName(planArg).name;
+    } catch {
+        return { plan: await checkoutPlanDocuments.open(projectRoot).resolve(planArg) };
+    }
+    await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, name);
+    const location = await checkoutPlanLocations.inspect(projectRoot, name, { loadFromTarget: true });
+    if (location.archived) {
+        throw new Error(`This Plan is archived. Run wld plans archive restore ${name} before continuing it.`);
+    }
+    const resolvedPlan = location.plan
+        ? { ...location.plan, planName: name }
+        : await checkoutPlanDocuments.open(projectRoot).resolve(planArg);
+    if (location.planningNotStarted || location.missingExecutionCheckout) return { plan: resolvedPlan };
+    const repaired = await repairRetiredPlanStatus(location.documentRoot, name, resolvedPlan);
+    return {
+        ...repaired,
+        plan: repaired.plan,
+    };
+}
+
+export async function discoverPlanDocumentRoot(projectRoot: string, planArg: string): Promise<PlanDocumentTarget> {
+    const selected = await checkoutPlanAccess.discoverDocumentRoot(projectRoot, planArg);
+    if (selected) return selected;
+    // Directory consent precedes authority validation or repair. This is only a
+    // guard target: resolving the workflow below must still reject foreign trees.
+    const normalized = await normalizePlanArgument(projectRoot, planArg);
+    const registered = (await listControllerDocumentWorktrees(projectRoot)).filter(
+        (entry) => entry.planName === normalized || entry.planId === planArg,
+    );
+    if (registered.length === 1)
+        return {
+            path: registered[0].path,
+            missingExecutionCheckout: !(await executionWorktreePathExists(registered[0].path)),
+        };
+
+    if (isPlanIdArgument(planArg)) {
+        const plan = await checkoutPlanDocuments.open(projectRoot).evidenceById(planArg);
+        return { path: resolve(plan.path, ...plan.relativePath.split("/").map(() => "..")) };
+    }
+    planArg = await normalizePlanArgument(projectRoot, planArg);
+    let name: string;
+    try {
+        name = canonicalizeStoredPlanName(planArg).name;
+    } catch {
+        const plan = await checkoutPlanDocuments.open(projectRoot).resolve(planArg);
+        return { path: dirname(plan.path) };
+    }
+    const location = await checkoutPlanLocations.inspect(projectRoot, name);
+    return {
+        path: location.documentRoot,
+        missingExecutionCheckout: location.missingExecutionCheckout,
+    };
+}

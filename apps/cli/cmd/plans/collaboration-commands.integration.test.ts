@@ -25,7 +25,13 @@ import { dirname, join } from "node:path";
 import { hashPlanBody, injectFrontMatter } from "@runwield/plans/format";
 import { projects } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { openPlanSharing, updatePlanCollaborationMetadata } from "../../../../src/plan-store/index.ts";
+import {
+    openPlanSharing,
+    pullPlanForRevision,
+    pushPlanRevision,
+    sharePlanForReview,
+} from "@runwield/plans/checkout-plan-sharing";
+import { updatePlanCollaborationMetadata } from "@runwield/plans/testing/checkout-plan-mutations";
 import { plans, type PlanId } from "@runwield/plans";
 import type { PlanSharing, SharedPlan, UnsharePlanConfirmation } from "@runwield/plans/sharing";
 
@@ -56,15 +62,16 @@ import {
     getProjectSecretStorePath,
     readSecretStore,
     writeSecretStore,
-} from "../../../../src/shared/collaboration/secrets.ts";
+} from "@runwield/plans/testing/collaboration-secrets";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
-import { getDefaultPlanServerUrl, setDefaultPlanServerUrl } from "../../../../src/shared/settings.ts";
+import { getDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
+import { setDefaultPlanServerUrl } from "../../../../src/shared/settings.ts";
 import { setCustomSetting, PLAN_SERVER_URL_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { withCollaborationServer, type CollaborationServerFixture } from "./collaboration-command-test-fixture.ts";
-import { pullPlanForRevision, runPlansPullCommand } from "./pull.ts";
-import { pushPlanRevision, runPlansPushCommand } from "./push.ts";
-import { runPlansShareCommand, sharePlanForReview } from "./share.ts";
+import { runPlansPullCommand } from "./pull.ts";
+import { runPlansPushCommand } from "./push.ts";
+import { runPlansShareCommand } from "./share.ts";
 import { runPlansUnshareCommand, unsharePlan } from "./unshare.ts";
 
 interface CapturedConsole {

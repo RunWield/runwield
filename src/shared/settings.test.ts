@@ -20,7 +20,8 @@ import { getCwd, getHomeDir } from "../constants.ts";
 import { assertEquals, assertRejects } from "../testing/assertions.ts";
 import { join } from "node:path";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getDefaultPlanServerUrl, setDefaultPlanServerUrl } from "./settings.ts";
+import { getDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
+import { setDefaultPlanServerUrl } from "./settings.ts";
 import {
     getCustomSetting,
     getExactProjectCustomSetting,

@@ -14,7 +14,7 @@ import { git } from "../git-test-fixture.ts";
 import { projects } from "@runwield/projects";
 import { addEntry, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { withRetainedPlanFixture } from "../testing/retained-plan-fixture.ts";
-import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { createSlicerFinalizeTool, runSlicerAgent } from "@runwield/session-runtime/slicer";

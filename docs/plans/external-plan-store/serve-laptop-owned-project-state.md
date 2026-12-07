@@ -38,10 +38,9 @@ Managed remote execution cannot safely obtain laptop-native lock or SQLite autho
 
 Owning requirements: [Launch ownership](../../prd/runwield-core-prd.md#remote-connection); [Remote connection](../../prd/runwield-core-prd.md#remote-connection). These are target changes; preserve the existing behavior named below.
 
-Plan 10 delivered the single owning [Plan-store interface](../../../src/plan-store/README.md) at
-`src/plan-store/index.ts`. It already hides storage selection, identity, revisions, locks and durable writes.
-`src/plan-store.js` and other implementation files are private. This child extends that owner for transport;
-it must not recreate package persistence or lifecycle policy in a remote service.
+Plan 10 delivered the owning [Plan-store interface](../../../packages/plans/README.md).
+`@runwield/plans/store` hides storage selection, identity, revisions, locks, and durable writes.
+This child extends that owner for transport; the remote service delegates persistence and lifecycle policy to Plans.
 
 `startRemoteControlService` already provides a loopback listener, per-connection credential, matching build/protocol
 handshake, readiness and shutdown admission. Its settings receipts are connection-local memory, so they cannot provide

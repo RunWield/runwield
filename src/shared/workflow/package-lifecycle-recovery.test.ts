@@ -43,7 +43,7 @@ import {
 
 import { restorePlanReviewVersion, serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 
-import { importPlanPackages } from "../../plan-store/import-packages.ts";
+import { importPlanPackages } from "@runwield/plans/testing/plan-import";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 import { openProjectPlanStore } from "@runwield/plans/store";

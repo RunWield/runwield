@@ -1,9 +1,7 @@
 import { CLI_BIN } from "../../../../src/constants.ts";
 import { parseArgs } from "../../../../src/shared/cli-args.ts";
 import { redactCollaborationUrl } from "@runwield/plans/plan-server";
-import { sharePlanForReview } from "../../../../src/plan-store/index.ts";
-
-export { sharePlanForReview, type SharedPlanReviewLink } from "../../../../src/plan-store/index.ts";
+import { sharePlanForReview } from "@runwield/plans/checkout-plan-sharing";
 
 type PlansShareArgs =
     | { help: true; projectSecrets: boolean }

@@ -1,7 +1,7 @@
 /** @module ui/workspace/server/owner-plan-sessions */
 
 import type { OwnerCoordinationStore } from "../../../shared/owner-coordination/index.ts";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { findPlanAssociatedSessions } from "@runwield/session-runtime/transcript";
 import { ownerErrorJson, ownerJson } from "../routes/owner-api.ts";
 import { requireOwnerProjectRoot } from "./owner-projects.ts";

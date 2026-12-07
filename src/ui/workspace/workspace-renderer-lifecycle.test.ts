@@ -7,7 +7,7 @@ import { test } from "node:test";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../testing/assertions.ts";
 import { join } from "node:path";
-import { savePlanBodyById } from "../../plan-store/index.ts";
+import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 
 import { createRendererFixture } from "../../../scripts/workspace-memory-fixture.ts";
 import { RUNWIELD_ROOT } from "../../../runtime-root.ts";

@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { importPlans } from "../../../../src/plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
 import { realpath } from "node:fs/promises";
 import { Terminal, spawn as spawnPty } from "bun";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";

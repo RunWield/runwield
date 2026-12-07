@@ -41,7 +41,7 @@ import {
     settleRecoveryRecords,
     type RecoveryActionContext,
 } from "./plan-recovery-actions.ts";
-import { resolvePlanWithPrimaryRecovery } from "../../../../src/plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 import {
     addEntry as addWorktreeRegistryEntry,

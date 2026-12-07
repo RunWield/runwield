@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
 import type { WorkRecordSource } from "@runwield/plans/work-records";
 import { recordPlanEvent } from "../testing/plan-state-fixture.ts";
-import { renamePlan } from "../../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";

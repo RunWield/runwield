@@ -5,7 +5,6 @@ import {
     patchExactProjectCustomSetting,
     readCustomSettings,
     updateCustomSetting,
-    updateProjectSettingSection,
 } from "@runwield/pi-ai/settings";
 
 /** The two independent grants for workflows that edit a non-Git Project in place. */
@@ -44,8 +43,6 @@ export interface WorkflowExecutionPreferences {
         scope: ExecutionPreferenceScope,
         preference: WorkflowExecutionPreferenceUpdate,
     ): Promise<void>;
-    /** Commit the first folder import answer alongside its Plan copy preference and return the recorded answer. */
-    applyPlanImportCopyChoice(projectRoot: string, answer: boolean): boolean;
     /** Check the grant for this Project and workflow kind without consulting personal settings. */
     hasNonGitConsent(projectRoot: string, kind: NonGitExecutionKind): boolean;
     /** Persist a user-approved in-place execution grant on the specified Project. */
@@ -128,15 +125,6 @@ export const workflowExecutionPreferences: WorkflowExecutionPreferences = {
                 );
                 break;
         }
-    },
-    applyPlanImportCopyChoice(projectRoot, answer) {
-        requireProjectRoot(projectRoot);
-        const section = updateProjectSettingSection("plans", projectRoot, (plans) =>
-            typeof plans.importDeliveryCopiesAnswer === "boolean"
-                ? plans
-                : { ...plans, deliveryCopies: answer, importDeliveryCopiesAnswer: answer },
-        );
-        return section.importDeliveryCopiesAnswer === true;
     },
     hasNonGitConsent(projectRoot, kind) {
         requireProjectRoot(projectRoot);

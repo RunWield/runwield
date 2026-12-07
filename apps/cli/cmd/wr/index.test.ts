@@ -8,7 +8,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { runHostValidation } from "../../../../src/shared/workflow/testing/run-host-validation.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { renamePlan } from "../../../../src/plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
 import { projects } from "@runwield/projects";

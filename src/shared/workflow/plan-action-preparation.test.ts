@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 
-import { resolvePlanWithPrimaryRecovery } from "../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { defineCommittedGitFixture } from "../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { executePlanAction } from "@runwield/workflow/plan-actions";

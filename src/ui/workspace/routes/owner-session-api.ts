@@ -20,7 +20,7 @@ import {
     type ProjectParams,
 } from "./owner-api.ts";
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
-import { openRegisteredPlanDocuments } from "../../../plan-store/index.ts";
+import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "../server/owner-projects.ts";
 import { getSlashCommandDefinition } from "../../../../apps/cli/cmd/registry.ts";
 

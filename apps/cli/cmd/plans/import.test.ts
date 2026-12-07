@@ -1,3 +1,4 @@
+import { commitPlanImportCopyPreference } from "@runwield/plans/plan-import";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { test } from "node:test";
@@ -6,7 +7,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { withPlanCommandFixture } from "./plans-command-test-fixture.ts";
 import { runPlansCommand } from "./index.ts";
-import { importedPlanCopyChoice } from "../../../../src/plan-store/index.ts";
+import { importedPlanCopyChoice } from "@runwield/plans/plan-import";
 
 import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { projects } from "@runwield/projects";
@@ -116,7 +117,7 @@ test("folder import repairs an interrupted copy-choice receipt without asking ag
         const receipt = join(projects.home.storeLocation(owner), "internal/plan-packages/import-copy-choice.json");
         setExactProjectCustomSetting("plans", { archiveKeepLast: 4 }, projectRoot);
         // Reopen the real persisted state after the settings commit and before the Plan receipt.
-        equal(workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, true), true);
+        equal(commitPlanImportCopyPreference(projectRoot, true), true);
         await rejects(fs.stat(receipt), { code: "ENOENT" });
         const settings = join(projectRoot, ".wld", "settings.json");
         deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).plans, {
@@ -129,7 +130,7 @@ test("folder import repairs an interrupted copy-choice receipt without asking ag
             key: "planDeliveryCopies",
             enabled: false,
         });
-        equal(workflowExecutionPreferences.applyPlanImportCopyChoice(projectRoot, false), true);
+        equal(commitPlanImportCopyPreference(projectRoot, false), true);
         equal(await importedPlanCopyChoice(projectRoot, folder), false);
         await runPlansCommand(["import", folder]);
         deepEqual(JSON.parse(await fs.readFile(receipt, "utf8")), { version: 1, deliveryCopies: true });

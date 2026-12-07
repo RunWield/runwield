@@ -2,7 +2,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withRetainedPlanFixture } from "../../testing/retained-plan-fixture.ts";
 import process from "node:process";
 
-import { resolvePlanWithPrimaryRecovery } from "../../../plan-store/index.ts";
+import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 const [root, planName] = process.argv.slice(2);
 if (!root || !planName) throw new Error("A project and Plan are required.");

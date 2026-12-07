@@ -614,7 +614,7 @@ publishing the family and replays the original result after the matching receipt
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
 document edits, and history restore use the same comparison and commit the review update with the changed data.
 Callers comparing a saved review source import `reviewSourceStillMatches` from `@runwield/plans/review-markdown`.
-PostgreSQL remains a future driver. [Store operations](../../src/plan-store/index.ts)
+PostgreSQL remains a future driver. [Plan store operations](../../packages/plans/README.md)
 
 Workflow opens retained Git publication copies through `retainedPublicationCopiesForCheckout(root)` in the
 [Plans publication-copies entry point](../../packages/plans/publication-copies.ts). Plans compares the sealed
@@ -717,7 +717,7 @@ push and its reply was lost, retrying returns the accepted revision.
 The host opens the store for the selected Project. Plans owns the portable connection, encryption, and link protocol.
 The Plan store records the remote space and revision. Plans owns the shared write lock and its redacted errors.
 The existing share, pull, push, and unshare handlers keep their lock bypasses.
-[Sharing contract](../../packages/plans/sharing.ts) · [Plan Server connection](../../packages/plans/plan-server/connection.ts) · [Host opener](../../src/plan-store/collaboration/sharing.ts) · [Sharing decision](../adr/008-remote-canonical-collaborative-shared-spaces.md)
+[Sharing contract](../../packages/plans/sharing.ts) · [Plan Server connection](../../packages/plans/plan-server/connection.ts) · [Checkout sharing](../../packages/plans/collaboration/entry.ts) · [Sharing decision](../adr/008-remote-canonical-collaborative-shared-spaces.md)
 · [Shared Plan lock](../../packages/plans/collaboration-lock.ts)
 
 Plans owns the filesystem journal for pending shares. The personal host binds it to an admitted Project, then uses

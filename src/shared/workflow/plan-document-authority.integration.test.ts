@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 
 import { hashPlanBody } from "@runwield/plans/format";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { updatePlanCollaborationMetadata } from "../../plan-store/index.ts";
+import { updatePlanCollaborationMetadata } from "@runwield/plans/testing/checkout-plan-mutations";
 
 import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checkout-archive";
 

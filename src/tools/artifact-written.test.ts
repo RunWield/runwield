@@ -10,7 +10,7 @@ import { openFileSessionStore } from "../shared/session/file-session-store.ts";
 import { readSessionArtifact } from "../shared/session/read-session-artifact.ts";
 import { create, documents } from "../shared/testing/plan-package-fixture.ts";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { renamePlan } from "../plan-store/index.ts";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { projects } from "@runwield/projects";
 import { plans } from "@runwield/plans";
 

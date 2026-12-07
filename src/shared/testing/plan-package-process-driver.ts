@@ -631,7 +631,7 @@ try {
                 break;
             case "import":
                 result = await (
-                    await import("../../plan-store/import-packages.ts")
+                    await import("@runwield/plans/testing/plan-import")
                 ).importPlanPackages(request.identity, request.selection!);
                 break;
             case "list":

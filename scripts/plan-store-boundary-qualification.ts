@@ -2,27 +2,43 @@
  * New private imports require a reviewed entry; consumer actions must use the public owner.
  */
 export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string; modules: readonly string[] }>> = {
+    "src/shared/collaboration/secrets.test.ts": {
+        reason: "Arrange or inspect the real saved Plan evidence used by this fixture.",
+        modules: ["packages/plans/collaboration/secrets.ts"],
+    },
+    "scripts/workspace-memory-fixture.ts": {
+        reason: "Arrange or inspect the real saved Plan evidence used by this fixture.",
+        modules: ["packages/plans/testing/checkout-plan-mutations.ts"],
+    },
+    "packages/plans/testing/plan-import.ts": {
+        reason: "Exercise the selected local package import without repeating host admission.",
+        modules: ["packages/plans/import-packages.ts"],
+    },
+    "packages/plans/testing/checkout-plan-mutations.ts": {
+        reason: "Seed legacy checkout and canonical Plan fixtures through the Plans persistence drivers.",
+        modules: ["packages/plans/checkout-plan-read.ts", "packages/plans/checkout-plan-mutations.ts"],
+    },
     "packages/plans/testing/work-record-index.ts": {
         reason: "Inspect the actual derived collection, without search bootstrap, in isolated Work Record tests.",
         modules: ["packages/plans/work-records/index-storage.ts"],
     },
-    "src/plan-store/sequence-review-cold-recovery.test.ts": {
+    "test-support/integration/plans/sequence-review-cold-recovery.test.ts": {
         reason: "Temporarily damage existing operation evidence when qualifying a fresh native review.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/sequence-review-handoff.test.ts": {
+    "test-support/integration/plans/sequence-review-handoff.test.ts": {
         reason: "Observe the exact durable Sequence receipt when the real Session consumer receives its handoff.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/sequence-review-persistence.test.ts": {
+    "test-support/integration/plans/sequence-review-persistence.test.ts": {
         reason: "Compare restored receipt digests with the saved bytes after a physical interruption.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/sequence-review-receipts.test.ts": {
+    "test-support/integration/plans/sequence-review-receipts.test.ts": {
         reason: "Change saved decision fields under an unchanged receipt to qualify exact replay.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/sequence-review-start.test.ts": {
+    "test-support/integration/plans/sequence-review-start.test.ts": {
         reason: "Observe that a passive approval read creates no durable input or receipt evidence.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
@@ -76,7 +92,11 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": {
         reason: "Arrange remote-canonical Plan state before exercising public collaboration commands.",
-        modules: ["packages/plans/collaboration-lock.ts"],
+        modules: [
+            "packages/plans/collaboration/secrets.ts",
+            "packages/plans/testing/checkout-plan-mutations.ts",
+            "packages/plans/collaboration-lock.ts",
+        ],
     },
     "apps/cli/cmd/load-plan/missing-directory-recovery.integration.test.ts": {
         reason: "Compare exact imported package bytes before/after public missing-checkout recovery, including deliberately replaced registry identity.",
@@ -86,80 +106,85 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Arrange a real transition interrupted after its registry effect; assert public doctor reconciles the journal without changing the attempt.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
-    "src/plan-package-concurrency.test.ts": {
+    "test-support/integration/plans/plan-package-concurrency.test.ts": {
         reason: "Qualify catalog consistency and cross-process package generations under real native locks.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/plan-package-import-evidence.test.ts": {
+    "test-support/integration/plans/plan-package-import-evidence.test.ts": {
         reason: "Qualify retained import provenance, identity/name changes and historical controller evidence.",
         modules: [
-            "src/plan-store/import-packages.ts",
+            "packages/plans/testing/plan-import.ts",
             "packages/plans/package-storage.ts",
             "packages/plans/retained-checkout.ts",
         ],
     },
-    "src/plan-package-import-recovery.test.ts": {
+    "test-support/integration/plans/plan-package-import-recovery.test.ts": {
         reason: "Interrupt and recover staged import batches; inspect immutable sources and partially published members.",
-        modules: ["src/plan-store/import-packages.ts", "packages/plans/package-storage.ts"],
+        modules: ["packages/plans/testing/plan-import.ts", "packages/plans/package-storage.ts"],
     },
-    "src/plan-package-import.test.ts": {
+    "test-support/integration/plans/plan-package-import.test.ts": {
         reason: "Qualify the private durable batch importer across source formats, names and relationships.",
-        modules: ["src/plan-store/import-packages.ts", "packages/plans/package-storage.ts"],
+        modules: ["packages/plans/testing/plan-import.ts", "packages/plans/package-storage.ts"],
     },
-    "src/plan-package-recovery.test.ts": {
+    "test-support/integration/plans/plan-package-recovery.test.ts": {
         reason: "Poison package metadata/intents and verify private recovery refuses unsafe or inconsistent state.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/plan-package-snapshots.test.ts": {
+    "test-support/integration/plans/plan-package-snapshots.test.ts": {
         reason: "Qualify complete immutable input capture, driver errors and crash recovery independently of workflow presentation.",
         modules: ["packages/plans/package-storage.ts", "packages/plans/file-snapshots.ts"],
     },
-    "src/plan-package-store.test.ts": {
+    "test-support/integration/plans/plan-package-store.test.ts": {
         reason: "Qualify low-level durable package create/CAS/rename/archive/resource semantics.",
-        modules: ["src/plan-store.ts", "packages/plans/package-storage.ts"],
+        modules: [
+            "packages/plans/testing/checkout-plan-mutations.ts",
+            "packages/plans/checkout-plan-mutations.ts",
+            "packages/plans/package-storage.ts",
+        ],
     },
-    "src/plan-store-archive-preparation.test.ts": {
+    "test-support/integration/plans/plan-store-archive-preparation.test.ts": {
         reason: "Qualify owner-private archived metadata and retained source preparation.",
-        modules: ["src/plan-store.ts"],
+        modules: ["packages/plans/checkout-plan-mutations.ts"],
     },
-    "src/plan-store-locks.test.ts": {
+    "test-support/integration/plans/plan-store-locks.test.ts": {
         reason: "Qualify real catalog and Plan lock contention, stale holders and reentrancy.",
-        modules: ["packages/plans/checkout-lock-access.ts", "src/plan-store.ts"],
+        modules: ["packages/plans/checkout-lock-access.ts", "packages/plans/checkout-plan-mutations.ts"],
     },
-    "src/plan-store-passive-reads.test.ts": {
+    "test-support/integration/plans/plan-store-passive-reads.test.ts": {
         reason: "Qualify private controller diagnostics and retained reads without preparation or filesystem mutation.",
         modules: ["packages/plans/checkout-plan-read.ts", "packages/plans/workflow-controller-access.ts"],
     },
-    "src/plan-store/artifacts.test.ts": {
+    "test-support/integration/plans/artifacts.test.ts": {
         reason: "Verify archived and restored retained checkout artifacts at the filesystem driver.",
         modules: ["packages/plans/artifact-files.ts"],
     },
-    "src/plan-store/operations.test.ts": {
+    "test-support/integration/plans/operations.test.ts": {
         reason: "Verify live-owner review contention and inspect its real transition journal.",
         modules: ["packages/plans/testing/checkout-transitions.ts", "packages/plans/package-storage.ts"],
     },
-    "src/plan-store/project-work-records.test.ts": {
+    "test-support/integration/plans/project-work-records.test.ts": {
         reason: "Arrange an ambient canonical owner while the explicit retained reader selects checkout Work Records.",
         modules: ["packages/plans/project-workflow-scope.ts"],
     },
-    "src/plan-store/publication-policy.test.ts": {
+    "test-support/integration/plans/publication-policy.test.ts": {
         reason: "Arrange and inspect immutable historical seals before exercising real authenticated Plan publication.",
         modules: ["packages/plans/package-storage.ts"],
     },
-    "src/plan-store/retained-review-receipts.test.ts": {
+    "test-support/integration/plans/retained-review-receipts.test.ts": {
         reason: "Prove retained review recovery resumes committed writes and preserves outside edits.",
         modules: ["packages/plans/operation-receipts.ts"],
     },
-    "src/plan-store/testing/review-contention.ts": {
+    "test-support/integration/plans/testing/review-contention.ts": {
         reason: "Exercise the native review transition from another process while the Plan owner holds the lock.",
         modules: ["packages/plans/testing/checkout-transitions.ts"],
     },
-    "src/plan-store.test.ts": {
+    "test-support/integration/plans/plan-store.test.ts": {
         reason: "Legacy owner unit qualification for parsing, journaled writes, identity, locks and archive persistence.",
         modules: [
+            "packages/plans/testing/checkout-plan-mutations.ts",
             "packages/plans/checkout-lock-access.ts",
             "packages/plans/collaboration-lock.ts",
-            "src/plan-store.ts",
+            "packages/plans/checkout-plan-mutations.ts",
             "packages/plans/workflow-controller-access.ts",
         ],
     },
@@ -173,7 +198,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/local-home-store.integration.test.ts": {
         reason: "Only archived metadata helper is private; author/import/archive/restore journeys exercise public commands.",
-        modules: ["src/plan-store.ts"],
+        modules: ["packages/plans/collaboration/secrets.ts", "packages/plans/checkout-plan-mutations.ts"],
     },
     "src/shared/project-runtime-read-denial.test.ts": {
         reason: "Select the retained checkout owner in subprocesses that qualify passive reads under write denial and lock contention.",
@@ -181,7 +206,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/testing/plan-controller-fixture.ts": {
         reason: "Arrange historical controller facts separately from prose for canonical versus retained fixture states.",
-        modules: ["src/plan-store/access.ts"],
+        modules: ["packages/plans/checkout-plan-import.ts"],
     },
     "src/shared/testing/plan-package-fixture.ts": {
         reason: "Create and inspect real durable package fixture generations; no replacement store or injected writes.",
@@ -191,7 +216,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Cross-process owner qualification for package contention, crash points, input capture and recovery.",
         modules: [
             "packages/plans/lifecycle-metadata.ts",
-            "src/plan-store/import-packages.ts",
+            "packages/plans/testing/plan-import.ts",
             "packages/plans/package-storage.ts",
         ],
     },
@@ -208,11 +233,12 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/shared/testing/plan-state-fixture.ts": {
         reason: "Arrange historical/interrupted states and observe controllers/journals for consumer tests; never production API.",
         modules: [
+            "packages/plans/testing/checkout-plan-mutations.ts",
             "packages/plans/checkout-plan-read.ts",
             "packages/plans/checkout-lock-access.ts",
             "packages/plans/lifecycle-metadata.ts",
             "packages/plans/testing/checkout-transitions.ts",
-            "src/plan-store.ts",
+            "packages/plans/checkout-plan-mutations.ts",
             "packages/plans/workflow-controller-access.ts",
             "packages/plans/checkout-lifecycle-events.ts",
             "packages/plans/package-storage.ts",
@@ -227,14 +253,14 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     "src/shared/workflow/controller-registry.integration.test.ts": {
         reason: "Owner qualification for controller/registry authority, interrupted migration and execution document binding.",
         modules: [
-            "src/plan-store.ts",
+            "packages/plans/checkout-plan-mutations.ts",
             "packages/plans/workflow-controller-access.ts",
             "packages/plans/testing/checkout-transitions.ts",
         ],
     },
     "src/shared/workflow/epic-branch-planning.integration.test.ts": {
         reason: "Arrange a shared child Plan to verify planning honors the owner's write lock.",
-        modules: ["packages/plans/collaboration-lock.ts"],
+        modules: ["packages/plans/testing/checkout-plan-mutations.ts", "packages/plans/collaboration-lock.ts"],
     },
     "src/shared/workflow/epic-review-context.test.ts": {
         reason: "Direct unit tests of private Integration Notes formatting; context reads and persistence use public operations.",
@@ -256,7 +282,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Poison/recover lifecycle journals and qualify the private retained-source continuation boundary.",
         modules: [
             "packages/plans/operation-receipts.ts",
-            "src/plan-store/import-packages.ts",
+            "packages/plans/testing/plan-import.ts",
             "packages/plans/package-storage.ts",
             "packages/plans/retained-checkout.ts",
             "packages/plans/project-workflow-scope.ts",
@@ -304,7 +330,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/plan-document-authority.integration.test.ts": {
         reason: "Arrange a shared Plan and verify a pull updates only the matching document revision.",
-        modules: ["packages/plans/collaboration-lock.ts"],
+        modules: ["packages/plans/testing/checkout-plan-mutations.ts", "packages/plans/collaboration-lock.ts"],
     },
     "src/shared/workflow/plan-lifecycle.test.ts": {
         reason: "Arrange a retained collaboration lock and verify the public lifecycle reports the refusal.",
@@ -314,7 +340,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
         reason: "Owner unit qualification for transition lock sets, revisions, compensation and interrupted effects.",
         modules: [
             "packages/plans/checkout-lock-access.ts",
-            "src/plan-store.ts",
+            "packages/plans/checkout-plan-mutations.ts",
             "packages/plans/testing/checkout-transitions.ts",
         ],
     },
@@ -356,7 +382,7 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "src/shared/workflow/validation-test-helpers.ts": {
         reason: "Arrange real executed Plans and historical checkpoints for validation qualification; no fake Plan store.",
-        modules: ["src/plan-store.ts"],
+        modules: ["packages/plans/checkout-plan-mutations.ts"],
     },
     "src/shared/workflow/workflow-transition-attribution.test.ts": {
         reason: "Owner unit qualification proves each named semantic transition attributes journal writes to its operation.",
@@ -368,11 +394,15 @@ export const PLAN_STORE_QUALIFICATIONS: Readonly<Record<string, { reason: string
     },
     "apps/tui/testing/published-plan-fixture.ts": {
         reason: "Golden fixture selects retained versus canonical historical delivery evidence before public presentation.",
-        modules: ["packages/plans/lifecycle-metadata.ts", "src/plan-store/access.ts"],
+        modules: ["packages/plans/lifecycle-metadata.ts", "packages/plans/checkout-plan-import.ts"],
     },
     "apps/tui/testing/scenario-runner.ts": {
         reason: "Golden fixture seeds lifecycle states and inspects persisted metadata for terminal scenario assertions.",
-        modules: ["src/plan-store.ts", "src/plan-store/access.ts", "packages/plans/package-storage.ts"],
+        modules: [
+            "packages/plans/checkout-plan-mutations.ts",
+            "packages/plans/checkout-plan-import.ts",
+            "packages/plans/package-storage.ts",
+        ],
     },
     "src/ui/workspace/package-surface-qa.ts": {
         reason: "Disposable headed-browser launcher creates real packages, stale checkout copies and malformed-package fixtures.",

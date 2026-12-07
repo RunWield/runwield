@@ -34,7 +34,8 @@ import { applyWorkRecordSupersession } from "@runwield/plans/work-record-superse
 import { createWorkRecordMnemotecaFixture } from "./test-fixtures/mnemoteca-port.ts";
 import { plans } from "@runwield/plans";
 import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { importPlans, renamePlan } from "../../plan-store/index.ts";
+import { importPlans } from "@runwield/plans/plan-import";
+import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
 for (const operation of ["retry", "backfill"] as const) {
     test(`admitted ${operation} refuses a verified import without retained publication evidence`, async () => {
