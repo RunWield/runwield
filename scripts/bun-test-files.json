@@ -489,6 +489,7 @@
     "packages/pi-ai/model-validation.test.ts",
     "packages/pi-ai/provider-errors.test.ts",
     "packages/pi-ai/remote-model-composition.test.ts",
+    "packages/pi-ai/remote-settings-snapshot.test.ts",
     "packages/pi-ai/session-temperature.test.ts",
     "packages/pi-ai/settings.test.ts",
     "packages/plans/artifact-files.test.ts",
