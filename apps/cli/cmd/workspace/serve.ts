@@ -10,7 +10,7 @@ import {
     getOwnerCoordinationDatabasePath,
     openOwnerCoordinationStore,
 } from "../../../../src/shared/owner-coordination/index.ts";
-import { startMetricsExportScheduler } from "../../../../src/shared/workflow/metrics-export-scheduler.ts";
+import { startMetricsExportScheduler } from "../../metrics-export/metrics-export-scheduler.ts";
 import { isLoopbackHost, parsePort } from "../plans/ui.ts";
 import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
 

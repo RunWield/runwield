@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { makeValidationProjectRoot } from "../../../src/shared/workflow/validation-test-helpers.ts";
+import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 

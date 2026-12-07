@@ -8,7 +8,7 @@ import type {
 } from "@runwield/session-runtime/events";
 import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import type { SessionSidebarTab } from "../../../shared/session/session-sidebar.ts";
-import type { WorkflowPresentationAction } from "../../../shared/workflow/workflow-presentation.ts";
+import type { WorkflowPresentationAction } from "@runwield/workflow-presentation";
 import type { PlanFrontMatter } from "@runwield/plans/format";
 import type { OwnerProjectView } from "../server/owner-projects.ts";
 import type { OwnerPlanProgress } from "../server/owner-plan-progress.ts";

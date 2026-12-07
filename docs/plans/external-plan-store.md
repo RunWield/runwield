@@ -4,7 +4,7 @@ complexity: "HIGH"
 affectedPaths:
     - "src/plan-store.js"
     - "src/plan-front-matter.ts"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/shared/work-records/"
     - "src/shared/session/"
     - "src/shared/attached/"

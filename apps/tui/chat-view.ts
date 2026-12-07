@@ -43,7 +43,7 @@ import { disposeKeybindings } from "./keybindings.ts";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
-import type { WorkflowPresentationAction } from "../../src/shared/workflow/workflow-presentation.ts";
+import type { WorkflowPresentationAction } from "@runwield/workflow-presentation";
 import type { UiAPI } from "./api.ts";
 import {
     composePinnedSessionSidebar,

@@ -1,8 +1,8 @@
 import { isProjectAvailable } from "../project-availability.ts";
 import { loadUsageSummary } from "./owner-usage-settings.ts";
-import { queryUsageReport } from "../../../shared/workflow/usage-reporting.ts";
+import { queryUsageReport } from "@runwield/workflow/usage-reporting";
 import type { ProjectRegistry } from "@runwield/projects";
-import type { UsageLink } from "../../../shared/workflow/usage-reporting.ts";
+import type { UsageLink } from "@runwield/workflow/usage-reporting";
 import { listOwnerProjects, requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import type { OwnerProjectStore } from "./owner-projects.ts";
 import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";

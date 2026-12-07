@@ -22,7 +22,7 @@ import { savePlanWithController as savePlan } from "../../shared/testing/plan-co
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { buildWorkflowPresentation } from "../../shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { projects } from "@runwield/projects";
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";

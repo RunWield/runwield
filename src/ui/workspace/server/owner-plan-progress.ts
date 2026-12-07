@@ -9,8 +9,8 @@ import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
-import { validationStageLabel } from "../../../shared/workflow/validation-progress-presentation.ts";
-import { buildWorkflowPresentation } from "../../../shared/workflow/workflow-presentation.ts";
+import { validationStageLabel } from "@runwield/workflow-presentation/validation-progress";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 
 export type ProgressOverallState =
     "waiting" | "running" | "repairing" | "paused" | "needs_attention" | "delivering" | "completed" | "degraded";

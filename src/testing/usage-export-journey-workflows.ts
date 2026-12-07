@@ -18,10 +18,14 @@ import { createTestWorktreeAttempt } from "../shared/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
 import { runPlanLifecycleEventTransition } from "@runwield/plans/testing/checkout-transitions";
-import { makePublicationOutcomeFixture } from "../shared/workflow/testing/publication-outcome-fixture.ts";
+import { makePublicationOutcomeFixture } from "../../test-support/integration/workflow/testing/publication-outcome-fixture.ts";
 import { runValidationPhase } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { attachRecorder, makeUi, UNEXPECTED_VALIDATION_PORTS } from "../shared/workflow/validation-test-helpers.ts";
+import {
+    attachRecorder,
+    makeUi,
+    UNEXPECTED_VALIDATION_PORTS,
+} from "../../test-support/integration/workflow/validation-test-helpers.ts";
 import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../apps/cli/cmd/load-plan/plan-recovery-flow.ts";
 import { createPlanSessionSurface } from "../../apps/cli/cmd/load-plan/plan-session-surface.ts";
 

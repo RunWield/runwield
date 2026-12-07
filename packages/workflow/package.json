@@ -37,6 +37,7 @@
         "./routing": "./routing.ts",
         "./segment-handoff": "./segment-handoff.ts",
         "./state": "./state.ts",
+        "./usage-reporting": "./usage-reporting.ts",
         "./validation-attempt": "./validation-attempt.ts",
         "./validation-command": "./validation-command.ts",
         "./validation-context": "./validation-context.ts",

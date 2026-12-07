@@ -55,9 +55,9 @@ const checkoutPlanStoreHosts = new Set([
     "test-support/integration/plans/sequence-review-start.test.ts",
     "test-support/integration/plans/sequence-review.test.ts",
     "src/shared/testing/plan-query-fixture.ts",
-    "src/shared/workflow/package-generated-artifact.test.ts",
-    "src/shared/workflow/plan-executor.integration.test.ts",
-    "src/shared/workflow/validation-loop-delivery.test.ts",
+    "test-support/integration/workflow/package-generated-artifact.test.ts",
+    "test-support/integration/workflow/plan-executor.integration.test.ts",
+    "test-support/integration/workflow/validation-loop-delivery.test.ts",
     "src/tools/artifact-written.test.ts",
     "src/ui/workspace/session-artifact-route.integration.test.ts",
 ]);
@@ -148,8 +148,8 @@ const planningTarget = "packages/plans/planning-target.ts";
 const retainedPlanningFixture = "packages/plans/testing/retained-planning.ts";
 const retainedPlanningFixtureTests = new Set([
     "apps/cli/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
-    "src/shared/workflow/epic-branch-planning.integration.test.ts",
-    "src/shared/workflow/planning-worktree.test.ts",
+    "test-support/integration/workflow/epic-branch-planning.integration.test.ts",
+    "test-support/integration/workflow/planning-worktree.test.ts",
 ]);
 const checkoutEpicDecomposition = "packages/plans/checkout-epic-decomposition.ts";
 const decompositionChildren = "packages/plans/decomposition-children.ts";
@@ -263,9 +263,9 @@ const checkoutAccessOperations: Readonly<Record<string, readonly string[]>> = {
 const checkoutWorkflowHostImports: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/checkout-plan-import.ts": ["retainLocalPlanAccess"],
     "packages/plans/collaboration/operations.ts": ["selectLocalPlanAccess"],
-    "src/shared/workflow/package-execution.integration.test.ts": ["retainLocalPlanAccess"],
-    "src/shared/workflow/package-lifecycle.integration.test.ts": ["retainLocalPlanAccess"],
-    "src/shared/workflow/package-lifecycle-recovery.test.ts": ["retainLocalPlanAccess"],
+    "test-support/integration/workflow/package-execution.integration.test.ts": ["retainLocalPlanAccess"],
+    "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["retainLocalPlanAccess"],
+    "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["retainLocalPlanAccess"],
 };
 const projectWorkflowAccess = "packages/plans/project-workflow-access.ts";
 const retainedPlanLocation = "packages/plans/retained-plan-location.ts";
@@ -361,10 +361,10 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     ],
     [workRecordSupersession]: ["currentWorkRecordOwner", "withWorkRecordMutation"],
     "src/shared/work-records/work-records.test.ts": ["workRecordFiles"],
-    "src/shared/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
-    "src/shared/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
-    "src/shared/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
-    "src/shared/workflow/testing/package-recording-resume-scenario.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
+    "test-support/integration/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/testing/package-recording-resume-scenario.ts": ["withWorkRecordOwner"],
 };
 const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
     "packages/workflow/workflow-project.ts": ["bindProjectWorkflowPlans"],
@@ -439,9 +439,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "test-support/integration/plans/plan-store-archive-preparation.test.ts": ["updateArchivedPlanFrontMatter"],
         "src/shared/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
         "test-support/integration/plans/plan-store-locks.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/state-transition.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/state-transition.test.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
         "packages/plans/agent-files.ts": [
             "createRetainedAgentPlanFile",
             "inspectWritableCheckoutPlan",
@@ -524,9 +524,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readTargetBranchPlanCatalogByParent",
         ],
         "test-support/integration/plans/plan-store-passive-reads.test.ts": ["findTargetBranchPlan", "loadTargetPlan"],
-        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/planning-worktree.test.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/planning-worktree-inspection.test.ts": [
+        "test-support/integration/workflow/epic-branch-planning.integration.test.ts": ["findTargetBranchPlansByParent"],
+        "test-support/integration/workflow/planning-worktree.test.ts": ["findTargetBranchPlansByParent"],
+        "test-support/integration/workflow/planning-worktree-inspection.test.ts": [
             "findTargetBranchPlan",
             "findTargetBranchPlansByParent",
             "inspectTargetBranchPlansByParent",
@@ -582,7 +582,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     [workflowEpicArtifacts]: {
         "test-support/integration/plans/artifacts.test.ts": ["workflowEpicArtifacts"],
         "packages/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
+        "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
         "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
         "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
         "packages/session-runtime/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
@@ -596,16 +596,16 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "test-support/integration/plans/testing/review-contention.ts": ["withPackageWorkflow"],
         "src/shared/attached/document-host-fixture.ts": ["withPackageWorkflow"],
         "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-project.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-publication.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-session-validation.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-publication-fixture.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-project.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-publication.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-session-validation.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-publication-fixture.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
         "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
     },
     [epicBranch]: {
@@ -641,9 +641,9 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
         "apps/cli/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
-        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
+        "test-support/integration/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
         "packages/workflow/plan-actions.ts": ["PlanningNotStartedError"],
-        "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
+        "test-support/integration/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         [workflowObservations]: ["resolveRetainedPlanLocation"],
         "packages/plans/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
     },
@@ -706,13 +706,13 @@ const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
     "apps/cli/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
     "apps/cli/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
     "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
-    "src/shared/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/state-transition.test.ts": [
+    "test-support/integration/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
+    "test-support/integration/workflow/state-transition.test.ts": [
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
         "TransitionResult",
     ],
-    "src/shared/workflow/workflow-transition-attribution.test.ts": [
+    "test-support/integration/workflow/workflow-transition-attribution.test.ts": [
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
     ],
@@ -847,8 +847,8 @@ const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
     "apps/cli/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
     "test-support/integration/plans/operations.test.ts": ["authorCheckoutPlan"],
     "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
-    "src/shared/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
-    "src/shared/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
     "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
     "src/tools/plan-written.test.ts": ["authorCheckoutPlan"],
     "src/ui/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
@@ -922,8 +922,8 @@ const collaborationBypassCallers = new Set([
     "packages/plans/collaboration/push.ts",
     "packages/plans/collaboration/share.ts",
     "packages/plans/collaboration/unshare.ts",
-    "src/shared/workflow/epic-branch-planning.integration.test.ts",
-    "src/shared/workflow/plan-document-authority.integration.test.ts",
+    "test-support/integration/workflow/epic-branch-planning.integration.test.ts",
+    "test-support/integration/workflow/plan-document-authority.integration.test.ts",
 ]);
 const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = {
     "src/ui/review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
@@ -1084,7 +1084,7 @@ const retainedReviewTestImports: Record<string, string[]> = {
     "test-support/integration/plans/lifecycle-review.test.ts": retainedReviewWireOperations,
     "test-support/integration/plans/sequence-review-persistence.test.ts": ["serializePlanReviewVersion"],
     "src/shared/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
-    "src/shared/workflow/package-lifecycle-recovery.test.ts": [
+    "test-support/integration/workflow/package-lifecycle-recovery.test.ts": [
         "restorePlanReviewVersion",
         "serializePlanReviewVersion",
     ],
@@ -1274,7 +1274,7 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     return (
         name === "TargetBranchSnapshotUnavailableError" &&
         (file === "apps/cli/cmd/load-plan/plan-epic-flow.ts" ||
-            file === "src/shared/workflow/planning-worktree-inspection.test.ts")
+            file === "test-support/integration/workflow/planning-worktree-inspection.test.ts")
     );
 }
 

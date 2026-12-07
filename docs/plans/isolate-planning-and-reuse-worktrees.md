@@ -3,13 +3,13 @@ classification: "PLANNED_CHANGE"
 workKind: "BUG_FIX"
 complexity: "HIGH"
 affectedPaths:
-    - "src/shared/workflow/planning-worktree.ts"
+    - "packages/plans/checkout-planning.ts"
     - "src/shared/session/agent-switching.ts"
     - "src/shared/session/session-runtime.js"
     - "src/shared/worktree-registry.js"
     - "src/tools/plan-written.ts"
     - "packages/workflow/execution-start.ts"
-    - "src/shared/workflow/epic-continuation.ts"
+    - "packages/session-runtime/interactive-epic-continuation.ts"
     - "src/cmd/load-plan/"
     - "docs/adr/004-concurrent-worktree-isolation.md"
     - "docs/prd/runwield-core-prd.md"
@@ -176,15 +176,15 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/shared/workflow/planning-worktree.ts`, `src/shared/worktree.ts`, `src/shared/worktree-registry.js` — unnamed
+- `packages/plans/checkout-planning.ts`, `src/shared/worktree.ts`, `src/shared/worktree-registry.js` — unnamed
   Session ownership, binding, retained container/child worktrees, and safe target refresh.
 - `src/shared/session/agent-switching.ts`, `session.ts`, `session-runtime.ts`, `hosted-session.ts`, Session persistence
   helpers — restore working-directory evidence before constructing tools while preserving transcript continuity.
-- `src/tools/plan-written.ts`, `src/shared/workflow/sequence-review.ts` — real identity binding before review and saved
+- `src/tools/plan-written.ts`, `packages/plans/sequence-review.ts` — real identity binding before review and saved
   container/child document references; all tools use the selected cwd.
-- `src/shared/workflow/plan-location.ts`, `controller-registry.ts`, `plan-executor.ts`, `execution-start.ts`,
+- `packages/plans/checkout-plan-locations.ts`, `controller-registry.ts`, `plan-executor.ts`, `execution-start.ts`,
   `execution-plan-file.ts` — authoritative document discovery and refresh-before-materialization for first execution.
-- `src/cmd/load-plan/`, `src/shared/workflow/epic-continuation.ts`, `workflow-slicer.ts`, and post-publication handoff —
+- `src/cmd/load-plan/`, `packages/session-runtime/interactive-epic-continuation.ts`, `workflow-slicer.ts`, and post-publication handoff —
   correct container/child cwd for manual and automatic continuation, including unpublished child drafts.
 - Real-Git workflow, tool, registry, and Session tests — prove composed behavior, not only helper results.
 - `docs/prd/runwield-core-prd.md`, `docs/adr/004-concurrent-worktree-isolation.md`,
@@ -244,13 +244,13 @@ Use sandboxed tests only. Add focused cases to existing suites or new adjacent i
 `scripts/run-tests.ts`.
 
 ```sh
-bun scripts/run-tests.ts src/shared/workflow/planning-worktree.test.ts
-bun scripts/run-tests.ts src/shared/workflow/epic-branch-planning.integration.test.ts
+bun scripts/run-tests.ts test-support/integration/workflow/planning-worktree.test.ts
+bun scripts/run-tests.ts test-support/integration/workflow/epic-branch-planning.integration.test.ts
 bun scripts/run-tests.ts src/shared/session/agent-switching.test.ts
 bun scripts/run-tests.ts src/shared/session/session-runtime.test.ts
 bun scripts/run-tests.ts src/tools/__tests__/plan-written.test.ts
-bun scripts/run-tests.ts src/shared/workflow/workflow.test.ts
-bun scripts/run-tests.ts src/shared/workflow/execution-plan-file.test.ts
+bun scripts/run-tests.ts test-support/integration/workflow/workflow.test.ts
+bun scripts/run-tests.ts packages/plans/execution-plan-file.test.ts
 deno task ci
 ```
 

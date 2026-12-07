@@ -22,6 +22,7 @@
         "packages/session-runtime",
         "packages/tools",
         "packages/workflow",
+        "packages/workflow-presentation",
         "packages/workflow/publication-format",
         "packages/workflow/metrics-journal"
     ],
@@ -125,6 +126,7 @@
         "@runwield/session-runtime": "workspace:*",
         "@runwield/tools": "workspace:*",
         "@runwield/workflow": "workspace:*",
+        "@runwield/workflow-presentation": "workspace:*",
         "@pierre/diffs": "1.4.2",
         "@plannotator/atomic-editor": "0.9.0",
         "@plannotator/core": "file:third_party/plannotator/packages/core",

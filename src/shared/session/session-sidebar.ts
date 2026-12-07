@@ -4,7 +4,7 @@ import {
     buildWorkflowPresentation,
     type LiveValidationProgress,
     type WorkflowPresentation,
-} from "../workflow/workflow-presentation.ts";
+} from "@runwield/workflow-presentation";
 
 export const SESSION_SIDEBAR_TABS = ["workflow", "session", "artifacts"] as const;
 export type SessionSidebarTab = (typeof SESSION_SIDEBAR_TABS)[number];

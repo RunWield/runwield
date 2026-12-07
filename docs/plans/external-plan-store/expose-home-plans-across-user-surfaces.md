@@ -5,7 +5,7 @@ workKind: "FEATURE"
 complexity: "HIGH"
 affectedPaths:
     - "src/plan-store.js"
-    - "src/shared/workflow/package-workflow.ts"
+    - "packages/plans/project-workflow-access.ts"
     - "src/ui/workspace/"
     - "src/ui/review/"
     - "src/shared/attached/"
@@ -45,7 +45,7 @@ Owning requirements: [Plan access](../../prd/runwield-core-prd.md#plan-authoring
 
 ### Prepared-branch findings
 
-- `src/shared/plan-package-store.ts` already owns package documents, numeric revisions, catalog diagnostics and guarded writes. `src/shared/workflow/package-workflow.ts` admits a `PackageWorkflowSelection` through `withPackageWorkflow`; it explicitly refuses to infer selection from a name, path or package existence.
+- `src/shared/plan-package-store.ts` already owns package documents, numeric revisions, catalog diagnostics and guarded writes. `packages/plans/project-workflow-access.ts` admits a `PackageWorkflowSelection` through `withPackageWorkflow`; it explicitly refuses to infer selection from a name, path or package existence.
 - `src/ui/workspace/server/plan-adapter.js` already delegates catalog, body and lifecycle operations to Core. Extend that route instead of adding a second browser store. `server/project-artifacts.ts` still authorizes repository or registered-worktree Markdown; home resources need equally bounded authorization by Project, Plan and resource identity.
 - `src/ui/review/plan-review.ts` prepares a path-backed review payload. `PlanReviewSurface.tsx` and the owner Plan route must carry the admitted resource and revision through reads, saves and decisions, including the review opened by ordinary Core workflows.
 - Astro `server/astro-canonical-data.js` keeps development data in memory. `/dev` is a Surface Lab, not evidence of real persistence. `workspace-plan-review.integration.test.ts` currently checks source text; retain useful regressions but add behavioral coverage through the real server.
@@ -85,7 +85,7 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/plan-store.js`, `src/shared/plan-package-store.ts`, `src/shared/workflow/package-workflow.ts` — reuse and minimally extend resource/revision operations at their authoritative owner
+- `src/plan-store.js`, `src/shared/plan-package-store.ts`, `packages/plans/project-workflow-access.ts` — reuse and minimally extend resource/revision operations at their authoritative owner
 - `src/ui/workspace/server/plan-adapter.js`, `server/project-artifacts.ts`, `server/workspace-search.ts`, owner routes and `server.js` — resolve authorized admitted resources, including canonical Work Records, across real HTTP requests
 - `src/ui/workspace/` — Plan Board/detail/editor/search and import empty states
 - `src/ui/review/` — package documents and revision-bound review

@@ -3,7 +3,6 @@ import { runSlicerAgent } from "@runwield/session-runtime/slicer";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 /**
- * @module shared/workflow/orchestrator
  * Workflow Orchestrator for Triage outcomes.
  *
  * When any active Agent calls `triage_report`, the tool terminates that Agent's

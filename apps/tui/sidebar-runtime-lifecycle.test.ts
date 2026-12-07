@@ -190,7 +190,8 @@ for (const legacy of [false, true]) {
 
 test("runtime resumes saved Code Review from its name without stale Plan content", async () => {
     await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot }) => {
-        const { makeValidationProjectRoot } = await import("../../src/shared/workflow/validation-test-helpers.ts");
+        const { makeValidationProjectRoot } =
+            await import("../../test-support/integration/workflow/validation-test-helpers.ts");
         await makeValidationProjectRoot(
             "resume-review",
             {

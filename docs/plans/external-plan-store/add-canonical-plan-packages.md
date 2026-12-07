@@ -9,7 +9,7 @@ affectedPaths:
     - "src/plan-front-matter.ts"
     - "src/shared/project-runtime-home.ts"
     - "src/shared/epic-artifacts.ts"
-    - "src/shared/workflow/controller-state.ts"
+    - "packages/plans/controller-state.ts"
     - "src/shared/private-json-file.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/plan-store-prd.md"
@@ -120,7 +120,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `src/plan-store.js` and proposed `src/shared/plan-package-store.ts` — explicit package operations with one persistence
   owner; preserve legacy exports and semantics.
-- `src/plan-front-matter.ts` and `src/shared/workflow/controller-state.ts` — reuse field meanings and types while keeping
+- `src/plan-front-matter.ts` and `packages/plans/controller-state.ts` — reuse field meanings and types while keeping
   legacy parsing and projected execution facts outside package document authority. Actual import/routing waits.
 - `src/shared/project-runtime-home.ts` and the identity/layout boundary — reuse established Project/personal-owner
   evidence and centralize package paths without changing child 3's legacy runtime mapping.

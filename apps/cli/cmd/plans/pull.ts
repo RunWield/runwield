@@ -9,7 +9,7 @@ import {
     buildPullRevisionRequest,
     selectPullPlanningAgent,
     summarizePullPlanningOutcome,
-} from "../../../../src/shared/workflow/collaboration-pull.ts";
+} from "./collaboration-pull.ts";
 
 interface PlansPullArgs {
     target?: string;

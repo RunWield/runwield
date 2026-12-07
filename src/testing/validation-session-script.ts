@@ -9,7 +9,7 @@ import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanica
 import { getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { type ReviewCompleteParams } from "@runwield/tools";
-import { type HostFixture } from "../shared/workflow/testing/validation-host-fixture.ts";
+import { type HostFixture } from "../../test-support/integration/workflow/testing/validation-host-fixture.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import {
     type RuntimeInteractionRequest,

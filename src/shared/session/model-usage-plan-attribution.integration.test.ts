@@ -1,7 +1,7 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
-import { UsageReporter } from "../workflow/usage-reporting.ts";
+import { UsageReporter } from "@runwield/workflow/usage-reporting";
 import { ok as assert } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";

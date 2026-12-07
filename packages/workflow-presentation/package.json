@@ -1,0 +1,12 @@
+{
+    "name": "@runwield/workflow-presentation",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./workflow-presentation.ts",
+        "./validation-progress": "./validation-progress-presentation.ts"
+    },
+    "dependencies": {
+        "@runwield/workflow": "workspace:*"
+    }
+}

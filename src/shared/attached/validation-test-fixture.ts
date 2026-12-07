@@ -1,6 +1,9 @@
 import { ok as assert } from "node:assert/strict";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { hostFixture, type HostFixtureOptions } from "../workflow/testing/validation-host-fixture.ts";
+import {
+    hostFixture,
+    type HostFixtureOptions,
+} from "../../../test-support/integration/workflow/testing/validation-host-fixture.ts";
 import { activate, runAttachedOperation } from "./coordinator.ts";
 import { EVIDENCE } from "./attached-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows, writeAttachedWorkflowRecord } from "./record-store.ts";

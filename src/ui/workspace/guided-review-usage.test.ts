@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { clearUsageHistory, UsageReporter } from "../../shared/workflow/usage-reporting.ts";
+import { clearUsageHistory, UsageReporter } from "@runwield/workflow/usage-reporting";
 import { assertEquals } from "../../testing/assertions.ts";
 import { withWorkflowMetricsFixture } from "../../testing/workflow-metrics-fixture.ts";
 import {

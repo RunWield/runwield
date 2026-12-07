@@ -152,8 +152,10 @@ Use this as an orientation map, not a directory inventory:
   and install/update helpers.
 - `src/shared/session/` is the live Session runtime center of gravity: hosted sessions, agent construction, transcript
   segments, adapter-neutral events, and continuation control.
-- `src/shared/workflow/` owns routing decisions, Plan approval/execution orchestration, lifecycle transitions,
-  mechanical and semantic validation, repairs, and Epic/FEATURE flow.
+- `packages/workflow/` owns routing, execution preparation, validation, repair, publication, and usage reporting.
+  `packages/workflow-presentation/` supplies the workflow summary and validation labels used by TUI and Workspace.
+- `apps/cli/metrics-export/` owns exporter grants, scheduling, and the isolated exporter process.
+  `test-support/integration/workflow/` contains workflow qualification that exercises multiple hosts.
 - `src/shared/` also contains cross-cutting project state, settings, model/resource handling, collaboration, worktrees,
   work records, and runtime preflight helpers.
 - `packages/agents/definitions/`, `src/prompt-templates/`, and `src/skills/` are the bundled agent, slash-prompt, and skill

@@ -17,7 +17,7 @@ import { savePlanWithController as savePlan } from "../../shared/testing/plan-co
 import { defineCommittedGitFixture, git } from "../../shared/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "../../shared/owner-coordination/index.ts";
-import { buildWorkflowPresentation } from "../../shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerProjectPlanProgressApi } from "./routes/owner-api.ts";
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";

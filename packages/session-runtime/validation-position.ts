@@ -1,5 +1,4 @@
 /**
- * @module shared/workflow/validation-position
  * Same-process validation display projection.
  *
  * This module is not a continuation authority. Workflow recovery reads the durable

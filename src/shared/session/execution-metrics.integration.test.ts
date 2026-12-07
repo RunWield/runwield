@@ -8,7 +8,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { UsageReporter } from "../workflow/usage-reporting.ts";
+import { UsageReporter } from "@runwield/workflow/usage-reporting";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { ensureRootAgentSession, runRootTurn } from "@runwield/session-runtime/host/native-session";

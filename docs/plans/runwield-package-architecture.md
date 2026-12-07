@@ -7,7 +7,10 @@ affectedPaths:
     - "src/tools/"
     - "src/shared/owner-coordination/"
     - "src/plan-store.ts"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
+    - "packages/workflow-presentation/"
+    - "apps/cli/metrics-export/"
+    - "test-support/integration/workflow/"
     - "src/shared/session/"
     - "src/acp/"
     - "src/ui/"
@@ -898,6 +901,13 @@ A client opens a Workflow for the selected Plan in its Project. Starting or resu
 
 The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. Workflow owns the validation engine and execution start. Session Runtime owns native Plan execution, and the application binds the interactive Session ports. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
 
+Workflow aggregates usage and clears retained history through
+[`@runwield/workflow/usage-reporting`](../../packages/workflow/usage-reporting.ts). The CLI app owns exporter grants,
+scheduler lifetime, and the bundled exporter worker. TUI and Workspace use the same
+[presentation package](../../packages/workflow-presentation/workflow-presentation.ts) to turn workflow facts into
+labels and actions. [Workflow integration qualification](../../test-support/integration/workflow) covers the host
+paths with real subprocesses, Git, and persisted Plans.
+
 ### Project-bound Workflow contract
 
 Apps open one handle per Project. The Plan owner supplies the saved name, execution location and attempt evidence.
@@ -1041,7 +1051,7 @@ owned paths. Project Runtime commits preparation and records its worktree eviden
 foreground shell and captures bounded output. The import check follows execution preparation and setup through their dependencies and rejects references into root
 application code or Session Runtime. The execution, setup, and Session interaction entries are available to native hosts.
 [Workflow setup](../../packages/workflow/execution-setup.ts) · [Session interaction](../../packages/session-runtime/execution-setup.ts)
-· [Execution start and recovery tests](../../src/shared/workflow/execution-setup.test.ts)
+· [Execution start and recovery tests](../../test-support/integration/workflow/execution-setup.test.ts)
 
 ### Validation contract
 

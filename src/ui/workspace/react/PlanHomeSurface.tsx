@@ -6,7 +6,7 @@ import { submitWorkflowAction } from "../browser/workflow-action.ts";
 import { useEffect, useMemo, useState } from "react";
 import { ArtifactReadSurface } from "./ArtifactReadSurface.tsx";
 import { WorkflowSidebar } from "./WorkflowSidebar.tsx";
-import { buildWorkflowPresentation } from "../../../shared/workflow/workflow-presentation.ts";
+import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 
 function ownerCookie(name) {
     return (

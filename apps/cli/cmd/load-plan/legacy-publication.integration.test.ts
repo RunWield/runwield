@@ -39,7 +39,7 @@ const seed = defineCommittedGitFixture({
         "---\nplanId: plan-demo\nclassification: PLANNED_CHANGE\nstatus: ready_for_work\ntargetBranch: main\n---\n# Demo\n",
 });
 const driver = fromFileUrl(
-    new URL("../../../../src/shared/workflow/testing/publication-process-driver.ts", import.meta.url),
+    new URL("../../../../test-support/integration/workflow/testing/publication-process-driver.ts", import.meta.url),
 );
 
 for (const repair of [false, true]) {

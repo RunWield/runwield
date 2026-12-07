@@ -3,7 +3,6 @@ import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/ch
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 
 /**
- * @module shared/workflow/epic-continuation
  * Present and run the next Epic child in a live Session.
  */
 

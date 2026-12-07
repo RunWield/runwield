@@ -54,7 +54,7 @@ import { isProjectInitComplete } from "../cli/cmd/init/init-completion.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { setActiveSessionModel } from "../../src/shared/session/model-selection.ts";
 import { remotePersonalResourcesActive } from "../../src/shared/remote/personal-resources.ts";
-import { startMetricsExportScheduler } from "../../src/shared/workflow/metrics-export-scheduler.ts";
+import { startMetricsExportScheduler } from "../cli/metrics-export/metrics-export-scheduler.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { renderBootBanner } from "./boot-banner.ts";
 import { getSelectedDefaultModelAvailability, maybeShowModelWelcome } from "./model-welcome.ts";

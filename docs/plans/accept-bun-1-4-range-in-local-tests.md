@@ -64,7 +64,7 @@ Six failures are Bun-version problems:
 
 The seventh failure, `src/ui/review/plan-review.test.ts` › "accepts approval after Markdown body formatting", comes from
 uncommitted in-progress work in this checkout (the `marked` → `quikdown` change in
-`src/shared/workflow/plan-review-actions.ts`). It is not a Bun problem and is out of scope for this Plan.
+`packages/plans/checkout-plan-review.ts`). It is not a Bun problem and is out of scope for this Plan.
 
 ## Objective
 

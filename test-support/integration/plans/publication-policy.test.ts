@@ -14,9 +14,9 @@ import {
     readPlanPackagePublication,
     retainPlanPackagePublication,
 } from "@runwield/plans/package-storage";
-import { publicationFixture } from "../../../src/shared/workflow/testing/package-publication-fixture.ts";
+import { publicationFixture } from "../workflow/testing/package-publication-fixture.ts";
 import { git } from "../../../src/shared/git-test-fixture.ts";
-import { recordingFixture } from "../../../src/shared/workflow/testing/package-recording-fixture.ts";
+import { recordingFixture } from "../workflow/testing/package-recording-fixture.ts";
 
 for (const plans of [false, true]) {
     test(`recording retains independent execution policy with Plan copies ${plans}`, async () => {
