@@ -9,6 +9,7 @@ import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { plans } from "@runwield/plans";
 import { recoverGeneratedManualQaArtifact } from "@runwield/plans/artifact-files";
 import { assertPlanFixtureInput } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordIntegrationNotes } from "@runwield/plans/epic-review-context";
 
 async function generatedChecklistFixture() {
     const root = await makeValidationProjectRoot("epic", { classification: "PROJECT", status: "draft" });
@@ -69,5 +70,21 @@ test("generated checklist refuses a child body changed after execution input was
         const { workflow } = (await selectedPackage("child")).metadata;
         deepStrictEqual(workflow?.attempt?.input, input);
         strictEqual(workflow?.generatedArtifact, undefined);
+    });
+});
+
+test("child review Integration Notes in the Epic keep the reviewed input publishable", async () => {
+    const { root, parent, input } = await generatedChecklistFixture();
+    const note = { check: "Strict must remove the Transition drop-in", where: "install-k8s/ssh/" };
+    const written = await checkoutPlanAccess.withWorkflow(root, "epic", () =>
+        recordIntegrationNotes(root, "epic", "child", [note]),
+    );
+    strictEqual(written, "docs/plans/epic.md");
+    const epicContext = await readFile(join(parent.path, "context.md"), "utf8");
+    ok(epicContext.includes(note.check));
+    await checkoutPlanAccess.withWorkflow(root, "child", async () => {
+        await assertPlanFixtureInput("child", input);
+        await writeFile(join(parent.path, "context.md"), `${epicContext}\nUser changed the Epic.\n`);
+        await rejects(() => assertPlanFixtureInput("child", input), /documents changed/);
     });
 });

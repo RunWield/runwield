@@ -3,6 +3,7 @@ import type { PlanFrontMatter } from "./document.ts";
 import { packageDocumentText, type PackageDocument, type PackageDocuments } from "./package-data.ts";
 import { operationDigest } from "./operation-receipts.ts";
 import { reviewMarkdownEvidence, reviewSourceStillMatches, sameReviewedMarkdown } from "./review-markdown.ts";
+import { differsOnlyByEpicProjections } from "./epic-projection.ts";
 import {
     canonicalReviewedDefinitionHash,
     readPlanPackageInput,
@@ -98,10 +99,11 @@ function matchesReviewedDocument(
     comparison: ReviewInputComparison | undefined,
 ): boolean {
     if (before.hash === live.hash) return true;
-    if (!comparison) return false;
     const decoder = new TextDecoder();
     const retainedText = decoder.decode(before.bytes);
     const liveText = decoder.decode(live.bytes);
+    if (live.name === "context.md" && differsOnlyByEpicProjections(retainedText, liveText)) return true;
+    if (!comparison) return false;
     switch (comparison.kind) {
         case "markdown":
             return sameReviewedMarkdown(retainedText, liveText);
