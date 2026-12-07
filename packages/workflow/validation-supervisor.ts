@@ -305,9 +305,13 @@ async function continueValidationAttempt(
                 await validationAttempt.settle(args, claim, result, liveness);
                 return result;
             }
-            const result = await rebuildSemanticRepairHandoff(args, claim.checkpoint, engineArgs);
-            await validationAttempt.settle(args, claim, result, liveness);
-            return result;
+            // A CI repair whose process ended has no review handoff to rebuild.
+            // The validation loop below reruns CI on the current files.
+            if (claim.checkpoint.repairKind !== "ci") {
+                const result = await rebuildSemanticRepairHandoff(args, claim.checkpoint, engineArgs);
+                await validationAttempt.settle(args, claim, result, liveness);
+                return result;
+            }
         }
         let result: WorkflowValidationResult;
         try {
